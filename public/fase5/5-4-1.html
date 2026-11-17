@@ -1,0 +1,875 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>5.4.1 Qubits, puertas y no clonación · Curso de Física</title>
+<link rel="stylesheet" href="../assets/css/curso.css">
+<script src="../assets/js/curso-data.js"></script>
+<script src="../assets/js/core.js"></script>
+<script src="../assets/js/num.js"></script>
+<script src="../assets/js/viz.js"></script>
+<script src="../assets/js/quiz.js"></script>
+<script src="../assets/quiz/5-4-1.js"></script>
+<style>
+#lab-circuito .q-ket, #lab-bloch .q-ket { line-height: 1.9; word-break: break-word; }
+</style>
+</head>
+<body data-id="5.4.1" data-root="..">
+<main class="contenido">
+<article class="ancho leccion">
+
+<header class="leccion-cabecera">
+  <h1>Qubits, esfera de Bloch, puertas y circuitos cuánticos</h1>
+  <p class="subtitulo">El sistema cuántico más simple —dos niveles— como unidad de información: cómo se representa, cómo se manipula con puertas unitarias, cómo se entrelaza y por qué no se puede copiar.</p>
+  <div class="chips">
+    <span class="chip">⏱ 3 h</span>
+    <span class="chip">Nivel: mecánica cuántica avanzada</span>
+    <span class="chip">Prerrequisitos: <a href="../fase1/1-3-2.html">1.3.2</a> (matrices unitarias), <a href="5-3-1.html">5.3.1</a> (espín ½), <a href="../fase4/4-3-1.html">4.3.1</a> (matriz densidad)</span>
+  </div>
+</header>
+
+<section class="objetivos">
+  <h2>Objetivos de aprendizaje</h2>
+  <ul>
+    <li>Escribir el estado general de un qubit como $\cos\frac\theta2\ket0+\e^{\ii\varphi}\sin\frac\theta2\ket1$ y situarlo en la <strong>esfera de Bloch</strong>; pasar de amplitudes a vector de Bloch y viceversa.</li>
+    <li>Interpretar toda puerta de un qubit como una <strong>rotación</strong> $R_{\hat n}(\alpha)=\e^{-\ii\alpha\,\hat n\cdot\boldsymbol\sigma/2}$ y calcular la acción de $H,X,Y,Z,S,T$.</li>
+    <li>Construir estados de varios qubits con el <strong>producto tensorial</strong>, aplicar la puerta CNOT y reconocer cuándo un estado está <strong>entrelazado</strong>.</li>
+    <li>Calcular probabilidades de medida a la salida de un circuito de 1–3 qubits simulando el vector de estado complejo.</li>
+    <li>Demostrar el <strong>teorema de no clonación</strong> y cuantificar cuánto falla un intento de copia.</li>
+  </ul>
+</section>
+
+<!-- ============================ 1. INTUICIÓN ============================ -->
+<section class="etapa" id="intuicion" data-corto="Intuición">
+  <h2>Planteamiento e intuición</h2>
+
+  <p>Un bit clásico es un interruptor: 0 o 1. Para guardarlo basta cualquier sistema físico con dos estados distinguibles —un condensador cargado o descargado, un dominio magnético hacia arriba o hacia abajo—. Ahora toma un sistema físico <em>cuántico</em> con dos niveles: el espín de un electrón en un campo magnético (lo estudiaste en <a href="5-3-1.html">5.3.1</a>), dos niveles de energía de un ion atrapado, la polarización de un fotón o los dos estados de menor energía de un circuito superconductor. Llama $\ket0$ y $\ket1$ a esos dos estados. Por el principio de superposición, el sistema puede estar también en</p>
+  $$\ket\psi=\alpha\ket0+\beta\ket1,\qquad \alpha,\beta\in\C,\qquad |\alpha|^2+|\beta|^2=1 .$$
+  <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Sistemas cuánticos de dos niveles</span></div>
+    <p>Todos los ejemplos citados son objetos reales que se usan hoy como qubits. Un <strong>ion atrapado</strong> es un átomo al que se le ha arrancado un electrón y que se mantiene flotando en el vacío con campos eléctricos; dos de sus niveles de energía hacen de 0 y 1. La <strong>polarización de un fotón</strong> es la dirección en que oscila su campo eléctrico: horizontal = 0, vertical = 1 (como las gafas de sol polarizadas, que dejan pasar una y bloquean la otra). Un <strong>circuito superconductor</strong> es un pequeño circuito eléctrico enfriado a unas centésimas de kelvin, donde la corriente fluye sin resistencia y la energía solo toma valores discretos, como en un átomo «artificial». Lo que tienen en común: dos estados bien definidos que podemos preparar, transformar y medir. Interesan aquí porque son el «hardware» de toda la clase (sección 2.7).</p>
+  </div>
+  <p>Eso es un <strong>qubit</strong>. ¿Cuánta información contiene? En cierto sentido, infinita: los números complejos $\alpha$ y $\beta$ pueden tener cualquier valor. Pero si lo mides en la base $\{\ket0,\ket1\}$ obtienes <em>un solo bit</em>: 0 con probabilidad $|\alpha|^2$ o 1 con probabilidad $|\beta|^2$, y el estado colapsa. Toda la riqueza de $\alpha$ y $\beta$ solo se aprovecha mientras <em>no</em> miras: transformando el estado con operaciones unitarias que hacen <strong>interferir</strong> las amplitudes.</p>
+  <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Amplitud, medida e interferencia</span></div>
+    <p>Los números $\alpha$ y $\beta$ se llaman <strong>amplitudes</strong>: no son probabilidades, pero su módulo al cuadrado sí lo es. Ejemplo: con $\alpha=0.6$ y $\beta=0.8\,\ii$ tienes $|\alpha|^2=0.36$ y $|\beta|^2=0.64$ (suman 1, como debe ser): al medir sale 0 el 36 % de las veces y 1 el 64 %. <strong>Colapsar</strong> significa que, tras la medida, el qubit queda en el estado que salió ($\ket0$ o $\ket1$) y las amplitudes anteriores se pierden. Una <strong>operación unitaria</strong> es una transformación lineal que conserva la suma de probabilidades (la estudiaste en <a href="../fase1/1-3-2.html">1.3.2</a>). Como las amplitudes pueden ser negativas o complejas, al sumarlas pueden <strong>interferir</strong>: $\tfrac12+\tfrac12=1$ (constructiva) o $\tfrac12-\tfrac12=0$ (destructiva), igual que dos ondas en el agua se refuerzan o se anulan. Esa cancelación es el motor de todos los algoritmos cuánticos.</p>
+  </div>
+
+
+  <figure class="figura">
+    <div id="fig-intro-bloch"></div>
+    <figcaption>La esfera de Bloch. Cada estado puro de un qubit es un punto de la superficie: $\ket0$ en el polo norte, $\ket1$ en el sur y las superposiciones con igual peso, $(\ket0+\e^{\ii\varphi}\ket1)/\sqrt2$, en el ecuador. La flecha marca un estado genérico con ángulos $(\theta,\varphi)$. Arrastra para girar.</figcaption>
+  </figure>
+
+  <div class="caja intuicion">
+    <div class="caja-titulo">Idea central</div>
+    <p><strong>Un qubit es una flecha en una esfera.</strong> Los dos números complejos $\alpha,\beta$, una vez descontadas la normalización y una fase global que no se puede medir, se reducen a dos ángulos: latitud y longitud. Las puertas lógicas cuánticas de un qubit son simplemente <strong>rotaciones</strong> de esa flecha.</p>
+    <p><strong>Con varios qubits aparece algo que no tiene análogo clásico: el entrelazamiento.</strong> El estado de $n$ qubits necesita $2^n$ amplitudes complejas, no $n$ flechas. Esa explosión exponencial es a la vez la razón por la que los ordenadores clásicos no pueden simular eficientemente sistemas cuánticos grandes y la materia prima de los algoritmos cuánticos (<a href="5-4-2.html">5.4.2</a>).</p>
+    <p><strong>Y una prohibición:</strong> la linealidad de la mecánica cuántica impide fabricar una máquina que copie un estado cuántico desconocido. Este <em>teorema de no clonación</em> es lo que hace segura la criptografía cuántica.</p>
+  </div>
+
+  <p>En esta clase construimos el lenguaje de la información cuántica a partir de lo que ya sabes: las matrices de Pauli y el espín ½ (<a href="5-3-1.html">5.3.1</a>), las matrices unitarias (<a href="../fase1/1-3-2.html">1.3.2</a>), la matriz densidad (<a href="../fase4/4-3-1.html">4.3.1</a>) y el entrelazamiento de dos partículas (<a href="5-1-4.html">5.1.4</a>). En <a href="5-4-2.html">5.4.2</a> lo usaremos para teleportar estados, distribuir claves secretas y buscar más deprisa que cualquier algoritmo clásico, y en <a href="5-4-3.html">5.4.3</a> veremos por qué todo esto es tan frágil: la decoherencia.</p>
+</section>
+
+<!-- ============================ 2. DESARROLLO ============================ -->
+<section class="etapa" id="desarrollo" data-corto="Desarrollo">
+  <h2>Desarrollo matemático</h2>
+
+  <h3 id="qubit">2.1 El qubit: espacio de estados y medida</h3>
+  <div class="caja definicion">
+    <div class="caja-titulo">Definición <span class="nombre">Qubit</span></div>
+    <p>Un <strong>qubit</strong> es un sistema cuántico cuyo espacio de Hilbert es $\C^2$. Fijamos una base ortonormal, la <strong>base computacional</strong>,
+    $$\ket0=\begin{pmatrix}1\\0\end{pmatrix},\qquad \ket1=\begin{pmatrix}0\\1\end{pmatrix},$$
+    y un estado puro es un vector unitario $\ket\psi=\alpha\ket0+\beta\ket1=\begin{pmatrix}\alpha\\\beta\end{pmatrix}$, con $|\alpha|^2+|\beta|^2=1$. Dos vectores que difieren en una fase global, $\ket\psi$ y $\e^{\ii\gamma}\ket\psi$, representan el <strong>mismo estado físico</strong>.</p>
+  </div>
+  <p>La medida en la base computacional sigue la regla de Born (postulados de <a href="5-1-1.html">5.1.1</a>): el resultado $k\in\{0,1\}$ aparece con probabilidad $p_k=|\braket{k|\psi}|^2$ y, tras obtenerlo, el estado pasa a ser $\ket k$. Puedes medir en cualquier otra base ortonormal, por ejemplo la <strong>base de Hadamard</strong>
+  $$\ket\pm=\frac{\ket0\pm\ket1}{\sqrt2},$$
+  y entonces las probabilidades son $|\braket{\pm|\psi}|^2$. Los estados $\ket+$ y $\ket0$ dan resultados deterministas cada uno en «su» base y completamente aleatorios (50 %–50 %) en la otra: son <strong>bases mutuamente no sesgadas</strong>, y las usaremos en la criptografía BB84.</p>
+
+  <div class="caja cuidado">
+    <div class="caja-titulo">Fase global frente a fase relativa</div>
+    <p>$\ket0+\ket1$ y $\ket0-\ket1$ (normalizados) dan las <em>mismas</em> probabilidades en la base computacional, pero son estados distintos: son ortogonales y una medida en la base $\ket\pm$ los distingue con certeza. La fase <em>relativa</em> entre $\alpha$ y $\beta$ es física; la fase <em>global</em> que multiplica a todo el vector no lo es. Confundirlas es el error más frecuente al empezar.</p>
+  </div>
+
+  <h3 id="bloch">2.2 La esfera de Bloch</h3>
+  <p>Un estado está determinado por dos números complejos (cuatro reales). La normalización elimina un parámetro y la fase global otro: quedan dos, que son dos ángulos.</p>
+
+  <div class="derivacion" data-revelar>
+    <div class="der-titulo">De $(\alpha,\beta)$ a los ángulos de Bloch</div>
+    <div class="paso"><p>Escribe cada amplitud en forma polar: $\alpha=a\,\e^{\ii\gamma_0}$, $\beta=b\,\e^{\ii\gamma_1}$, con $a,b\ge0$. Sacando factor común $\e^{\ii\gamma_0}$:
+      $$\ket\psi=\e^{\ii\gamma_0}\left(a\ket0+b\,\e^{\ii(\gamma_1-\gamma_0)}\ket1\right).$$</p>
+      <p class="por-que">El factor $\e^{\ii\gamma_0}$ es una fase global: se descarta. Solo sobrevive la fase relativa $\varphi=\gamma_1-\gamma_0\in[0,2\pi)$.</p></div>
+    <div class="paso"><p>La normalización $a^2+b^2=1$ con $a,b\ge0$ permite escribir $a=\cos(\theta/2)$, $b=\sin(\theta/2)$ con $\theta\in[0,\pi]$:
+      $$\ket\psi=\cos\frac\theta2\ket0+\e^{\ii\varphi}\sin\frac\theta2\ket1 .$$</p>
+      <p class="por-que">¿Por qué $\theta/2$ y no $\theta$? Para que $\theta$ recorra $[0,\pi]$ (de polo a polo) mientras $a$ va de 1 a 0. Así los estados ortogonales $\ket0$ y $\ket1$ quedan en puntos <em>antipodales</em> ($\theta=0$ y $\theta=\pi$), separados un ángulo $\pi$ en la esfera aunque en $\C^2$ formen un ángulo «de $90^\circ$».</p></div>
+    <div class="paso"><p>Asociamos a $(\theta,\varphi)$ el punto de la esfera unidad (convenio físico: $\theta$ polar desde $+z$, $\varphi$ azimutal):
+      $$\mathbf r=(\sin\theta\cos\varphi,\ \sin\theta\sin\varphi,\ \cos\theta).$$</p></div>
+    <div class="paso"><p>Comprobamos que las componentes son valores esperados de las matrices de Pauli. Con $\alpha=\cos\frac\theta2$ y $\beta=\e^{\ii\varphi}\sin\frac\theta2$:
+      $$\expval{\sigma_x}=2\,\mathrm{Re}(\alpha^*\beta)=2\cos\tfrac\theta2\sin\tfrac\theta2\cos\varphi=\sin\theta\cos\varphi,$$
+      $$\expval{\sigma_y}=2\,\mathrm{Im}(\alpha^*\beta)=\sin\theta\sin\varphi,\qquad \expval{\sigma_z}=|\alpha|^2-|\beta|^2=\cos^2\tfrac\theta2-\sin^2\tfrac\theta2=\cos\theta .$$</p>
+      <p class="por-que">Hemos usado $2\sin u\cos u=\sin2u$ y $\cos^2u-\sin^2u=\cos2u$. El vector de Bloch es, por tanto, $\mathbf r=\expval{\boldsymbol\sigma}$: tiene significado operacional, se mide promediando $\sigma_x,\sigma_y,\sigma_z$ sobre muchas copias.</p></div>
+  </div>
+
+  <div class="ec-clave"><span class="ec-nombre">Ecuación clave · Esfera de Bloch</span>
+    $$\ket\psi=\cos\frac\theta2\ket0+\e^{\ii\varphi}\sin\frac\theta2\ket1\ \longleftrightarrow\ \mathbf r=\expval{\boldsymbol\sigma}=(\sin\theta\cos\varphi,\sin\theta\sin\varphi,\cos\theta),\qquad \rho=\frac{I+\mathbf r\cdot\boldsymbol\sigma}{2}$$
+  </div>
+
+  <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Matriz densidad y traza</span></div>
+    <p>La <strong>matriz densidad</strong> $\rho$ describe un qubit también cuando no sabemos con certeza en qué estado está (por ejemplo, una fuente que emite $\ket0$ o $\ket1$ al azar). Para un estado puro es $\rho=\ket\psi\!\bra\psi$; para $\ket0$, $\rho=\begin{pmatrix}1&0\\0&0\end{pmatrix}$, y para la mezcla 50 %–50 % de $\ket0$ y $\ket1$, $\rho=\begin{pmatrix}0.5&0\\0&0.5\end{pmatrix}=I/2$. La <strong>traza</strong> $\Tr$ es la suma de los elementos de la diagonal: en ambos ejemplos vale 1 (las probabilidades suman 1). $\Tr\rho^2$, la <strong>pureza</strong>, vale 1 para estados puros y menos de 1 para mezclas ($0.5^2+0.5^2=0.5$ en el ejemplo). Lo tienes en detalle en <a href="../fase4/4-3-1.html">4.3.1</a>.</p>
+  </div>
+  <p>La última igualdad conecta con la matriz densidad (<a href="../fase4/4-3-1.html">4.3.1</a>). Toda matriz $2\times2$ hermítica de traza 1 se escribe como $\rho=\tfrac12(I+\mathbf r\cdot\boldsymbol\sigma)$ con $\mathbf r$ real, porque $\{I,\sigma_x,\sigma_y,\sigma_z\}$ es una base de las matrices hermíticas y $\Tr\sigma_i=0$. Sus autovalores son $\tfrac12(1\pm|\mathbf r|)$, de modo que la positividad exige $|\mathbf r|\le1$ y la pureza vale</p>
+  $$\Tr\rho^2=\frac{1+|\mathbf r|^2}{2}.$$
+  <p>Los estados puros están en la <strong>superficie</strong> ($|\mathbf r|=1$); los mezclados, en el <strong>interior</strong> (la <em>bola</em> de Bloch); el centro $\mathbf r=0$ es el estado máximamente mezclado $I/2$. En <a href="5-4-3.html">5.4.3</a> veremos la decoherencia como un hundimiento de la flecha hacia el interior.</p>
+  <div class="tabla-scroll"><table>
+    <thead><tr><th>Estado</th><th>$(\theta,\varphi)$</th><th>Vector de Bloch</th></tr></thead>
+    <tbody>
+      <tr><td>$\ket0$</td><td>$(0,\ \text{cualquiera})$</td><td>$+\hat z$</td></tr>
+      <tr><td>$\ket1$</td><td>$(\pi,\ \text{cualquiera})$</td><td>$-\hat z$</td></tr>
+      <tr><td>$\ket\pm=(\ket0\pm\ket1)/\sqrt2$</td><td>$(\pi/2,\ 0)$, $(\pi/2,\ \pi)$</td><td>$\pm\hat x$</td></tr>
+      <tr><td>$\ket{\pm\ii}=(\ket0\pm\ii\ket1)/\sqrt2$</td><td>$(\pi/2,\ \pm\pi/2)$</td><td>$\pm\hat y$</td></tr>
+    </tbody>
+  </table></div>
+
+  <h3 id="puertas">2.3 Puertas de un qubit: rotaciones</h3>
+  <p>La evolución de un sistema cerrado es unitaria (<a href="5-1-3.html">5.1.3</a>), así que una <strong>puerta lógica cuántica</strong> de un qubit es una matriz $U\in U(2)$, $U^\dagger U=I$. Las más usadas:</p>
+  <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Puerta lógica y los grupos U(2), SU(2), SO(3)</span></div>
+    <p>Una <strong>puerta lógica</strong> clásica (NOT, AND…) es una regla que transforma bits de entrada en bits de salida; la NOT cambia 0 por 1. Una puerta cuántica hace lo mismo con qubits, pero es una matriz que multiplica al vector de amplitudes. $U^\dagger$ es la <strong>traspuesta conjugada</strong> (se cambian filas por columnas y se conjuga cada número), y $U^\dagger U=I$ garantiza que la suma de probabilidades siga siendo 1. Ejemplo: $X\begin{pmatrix}0.6\\0.8\end{pmatrix}=\begin{pmatrix}0.8\\0.6\end{pmatrix}$, y $0.8^2+0.6^2=1$. Los nombres de grupos son etiquetas para familias de matrices: $U(2)$ son todas las unitarias $2\times2$; $SU(2)$, las de determinante 1; $SO(3)$, las rotaciones ordinarias del espacio tridimensional (matrices reales $3\times3$ que conservan longitudes). Las matrices unitarias y ortogonales se estudian en <a href="../fase1/1-3-2.html">1.3.2</a>, y $SU(2)$ en <a href="5-3-1.html">5.3.1</a>.</p>
+  </div>
+
+  <div class="tabla-scroll"><table>
+    <thead><tr><th>Puerta</th><th>Matriz</th><th>Acción</th><th>Rotación en Bloch</th></tr></thead>
+    <tbody>
+      <tr><td>$X$ (NOT)</td><td>$\begin{pmatrix}0&1\\1&0\end{pmatrix}$</td><td>$\ket0\leftrightarrow\ket1$</td><td>$\pi$ alrededor de $\hat x$</td></tr>
+      <tr><td>$Y$</td><td>$\begin{pmatrix}0&-\ii\\\ii&0\end{pmatrix}$</td><td>$\ket0\to\ii\ket1,\ \ket1\to-\ii\ket0$</td><td>$\pi$ alrededor de $\hat y$</td></tr>
+      <tr><td>$Z$</td><td>$\begin{pmatrix}1&0\\0&-1\end{pmatrix}$</td><td>$\ket1\to-\ket1$</td><td>$\pi$ alrededor de $\hat z$</td></tr>
+      <tr><td>$H$ (Hadamard)</td><td>$\frac1{\sqrt2}\begin{pmatrix}1&1\\1&-1\end{pmatrix}$</td><td>$\ket0\to\ket+,\ \ket1\to\ket-$</td><td>$\pi$ alrededor de $(\hat x+\hat z)/\sqrt2$</td></tr>
+      <tr><td>$S$ (fase)</td><td>$\begin{pmatrix}1&0\\0&\ii\end{pmatrix}$</td><td>$\ket1\to\ii\ket1$</td><td>$\pi/2$ alrededor de $\hat z$</td></tr>
+      <tr><td>$T$ ($\pi/8$)</td><td>$\begin{pmatrix}1&0\\0&\e^{\ii\pi/4}\end{pmatrix}$</td><td>$\ket1\to\e^{\ii\pi/4}\ket1$</td><td>$\pi/4$ alrededor de $\hat z$</td></tr>
+    </tbody>
+  </table></div>
+  <p>Relaciones útiles que puedes comprobar multiplicando matrices: $H^2=X^2=Y^2=Z^2=I$, $T^2=S$, $S^2=Z$, $HXH=Z$, $HZH=X$, $XYZ=\ii I$. La última columna de la tabla ilustra un hecho general: <em>toda</em> puerta de un qubit es, salvo una fase global, una rotación de la esfera de Bloch.</p>
+
+  <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Exponencial de una matriz, δ y ε</span></div>
+    <p>La exponencial de un número se puede escribir como serie: $\e^x=1+x+x^2/2!+x^3/3!+\cdots$ (por ejemplo, $\e^{0.1}\approx1+0.1+0.005=1.105$). Para una matriz $A$ se <em>define</em> igual, sustituyendo las potencias de $x$ por productos de matrices: $\e^A=I+A+A^2/2!+\cdots$. Si $A^2=I$, todas las potencias se reducen a $I$ o a $A$ y la serie se suma a mano, que es lo que hace la deducción siguiente. La <strong>delta de Kronecker</strong> $\delta_{ij}$ vale 1 si $i=j$ y 0 si no. El <strong>símbolo de Levi-Civita</strong> $\epsilon_{ijk}$ vale $+1$ para $(x,y,z)$ y sus permutaciones cíclicas, $-1$ si se intercambian dos índices y 0 si hay dos iguales; así $\sigma_x\sigma_y=\ii\epsilon_{xyz}\sigma_z=\ii\sigma_z$. La misma cuenta con números da la fórmula de Euler, que viste en <a href="../fase1/1-1-3.html">1.1.3</a>.</p>
+  </div>
+
+  <div class="derivacion" data-revelar>
+    <div class="der-titulo">Exponencial de una combinación de matrices de Pauli</div>
+    <div class="paso"><p>Sea $\hat n$ un vector unitario real y $\hat n\cdot\boldsymbol\sigma=n_x\sigma_x+n_y\sigma_y+n_z\sigma_z$. De $\sigma_i\sigma_j=\delta_{ij}I+\ii\epsilon_{ijk}\sigma_k$ se deduce
+      $$(\hat n\cdot\boldsymbol\sigma)^2=\sum_{ij}n_in_j\sigma_i\sigma_j=\sum_i n_i^2\,I+\ii\sum_{ijk}\epsilon_{ijk}n_in_j\sigma_k=I .$$</p>
+      <p class="por-que">El término con $\epsilon_{ijk}$ se anula porque $n_in_j$ es simétrico en $i,j$ y $\epsilon_{ijk}$ antisimétrico.</p></div>
+    <div class="paso"><p>Definimos el operador de rotación $R_{\hat n}(\alpha)=\exp(-\ii\alpha\,\hat n\cdot\boldsymbol\sigma/2)$ y desarrollamos en serie de potencias separando potencias pares e impares:
+      $$R_{\hat n}(\alpha)=\sum_{k}\frac{(-\ii\alpha/2)^{2k}}{(2k)!}I+\sum_k\frac{(-\ii\alpha/2)^{2k+1}}{(2k+1)!}\,\hat n\cdot\boldsymbol\sigma .$$</p>
+      <p class="por-que">Como $(\hat n\cdot\boldsymbol\sigma)^2=I$, las potencias pares dan $I$ y las impares dan $\hat n\cdot\boldsymbol\sigma$: es la misma cuenta que lleva a la fórmula de Euler.</p></div>
+    <div class="paso"><p>Las dos series son las del coseno y el seno ($(-\ii)^{2k}=(-1)^k$, $(-\ii)^{2k+1}=-\ii(-1)^k$):
+      $$R_{\hat n}(\alpha)=\cos\frac\alpha2\,I-\ii\sin\frac\alpha2\,\hat n\cdot\boldsymbol\sigma .$$</p></div>
+    <div class="paso"><p>Este operador hace girar el vector de Bloch un ángulo $\alpha$ alrededor de $\hat n$ (regla de la mano derecha): $R\,(\mathbf r\cdot\boldsymbol\sigma)\,R^\dagger=(\mathcal R\mathbf r)\cdot\boldsymbol\sigma$, donde $\mathcal R\in SO(3)$ es la rotación ordinaria. Por ejemplo, con $\hat n=\hat z$:
+      $$R_z(\alpha)\left(\cos\tfrac\theta2\ket0+\e^{\ii\varphi}\sin\tfrac\theta2\ket1\right)=\e^{-\ii\alpha/2}\left(\cos\tfrac\theta2\ket0+\e^{\ii(\varphi+\alpha)}\sin\tfrac\theta2\ket1\right):$$
+      el azimut pasa de $\varphi$ a $\varphi+\alpha$. Es la precesión de Larmor de <a href="5-1-3.html">5.1.3</a>.</p>
+      <p class="por-que">Nota que $R_{\hat n}(2\pi)=-I$: una vuelta completa cambia el signo del vector de estado. Es la propiedad de los espinores de $SU(2)$ que viste en <a href="5-3-1.html">5.3.1</a>; aquí es una fase global sin consecuencias, pero se vuelve observable en interferometría.</p></div>
+  </div>
+
+  <div class="ec-clave"><span class="ec-nombre">Ecuación clave · Puertas como rotaciones</span>
+    $$R_{\hat n}(\alpha)=\e^{-\ii\alpha\,\hat n\cdot\boldsymbol\sigma/2}=\cos\frac\alpha2\,I-\ii\sin\frac\alpha2\,\hat n\cdot\boldsymbol\sigma,\qquad U=\e^{\ii\gamma}R_{\hat n}(\alpha)\ \ \forall\,U\in U(2)$$
+  </div>
+  <p>Así, por ejemplo, $S=\e^{\ii\pi/4}R_z(\pi/2)$, $T=\e^{\ii\pi/8}R_z(\pi/4)$ (de ahí el nombre «puerta $\pi/8$»), $X=\ii R_x(\pi)$ y $H=\ii R_{\hat n}(\pi)$ con $\hat n=(\hat x+\hat z)/\sqrt2$. Además, cualquier rotación se descompone como $R_z(\gamma)R_y(\beta)R_z(\delta)$ (ángulos de Euler), así que <strong>bastan rotaciones en torno a dos ejes</strong> para generar todas las puertas de un qubit.</p>
+
+  <div class="caja aplicacion">
+    <div class="caja-titulo">Cómo se aplica una puerta en el laboratorio</div>
+    <p>En un qubit superconductor o en un ion atrapado, una rotación $R_x(\alpha)$ o $R_y(\alpha)$ se realiza con un pulso resonante (de microondas o láser) de área $\Omega t=\alpha$: es la oscilación de Rabi de <a href="5-1-3.html">5.1.3</a>. La fase del pulso elige el eje en el plano $xy$. Las rotaciones $R_z$ se hacen a menudo «en software», cambiando la fase de referencia de los pulsos siguientes. Un «pulso $\pi$» es una puerta $X$; un «pulso $\pi/2$» crea una superposición equilibrada.</p>
+  </div>
+
+  <h3 id="varios">2.4 Varios qubits: producto tensorial y entrelazamiento</h3>
+  <p>El espacio de dos qubits es el <strong>producto tensorial</strong> $\C^2\otimes\C^2\cong\C^4$, con base $\ket{00},\ket{01},\ket{10},\ket{11}$ (abreviatura de $\ket0\otimes\ket0$, etc.; el primer símbolo es el qubit de arriba en los circuitos). Para $n$ qubits la base tiene $2^n$ elementos $\ket{x_1x_2\cdots x_n}$, que identificamos con los enteros $0\ldots2^n-1$ escritos en binario. El estado general es</p>
+  $$\ket\Psi=\sum_{x=0}^{2^n-1}c_x\ket x,\qquad \sum_x|c_x|^2=1 .$$
+  <p>Un estado <strong>producto</strong> $(\alpha\ket0+\beta\ket1)\otimes(\gamma\ket0+\delta\ket1)=\alpha\gamma\ket{00}+\alpha\delta\ket{01}+\beta\gamma\ket{10}+\beta\delta\ket{11}$ tiene coeficientes que cumplen $c_{00}c_{11}=c_{01}c_{10}$. Un estado de dos qubits es <strong>entrelazado</strong> si no puede escribirse como producto. Los cuatro <strong>estados de Bell</strong> son el ejemplo canónico (ya los conoces de <a href="5-1-4.html">5.1.4</a>):</p>
+  $$\ket{\Phi^\pm}=\frac{\ket{00}\pm\ket{11}}{\sqrt2},\qquad \ket{\Psi^\pm}=\frac{\ket{01}\pm\ket{10}}{\sqrt2}.$$
+  <p>Para $\ket{\Phi^+}$: $c_{00}c_{11}=\tfrac12\ne0=c_{01}c_{10}$, luego está entrelazado. Más generalmente, para un estado puro de dos qubits la cantidad $C=2|c_{00}c_{11}-c_{01}c_{10}|\in[0,1]$ (la <em>concurrencia</em>) vale 0 para estados producto y 1 para los de Bell.</p>
+
+  <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Producto tensorial y entrelazamiento</span></div>
+    <p>$\otimes$ junta dos sistemas en uno multiplicando componentes: $(0.6,0.8)\otimes(1,0)=(0.6,\,0,\,0.8,\,0)$, es decir, $0.6\ket{00}+0.8\ket{10}$. Con 2 qubits hay $2\times2=4$ amplitudes; con 3, $8$; con $n$, $2^n$. Un estado <strong>entrelazado</strong> es una suma de productos que no puede reescribirse como un solo producto: las partes no tienen un estado propio, solo el conjunto. Lo viste a fondo en <a href="5-1-4.html">5.1.4</a>.</p>
+  </div>
+
+  <div class="caja definicion">
+    <div class="caja-titulo">Definición <span class="nombre">Puerta CNOT (NOT controlada)</span></div>
+    <p>Actúa sobre un qubit de <em>control</em> $c$ y uno <em>objetivo</em> $t$: invierte el objetivo si y solo si el control vale 1,
+    $$\mathrm{CNOT}\ket{c,t}=\ket{c,\ t\oplus c},\qquad \mathrm{CNOT}=\begin{pmatrix}1&0&0&0\\0&1&0&0\\0&0&0&1\\0&0&1&0\end{pmatrix}=\ket0\!\bra0\otimes I+\ket1\!\bra1\otimes X .$$
+    Es unitaria, hermítica y su propia inversa.</p>
+    <p>El símbolo $\oplus$ es la <strong>suma módulo 2</strong> (el «o exclusivo», XOR): $0\oplus0=0$, $0\oplus1=1$, $1\oplus0=1$, $1\oplus1=0$. Ejemplo: $\mathrm{CNOT}\ket{10}=\ket{1,\,0\oplus1}=\ket{11}$ y $\mathrm{CNOT}\ket{11}=\ket{1,\,1\oplus1}=\ket{10}$.</p>
+  </div>
+
+  <div class="derivacion" data-revelar>
+    <div class="der-titulo">Circuito que crea el estado de Bell $\ket{\Phi^+}$</div>
+    <div class="paso"><p>Partimos de $\ket{00}$ y aplicamos $H$ al primer qubit:
+      $$(H\otimes I)\ket{00}=\frac{\ket0+\ket1}{\sqrt2}\otimes\ket0=\frac{\ket{00}+\ket{10}}{\sqrt2}.$$</p>
+      <p class="por-que">Sigue siendo un estado producto: $\ket+\ket0$.</p></div>
+    <div class="paso"><p>Aplicamos CNOT con control el primer qubit. Por linealidad, actúa sobre cada término: $\ket{00}\to\ket{00}$ y $\ket{10}\to\ket{11}$:
+      $$\mathrm{CNOT}\,\frac{\ket{00}+\ket{10}}{\sqrt2}=\frac{\ket{00}+\ket{11}}{\sqrt2}=\ket{\Phi^+}.$$</p>
+      <p class="por-que">Una puerta de dos qubits que actúa sobre un control en superposición <strong>entrelaza</strong>. Las puertas de un solo qubit nunca pueden crear entrelazamiento: $(U\otimes V)$ lleva productos a productos.</p></div>
+    <div class="paso"><p>Partiendo de $\ket{01},\ket{10},\ket{11}$ el mismo circuito produce $\ket{\Psi^+},\ket{\Phi^-},\ket{\Psi^-}$: transforma la base computacional en la base de Bell. Ejecutado al revés (CNOT y luego $H$) convierte la base de Bell en la computacional: es la <strong>medida de Bell</strong> que necesitaremos en la teleportación.</p></div>
+  </div>
+
+  <p>Al medir el primer qubit de $\ket{\Phi^+}$ obtienes 0 o 1 con probabilidad 1/2, y el segundo queda <em>instantáneamente</em> en el mismo valor. El estado reducido de cada qubit es $\rho_A=\Tr_B\ket{\Phi^+}\!\bra{\Phi^+}=I/2$: vector de Bloch nulo. En el simulador lo verás: tras la CNOT, la longitud del vector de Bloch de cada qubit cae de 1 a 0. <strong>La información está en las correlaciones, no en las partes.</strong></p>
+  <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Traza parcial</span></div>
+    <p>$\Tr_B$ (traza parcial sobre $B$) es la forma de obtener el estado de un solo qubit «olvidando» al otro: es el análogo de sumar una tabla de probabilidades conjuntas para quedarte con las de una sola variable. Para $\ket{\Phi^+}$ la tabla conjunta es $P(00)=P(11)=\tfrac12$; sumando sobre el segundo qubit, el primero da 0 o 1 con probabilidad $\tfrac12$ cada uno, y no queda ninguna fase que relacione ambos resultados: $\rho_A=I/2$. Se define con detalle en <a href="5-1-4.html">5.1.4</a> y se usa a fondo en <a href="5-4-3.html">5.4.3</a>.</p>
+  </div>
+
+  <h3 id="circuitos">2.5 Circuitos cuánticos, medida y universalidad</h3>
+  <p>Un <strong>circuito cuántico</strong> es una secuencia de puertas sobre un registro de qubits, leída de izquierda a derecha; cada línea horizontal es un qubit. El estado final es $\ket{\Psi_{\rm fin}}=U_L\cdots U_2U_1\ket{0\cdots0}$ (¡el orden de las matrices es el inverso al del dibujo!). Al final se miden los qubits y se obtiene una cadena de bits $x$ con probabilidad $|c_x|^2$.</p>
+  <p>Aplicar una puerta de un qubit a un qubit $q$ de $n$ significa actuar con $I\otimes\cdots\otimes U\otimes\cdots\otimes I$. En un simulador no se construye esa matriz $2^n\times2^n$: se recorren los $2^{n-1}$ pares de amplitudes $(c_{\ldots0\ldots},c_{\ldots1\ldots})$ que difieren solo en el bit $q$ y a cada par se le aplica la matriz $2\times2$. Así funciona el laboratorio de esta clase, y así funcionan los simuladores de vector de estado profesionales. El coste es proporcional a $2^n$ por puerta.</p>
+
+  <div class="caja teorema">
+    <div class="caja-titulo">Teorema <span class="nombre">Universalidad</span></div>
+    <p>Las puertas de un qubit junto con la CNOT forman un conjunto <strong>universal</strong>: cualquier unitaria sobre $n$ qubits se puede escribir como un producto finito de ellas. Además, el conjunto <strong>discreto</strong> $\{H,T,\mathrm{CNOT}\}$ es universal de forma aproximada: cualquier unitaria puede aproximarse con error $\varepsilon$, y el teorema de Solovay-Kitaev garantiza que para una puerta de un qubit bastan $\order{\log^c(1/\varepsilon)}$ puertas (con $c$ algo menor que 4 según la construcción). Es el análogo cuántico de que las puertas NAND bastan para cualquier circuito clásico.</p>
+  </div>
+  <p>Dos aclaraciones sobre el teorema. La puerta clásica <strong>NAND</strong> («no-y») da 0 solo si las dos entradas valen 1; combinando copias de ella se construye cualquier función lógica, por eso se llama universal. La notación $\order{f}$ («del orden de $f$») indica cómo crece un coste salvo factores constantes: $\order{\log^c(1/\varepsilon)}$ significa que, si pides diez veces más precisión, el número de puertas solo crece en una cantidad aditiva modesta (logarítmica), no se multiplica por diez.</p>
+  <p>¿Puede un circuito cuántico calcular todo lo que calcula uno clásico? Sí: la puerta de Toffoli (NOT doblemente controlada) es universal para la computación clásica reversible y se construye con $H$, $T$, $T^\dagger$ y seis CNOT. La pregunta interesante es la contraria: hay problemas (búsqueda, factorización, simulación de sistemas cuánticos) en los que los circuitos cuánticos necesitan muchos menos pasos.</p>
+
+  <div class="caja cuidado">
+    <div class="caja-titulo">«Un ordenador cuántico prueba todas las respuestas a la vez»</div>
+    <p>Esta frase es engañosa. Es cierto que $H^{\otimes n}\ket{0\cdots0}=2^{-n/2}\sum_x\ket x$ contiene las $2^n$ entradas y que una puerta posterior actúa sobre todas por linealidad, pero al medir obtienes <em>una sola</em> $x$ al azar. La ventaja cuántica solo aparece si el algoritmo consigue que las amplitudes de las respuestas incorrectas <strong>interfieran destructivamente</strong> y la correcta constructivamente. Diseñar esa interferencia es el arte de los algoritmos cuánticos (Deutsch-Jozsa y Grover en <a href="5-4-2.html">5.4.2</a>).</p>
+  </div>
+
+  <p>El coste de memoria de una simulación clásica crece sin piedad: $n$ qubits requieren $2^n$ números complejos. Con 16 bytes por amplitud (dos números de doble precisión), 30 qubits ocupan 16 GiB; 50 qubits, unos $1.8\times10^{16}$ bytes (18 petabytes). Esta es la base del argumento de Feynman (1982) de que para simular la naturaleza cuántica conviene un ordenador cuántico.</p>
+
+  <h3 id="noclonacion">2.6 El teorema de no clonación</h3>
+  <p>Copiar un bit clásico es trivial. ¿Podría existir una máquina cuántica que, alimentada con un estado desconocido $\ket\psi$ y un qubit «en blanco» $\ket0$, produjera dos copias $\ket\psi\ket\psi$? La respuesta, demostrada en 1982 por Wootters y Zurek y, de forma independiente, por Dieks, es <strong>no</strong>.</p>
+
+  <div class="caja teorema">
+    <div class="caja-titulo">Teorema <span class="nombre">No clonación</span></div>
+    <p>No existe ninguna unitaria $U$ (actuando sobre el sistema, la copia en blanco y, si se quiere, un aparato auxiliar $\ket A$) tal que $U\ket\psi\ket0\ket A=\ket\psi\ket\psi\ket{A_\psi}$ para <em>todo</em> estado $\ket\psi$.</p>
+  </div>
+
+  <div class="derivacion" data-revelar>
+    <div class="der-titulo">Demostración (por el producto escalar)</div>
+    <div class="paso"><p>Supón que la máquina clona dos estados cualesquiera $\ket\psi$ y $\ket\phi$:
+      $$U\ket\psi\ket0\ket A=\ket\psi\ket\psi\ket{A_\psi},\qquad U\ket\phi\ket0\ket A=\ket\phi\ket\phi\ket{A_\phi}.$$</p></div>
+    <div class="paso"><p>Calcula el producto escalar de los dos miembros izquierdos y de los dos derechos. Como $U^\dagger U=I$, la unitaria conserva productos escalares:
+      $$\braket{\psi|\phi}\braket{0|0}\braket{A|A}=\braket{\psi|\phi}^2\braket{A_\psi|A_\phi}\ \Longrightarrow\ \braket{\psi|\phi}=\braket{\psi|\phi}^2\,\braket{A_\psi|A_\phi}.$$</p></div>
+    <div class="paso"><p>Toma módulos: $|\braket{\psi|\phi}|\,\big(1-|\braket{\psi|\phi}|\,|\braket{A_\psi|A_\phi}|\big)=0$. Como $|\braket{A_\psi|A_\phi}|\le1$, la única forma de cumplirlo es
+      $$\braket{\psi|\phi}=0\quad\text{o}\quad|\braket{\psi|\phi}|=1 .$$</p>
+      <p class="por-que">Una máquina de clonar solo puede funcionar para un conjunto de estados <strong>mutuamente ortogonales</strong> (o idénticos). Si te prometen que el estado es $\ket0$ o $\ket1$, la CNOT los copia perfectamente; pero ninguna máquina copia a la vez $\ket0$ y $\ket+$, cuyo producto escalar es $1/\sqrt2$.</p></div>
+    <div class="paso"><p><strong>Versión por linealidad.</strong> Si la CNOT copia $\ket0\to\ket{00}$ y $\ket1\to\ket{11}$, por linealidad
+      $$\mathrm{CNOT}\,(\alpha\ket0+\beta\ket1)\ket0=\alpha\ket{00}+\beta\ket{11}\ne(\alpha\ket0+\beta\ket1)(\alpha\ket0+\beta\ket1),$$
+      porque el miembro derecho contiene los términos cruzados $\alpha\beta(\ket{01}+\ket{10})$. En lugar de dos copias, la máquina produce un estado <em>entrelazado</em>.</p></div>
+  </div>
+
+  <p>¿Cuánto se parece la salida a lo que queríamos? Cada «copia» queda en el estado reducido $\rho=|\alpha|^2\ket0\!\bra0+|\beta|^2\ket1\!\bra1$: la fase relativa se ha perdido. La <strong>fidelidad</strong> de cada copia con el original es</p>
+  <p>(La fidelidad mide cuánto se parece un estado obtenido $\rho$ al deseado $\ket\psi$: es la probabilidad de que $\rho$ supere una prueba que comprueba si es $\ket\psi$; vale 1 si son idénticos y 0 si son ortogonales.)</p>
+  $$F=\mel{\psi}{\rho}{\psi}=|\alpha|^4+|\beta|^4=\cos^4\frac\theta2+\sin^4\frac\theta2,$$
+  <p>que vale 1 en los polos y $1/2$ en el ecuador. (En el ecuador $|\alpha|^2=|\beta|^2=\tfrac12$, así que $F=\tfrac14+\tfrac14=\tfrac12$: no mejor que adivinar al azar.) Promediada sobre la esfera de Bloch da $\bar F=2/3$. Bužek y Hillery (1996) propusieron una máquina de clonación <strong>universal</strong> $1\to2$ que da fidelidad $5/6$ para todo estado; Gisin y Massar (1997) demostraron que ese valor es el máximo permitido por la mecánica cuántica (clonador <strong>óptimo</strong>). Lo explorarás en el Lab 3.</p>
+
+  <div class="caja nota">
+    <div class="caja-titulo">Consecuencias</div>
+    <ul>
+      <li><strong>Seguridad de la criptografía cuántica.</strong> Un espía no puede copiar los qubits que viajan por el canal para medirlos después: cualquier intento perturba el estado y se detecta (BB84, <a href="5-4-2.html">5.4.2</a>).</li>
+      <li><strong>No señalización.</strong> Si pudieras clonar, Bob podría hacer muchas copias de su mitad de un par entrelazado y distinguir en qué base midió Alicia, enviando información más rápido que la luz. La no clonación protege la causalidad relativista.</li>
+      <li><strong>Corrección de errores sin copia.</strong> Los códigos cuánticos no replican el estado; lo <em>codifican</em> de forma entrelazada en muchos qubits ($\alpha\ket0+\beta\ket1\to\alpha\ket{000}+\beta\ket{111}$, que no es $\ket\psi^{\otimes3}$) y miden solo síndromes que no revelan $\alpha,\beta$.</li>
+      <li>La teleportación (<a href="5-4-2.html">5.4.2</a>) <em>destruye</em> el original al transferirlo: es consistente con la no clonación.</li>
+    </ul>
+  </div>
+
+  <h3 id="realizaciones">2.7 Qubits reales y estado actual</h3>
+  <p>Un qubit físico debe cumplir los criterios de DiVincenzo (2000): sistema escalable de qubits bien caracterizados, posibilidad de inicializarlos en $\ket{0\cdots0}$, tiempos de coherencia mucho mayores que la duración de las puertas, un conjunto universal de puertas y medida individual. Las plataformas principales son los circuitos superconductores (transmones), los iones atrapados, los átomos neutros en pinzas ópticas, los fotones y los espines en semiconductores.</p>
+  <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Coherencia y corrección de errores</span></div>
+    <p>El <strong>tiempo de coherencia</strong> es cuánto aguanta un qubit sus superposiciones antes de que el entorno las estropee (de microsegundos a segundos según la plataforma; lo estudias en <a href="5-4-3.html">5.4.3</a>). Si una puerta dura 50 ns y la coherencia 100 μs, caben unas 2000 puertas antes de perder la información. La <strong>corrección de errores cuántica</strong> reparte un qubit «lógico» entre muchos qubits físicos para detectar y arreglar fallos. El <strong>código de superficie</strong> los coloca en una cuadrícula; su <strong>distancia</strong> $d$ (3, 5, 7…) mide cuántos errores físicos hacen falta para corromper el qubit lógico. Estar <strong>por debajo del umbral</strong> significa que cada qubit físico es lo bastante bueno como para que agrandar el código reduzca el error en vez de aumentarlo.</p>
+  </div>
+  <div class="caja historia">
+    <div class="caja-titulo">Dónde estamos (con prudencia)</div>
+    <p>En diciembre de 2024 el equipo de Google Quantum AI publicó en <em>Nature</em> una memoria cuántica con corrección de errores <em>por debajo del umbral</em> del código de superficie en su procesador <em>Willow</em> de 105 qubits: al pasar de códigos de distancia 3 a 5 y a 7, el error lógico se reducía aproximadamente a la mitad en cada paso. Es un hito, pero los propios autores y los comentaristas independientes subrayan que un ordenador cuántico tolerante a fallos útil necesitará errores bastante menores y muchos más qubits. Los dispositivos actuales tienen del orden de $10^2$–$10^3$ qubits físicos ruidosos; no existen aún ordenadores cuánticos capaces de romper la criptografía de clave pública en uso. Sé escéptico ante titulares que digan lo contrario.</p>
+  </div>
+</section>
+
+<!-- ============================ 3. LABORATORIO ============================ -->
+<section class="etapa" id="laboratorio" data-corto="Laboratorio">
+  <h2>Laboratorio interactivo</h2>
+  <p>Cuatro experimentos con el vector de estado complejo calculado exactamente (aritmética de doble precisión, sin aproximaciones). Ninguno usa resultados «enlatados»: las puertas se aplican como matrices al vector de amplitudes.</p>
+
+  <div class="lab" id="lab-bloch">
+    <div class="lab-cabecera"><span class="lab-etq">Lab 1</span><span class="lab-titulo">Esfera de Bloch: las puertas como rotaciones</span></div>
+    <div class="lab-cuerpo">
+      <div class="lab-lienzo" id="lab-bloch-lienzo"></div>
+      <div class="lab-panel" id="lab-bloch-panel"></div>
+    </div>
+    <div class="lab-guia">
+      <p><strong>Qué observar:</strong> cada botón aplica la matriz de la puerta al vector $(\alpha,\beta)$ y anima la rotación equivalente del vector de Bloch (traza discontinua). Las lecturas muestran las amplitudes exactas.</p>
+      <ul>
+        <li>Desde $\ket0$, pulsa $H$: la flecha va a $+\hat x$ ($\ket+$). Pulsa $S$ dos veces: gira $90^\circ$ cada vez alrededor de $z$, pasando por $+\hat y$ hasta $-\hat x$. Comprueba que $S^2=Z$.</li>
+        <li>Pulsa $H$, $Z$, $H$: el resultado es el mismo que $X$. Mira el eje de rotación de $H$ (diagonal entre $x$ y $z$).</li>
+        <li>Pulsa $T$ ocho veces sobre $\ket+$: la flecha da una vuelta completa y las amplitudes vuelven exactamente a las iniciales ($T^8=I$). Repite con $R_z(\alpha)$, $\alpha=\pi/4$, ocho veces: la flecha vuelve igual, pero $\alpha$ y $\beta$ han cambiado de signo, porque $R_z(2\pi)=-I$ (una fase global, invisible en la esfera).</li>
+        <li>Con $R_y(\alpha)$ y $\alpha=\pi/3$, desde $\ket0$: comprueba que $P(1)=\sin^2(\pi/6)=0.25$.</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="lab" id="lab-circuito">
+    <div class="lab-cabecera"><span class="lab-etq">Lab 2</span><span class="lab-titulo">Simulador de circuitos de 1–3 qubits</span></div>
+    <div class="lab-cuerpo">
+      <div class="lab-lienzo doble"><div id="lab-circuito-dib"></div><div id="lab-circuito-amp"></div></div>
+      <div class="lab-panel" id="lab-circuito-panel"></div>
+    </div>
+    <div class="lab-guia">
+      <p><strong>Qué observar:</strong> arriba, el circuito (la línea vertical discontinua marca hasta dónde se ha ejecutado); abajo, las probabilidades $|c_x|^2$ de cada estado de la base, con el <strong>color codificando la fase</strong> $\arg c_x$ (mismo color, misma fase: en $\ket{\Psi^-}$ verás dos colores distintos). Los puntos negros son las frecuencias de 1000 medidas simuladas.</p>
+      <ul>
+        <li>Carga «Estado de Bell»: avanza paso a paso. Tras $H$ el estado es producto (longitud de Bloch 1 en ambos qubits); tras la CNOT las longitudes caen a 0: el entrelazamiento hace que cada qubit por separado esté máximamente mezclado.</li>
+        <li>Carga «GHZ (3 qubits)»: solo aparecen $\ket{000}$ y $\ket{111}$. Mide 1000 veces: nunca sale un resultado mixto.</li>
+        <li>Carga «$HTH$»: comprueba $P(0)=\cos^2(\pi/8)=0.854$. Sustituye $T$ por $S$ y por $Z$ y explica la tendencia.</li>
+        <li>Diseña tú un circuito que lleve $\ket{00}$ a $\ket{\Psi^-}=(\ket{01}-\ket{10})/\sqrt2$ (pista: el circuito de Bell lleva $\ket{11}\to\ket{\Psi^-}$; aplica antes $X$ a los dos qubits).</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="lab" id="lab-clon">
+    <div class="lab-cabecera"><span class="lab-etq">Lab 3</span><span class="lab-titulo">Intento de clonación: por qué falla</span></div>
+    <div class="lab-cuerpo">
+      <div class="lab-lienzo doble"><div id="lab-clon-barras"></div><div id="lab-clon-fid"></div></div>
+      <div class="lab-panel" id="lab-clon-panel"></div>
+    </div>
+    <div class="lab-guia">
+      <p><strong>Qué observar:</strong> a la izquierda, las probabilidades del estado de salida de la «máquina» (rojo) frente a las de dos copias perfectas $\ket\psi\ket\psi$ (azul). A la derecha, la fidelidad de cada copia (trazo continuo) y la global con $\ket\psi\ket\psi$ (discontinuo) en función de $\theta$, con las referencias $2/3$ (promedio de esta máquina) y $5/6$ (clonador universal óptimo).</p>
+      <ul>
+        <li>Con $\theta=0$ o $\theta=\pi$ la copia es perfecta: los estados de la base son ortogonales y la CNOT los clona.</li>
+        <li>Con $\theta=\pi/2$ (ecuador) la salida es un estado de Bell: falta por completo la parte $\ket{01}+\ket{10}$ y la fidelidad local cae a $1/2$, lo mismo que adivinar.</li>
+        <li>Cambia $\varphi$: la fidelidad local no depende de $\varphi$, la global sí. La máquina «medir y preparar» da la misma fidelidad local pero no produce entrelazamiento (entropía 0).</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="lab" id="lab-mz">
+    <div class="lab-cabecera"><span class="lab-etq">Lab 4</span><span class="lab-titulo">Un qubit de camino: el interferómetro de Mach-Zehnder como circuito $H\,P(\phi)\,H$</span></div>
+    <div class="lab-cuerpo">
+      <div class="lab-lienzo doble"><div id="lab-mz-esq"></div><div id="lab-mz-curva"></div></div>
+      <div class="lab-panel" id="lab-mz-panel"></div>
+    </div>
+    <div class="lab-guia">
+      <p><strong>Qué observar:</strong> un fotón que entra en un divisor de haz 50 % queda en superposición de los dos caminos ($\ket0$ abajo, $\ket1$ arriba): es una puerta $H$. Un retardo en el brazo superior es la puerta de fase $P(\phi)=\mathrm{diag}(1,\e^{\ii\phi})$ y el segundo divisor es otra $H$. Resultado: $P(D_0)=\cos^2(\phi/2)$. Los fotones se detectan <em>uno a uno</em>; el patrón aparece estadísticamente.</p>
+      <ul>
+        <li>Con $\phi=0$ todos los fotones van a $D_0$ (interferencia constructiva total), con $\phi=\pi$ todos a $D_1$.</li>
+        <li>Activa el «detector de camino»: medir por qué brazo pasa el fotón destruye la fase relativa y $P(D_0)=1/2$ para todo $\phi$. Es el germen de la decoherencia (<a href="5-4-3.html">5.4.3</a>).</li>
+        <li>Lanza 100 fotones con $\phi=\pi/2$ varias veces: la fracción fluctúa alrededor de 0.5 con desviación típica $\approx\sqrt{0.25/100}=0.05$.</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<!-- ============================ 4. EJEMPLOS ============================ -->
+<section class="etapa" id="ejemplos" data-corto="Ejemplos">
+  <h2>Ejemplos resueltos</h2>
+
+  <div class="ejemplo">
+    <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 1 <span class="nombre">Vector de Bloch de un estado dado</span></span></div>
+    <div class="enunciado"><p>Un qubit está en $\ket\psi=\frac{\sqrt3}{2}\ket0+\frac{1+\ii}{2\sqrt2}\ket1$. Comprueba la normalización, halla $(\theta,\varphi)$, el vector de Bloch y las probabilidades de medir $+1$ en $\sigma_x$ y en $\sigma_z$.</p></div>
+    <div class="solucion" data-pasos>
+      <div class="paso"><p><strong>Normalización.</strong> $|\alpha|^2=3/4$; $|\beta|^2=|1+\ii|^2/8=2/8=1/4$. Suma 1. ✓</p></div>
+      <div class="paso"><p><strong>Ángulos.</strong> $\alpha$ es real positivo, así que no hay fase global que quitar. $\cos(\theta/2)=\sqrt3/2\Rightarrow\theta/2=\pi/6\Rightarrow\theta=\pi/3$. $\beta=\tfrac12\cdot\tfrac{1+\ii}{\sqrt2}=\tfrac12\e^{\ii\pi/4}$, luego $\varphi=\pi/4$ y $\sin(\theta/2)=1/2$ ✓.</p></div>
+      <div class="paso"><p><strong>Vector de Bloch.</strong> $\mathbf r=(\sin\frac\pi3\cos\frac\pi4,\ \sin\frac\pi3\sin\frac\pi4,\ \cos\frac\pi3)=(0.612,\ 0.612,\ 0.500)$. Su módulo: $\sqrt{0.375+0.375+0.25}=1$ ✓ (estado puro).</p></div>
+      <div class="paso"><p><strong>Probabilidades.</strong> Para un observable $\hat m\cdot\boldsymbol\sigma$ con autovalores $\pm1$: $P(+1)=\tfrac12(1+\hat m\cdot\mathbf r)$. Así $P_x(+)=\tfrac12(1+0.612)=0.806$ y $P_z(+)=\tfrac12(1+0.5)=0.75=|\alpha|^2$ ✓.</p>
+        <p class="por-que">La fórmula sale de $P(+)=\Tr(\rho\,\Pi_+)$ con $\Pi_+=\tfrac12(I+\hat m\cdot\boldsymbol\sigma)$ y $\Tr(\sigma_i\sigma_j)=2\delta_{ij}$.</p>
+        <span class="resultado">$\theta=\pi/3,\ \varphi=\pi/4$; $\ \mathbf r=(0.612,0.612,0.5)$; $\ P_x(+)=0.806$, $P_z(+)=0.75$</span></div>
+    </div>
+  </div>
+
+  <div class="ejemplo">
+    <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 2 <span class="nombre">El circuito $HTH$</span></span></div>
+    <div class="enunciado"><p>Calcula el estado $HTH\ket0$ y la probabilidad de obtener 0 al medir. Interpreta el resultado en la esfera de Bloch.</p></div>
+    <div class="solucion" data-pasos>
+      <div class="paso"><p><strong>Paso a paso.</strong> $H\ket0=\frac{\ket0+\ket1}{\sqrt2}$. Después $T$: $\frac{\ket0+\e^{\ii\pi/4}\ket1}{\sqrt2}$.</p></div>
+      <div class="paso"><p><strong>Segunda $H$.</strong> Con $H\ket0=\ket+$, $H\ket1=\ket-$:
+        $$\frac{1}{\sqrt2}\left(\ket++\e^{\ii\pi/4}\ket-\right)=\frac{1+\e^{\ii\pi/4}}{2}\ket0+\frac{1-\e^{\ii\pi/4}}{2}\ket1 .$$</p></div>
+      <div class="paso"><p><strong>Probabilidad.</strong> $P(0)=\frac{|1+\e^{\ii\pi/4}|^2}{4}=\frac{2+2\cos(\pi/4)}{4}=\cos^2\frac\pi8=0.854$.</p>
+        <p class="por-que">Interferencia: los dos «caminos» hacia $\ket0$ (vía $\ket0$ y vía $\ket1$ del estado intermedio) tienen fases relativas $\pi/4$; con fase 0 interferirían totalmente ($P(0)=1$, porque $H^2=I$) y con fase $\pi$ se cancelarían ($HZH=X$, $P(0)=0$). En Bloch: $H$ lleva $+\hat z$ a $+\hat x$, $T$ gira $45^\circ$ en el ecuador y la segunda $H$ intercambia $x\leftrightarrow z$, dejando $z=\cos(\pi/4)$, es decir $P(0)=\tfrac12(1+\cos\frac\pi4)$.</p>
+        <span class="resultado">$P(0)=\cos^2(\pi/8)\approx0.854$</span></div>
+    </div>
+  </div>
+
+  <div class="ejemplo">
+    <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 3 <span class="nombre">Estado GHZ y su vector de estado</span></span></div>
+    <div class="enunciado"><p>Partiendo de $\ket{000}$, aplica $H$ al qubit 1, CNOT$_{1\to2}$ y CNOT$_{2\to3}$. Escribe el estado y calcula la probabilidad de que los tres qubits den el mismo resultado. ¿Cuánto vale el vector de Bloch del qubit 3?</p></div>
+    <div class="solucion" data-pasos>
+      <div class="paso"><p>$H_1$: $\frac{\ket{000}+\ket{100}}{\sqrt2}$. CNOT$_{1\to2}$ cambia el segundo bit cuando el primero es 1: $\frac{\ket{000}+\ket{110}}{\sqrt2}$.</p></div>
+      <div class="paso"><p>CNOT$_{2\to3}$: $\frac{\ket{000}+\ket{111}}{\sqrt2}$. Es el estado de Greenberger-Horne-Zeilinger.</p></div>
+      <div class="paso"><p>Solo hay dos resultados posibles, $000$ y $111$, cada uno con probabilidad $1/2$; la probabilidad de coincidencia es 1. El estado reducido del qubit 3 es $\tfrac12(\ket0\!\bra0+\ket1\!\bra1)=I/2$: $\mathbf r_3=0$.</p>
+        <p class="por-que">Control de sensatez: el vector tiene $2^3=8$ componentes de las que solo 2 no son nulas, y $|1/\sqrt2|^2\cdot2=1$ ✓.</p>
+        <span class="resultado">$\ket{\rm GHZ}=(\ket{000}+\ket{111})/\sqrt2$; $\ P(\text{iguales})=1$; $\ \mathbf r_3=\mathbf 0$</span></div>
+    </div>
+  </div>
+
+  <div class="ejemplo">
+    <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 4 <span class="nombre">Fidelidad media de la «copiadora» CNOT</span></span></div>
+    <div class="enunciado"><p>Para la máquina $\ket\psi\ket0\to\mathrm{CNOT}\ket\psi\ket0$, calcula la fidelidad media de cada copia sobre todos los estados puros (distribución uniforme en la esfera de Bloch).</p></div>
+    <div class="solucion" data-pasos>
+      <div class="paso"><p>La fidelidad de cada copia es $F(\theta)=\cos^4\frac\theta2+\sin^4\frac\theta2$. Con $\cos^2\frac\theta2=\frac{1+\cos\theta}2$: $F=\frac{(1+u)^2+(1-u)^2}{4}=\frac{1+u^2}{2}$, con $u=\cos\theta$.</p></div>
+      <div class="paso"><p>Uniforme en la esfera significa $u=\cos\theta$ uniforme en $[-1,1]$ (el elemento de área es $\dd\Omega=\dd\varphi\,\dd u$):
+        $$\bar F=\frac12\int_{-1}^1\frac{1+u^2}{2}\,\dd u=\frac12\left(1+\frac13\right)=\frac23 .$$</p>
+        <p class="por-que">Comparación: «medir en $z$ y preparar dos copias del resultado» da exactamente lo mismo, $2/3$; el clonador óptimo de Bužek-Hillery alcanza $5/6\approx0.833$.</p>
+        <span class="resultado">$\bar F=2/3\approx0.667$</span></div>
+    </div>
+  </div>
+</section>
+
+<!-- ============================ 5. EJERCICIOS ============================ -->
+<section class="etapa" id="ejercicios" data-corto="Ejercicios">
+  <h2>Ejercicios guiados</h2>
+  <p>Comprueba tus resultados en las casillas (admiten expresiones como <code>cos(pi/8)^2</code> o <code>2^50</code>).</p>
+
+  <div class="ejercicio">
+    <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 1</span><span class="nivel nivel-1">básico</span></div>
+    <p>Un qubit está en el punto de la esfera de Bloch con $\theta=2\pi/3$, $\varphi=\pi/2$. ¿Cuál es la probabilidad de obtener 1 al medir en la base computacional? ¿Y $\expval{\sigma_y}$?</p>
+    <details class="pista"><summary>Pista</summary><div><p>$P(1)=\sin^2(\theta/2)$ y $\expval{\sigma_y}=\sin\theta\sin\varphi$.</p></div></details>
+    <div class="comprobar" data-tipo="num" data-respuesta="0.75" data-tol="0.002" data-etiqueta="$P(1)=$"></div>
+    <div class="comprobar" data-tipo="num" data-respuesta="sqrt(3)/2" data-tol="0.002" data-etiqueta="$\langle\sigma_y\rangle=$"></div>
+    <details class="solucion"><summary>Solución</summary><div><p>$P(1)=\sin^2(\pi/3)=3/4=0.75$. $\expval{\sigma_y}=\sin(2\pi/3)\cdot1=\sqrt3/2\approx0.866$. Además $\expval{\sigma_z}=\cos(2\pi/3)=-1/2=P(0)-P(1)$ ✓.</p></div></details>
+  </div>
+
+  <div class="ejercicio">
+    <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 2</span><span class="nivel nivel-1">básico</span></div>
+    <p>¿Cuántos bytes necesita un simulador de vector de estado para guardar el estado de 50 qubits con 16 bytes por amplitud compleja?</p>
+    <details class="pista"><summary>Pista</summary><div><p>Hay $2^{50}$ amplitudes.</p></div></details>
+    <div class="comprobar" data-tipo="num" data-respuesta="16*2^50" data-tol="0.001" data-etiqueta="Memoria $=$" data-unidad="bytes"></div>
+    <details class="solucion"><summary>Solución</summary><div><p>$16\times2^{50}=2^{54}\approx1.80\times10^{16}$ bytes ≈ 18 PB. Cada qubit adicional duplica la memoria: 51 qubits ya requieren 36 PB.</p></div></details>
+  </div>
+
+  <div class="ejercicio">
+    <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 3</span><span class="nivel nivel-2">intermedio</span></div>
+    <p>El estado $\ket\psi=(\ket0+\e^{\ii\phi}\ket1)/\sqrt2$ pasa por una puerta $H$. Escribe la probabilidad de obtener 0 en función de $\phi$ (escribe <code>t</code> en lugar de $\phi$).</p>
+    <details class="pista"><summary>Pista</summary><div><p>$H\ket\psi=\frac{1+\e^{\ii\phi}}{2}\ket0+\frac{1-\e^{\ii\phi}}{2}\ket1$; usa $|1+\e^{\ii\phi}|^2=2+2\cos\phi$.</p></div></details>
+    <div class="comprobar" data-tipo="expr" data-respuesta="cos(t/2)^2" data-vars="t" data-dominio='{"t":[0,6]}' data-etiqueta="$P(0)=$"></div>
+    <details class="solucion"><summary>Solución</summary><div><p>$P(0)=\frac{2+2\cos\phi}{4}=\frac{1+\cos\phi}{2}=\cos^2\frac\phi2$. Es la ley del interferómetro de Mach-Zehnder (Lab 4): la puerta $H$ convierte una fase relativa, invisible en la base computacional, en una diferencia de poblaciones medible.</p></div></details>
+  </div>
+
+  <div class="ejercicio">
+    <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 4</span><span class="nivel nivel-2">intermedio</span></div>
+    <p>Para el estado de dos qubits $\ket\Psi=\frac12\ket{00}+\frac12\ket{01}+\frac12\ket{10}-\frac12\ket{11}$, calcula la concurrencia $C=2|c_{00}c_{11}-c_{01}c_{10}|$. ¿Está entrelazado? Encuentra un circuito de dos puertas que lo produzca desde $\ket{00}$.</p>
+    <details class="pista"><summary>Pista</summary><div><p>$c_{00}c_{11}=-1/4$ y $c_{01}c_{10}=1/4$. Para el circuito: aplica $H$ a los dos qubits y piensa qué puerta controlada cambia solo el signo de $\ket{11}$.</p></div></details>
+    <div class="comprobar" data-tipo="num" data-respuesta="1" data-tol="0.001" data-etiqueta="$C=$"></div>
+    <details class="solucion"><summary>Solución</summary><div><p>$C=2|-1/4-1/4|=1$: máximamente entrelazado. Se obtiene con $H\otimes H$ seguida de la puerta CZ $=\mathrm{diag}(1,1,1,-1)$ (equivalentemente, $H\otimes H$, luego $H$ en el segundo, CNOT y $H$ en el segundo, porque $HXH=Z$). Es el «estado grafo» de dos qubits.</p></div></details>
+  </div>
+
+  <div class="ejercicio">
+    <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 5</span><span class="nivel nivel-2">intermedio</span></div>
+    <p>En un circuito se aplica primero $R_y(\pi/2)$ y después $X$. Demuestra que el resultado coincide con $H$ salvo, quizá, una fase global: halla $\gamma\in(-\pi,\pi]$ tal que $X\,R_y(\pi/2)=\e^{\ii\gamma}H$. (Usa $R_y(\alpha)=\cos\frac\alpha2I-\ii\sin\frac\alpha2\sigma_y$ y recuerda que la matriz de la puerta aplicada en segundo lugar va a la <em>izquierda</em>.)</p>
+    <details class="pista"><summary>Pista</summary><div><p>$R_y(\pi/2)=\frac1{\sqrt2}\begin{pmatrix}1&-1\\1&1\end{pmatrix}$ (es real porque $-\ii\sigma_y$ es real).</p></div></details>
+    <div class="comprobar" data-tipo="num" data-respuesta="0" data-tol-abs="0.01" data-etiqueta="$\gamma=$" data-unidad="rad"></div>
+    <details class="solucion"><summary>Solución</summary><div><p>$X\,R_y(\pi/2)=\begin{pmatrix}0&1\\1&0\end{pmatrix}\frac1{\sqrt2}\begin{pmatrix}1&-1\\1&1\end{pmatrix}=\frac1{\sqrt2}\begin{pmatrix}1&1\\1&-1\end{pmatrix}=H$ exactamente, así que $\gamma=0$. El orden importa: en el orden inverso, $R_y(\pi/2)X=\frac1{\sqrt2}\begin{pmatrix}-1&1\\1&1\end{pmatrix}$, que <em>no</em> es $H$ ni siquiera salvo fase (lleva $\ket0$ a $-\ket-$). En la esfera de Bloch: $R_y(\pi/2)$ gira $+\hat z\to+\hat x$ y $X$ deja $+\hat x$ fijo, igual que $H$; compruébalo en el Lab 1 también con el estado inicial $\ket1$.</p></div></details>
+  </div>
+
+  <div class="ejercicio">
+    <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 6</span><span class="nivel nivel-3">avanzado</span></div>
+    <p>La máquina de clonación «medir en $z$ y preparar» recibe un estado con $\theta=2\pi/3$. ¿Cuál es la fidelidad de cada copia? ¿Y la fidelidad global $\mel{\psi\psi}{\rho_{\rm sal}}{\psi\psi}$ si la máquina produce $\ket{00}$ o $\ket{11}$ según el resultado?</p>
+    <details class="pista"><summary>Pista 1</summary><div><p>Con probabilidad $c^2=\cos^2(\theta/2)$ produce $\ket{00}$; con $s^2$ produce $\ket{11}$.</p></div></details>
+    <details class="pista"><summary>Pista 2</summary><div><p>Fidelidad local: $c^2\cdot c^2+s^2\cdot s^2$. Global: $c^2|\braket{\psi\psi|00}|^2+s^2|\braket{\psi\psi|11}|^2=c^6+s^6$.</p></div></details>
+    <div class="comprobar" data-tipo="num" data-respuesta="0.625" data-tol="0.002" data-etiqueta="$F_{\rm local}=$"></div>
+    <div class="comprobar" data-tipo="num" data-respuesta="0.4375" data-tol="0.002" data-etiqueta="$F_{\rm global}=$"></div>
+    <details class="solucion"><summary>Solución</summary><div><p>$c^2=\cos^2(\pi/3)=1/4$, $s^2=3/4$. $F_{\rm local}=1/16+9/16=10/16=0.625$. $F_{\rm global}=1/64+27/64=28/64=0.4375$. La máquina CNOT da la misma fidelidad local y una global mayor ($c^6+s^6+2c^3s^3\cos\varphi$, que con $\varphi=0$ vale $0.600$) porque conserva la coherencia entre $\ket{00}$ y $\ket{11}$.</p></div></details>
+  </div>
+</section>
+
+<!-- ============================ 6. EVALUACIÓN ============================ -->
+<section class="etapa" id="evaluacion" data-corto="Evaluación">
+  <h2>Evaluación</h2>
+  <p>Responde y comprueba cada pregunta: verás la explicación al instante. Algunos datos cambian en cada intento. La clase se considera superada con un 70 %.</p>
+  <div class="quiz" data-quiz="5.4.1"></div>
+</section>
+
+<!-- ============================ RESUMEN ============================ -->
+<section id="resumen">
+  <h2>Resumen</h2>
+  <div class="resumen-lista">
+    <div class="formula-resumen">$\ket\psi=\cos\frac\theta2\ket0+\e^{\ii\varphi}\sin\frac\theta2\ket1$, $\quad\mathbf r=\expval{\boldsymbol\sigma}=(\sin\theta\cos\varphi,\sin\theta\sin\varphi,\cos\theta)$</div>
+    <div class="formula-resumen">$\rho=\tfrac12(I+\mathbf r\cdot\boldsymbol\sigma)$, $\ |\mathbf r|\le1$, $\ \Tr\rho^2=\tfrac12(1+|\mathbf r|^2)$, $\ P_{\hat m}(\pm)=\tfrac12(1\pm\hat m\cdot\mathbf r)$</div>
+    <div class="formula-resumen">$R_{\hat n}(\alpha)=\cos\frac\alpha2I-\ii\sin\frac\alpha2\,\hat n\cdot\boldsymbol\sigma$; $\ S=\mathrm{diag}(1,\ii)$, $T=\mathrm{diag}(1,\e^{\ii\pi/4})$, $H=\frac{X+Z}{\sqrt2}$</div>
+    <div class="formula-resumen">$\mathrm{CNOT}\ket{c,t}=\ket{c,t\oplus c}$; $\ \mathrm{CNOT}(H\otimes I)\ket{00}=\ket{\Phi^+}=(\ket{00}+\ket{11})/\sqrt2$</div>
+    <div class="formula-resumen">No clonación: $\braket{\psi|\phi}=\braket{\psi|\phi}^2\braket{A_\psi|A_\phi}\Rightarrow$ solo estados ortogonales; $\ \bar F_{\rm CNOT}=2/3$, $F_{\rm óptima}=5/6$</div>
+  </div>
+  <ul>
+    <li>Un qubit es una flecha en la esfera de Bloch; la fase global no es física, la relativa sí.</li>
+    <li>Las puertas de un qubit son rotaciones; con la CNOT forman un conjunto universal. $\{H,T,\mathrm{CNOT}\}$ basta para aproximar cualquier unitaria.</li>
+    <li>$n$ qubits necesitan $2^n$ amplitudes; el entrelazamiento hace que las partes no tengan estado puro propio.</li>
+    <li>La linealidad prohíbe copiar estados desconocidos: la base de la seguridad cuántica.</li>
+  </ul>
+</section>
+
+<section id="referencias">
+  <h2>Referencias y lecturas</h2>
+  <ul class="referencias">
+    <li>M. A. Nielsen e I. L. Chuang, <em>Quantum Computation and Quantum Information</em>, ed. del 10.º aniversario, Cambridge University Press, 2010 (caps. 1, 2 y 4).</li>
+    <li>J. Preskill, <em>Lecture Notes for Physics 219: Quantum Information and Computation</em>, Caltech, <a href="http://theory.caltech.edu/~preskill/ph229/" target="_blank" rel="noopener">theory.caltech.edu/~preskill/ph229</a>.</li>
+    <li>W. K. Wootters y W. H. Zurek, «A single quantum cannot be cloned», <em>Nature</em> <strong>299</strong>, 802 (1982); D. Dieks, <em>Phys. Lett. A</em> <strong>92</strong>, 271 (1982).</li>
+    <li>V. Bužek y M. Hillery, «Quantum copying: beyond the no-cloning theorem», <em>Phys. Rev. A</em> <strong>54</strong>, 1844 (1996); N. Gisin y S. Massar, «Optimal quantum cloning machines», <em>Phys. Rev. Lett.</em> <strong>79</strong>, 2153 (1997).</li>
+    <li>D. P. DiVincenzo, «The physical implementation of quantum computation», <em>Fortschr. Phys.</em> <strong>48</strong>, 771 (2000).</li>
+    <li>R. P. Feynman, «Simulating physics with computers», <em>Int. J. Theor. Phys.</em> <strong>21</strong>, 467 (1982).</li>
+    <li>Google Quantum AI, «Quantum error correction below the surface code threshold», <em>Nature</em> (publicado en diciembre de 2024); resumen divulgativo en <a href="https://blog.google/technology/research/google-willow-quantum-chip/" target="_blank" rel="noopener">blog.google</a>.</li>
+  </ul>
+</section>
+
+</article>
+</main>
+
+<script>
+Curso.alCargar(function () {
+  'use strict';
+  function TX(s) { return '$' + s + '$'; }
+  const fmt = Curso.fmt, PI = Math.PI, R2 = Math.SQRT1_2;
+
+  /* ======== Simulador de vector de estado (local a esta página) ======== */
+  function Estado(n) { this.n = n; this.N = 1 << n; this.re = new Float64Array(this.N); this.im = new Float64Array(this.N); this.re[0] = 1; }
+  Estado.prototype.u1 = function (q, M) {      // M = [a_re,a_im,b_re,b_im,c_re,c_im,d_re,d_im] para [[a,b],[c,d]]
+    const m = 1 << (this.n - 1 - q), re = this.re, im = this.im;
+    for (let i = 0; i < this.N; i++) {
+      if (i & m) continue; const j = i | m;
+      const xr = re[i], xi = im[i], yr = re[j], yi = im[j];
+      re[i] = M[0] * xr - M[1] * xi + M[2] * yr - M[3] * yi; im[i] = M[0] * xi + M[1] * xr + M[2] * yi + M[3] * yr;
+      re[j] = M[4] * xr - M[5] * xi + M[6] * yr - M[7] * yi; im[j] = M[4] * xi + M[5] * xr + M[6] * yi + M[7] * yr;
+    }
+    return this;
+  };
+  Estado.prototype.cnot = function (c, t) {
+    const mc = 1 << (this.n - 1 - c), mt = 1 << (this.n - 1 - t), re = this.re, im = this.im;
+    for (let i = 0; i < this.N; i++) if ((i & mc) && !(i & mt)) { const j = i | mt; let a = re[i]; re[i] = re[j]; re[j] = a; a = im[i]; im[i] = im[j]; im[j] = a; }
+    return this;
+  };
+  Estado.prototype.prob = function (x) { return this.re[x] * this.re[x] + this.im[x] * this.im[x]; };
+  Estado.prototype.bloch = function (q) {    // vector de Bloch del qubit q (estado reducido)
+    const m = 1 << (this.n - 1 - q); let p0 = 0, p1 = 0, cr = 0, ci = 0;
+    for (let i = 0; i < this.N; i++) {
+      if (i & m) { p1 += this.prob(i); continue; }
+      const j = i | m; p0 += this.prob(i);
+      // rho01 = sum c_i c_j^*
+      cr += this.re[i] * this.re[j] + this.im[i] * this.im[j];
+      ci += this.im[i] * this.re[j] - this.re[i] * this.im[j];
+    }
+    return [2 * cr, -2 * ci, p0 - p1];
+  };
+  const G = {
+    H: [R2, 0, R2, 0, R2, 0, -R2, 0], X: [0, 0, 1, 0, 1, 0, 0, 0], Y: [0, 0, 0, -1, 0, 1, 0, 0],
+    Z: [1, 0, 0, 0, 0, 0, -1, 0], S: [1, 0, 0, 0, 0, 0, 0, 1], T: [1, 0, 0, 0, 0, 0, R2, R2]
+  };
+  function Rx(a) { const c = Math.cos(a / 2), s = Math.sin(a / 2); return [c, 0, 0, -s, 0, -s, c, 0]; }
+  function Ry(a) { const c = Math.cos(a / 2), s = Math.sin(a / 2); return [c, 0, -s, 0, s, 0, c, 0]; }
+  function Rz(a) { const c = Math.cos(a / 2), s = Math.sin(a / 2); return [c, -s, 0, 0, 0, 0, c, s]; }
+  function bin(x, n) { let s = ''; for (let k = n - 1; k >= 0; k--) s += (x >> k) & 1; return s; }
+  function coef(re, im) {
+    const r = Math.abs(re) < 5e-4 ? 0 : re, i = Math.abs(im) < 5e-4 ? 0 : im;
+    if (i === 0) return r.toFixed(3);
+    if (r === 0) return i.toFixed(3) + '\\,\\mathrm{i}';
+    return '(' + r.toFixed(3) + (i >= 0 ? '+' : '-') + Math.abs(i).toFixed(3) + '\\,\\mathrm{i})';
+  }
+  function ketHTML(e) {
+    const partes = [];
+    for (let x = 0; x < e.N; x++) {
+      if (e.prob(x) < 1e-7) continue;
+      let c = coef(e.re[x], e.im[x]);
+      if (partes.length && c.charAt(0) !== '-') c = '+' + c;
+      partes.push(TX(c + '\\ket{' + bin(x, e.n) + '}'));
+    }
+    return '<span class="q-ket">' + partes.join(' ') + '</span>';
+  }
+  function colorFase(re, im) { return Viz.colormap('fase', (Math.atan2(im, re) + PI) / (2 * PI)); }
+  function rotar(v, n, a) {   // Rodrigues
+    const c = Math.cos(a), s = Math.sin(a), d = n[0] * v[0] + n[1] * v[1] + n[2] * v[2];
+    const cr = [n[1] * v[2] - n[2] * v[1], n[2] * v[0] - n[0] * v[2], n[0] * v[1] - n[1] * v[0]];
+    return [0, 1, 2].map(function (k) { return v[k] * c + cr[k] * s + n[k] * d * (1 - c); });
+  }
+  function esferaBloch(q, op) {
+    op = op || {};
+    q.sphere([0, 0, 0], 1, { color: 'azul', alpha: 0.08, n: 16 });
+    const circ = function (f) { q.curve(f, 0, 2 * PI, { color: 'tenue', width: 1, samples: 90 }); };
+    circ(function (u) { return [Math.cos(u), Math.sin(u), 0]; });
+    circ(function (u) { return [Math.cos(u), 0, Math.sin(u)]; });
+    circ(function (u) { return [0, Math.cos(u), Math.sin(u)]; });
+    q.line([-1.3, 0, 0], [1.3, 0, 0], { color: 'eje', width: 1 });
+    q.line([0, -1.3, 0], [0, 1.3, 0], { color: 'eje', width: 1 });
+    q.line([0, 0, -1.3], [0, 0, 1.3], { color: 'eje', width: 1 });
+    q.label('$\\ket{0}$', [0, 0, 1.45], { tex: true });
+    q.label('$\\ket{1}$', [0, 0, -1.45], { tex: true });
+    q.label('$\\ket{+}$', [1.5, 0, 0], { tex: true });
+    q.label('$\\ket{+\\mathrm{i}}$', [0, 1.5, 0], { tex: true });
+    if (op.menos) { q.label('$\\ket{-}$', [-1.45, 0, 0], { tex: true }); }
+  }
+
+  /* ---------- Figura de la introducción ---------- */
+  new Viz.Plot3D('#fig-intro-bloch', { height: 340, rango: 1.5, ejes: false, az: -2.2, el: 0.35,
+    draw: function (q) {
+      esferaBloch(q, { menos: true });
+      const th = 1.0, ph = 0.8, r = [Math.sin(th) * Math.cos(ph), Math.sin(th) * Math.sin(ph), Math.cos(th)];
+      q.curve(function (u) { return [Math.sin(u) * Math.cos(ph) * 0.45, Math.sin(u) * Math.sin(ph) * 0.45, Math.cos(u) * 0.45]; }, 0, th, { color: 3, width: 2 });
+      q.curve(function (u) { return [0.4 * Math.cos(u), 0.4 * Math.sin(u), 0]; }, 0, ph, { color: 4, width: 2 });
+      q.line([0, 0, 0], [r[0], r[1], 0], { color: 'tenue', dash: true, width: 1 });
+      q.line([r[0], r[1], 0], r, { color: 'tenue', dash: true, width: 1 });
+      q.arrow([0, 0, 0], r, { color: 1, width: 3 });
+      q.label('$\\ket{\\psi}$', [r[0] * 1.15, r[1] * 1.15, r[2] * 1.15], { tex: true, color: 1 });
+      q.label('$\\theta$', [0.25, 0.25, 0.6], { tex: true, color: 3 });
+      q.label('$\\varphi$', [0.5, 0.25, -0.05], { tex: true, color: 4 });
+      [[0, 0, 1], [0, 0, -1], [1, 0, 0], [-1, 0, 0], [0, 1, 0]].forEach(function (p) { q.point(p, { r: 4, color: 0 }); });
+    } });
+
+  /* ---------- Lab 1: esfera de Bloch con puertas ---------- */
+  (function () {
+    let a = [1, 0], b = [0, 0];            // alfa, beta complejos
+    let v = [0, 0, 1], traza = [], alfa = PI / 3;
+    let anim = null, rot = null;            // rot = {v0, n, ang, s, M, nombre}
+    const p = new Viz.Plot3D('#lab-bloch-lienzo', { height: 380, rango: 1.5, ejes: false, az: -2.2, el: 0.35 });
+    function blochDe() { const xr = a[0] * b[0] + a[1] * b[1], xi = a[0] * b[1] - a[1] * b[0]; return [2 * xr, 2 * xi, a[0] * a[0] + a[1] * a[1] - b[0] * b[0] - b[1] * b[1]]; }
+    p.draw = function (q) {
+      esferaBloch(q, { menos: true });
+      if (traza.length > 1) q.polyline(traza, { color: 3, width: 1.6, dash: [4, 3] });
+      if (rot) q.line([-rot.n[0] * 1.25, -rot.n[1] * 1.25, -rot.n[2] * 1.25], [rot.n[0] * 1.25, rot.n[1] * 1.25, rot.n[2] * 1.25], { color: 4, width: 2, dash: [6, 4] });
+      q.arrow([0, 0, 0], v, { color: 1, width: 3.2 });
+      q.point(v, { r: 4, color: 1 });
+    };
+    const ui = Viz.panel('#lab-bloch-panel');
+    ui.title('Puertas');
+    function aplicar(nombre, M, n, ang) {
+      if (rot) terminar();
+      rot = { v0: v.slice(), n: n, ang: ang, s: 0, M: M, nombre: nombre };
+      if (!anim) anim = Viz.anim(function (t, dt) {
+        if (!rot) { anim.pause(); return; }
+        rot.s = Math.min(1, rot.s + dt / 0.8);
+        v = rotar(rot.v0, rot.n, rot.ang * rot.s); traza.push(v.slice()); if (traza.length > 600) traza.shift();
+        if (rot.s >= 1) { terminar(); anim.pause(); }
+        p.redraw();
+      }, { el: '#lab-bloch' });
+      anim.play();
+    }
+    function terminar() {
+      const M = rot.M, ar = a[0], ai = a[1], br = b[0], bi = b[1];
+      a = [M[0] * ar - M[1] * ai + M[2] * br - M[3] * bi, M[0] * ai + M[1] * ar + M[2] * bi + M[3] * br];
+      b = [M[4] * ar - M[5] * ai + M[6] * br - M[7] * bi, M[4] * ai + M[5] * ar + M[6] * bi + M[7] * br];
+      v = blochDe(); rot = null; act(); p.redraw();
+    }
+    const nH = [R2, 0, R2];
+    ui.buttons([
+      { label: 'H', primary: true, onClick: function () { aplicar('H', G.H, nH, PI); } },
+      { label: 'X', onClick: function () { aplicar('X', G.X, [1, 0, 0], PI); } },
+      { label: 'Y', onClick: function () { aplicar('Y', G.Y, [0, 1, 0], PI); } },
+      { label: 'Z', onClick: function () { aplicar('Z', G.Z, [0, 0, 1], PI); } },
+      { label: 'S', onClick: function () { aplicar('S', G.S, [0, 0, 1], PI / 2); } },
+      { label: 'T', onClick: function () { aplicar('T', G.T, [0, 0, 1], PI / 4); } }
+    ]);
+    ui.slider({ label: 'Ángulo $\\alpha$ de las rotaciones', min: 0, max: 6.28, step: 0.01, value: alfa, unit: 'rad', onInput: function (x) { alfa = x; } });
+    ui.buttons([
+      { label: 'R<sub>x</sub>(α)', onClick: function () { aplicar('Rx', Rx(alfa), [1, 0, 0], alfa); } },
+      { label: 'R<sub>y</sub>(α)', onClick: function () { aplicar('Ry', Ry(alfa), [0, 1, 0], alfa); } },
+      { label: 'R<sub>z</sub>(α)', onClick: function () { aplicar('Rz', Rz(alfa), [0, 0, 1], alfa); } }
+    ]);
+    ui.buttons([{ label: 'Reiniciar a |0⟩', onClick: function () { if (rot) { rot = null; } a = [1, 0]; b = [0, 0]; v = [0, 0, 1]; traza = []; act(); p.redraw(); } }]);
+    const L = ui.readouts([['a', 'Amplitud $\\alpha$'], ['b', 'Amplitud $\\beta$'], ['tp', '$(\\theta,\\ \\varphi)$'], ['r', 'Vector $\\mathbf r$'], ['p', '$P(0),\\ P(1)$']]);
+    function act() {
+      const r = blochDe();
+      L.set('a', TX(coef(a[0], a[1])));
+      L.set('b', TX(coef(b[0], b[1])));
+      const th = Math.acos(Math.max(-1, Math.min(1, r[2]))); let ph = Math.atan2(r[1], r[0]); if (ph < 0) ph += 2 * PI;
+      L.set('tp', th.toFixed(3) + ', ' + (Math.hypot(r[0], r[1]) < 1e-6 ? '—' : ph.toFixed(3)) + ' rad');
+      L.set('r', '(' + r.map(function (x) { return (Math.abs(x) < 5e-4 ? 0 : x).toFixed(3); }).join(', ') + ')');
+      L.set('p', (a[0] * a[0] + a[1] * a[1]).toFixed(3) + ', ' + (b[0] * b[0] + b[1] * b[1]).toFixed(3));
+    }
+    act();
+  })();
+
+  /* ---------- Lab 2: simulador de circuitos ---------- */
+  (function () {
+    const S = { n: 2, ops: [], paso: 0, puerta: 'H', q: 0, c: 0, muestras: null };
+    const MAXOPS = 14;
+    const PRE = {
+      bell: { n: 2, ops: [['H', 0], ['CNOT', 0, 1]] },
+      ghz: { n: 3, ops: [['H', 0], ['CNOT', 0, 1], ['CNOT', 1, 2]] },
+      unif: { n: 3, ops: [['H', 0], ['H', 1], ['H', 2]] },
+      hth: { n: 1, ops: [['H', 0], ['T', 0], ['H', 0]] },
+      hzh: { n: 1, ops: [['H', 0], ['Z', 0], ['H', 0]] },
+      psim: { n: 2, ops: [['X', 0], ['X', 1], ['H', 0], ['CNOT', 0, 1]] }
+    };
+    function estadoTras(k) {
+      const e = new Estado(S.n);
+      for (let i = 0; i < k; i++) { const o = S.ops[i]; if (o[0] === 'CNOT') e.cnot(o[1], o[2]); else e.u1(o[1], G[o[0]]); }
+      return e;
+    }
+    const dib = new Viz.Plot2D('#lab-circuito-dib', { xmin: 0, xmax: 15, ymin: -0.7, ymax: 2.7, height: 190, axes: false, grid: false });
+    dib.draw = function (q) {
+      const n = S.n, X1 = Math.max(8, S.ops.length + 2);
+      for (let k = 0; k < n; k++) {
+        const y = n - 1 - k;
+        q.line(0.9, y, X1 - 0.4, y, { color: 'texto', width: 1.4 });
+        q.text('q' + k + ' |0⟩', 0.45, y, { size: 12 });
+      }
+      S.ops.forEach(function (o, i) {
+        const x = i + 1.5, act = i < S.paso;
+        const al = act ? 1 : 0.4;
+        if (o[0] === 'CNOT') {
+          const yc = n - 1 - o[1], yt = n - 1 - o[2];
+          q.line(x, yc, x, yt, { color: 0, width: 2, alpha: al });
+          q.point(x, yc, { r: 5, color: 0, alpha: al });
+          q.point(x, yt, { r: 10, color: 0, hueco: true, alpha: al });
+          q.line(x, yt - 0.17, x, yt + 0.17, { color: 0, width: 2, alpha: al });
+        } else {
+          const y = n - 1 - o[1];
+          q.rect(x - 0.32, y - 0.3, 0.64, 0.6, { color: 0, width: 1.6, fill: 0, fillAlpha: act ? 0.25 : 0.08, alpha: al });
+          q.text(o[0], x, y, { bold: true, size: 14, alpha: al });
+        }
+      });
+      q.line(S.paso + 1, -0.6, S.paso + 1, n - 0.4, { color: 1, width: 1.6, dash: [5, 4] });
+    };
+    const amp = new Viz.Plot2D('#lab-circuito-amp', { xmin: -0.7, xmax: 3.7, ymin: -0.14, ymax: 1.08, height: 240, ylabel: '|c|²', axes: 'box', grid: true });
+    amp.draw = function (q) {
+      const e = estadoTras(S.paso);
+      for (let x = 0; x < e.N; x++) {
+        const pr = e.prob(x);
+        if (pr > 1e-9) q.bars([x], [pr], 0.7, { color: colorFase(e.re[x], e.im[x]), alpha: 0.85 });
+        q.text('|' + bin(x, e.n) + '⟩', x, -0.07, { size: 12 });
+      }
+      if (S.muestras) S.muestras.forEach(function (f, x) { q.point(x, f, { r: 4, color: 'texto' }); });
+    };
+    function vista() {
+      const N = 1 << S.n, X1 = Math.max(8, S.ops.length + 2);
+      dib.setView(0, X1, -0.7, S.n - 0.3);
+      amp.setView(-0.7, N - 0.3, -0.14, 1.08);
+    }
+    const ui = Viz.panel('#lab-circuito-panel');
+    ui.select({ label: 'Circuitos de ejemplo', options: [['', '— elige —'], ['bell', 'Estado de Bell Φ⁺'], ['ghz', 'GHZ (3 qubits)'], ['unif', 'Superposición uniforme H⊗H⊗H'], ['hth', 'H T H'], ['hzh', 'H Z H = X'], ['psim', 'Estado Ψ⁻']], value: '',
+      onChange: function (v) { if (!PRE[v]) return; S.n = PRE[v].n; selN.set(String(S.n), true); S.ops = PRE[v].ops.map(function (o) { return o.slice(); }); S.paso = 0; S.muestras = null; todo(); } });
+    const selN = ui.select({ label: 'Número de qubits', options: [['1', '1'], ['2', '2'], ['3', '3']], value: '2', onChange: function (v) { S.n = +v; S.ops = []; S.paso = 0; S.muestras = null; todo(); } });
+    ui.select({ label: 'Puerta', options: [['H', 'H'], ['X', 'X'], ['Y', 'Y'], ['Z', 'Z'], ['S', 'S'], ['T', 'T'], ['CNOT', 'CNOT (control → objetivo)']], value: 'H', onChange: function (v) { S.puerta = v; } });
+    ui.select({ label: 'Qubit (objetivo)', options: [['0', 'q0'], ['1', 'q1'], ['2', 'q2']], value: '0', onChange: function (v) { S.q = +v; } });
+    ui.select({ label: 'Control (solo CNOT)', options: [['0', 'q0'], ['1', 'q1'], ['2', 'q2']], value: '0', onChange: function (v) { S.c = +v; } });
+    ui.buttons([
+      { label: 'Añadir puerta', primary: true, onClick: function () {
+        if (S.ops.length >= MAXOPS) { Curso.aviso('Máximo ' + MAXOPS + ' puertas.'); return; }
+        if (S.q >= S.n || (S.puerta === 'CNOT' && S.c >= S.n)) { Curso.aviso('Ese qubit no existe con ' + S.n + ' qubit(s).'); return; }
+        if (S.puerta === 'CNOT') { if (S.c === S.q) { Curso.aviso('El control y el objetivo deben ser distintos.'); return; } S.ops.push(['CNOT', S.c, S.q]); }
+        else S.ops.push([S.puerta, S.q]);
+        S.paso = S.ops.length; S.muestras = null; todo();
+      } },
+      { label: 'Deshacer', onClick: function () { S.ops.pop(); S.paso = Math.min(S.paso, S.ops.length); S.muestras = null; todo(); } },
+      { label: 'Borrar', onClick: function () { S.ops = []; S.paso = 0; S.muestras = null; todo(); } }
+    ]);
+    ui.buttons([
+      { label: '◀ Paso', onClick: function () { if (S.paso > 0) S.paso--; S.muestras = null; todo(); } },
+      { label: 'Paso ▶', onClick: function () { if (S.paso < S.ops.length) S.paso++; S.muestras = null; todo(); } },
+      { label: 'Medir 1000 veces', onClick: function () {
+        const e = estadoTras(S.paso), r = Num.rng(), cuenta = new Array(e.N).fill(0);
+        for (let k = 0; k < 1000; k++) { let u = r(), x = 0; for (; x < e.N - 1; x++) { u -= e.prob(x); if (u < 0) break; } cuenta[x]++; }
+        S.muestras = cuenta.map(function (c) { return c / 1000; }); todo();
+      } }
+    ]);
+    const L = ui.readouts([['k', 'Paso'], ['nrm', 'Norma $\\sum|c_x|^2$'], ['bl', 'Longitud de Bloch $|\\mathbf r_q|$']]);
+    const cajaKet = ui.html('');
+    function todo() {
+      vista();
+      const e = estadoTras(S.paso);
+      let nr = 0; for (let x = 0; x < e.N; x++) nr += e.prob(x);
+      L.set('k', S.paso + ' / ' + S.ops.length);
+      cajaKet.innerHTML = '<strong>Estado:</strong> ' + ketHTML(e); Curso.renderMath(cajaKet);
+      L.set('nrm', nr.toFixed(12));
+      const ls = []; for (let k = 0; k < S.n; k++) { const r = e.bloch(k); ls.push('q' + k + ': ' + Math.hypot(r[0], r[1], r[2]).toFixed(3)); }
+      L.set('bl', ls.join(' · '));
+      dib.redraw(); amp.redraw();
+    }
+    S.n = 2; S.ops = PRE.bell.ops.map(function (o) { return o.slice(); }); S.paso = 2;
+    todo();
+  })();
+
+  /* ---------- Lab 3: intento de clonación ---------- */
+  (function () {
+    const S = { th: PI / 2, ph: 0, maquina: 'cnot' };
+    function cs() { return [Math.cos(S.th / 2), Math.sin(S.th / 2)]; }
+    function fidLocal(th) { const c = Math.cos(th / 2), s = Math.sin(th / 2); return Math.pow(c, 4) + Math.pow(s, 4); }
+    function fidGlobal(th) {
+      const c = Math.cos(th / 2), s = Math.sin(th / 2);
+      return S.maquina === 'cnot' ? Math.pow(c, 6) + Math.pow(s, 6) + 2 * Math.pow(c * s, 3) * Math.cos(S.ph) : Math.pow(c, 6) + Math.pow(s, 6);
+    }
+    const bar = new Viz.Plot2D('#lab-clon-barras', { xmin: -0.6, xmax: 3.6, ymin: -0.12, ymax: 1.05, height: 260, ylabel: 'probabilidad', axes: 'box', grid: true });
+    bar.draw = function (q) {
+      const v = cs(), c = v[0], s = v[1];
+      const ideal = [c * c * c * c, c * c * s * s, c * c * s * s, s * s * s * s];
+      const real = [c * c, 0, 0, s * s];
+      q.bars([0, 1, 2, 3].map(function (x) { return x - 0.18; }), ideal, 0.34, { color: 0, alpha: 0.75 });
+      q.bars([0, 1, 2, 3].map(function (x) { return x + 0.18; }), real, 0.34, { color: 1, alpha: 0.75 });
+      ['|00⟩', '|01⟩', '|10⟩', '|11⟩'].forEach(function (t, x) { q.text(t, x, -0.06, { size: 12 }); });
+      q.legend([{ label: '|ψ⟩|ψ⟩ ideal', color: 0 }, { label: 'salida real', color: 1 }]);
+    };
+    const fid = new Viz.Plot2D('#lab-clon-fid', { xmin: 0, xmax: PI, ymin: 0.3, ymax: 1.05, height: 260, xticks: 'pi', xlabel: 'θ', ylabel: 'fidelidad' });
+    fid.draw = function (q) {
+      q.hline(5 / 6, { color: 2, width: 1.2 }); q.text('5/6 óptimo', 0.05, 5 / 6 + 0.03, { align: 'left', size: 11, color: 2 });
+      q.hline(2 / 3, { color: 3, width: 1.2 }); q.text('2/3 media', 0.05, 2 / 3 - 0.03, { align: 'left', size: 11, color: 3 });
+      q.fn(fidLocal, { color: 1, width: 2.4 });
+      q.fn(fidGlobal, { color: 0, width: 2, dash: true });
+      q.point(S.th, fidLocal(S.th), { r: 5, color: 1 });
+      q.point(S.th, fidGlobal(S.th), { r: 5, color: 0 });
+    };
+    const ui = Viz.panel('#lab-clon-panel');
+    ui.select({ label: 'Máquina', options: [['cnot', 'CNOT con qubit en blanco |0⟩'], ['mp', 'Medir en z y preparar dos copias']], value: 'cnot', onChange: function (v) { S.maquina = v; act(); } });
+    ui.slider({ label: 'Ángulo polar $\\theta$', min: 0, max: 3.14, step: 0.01, value: S.th, unit: 'rad', onInput: function (v) { S.th = v; act(); } });
+    ui.slider({ label: 'Fase $\\varphi$', min: 0, max: 6.28, step: 0.01, value: S.ph, unit: 'rad', onInput: function (v) { S.ph = v; act(); } });
+    const L = ui.readouts([['in', 'Entrada $\\ket\\psi$'], ['out', 'Salida'], ['fl', 'F por copia'], ['fg', 'F global'], ['S', 'Entropía (bits)']]);
+    function act() {
+      const v = cs(), c = v[0], s = v[1];
+      L.set('in', TX(c.toFixed(3) + '\\ket0+' + s.toFixed(3) + '\\,\\e^{' + S.ph.toFixed(2) + '\\mathrm{i}}\\ket1'));
+      L.set('out', S.maquina === 'cnot' ? TX(c.toFixed(3) + '\\ket{00}+' + s.toFixed(3) + '\\,\\e^{' + S.ph.toFixed(2) + '\\mathrm{i}}\\ket{11}')
+        : 'mezcla: ' + TX((c * c).toFixed(3) + '\\,\\ket{00}\\!\\bra{00}+' + (s * s).toFixed(3) + '\\,\\ket{11}\\!\\bra{11}'));
+      L.set('fl', fidLocal(S.th).toFixed(4));
+      L.set('fg', fidGlobal(S.th).toFixed(4));
+      const p = c * c, qq = s * s, H2 = function (x) { return x > 1e-12 ? -x * Math.log2(x) : 0; };
+      L.set('S', S.maquina === 'cnot' ? (H2(p) + H2(qq)).toFixed(3) : '0 (estado separable)');
+      bar.redraw(); fid.redraw();
+    }
+    act();
+  })();
+
+  /* ---------- Lab 4: Mach-Zehnder ---------- */
+  (function () {
+    const S = { phi: 0, camino: false, n0: 0, n1: 0, ult: null };
+    let rng = Num.rng(11);
+    const hist = [];   // [phi, frecuencia] de tandas de 100
+    function P0() { return S.camino ? 0.5 : Math.cos(S.phi / 2) ** 2; }
+    const esq = new Viz.Plot2D('#lab-mz-esq', { xmin: -0.6, xmax: 5, ymin: -0.6, ymax: 3.6, height: 260, equal: true, axes: false, grid: false });
+    esq.draw = function (q) {
+      q.line(-0.4, 0, 1, 0, { color: 1, width: 2 });
+      q.line(1, 0, 3, 0, { color: 1, width: 2, alpha: 0.6 }); q.line(3, 0, 3, 2, { color: 1, width: 2, alpha: 0.6 });
+      q.line(1, 0, 1, 2, { color: 1, width: 2, alpha: 0.6 }); q.line(1, 2, 3, 2, { color: 1, width: 2, alpha: 0.6 });
+      q.line(3, 2, 4.2, 2, { color: 1, width: 2, alpha: 0.35 + 0.6 * P0() });
+      q.line(3, 2, 3, 3.2, { color: 1, width: 2, alpha: 0.35 + 0.6 * (1 - P0()) });
+      [[1, 0], [3, 2]].forEach(function (b) { q.line(b[0] - 0.3, b[1] - 0.3, b[0] + 0.3, b[1] + 0.3, { color: 0, width: 4 }); });
+      [[3, 0], [1, 2]].forEach(function (b) { q.line(b[0] - 0.3, b[1] - 0.3, b[0] + 0.3, b[1] + 0.3, { color: 'texto', width: 3 }); });
+      q.rect(1.75, 1.8, 0.5, 0.4, { color: 4, width: 1.6, fill: 4, fillAlpha: 0.3 });
+      q.text('φ', 2, 2.45, { size: 14, color: 4, bold: true });
+      q.text('BS₁', 1.35, -0.35, { size: 12 }); q.text('BS₂', 3.45, 1.65, { size: 12 });
+      q.rect(4.2, 1.75, 0.5, 0.5, { color: 2, width: 1.6, fill: 2, fillAlpha: 0.3 }); q.text('D₀', 4.45, 2, { size: 12, bold: true });
+      q.rect(2.75, 3.2, 0.5, 0.35, { color: 3, width: 1.6, fill: 3, fillAlpha: 0.3 }); q.text('D₁', 3, 3.38, { size: 12, bold: true });
+      q.text(String(S.n0), 4.45, 1.4, { size: 13, color: 2, bold: true });
+      q.text(String(S.n1), 3.55, 3.38, { size: 13, color: 3, bold: true });
+      if (S.camino) { q.circle(2, 0, 0.22, { color: 'rojo', width: 2, fill: 'rojo', fillAlpha: 0.3 }); q.text('detector de camino', 2, -0.42, { size: 11, color: 'rojo' }); }
+      if (S.ult !== null) q.point(S.ult === 0 ? 4.45 : 3, S.ult === 0 ? 2 : 3.38, { r: 7, color: 1 });
+      q.text('|0⟩', 0.55, 0.25, { size: 11, color: 'tenue' }); q.text('|1⟩', 0.75, 1.0, { size: 11, color: 'tenue' });
+    };
+    const cur = new Viz.Plot2D('#lab-mz-curva', { xmin: 0, xmax: 2 * PI, ymin: 0, ymax: 1.05, height: 260, xticks: 'pi', xlabel: 'φ', ylabel: 'P(D₀)' });
+    cur.draw = function (q) {
+      q.fn(function (x) { return S.camino ? 0.5 : Math.cos(x / 2) ** 2; }, { color: 0, width: 2.2 });
+      hist.forEach(function (h) { q.point(h[0], h[1], { r: 3.5, color: 1 }); });
+      const N = S.n0 + S.n1; if (N > 0) q.point(S.phi, S.n0 / N, { r: 6, color: 2 });
+      q.vline(S.phi, { color: 'tenue', width: 1 });
+    };
+    function lanzar(k) {
+      for (let i = 0; i < k; i++) { const d = rng() < P0() ? 0 : 1; if (d === 0) S.n0++; else S.n1++; S.ult = d; }
+    }
+    const ui = Viz.panel('#lab-mz-panel');
+    ui.slider({ label: 'Fase $\\phi$', min: 0, max: 6.28, step: 0.01, value: 0, unit: 'rad', onInput: function (v) { S.phi = v; S.n0 = S.n1 = 0; S.ult = null; act(); } });
+    ui.checkbox({ label: 'Detector de camino en el brazo inferior', value: false, onChange: function (v) { S.camino = v; S.n0 = S.n1 = 0; hist.length = 0; act(); } });
+    const anim = Viz.anim(function (t, dt) { lanzar(1); act(); }, { el: '#lab-mz', velocidad: 1 });
+    ui.buttons([
+      { label: '▶ Flujo de fotones', primary: true, onClick: function (e, b) { anim.toggle(); b.innerHTML = anim.isPlaying() ? '❚❚ Pausa' : '▶ Flujo de fotones'; } },
+      { label: 'Lanzar 100', onClick: function () { const a0 = S.n0, a1 = S.n1; lanzar(100); hist.push([S.phi, (S.n0 - a0) / 100]); if (hist.length > 60) hist.shift(); act(); } },
+      { label: 'Borrar', onClick: function () { S.n0 = S.n1 = 0; S.ult = null; hist.length = 0; act(); } }
+    ]);
+    const L = ui.readouts([['pt', '$P(D_0)$ teórica'], ['pm', 'Frecuencia medida'], ['n', 'Fotones detectados'], ['sg', 'Error estadístico $\\sqrt{p(1-p)/N}$']]);
+    function act() {
+      const N = S.n0 + S.n1, p = P0();
+      L.set('pt', p.toFixed(4));
+      L.set('pm', N ? (S.n0 / N).toFixed(4) : '—');
+      L.set('n', N + ' (D₀: ' + S.n0 + ', D₁: ' + S.n1 + ')');
+      L.set('sg', N ? fmt(Math.sqrt(p * (1 - p) / N), 3) : '—');
+      esq.redraw(); cur.redraw();
+    }
+    act();
+  })();
+});
+</script>
+</body>
+</html>

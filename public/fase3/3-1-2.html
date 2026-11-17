@@ -1,0 +1,763 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>3.1.2 Problemas de contorno y método de imágenes · Curso de Física</title>
+<link rel="stylesheet" href="../assets/css/curso.css">
+<script src="../assets/js/curso-data.js"></script>
+<script src="../assets/js/core.js"></script>
+<script src="../assets/js/num.js"></script>
+<script src="../assets/js/viz.js"></script>
+<script src="../assets/js/quiz.js"></script>
+<script src="../assets/quiz/3-1-2.js"></script>
+</head>
+<body data-id="3.1.2" data-root="..">
+<main class="contenido">
+<article class="ancho leccion">
+
+<header class="leccion-cabecera">
+  <h1>Problemas de contorno y método de imágenes</h1>
+  <p class="subtitulo">Cómo calcular el potencial cuando lo que se conoce no son todas las cargas, sino el potencial de los conductores: unicidad, imágenes, separación de variables y relajación numérica.</p>
+  <div class="chips">
+    <span class="chip">⏱ 3–4 h</span>
+    <span class="chip">Nivel: grado (3.er curso)</span>
+    <span class="chip">Prerrequisitos: <a href="3-1-1.html">3.1.1</a>, <a href="../fase1/1-5-2.html">1.5.2</a>, <a href="../fase1/1-5-3.html">1.5.3</a>, <a href="../fase1/1-5-4.html">1.5.4</a>, <a href="../fase1/1-6-4.html">1.6.4</a></span>
+  </div>
+</header>
+
+<section class="objetivos">
+  <h2>Objetivos de aprendizaje</h2>
+  <ul>
+    <li>Plantear un problema electrostático como <strong>ecuación de Poisson o Laplace con condiciones de contorno</strong> de Dirichlet o Neumann.</li>
+    <li>Demostrar los <strong>teoremas de unicidad</strong> y las propiedades de las funciones armónicas (valor medio, ausencia de extremos, teorema de Earnshaw).</li>
+    <li>Resolver con el <strong>método de imágenes</strong> la carga frente a un plano y frente a una esfera conductora, y calcular la carga inducida y la fuerza.</li>
+    <li>Resolver por <strong>separación de variables</strong> problemas en coordenadas cartesianas (caja con una tapa a potencial) y esféricas (esfera en campo uniforme).</li>
+    <li>Programar y entender la <strong>relajación numérica</strong> (Jacobi, Gauss-Seidel, sobrerrelajación) para geometrías arbitrarias.</li>
+  </ul>
+</section>
+
+<!-- ============================ 1. INTUICIÓN ============================ -->
+<section class="etapa" id="intuicion" data-corto="Intuición">
+  <h2>Planteamiento e intuición</h2>
+  <p>En la clase anterior el potencial se calculaba con una integral, $V=\frac{1}{4\pi\varepsilon_0}\int\rho/\mathscr r\,\dd^3r'$, porque conocíamos dónde estaban <em>todas</em> las cargas. Pero en casi cualquier dispositivo real eso es falso. Acerca una carga a una placa metálica conectada a tierra: los electrones de la placa se redistribuyen y aparecen cargas inducidas en una distribución que <em>no conocemos</em> de antemano. Lo que sí sabemos es otra cosa: <strong>el potencial de la placa</strong> (cero, si está a tierra).</p>
+  <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Conectar a tierra</span></div>
+    <p>Un conductor está <strong>conectado a tierra</strong> cuando se une con un cable al suelo (o a la toma de tierra de un enchufe). La Tierra es un conductor tan enorme que puede ceder o absorber cualquier cantidad de electrones sin que su potencial cambie, así que se toma como referencia: $V=0$. Un conductor a tierra mantiene $V=0$ pase lo que pase; para lograrlo, toma o expulsa la carga que haga falta. Por eso la carga de la placa no se conoce de antemano, pero su potencial sí. Ejemplo cotidiano: la carcasa metálica de una lavadora está a tierra para que nunca quede a un potencial peligroso.</p>
+  </div>
+  <p>Este cambio de perspectiva es el corazón de la clase. En lugar de «dadas las cargas, calcula $V$», el problema típico es: <em>en la región entre conductores no hay carga (o se conoce), y en las fronteras se conoce $V$</em>. Hay que resolver</p>
+  $$\nabla^2V=-\frac{\rho}{\varepsilon_0}\ \text{en la región},\qquad V=V_{\text{dado}}\ \text{en la frontera}.$$
+  <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Problema de contorno</span></div>
+    <p>La ecuación de Poisson $\nabla^2V=-\rho/\varepsilon_0$ (y su caso sin carga, la de Laplace $\nabla^2V=0$; recuerda que $\nabla^2V=\partial_x^2V+\partial_y^2V+\partial_z^2V$, <a href="3-1-1.html#potencial">3.1.1</a>) es una <strong>ecuación en derivadas parciales</strong>: la incógnita es una función de varias variables, $V(x,y,z)$, y la ecuación relaciona sus derivadas (<a href="../fase1/1-5-2.html">1.5.2</a>). Tiene infinitas soluciones; por ejemplo $V=0$, $V=x$ y $V=x^2-y^2$ cumplen todas $\nabla^2V=0$. Para quedarnos con una hace falta saber qué vale $V$ en el borde de la región: las <strong>condiciones de contorno</strong>. Es como una cuerda de tender: la forma que adopta depende de a qué altura están sus dos extremos.</p>
+  </div>
+
+  <figure class="figura">
+    <div class="fig-grid dos">
+      <div><div id="fig-intro-imagen"></div><div class="fig-pie">Una carga frente a un plano a tierra: líneas y equipotenciales en la región física ($x\gt0$).</div></div>
+      <div><div id="fig-intro-caja"></div><div class="fig-pie">Ranura con la tapa superior a $V_0$ y el resto a tierra: mapa de $V$ y equipotenciales.</div></div>
+    </div>
+    <figcaption>Dos problemas de contorno típicos. A la izquierda, el campo es idéntico al de la carga y su «imagen» $-q$ detrás del plano; a la derecha, el potencial es una serie de senos e hiperbólicas que puede obtenerse también por relajación numérica.</figcaption>
+  </figure>
+
+  <div class="caja intuicion">
+    <div class="caja-titulo">Idea central</div>
+    <p><strong>La solución de la ecuación de Laplace con condiciones de contorno es única.</strong> Por tanto, <em>cualquier</em> método que produzca una función que cumpla la ecuación y las condiciones —por astuta, ingeniosa o artificial que sea— da <em>la</em> solución. Ese es el permiso que justifica tres técnicas: inventar cargas ficticias fuera de la región (imágenes), construir la solución como superposición de soluciones separables (series), o iterar numéricamente hasta que cada punto sea el promedio de sus vecinos (relajación).</p>
+  </div>
+  <p>Ya conoces las ecuaciones en derivadas parciales clásicas (<a href="../fase1/1-5-2.html">1.5.2</a>), la separación de variables (<a href="../fase1/1-5-3.html">1.5.3</a>), los polinomios de Legendre (<a href="../fase1/1-5-4.html">1.5.4</a>) y las funciones de Green (<a href="../fase1/1-6-4.html">1.6.4</a>): aquí las aplicamos a la física. El desarrollo multipolar de <a href="3-1-3.html">3.1.3</a> es la solución en esféricas «hacia fuera»; y en <a href="3-1-4.html">3.1.4</a> repetiremos la esfera en campo uniforme con un dieléctrico.</p>
+</section>
+
+<!-- ============================ 2. DESARROLLO ============================ -->
+<section class="etapa" id="desarrollo" data-corto="Desarrollo">
+  <h2>Desarrollo matemático</h2>
+
+  <h3 id="planteamiento">2.1 El problema de contorno</h3>
+  <p>Sea $\mathcal V$ una región del espacio con frontera $\partial\mathcal V$ (que puede incluir superficies de conductores y una esfera «en el infinito»). Se conoce la densidad $\rho$ dentro de $\mathcal V$. Las condiciones de contorno habituales son:</p>
+  <div class="caja definicion">
+    <div class="caja-titulo">Definición <span class="nombre">Condiciones de contorno</span></div>
+    <ul>
+      <li><strong>Dirichlet</strong>: se especifica $V$ en la frontera (conductores a potenciales conocidos).</li>
+      <li><strong>Neumann</strong>: se especifica la derivada normal $\partial V/\partial n=-E_n$ en la frontera, equivalente a conocer la densidad de carga superficial de un conductor ($E_n=\sigma/\varepsilon_0$).</li>
+      <li><strong>Mixtas</strong>: Dirichlet en unas partes y Neumann en otras. Una variante física muy común: conductores con <em>carga total</em> conocida $Q_i$ (pero potencial desconocido).</li>
+    </ul>
+  </div>
+  <p>La <strong>derivada normal</strong> $\partial V/\partial n=\hat{\mathbf n}\cdot\grad V$ es la derivada de $V$ en la dirección perpendicular a la frontera, $\hat{\mathbf n}$, que apunta hacia fuera de la región: dice lo deprisa que cambia $V$ al salir de ella. Ejemplo: si la frontera es el plano $x=0$ y la región es $x\gt0$, $\hat{\mathbf n}=-\hat{\mathbf x}$ y $\partial V/\partial n=-\partial V/\partial x$.</p>
+  <p>La herramienta para todo lo que sigue son las <strong>identidades de Green</strong>, que se obtienen aplicando el teorema de la divergencia (<a href="../fase1/1-4-3.html">1.4.3</a>) al campo $\phi\grad\psi$ (con $\phi$ y $\psi$ dos funciones escalares cualesquiera). En detalle: la regla del producto da $\divg(\phi\grad\psi)=\grad\phi\cdot\grad\psi+\phi\nabla^2\psi$, y el teorema de la divergencia convierte la integral de volumen de esto en el flujo $\oint\phi\grad\psi\cdot\hat{\mathbf n}\,\dd a=\oint\phi\,\partial\psi/\partial n\,\dd a$: es la identidad (I). Escribiendo (I) otra vez con $\phi$ y $\psi$ intercambiados y restando, el término $\grad\phi\cdot\grad\psi$ se cancela y queda (II):</p>
+  $$\int_{\mathcal V}\left(\phi\nabla^2\psi+\grad\phi\cdot\grad\psi\right)\dd^3r=\oint_{\partial\mathcal V}\phi\,\frac{\partial\psi}{\partial n}\,\dd a\quad\text{(I)},\qquad \int_{\mathcal V}\left(\phi\nabla^2\psi-\psi\nabla^2\phi\right)\dd^3r=\oint_{\partial\mathcal V}\left(\phi\frac{\partial\psi}{\partial n}-\psi\frac{\partial\phi}{\partial n}\right)\dd a\quad\text{(II)}.$$
+
+  <h3 id="unicidad">2.2 Unicidad y propiedades de las funciones armónicas</h3>
+  <p>Una <strong>función armónica</strong> es simplemente una solución de la ecuación de Laplace, $\nabla^2U=0$: por ejemplo $U=x^2-y^2$ (sus segundas derivadas son $2$ y $-2$, que suman cero). Es lo que vale el potencial en una región sin carga.</p>
+  <div class="derivacion" data-revelar>
+    <div class="der-titulo">Teorema de unicidad (Dirichlet y Neumann)</div>
+    <div class="paso"><p>Supongamos dos soluciones $V_1$ y $V_2$ de $\nabla^2V=-\rho/\varepsilon_0$ con las mismas condiciones de contorno. Su diferencia $U=V_1-V_2$ cumple
+      $$\nabla^2U=0\ \text{en}\ \mathcal V,\qquad U=0\ \text{(Dirichlet)}\ \text{o}\ \frac{\partial U}{\partial n}=0\ \text{(Neumann)}\ \text{en}\ \partial\mathcal V .$$</p>
+      <p class="por-que">La ecuación es lineal: la densidad $\rho$ se cancela al restar.</p></div>
+    <div class="paso"><p>Aplicamos la primera identidad de Green con $\phi=\psi=U$:
+      $$\int_{\mathcal V}\left(U\nabla^2U+\abs{\grad U}^2\right)\dd^3r=\oint_{\partial\mathcal V}U\frac{\partial U}{\partial n}\,\dd a .$$</p></div>
+    <div class="paso"><p>El primer término de la izquierda se anula porque $\nabla^2U=0$; el miembro derecho se anula porque en la frontera $U=0$ o $\partial U/\partial n=0$. Queda
+      $$\int_{\mathcal V}\abs{\grad U}^2\,\dd^3r=0 .$$</p></div>
+    <div class="paso"><p>El integrando $\abs{\grad U}^2$ es un cuadrado, nunca negativo. Una suma de cantidades no negativas solo da cero si cada una es cero (si $\grad U$ fuese distinto de cero en algún sitio, la integral sería positiva), así que $\grad U=0$ en todo $\mathcal V$: $U$ es constante. Con Dirichlet, la constante es cero ($U=0$ en el borde): <strong>$V_1=V_2$</strong>. Con Neumann, las soluciones difieren en una constante, que no cambia el campo $\mathbf E$.</p>
+      <p class="por-que">Variante para conductores con carga total dada: en cada conductor $U$ es constante y $\oint\partial U/\partial n\,\dd a=-Q/\varepsilon_0+Q/\varepsilon_0=0$, así que el término de superficie también se anula. Esto justifica el famoso «segundo teorema de unicidad» de Griffiths.</p></div>
+  </div>
+
+  <div class="caja teorema">
+    <div class="caja-titulo">Teorema <span class="nombre">Propiedad del valor medio</span></div>
+    <p>Si $\nabla^2V=0$ en una región que contiene una esfera de radio $R$ centrada en $\mathbf r_0$, entonces $V(\mathbf r_0)$ es igual al promedio de $V$ sobre la superficie de la esfera:
+    $$V(\mathbf r_0)=\frac{1}{4\pi R^2}\oint_{\text{esfera}}V\,\dd a .$$</p>
+  </div>
+  <p><em>Demostración.</em> Sea $\bar V(R)$ el promedio sobre la esfera de radio $R$. Derivando bajo la integral (en ángulo sólido), $\dd\bar V/\dd R=\frac{1}{4\pi}\oint\frac{\partial V}{\partial r}\dd\Omega=\frac{1}{4\pi R^2}\oint\grad V\cdot\dd\mathbf a=\frac{1}{4\pi R^2}\int\nabla^2V\,\dd^3r=0$. Así que $\bar V$ no depende de $R$, y cuando $R\to0$ tiende a $V(\mathbf r_0)$. ∎</p>
+  <p>Tres consecuencias físicas importantes:</p>
+  <ul>
+    <li><strong>No hay máximos ni mínimos locales</strong> de $V$ en una región sin carga: un valor nunca puede superar al promedio de su entorno. Los extremos están en la frontera.</li>
+    <li><strong>Teorema de Earnshaw (1842)</strong>: una carga no puede estar en equilibrio estable bajo fuerzas electrostáticas solas. Para ello su energía $qV$ necesitaría un mínimo, imposible. Por eso las trampas de iones usan campos oscilantes (trampa de Paul) o campos magnéticos (trampa de Penning).</li>
+    <li>Es la base de la <strong>relajación numérica</strong> (sección 2.6): en una malla, cada punto vale el promedio de sus vecinos.</li>
+  </ul>
+
+  <h3 id="imagenes">2.3 El método de imágenes</h3>
+  <p>Idea: reemplazar los conductores por cargas ficticias situadas <em>fuera</em> de la región física, elegidas para que se cumplan las condiciones de contorno. Dentro de la región, las cargas imagen no alteran $\rho$ (están fuera), y por unicidad el potencial obtenido es el verdadero. Fuera de la región física, la solución-imagen <em>no</em> describe nada real.</p>
+
+  <h4>Carga frente a un plano conductor a tierra</h4>
+  <div class="derivacion" data-revelar>
+    <div class="der-titulo">Carga puntual frente a un plano conductor</div>
+    <div class="paso"><p>El plano $x=0$ está a tierra y la carga $q$ está en $(d,0,0)$. Región física: $x\gt0$. Condiciones: $V=0$ en $x=0$ y $V\to0$ lejos. Probamos con una carga $-q$ en $(-d,0,0)$:
+      $$V(x,y,z)=\frac{q}{4\pi\varepsilon_0}\left[\frac{1}{\sqrt{(x-d)^2+y^2+z^2}}-\frac{1}{\sqrt{(x+d)^2+y^2+z^2}}\right].$$
+      En $x=0$ ambas distancias son iguales: $V=0$ ✓. En $x\gt0$ la única carga es $q$ ✓. Por unicidad, es <em>la</em> solución.</p></div>
+    <div class="paso"><p><strong>Carga inducida.</strong> Junto al conductor, $\sigma=-\varepsilon_0\,\partial V/\partial x|_{x=0}$ (la normal apunta hacia la región física). Aquí $\varrho^2=y^2+z^2$ es la distancia al cuadrado, sobre el plano, al pie de la carga. Derivando cada término, $\partial_x[(x\mp d)^2+\varrho^2]^{-1/2}=-(x\mp d)[(x\mp d)^2+\varrho^2]^{-3/2}$, que en $x=0$ vale $\pm d\,(d^2+\varrho^2)^{-3/2}$; los dos términos suman $2d/(d^2+\varrho^2)^{3/2}$, y multiplicando por $-\varepsilon_0\,q/(4\pi\varepsilon_0)$:
+      $$\sigma(\varrho)=-\frac{q\,d}{2\pi(\varrho^2+d^2)^{3/2}} .$$</p></div>
+    <div class="paso"><p><strong>Carga total inducida.</strong> Integrando en anillos $\dd a=2\pi\varrho\,\dd\varrho$:
+      $$Q_{\text{ind}}=-q d\int_0^\infty\frac{\varrho\,\dd\varrho}{(\varrho^2+d^2)^{3/2}}=-qd\left[\frac{-1}{\sqrt{\varrho^2+d^2}}\right]_0^\infty=-q .$$
+      Todas las líneas de campo que salen de $q$ terminan en el plano.</p></div>
+    <div class="paso"><p><strong>Fuerza.</strong> La carga es atraída como si estuviera la imagen:
+      $$\mathbf F=-\frac{1}{4\pi\varepsilon_0}\frac{q^2}{(2d)^2}\,\hat{\mathbf x} .$$</p></div>
+    <div class="paso"><p><strong>Energía (sutileza).</strong> El trabajo para traer $q$ desde el infinito es $W=\int_\infty^d F\,\dd x'$ con $F=-q^2/(16\pi\varepsilon_0x'^2)$ en contra del desplazamiento:
+      $$W=-\frac{1}{4\pi\varepsilon_0}\frac{q^2}{4d},$$
+      <em>la mitad</em> de la energía del par real $q$, $-q$ separado $2d$.</p>
+      <p class="por-que">La razón: el campo existe solo en $x\gt0$, así que $\frac{\varepsilon_0}{2}\int E^2$ es la mitad que para el par. Otra forma: al mover $q$ se mueve también la imagen; no hay que «pagar» por traer la imagen.</p></div>
+  </div>
+  <p>Variantes: dos planos a tierra en ángulo recto requieren <strong>tres</strong> imágenes ($-q$, $-q$, $+q$); en general, un ángulo $\pi/n$ requiere $2n-1$ imágenes. Una línea de carga frente a un cilindro conductor también tiene solución por imágenes (dos líneas paralelas, base del cálculo de capacidades de líneas bifilares).</p>
+
+  <h4>Carga frente a una esfera conductora</h4>
+  <div class="derivacion" data-revelar>
+    <div class="der-titulo">Imagen en una esfera a tierra</div>
+    <div class="paso"><p>Esfera de radio $R$ a tierra centrada en el origen; carga $q$ a distancia $a\gt R$ sobre el eje $z$. Probamos con una imagen $q'$ <em>dentro</em> de la esfera, sobre el mismo eje, a distancia $b\lt R$. En un punto de la superficie con ángulo $\theta$ respecto al eje:
+      $$V=\frac{1}{4\pi\varepsilon_0}\left[\frac{q}{\sqrt{R^2+a^2-2aR\cos\theta}}+\frac{q'}{\sqrt{R^2+b^2-2bR\cos\theta}}\right]=0\quad\forall\theta .$$</p></div>
+    <div class="paso"><p>Necesitamos $\dfrac{q^2}{R^2+a^2-2aR\cos\theta}=\dfrac{q'^2}{R^2+b^2-2bR\cos\theta}$ para todo $\theta$, con $q'$ de signo opuesto. Igualando los coeficientes de $\cos\theta$ y los términos constantes:
+      $$q^2b=q'^2a,\qquad q^2(R^2+b^2)=q'^2(R^2+a^2).$$</p></div>
+    <div class="paso"><p>Sustituyendo $q'^2=q^2b/a$ en la segunda: $a(R^2+b^2)=b(R^2+a^2)$, es decir $(a-b)(R^2-ab)=0$. La solución con $b\neq a$ es
+      $$b=\frac{R^2}{a},\qquad q'=-\frac{R}{a}\,q .$$</p>
+      <p class="por-que">$b=R^2/a$ es la «inversión» de $a$ respecto a la esfera: si la carga se acerca a la superficie ($a\to R$), la imagen también ($b\to R$) y $q'\to-q$, recuperando el plano.</p></div>
+    <div class="paso"><p><strong>Fuerza</strong> sobre $q$ (atractiva):
+      $$F=\frac{1}{4\pi\varepsilon_0}\frac{q\,q'}{(a-b)^2}=-\frac{1}{4\pi\varepsilon_0}\frac{q^2Ra}{(a^2-R^2)^2}.$$
+      La carga total inducida es $q'=-qR/a$: ahora <em>no</em> todas las líneas de $q$ acaban en la esfera.</p></div>
+    <div class="paso"><p><strong>Esfera aislada y neutra.</strong> La carga total debe ser cero, y la superficie seguir siendo equipotencial. Añadimos una segunda imagen $q''=-q'=+qR/a$ en el <em>centro</em>: su potencial es constante sobre la esfera (no estropea la equipotencial) y anula la carga neta. La fuerza sigue siendo atractiva, aunque más débil: una esfera neutra atrae a cualquier carga (polarización).</p></div>
+  </div>
+  <p><strong>Distribución de la carga inducida.</strong> Derivando el potencial de $q$ y $q'$ respecto a $r$ en $r=R$, $\sigma=-\varepsilon_0\,\partial V/\partial r|_{R}$ da
+  $$\sigma(\theta)=-\frac{q}{4\pi R}\,\frac{a^2-R^2}{\left(R^2+a^2-2aR\cos\theta\right)^{3/2}},$$
+  máxima (en valor absoluto) en el punto más cercano a $q$ ($\theta=0$). Integrándola sobre la esfera, $\int\sigma\,2\pi R^2\sin\theta\,\dd\theta=-qR/a=q'$. No es casualidad: por la ley de Gauss, el flujo a través de una superficie que envuelva la esfera justo por fuera es el mismo en el problema real y en el problema con imagen, así que la carga inducida total <em>es</em> la carga imagen. Si en lugar de estar a tierra la esfera se mantiene a un potencial $V_0$, basta añadir en el centro la carga $4\pi\varepsilon_0RV_0$, que eleva toda la superficie a $V_0$ sin alterar nada más.</p>
+
+  <div class="caja cuidado">
+    <div class="caja-titulo">Errores típicos con las imágenes</div>
+    <ul>
+      <li>Las imágenes deben estar <strong>fuera de la región física</strong>; si colocas una dentro, cambias $\rho$ allí y la solución es falsa.</li>
+      <li>El campo calculado solo vale en la región física. Dentro del conductor, el campo real es cero, no el de la imagen.</li>
+      <li>La energía del sistema real <strong>no</strong> es la del sistema carga + imagen (falta un factor 1/2 en el plano).</li>
+    </ul>
+  </div>
+
+  <h3 id="cartesianas">2.4 Separación de variables en cartesianas</h3>
+  <p>Cuando la frontera está formada por planos coordenados, buscamos soluciones producto (<a href="../fase1/1-5-3.html">1.5.3</a>). Problema modelo: <strong>caja rectangular</strong> $0\lt x\lt a$, $0\lt y\lt b$ (bidimensional, o un tubo largo en $z$), con la tapa $y=b$ a potencial $V_0$ y las otras tres caras a tierra.</p>
+  <div class="derivacion" data-revelar>
+    <div class="der-titulo">Caja con la tapa a potencial $V_0$</div>
+    <div class="paso"><p>Con $V=X(x)Y(y)$ la ecuación $\partial_x^2V+\partial_y^2V=0$ da $\dfrac{X''}{X}=-\dfrac{Y''}{Y}=-k^2$ (constante, porque cada lado depende de una variable distinta).</p></div>
+    <div class="paso"><p>Las condiciones $V=0$ en $x=0$ y $x=a$ exigen soluciones oscilantes en $x$: $X=\sin(k x)$ con $k_n=n\pi/a$. Entonces $Y''=k_n^2Y$, y la condición $V=0$ en $y=0$ selecciona $Y=\sinh(k_ny)$.</p>
+      <p class="por-que">El signo de la constante de separación no es arbitrario: lo fijan las condiciones homogéneas. Una dirección oscila (senos) y la otra crece o decrece (exponenciales o hiperbólicas): la suma de las segundas derivadas debe ser cero.</p></div>
+    <div class="paso"><p>Superponemos todos los modos: $V(x,y)=\sum_{n\ge1}c_n\sin\dfrac{n\pi x}{a}\sinh\dfrac{n\pi y}{a}$. Falta la tapa: $V(x,b)=V_0$, es decir, una serie de Fourier de senos de la función constante $V_0$ en $(0,a)$.</p>
+      <p class="por-que">Dos herramientas nuevas. El <strong>seno hiperbólico</strong> $\sinh u=(\e^u-\e^{-u})/2$ vale $0$ en $u=0$ y crece casi como $\e^u/2$: $\sinh1\approx1.18$, $\sinh3\approx10.0$; cumple $(\sinh ku)''=k^2\sinh ku$, justo lo que pide $Y''=k^2Y$. Una <strong>serie de Fourier de senos</strong> escribe una función en $(0,a)$ como suma de senos $\sin(n\pi x/a)$ de frecuencias crecientes, igual que un acorde se descompone en notas; incluso una constante se puede aproximar así, sumando cada vez más ondas (<a href="../fase1/1-5-3.html">1.5.3</a>). La <em>ortogonalidad</em> del paso siguiente es el truco para hallar cada coeficiente: multiplicar por un seno concreto e integrar «filtra» solo su término.</p></div>
+    <div class="paso"><p>Usando la ortogonalidad $\int_0^a\sin\frac{n\pi x}{a}\sin\frac{m\pi x}{a}\dd x=\frac a2\delta_{nm}$:
+      $$c_n\sinh\frac{n\pi b}{a}=\frac2a\int_0^aV_0\sin\frac{n\pi x}{a}\dd x=\frac{2V_0}{n\pi}(1-\cos n\pi)=\begin{cases}\dfrac{4V_0}{n\pi}&n\ \text{impar}\\0&n\ \text{par}\end{cases}$$</p></div>
+    <div class="paso"><p>Resultado:
+      $$V(x,y)=\frac{4V_0}{\pi}\sum_{n\ \text{impar}}\frac1n\,\sin\frac{n\pi x}{a}\,\frac{\sinh(n\pi y/a)}{\sinh(n\pi b/a)} .$$</p>
+      <p class="por-que">Los modos altos decaen como $\e^{-n\pi(b-y)/a}$ al alejarse de la tapa: lejos de ella basta el primer término. Junto a la tapa la serie converge despacio y presenta el fenómeno de Gibbs en las esquinas, donde la condición de contorno es discontinua.</p></div>
+  </div>
+  <div class="ec-clave"><span class="ec-nombre">Caja con tapa a potencial</span>
+    $$V(x,y)=\frac{4V_0}{\pi}\sum_{n=1,3,5,\dots}\frac1n\,\sin\frac{n\pi x}{a}\,\frac{\sinh(n\pi y/a)}{\sinh(n\pi b/a)}$$
+  </div>
+  <p><strong>Comprobación elegante.</strong> En el centro de una caja <em>cuadrada</em> ($a=b$), si las cuatro caras estuvieran a $V_0$ el potencial sería $V_0$ en todas partes. Por superposición y simetría, cada cara contribuye lo mismo: con una sola cara a $V_0$, el potencial en el centro es exactamente $V_0/4$. La serie da $0.2537\,V_0$ con un término y converge a $0.2500\,V_0$. En tres dimensiones (caja $a\times b\times c$ con la cara $z=c$ a $V_0$) se obtiene una serie doble con $\sinh(\gamma_{nm}z)$, $\gamma_{nm}=\pi\sqrt{n^2/a^2+m^2/b^2}$ y coeficientes $16V_0/(nm\pi^2)$.</p>
+
+  <h3 id="esfericas">2.5 Separación en esféricas: la esfera en un campo uniforme</h3>
+  <p>Con simetría azimutal, la solución general de Laplace en esféricas es (<a href="../fase1/1-5-4.html">1.5.4</a>)</p>
+  $$V(r,\theta)=\sum_{l=0}^\infty\left(A_lr^l+\frac{B_l}{r^{l+1}}\right)P_l(\cos\theta).$$
+  <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Polinomios de Legendre</span></div>
+    <p>Los <strong>polinomios de Legendre</strong> $P_l(x)$ son una familia de polinomios que hacen en la esfera el papel que los senos hacen en la caja: describen cómo varía $V$ con el ángulo polar $\theta$ (medido desde el eje $z$), con $x=\cos\theta$. Los primeros son $P_0=1$, $P_1=x$, $P_2=\tfrac12(3x^2-1)$, $P_3=\tfrac12(5x^3-3x)$. Ejemplo: en el polo norte ($\theta=0$, $x=1$) todos valen $1$; en el ecuador ($x=0$), $P_2=-\tfrac12$. «Simetría azimutal» significa que nada depende del ángulo $\varphi$ alrededor del eje $z$. Lo viste en <a href="../fase1/1-5-4.html">1.5.4</a>; en <a href="3-1-3.html">3.1.3</a> veremos de dónde salen en electrostática.</p>
+  </div>
+  <p>Los términos $r^l$ son regulares en el origen y crecen hacia fuera; los $r^{-(l+1)}$ son regulares en el infinito. Cada problema selecciona unos u otros con sus condiciones.</p>
+  <div class="derivacion" data-revelar>
+    <div class="der-titulo">Esfera conductora neutra en un campo uniforme</div>
+    <div class="paso"><p>Esfera de radio $R$ en un campo externo $\mathbf E_0=E_0\hat{\mathbf z}$. Lejos, el campo no se perturba: $V\to-E_0z=-E_0r\cos\theta=-E_0rP_1(\cos\theta)$. La esfera es equipotencial; por simetría (y porque es neutra) tomamos $V=0$ en ella.</p></div>
+    <div class="paso"><p>La condición en el infinito solo permite $A_1=-E_0$ (y una constante $A_0$, que tomamos nula); los demás $A_l$ son cero. En $r=R$:
+      $$0=\left(-E_0R+\frac{B_1}{R^2}\right)\cos\theta+\sum_{l\neq1}\frac{B_l}{R^{l+1}}P_l(\cos\theta).$$</p></div>
+    <div class="paso"><p>Por la ortogonalidad de los $P_l$, cada coeficiente se anula: $B_1=E_0R^3$ y $B_l=0$ para $l\neq1$ ($B_0=0$ porque la esfera es neutra). Resultado:
+      $$V(r,\theta)=-E_0\left(r-\frac{R^3}{r^2}\right)\cos\theta .$$</p></div>
+    <div class="paso"><p>El segundo término es el potencial de un <strong>dipolo</strong> $p=4\pi\varepsilon_0R^3E_0$ en el centro: la esfera se polariza. La carga superficial es
+      $$\sigma=-\varepsilon_0\frac{\partial V}{\partial r}\Big|_R=3\varepsilon_0E_0\cos\theta,$$
+      positiva en el hemisferio que mira hacia donde apunta $\mathbf E_0$, y el campo en los polos es $3E_0$: <strong>el conductor triplica el campo</strong>.</p></div>
+  </div>
+  <h4>Esfera con un potencial superficial dado</h4>
+  <p>El otro problema esférico típico: se impone $V(R,\theta)=V_0(\theta)$ en una esfera sin carga dentro ni fuera. Dentro, la regularidad en el origen elimina los $B_l$; fuera, la condición $V\to0$ elimina los $A_l$. Multiplicando $V_0(\theta)=\sum_lA_lR^lP_l(\cos\theta)$ por $P_{l'}(\cos\theta)\sin\theta$ e integrando con la ortogonalidad $\int_{-1}^1P_lP_{l'}\,\dd x=\frac{2}{2l+1}\delta_{ll'}$:</p>
+  $$A_l=\frac{2l+1}{2R^l}\int_0^\pi V_0(\theta)\,P_l(\cos\theta)\sin\theta\,\dd\theta,\qquad B_l=A_lR^{2l+1},$$
+  <p>donde la segunda relación expresa la continuidad de $V$ en $r=R$. Por ejemplo, dos hemisferios a $+V_0$ (arriba) y $-V_0$ (abajo) dan en el interior $V=V_0\left[\frac32\frac rRP_1-\frac78\left(\frac rR\right)^3P_3+\frac{11}{16}\left(\frac rR\right)^5P_5-\dots\right]$. La carga superficial que sostiene ese potencial sale del salto de la derivada radial: $\sigma=-\varepsilon_0\left(\partial_rV_{\text{fuera}}-\partial_rV_{\text{dentro}}\right)_R=\varepsilon_0\sum_l(2l+1)A_lR^{l-1}P_l(\cos\theta)$.</p>
+  <p>En problemas con simetría de traslación a lo largo de $z$ (cilindros, ranuras), la separación en polares $(s,\varphi)$ da la solución general $V=A_0+B_0\ln s+\sum_{n\ge1}\left(A_ns^n+B_ns^{-n}\right)\left(C_n\cos n\varphi+D_n\sin n\varphi\right)$; el término $\ln s$ es el de una línea cargada.</p>
+  <p>Para un cilindro conductor infinito perpendicular al campo, la misma técnica en polares da $V=-E_0(s-R^2/s)\cos\varphi$ y un campo máximo de $2E_0$. El factor de amplificación crece cuanto más afilado es el conductor: es la física de los pararrayos y de las puntas de los microscopios de efecto túnel.</p>
+
+  <h3 id="numerico">2.6 Relajación numérica</h3>
+  <p>Para geometrías sin simetría, discretizamos en una malla de paso $h$: como un papel cuadriculado, solo guardamos los valores $V_{i,j}=V(ih,jh)$ en los nudos. Desarrollando en serie de Taylor (<a href="../fase1/1-1-4.html">1.1.4</a>), $V_{i\pm1,j}\approx V_{i,j}\pm h\,\partial_xV+\tfrac{h^2}{2}\partial_x^2V$; al sumar los dos desarrollos se cancelan los términos con $\pm h$ y queda $\partial_x^2V\approx[V_{i+1,j}-2V_{i,j}+V_{i-1,j}]/h^2$. Ejemplo: con $V=x^2$ y $h=0.1$ en $x=1$, $(1.21-2+0.81)/0.01=2$, exacto. Igual para $y$; sumando y despejando $V_{i,j}$, la ecuación de Poisson en 2D se convierte en</p>
+  $$V_{i,j}=\frac14\left(V_{i+1,j}+V_{i-1,j}+V_{i,j+1}+V_{i,j-1}\right)+\frac{h^2\rho_{i,j}}{4\varepsilon_0}:$$
+  <p>¡la versión discreta del valor medio! Esto sugiere un algoritmo iterativo:</p>
+  <ul>
+    <li><strong>Jacobi</strong>: se calcula la nueva malla entera a partir de la anterior. Simple pero lento: el error se reduce en un factor $\approx1-\pi^2/(2N^2)$ por barrido, de modo que hacen falta del orden de $N^2$ barridos.</li>
+    <li><strong>Gauss-Seidel</strong>: se usan los valores nuevos en cuanto se calculan. Converge el doble de rápido.</li>
+    <li><strong>Sobrerrelajación (SOR)</strong>: se «exagera» la corrección, $V\leftarrow V+\omega(V_{\text{GS}}-V)$, con $1\lt\omega\lt2$. Con el valor óptimo $\omega\approx2/(1+\sin(\pi/N))$ basta del orden de $N$ barridos. Para $N=60$, $\omega_{\text{ópt}}\approx1.90$.</li>
+  </ul>
+  <p>La unicidad tiene aquí una lectura práctica: el resultado final <em>no depende</em> de la conjetura inicial. Lo comprobarás en el Lab 2 empezando desde ceros o desde ruido aleatorio.</p>
+
+  <h3 id="green">2.7 Funciones de Green con condiciones de contorno</h3>
+  <p>Una <strong>función de Green</strong> $G(\mathbf r,\mathbf r')$ es la respuesta a una fuente puntual: el potencial que crea en $\mathbf r$ una carga unidad colocada en $\mathbf r'$. Como cualquier distribución es una suma de cargas puntuales, conocida $G$ basta sumar (integrar) para resolver cualquier $\rho$. En el espacio libre es $G=1/(4\pi\varepsilon_0\abs{\mathbf r-\mathbf r'})$; con conductores cambia, porque debe anularse en ellos. Aplicando la segunda identidad de Green con $\phi=V$ y $\psi=G(\mathbf r,\mathbf r')$, donde $\nabla'^2G=-\delta^3(\mathbf r-\mathbf r')/\varepsilon_0$ y $G=0$ en la frontera (Dirichlet), se obtiene la solución formal (<a href="../fase1/1-6-4.html">1.6.4</a>):</p>
+  <div class="ec-clave"><span class="ec-nombre">Solución de Dirichlet con función de Green</span>
+    $$V(\mathbf r)=\int_{\mathcal V}G(\mathbf r,\mathbf r')\rho(\mathbf r')\,\dd^3r'-\varepsilon_0\oint_{\partial\mathcal V}V(\mathbf r')\frac{\partial G}{\partial n'}\,\dd a'$$
+  </div>
+  <p>$G(\mathbf r,\mathbf r')$ es el potencial en $\mathbf r$ de una carga unidad en $\mathbf r'$ con las fronteras a tierra: <strong>el método de imágenes construye funciones de Green</strong>. Para el semiespacio, $G=\frac{1}{4\pi\varepsilon_0}\left[\frac1{|\mathbf r-\mathbf r'|}-\frac1{|\mathbf r-\mathbf r'^*|}\right]$, con $\mathbf r'^*$ el reflejo de $\mathbf r'$. El segundo término de la fórmula, con $-\varepsilon_0\partial G/\partial n'$ igual a la carga inducida por unidad de área (por unidad de carga), resuelve el problema de un plano con potencial arbitrario $V(y,z)$ dado: es la fórmula integral de Poisson del semiespacio.</p>
+
+  <div class="caja aplicacion">
+    <div class="caja-titulo">Dónde se usan estas técnicas</div>
+    <ul>
+      <li>Diseño de electrodos (lentes electrostáticas, cañones de electrones, trampas de iones): relajación o elementos finitos.</li>
+      <li>Microelectrónica: capacidades parásitas entre pistas de un chip, calculadas con imágenes en el plano de masa.</li>
+      <li>Microscopía de fuerza: la fuerza entre una punta cargada y una muestra se modela con cargas imagen.</li>
+      <li>Los mismos métodos resuelven la conducción estacionaria del calor, el flujo potencial de fluidos y la difusión estacionaria: todas son la ecuación de Laplace.</li>
+    </ul>
+  </div>
+</section>
+
+<!-- ============================ 3. LABORATORIO ============================ -->
+<section class="etapa" id="laboratorio" data-corto="Laboratorio">
+  <h2>Laboratorio interactivo</h2>
+  <p>Cuatro experimentos: dos soluciones analíticas por imágenes y separación de variables, un solucionador numérico general y la esfera conductora en un campo uniforme.</p>
+
+  <div class="lab" id="lab-img">
+    <div class="lab-cabecera"><span class="lab-etq">Lab 1</span><span class="lab-titulo">Imágenes: carga frente a un plano o a una esfera</span></div>
+    <div class="lab-cuerpo">
+      <div class="lab-lienzo" id="lab-img-lienzo"></div>
+      <div class="lab-panel" id="lab-img-panel"></div>
+    </div>
+    <div class="lab-guia">
+      <p><strong>Qué observar:</strong> arrastra la carga real (rojo). Las líneas y equipotenciales se calculan con la carga y sus imágenes, pero solo se dibujan en la región física. El color sobre el conductor indica la densidad de carga inducida $\sigma$ (más intenso, más carga).</p>
+      <ul>
+        <li><em>Plano</em>: todas las líneas acaban en el plano, y la carga inducida total (integrada numéricamente) es $-q$. Acerca la carga: $\sigma$ se concentra bajo ella.</li>
+        <li><em>Esfera a tierra</em>: la imagen está en $b=R^2/a$ y vale $-qR/a$; aleja la carga y comprueba que la imagen se acerca al centro y se debilita. Algunas líneas escapan al infinito.</li>
+        <li><em>Esfera neutra aislada</em>: aparece la imagen $+qR/a$ en el centro. La esfera tiene zonas de $\sigma\gt0$ y la fuerza es más débil, pero sigue siendo atractiva.</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="lab" id="lab-relax">
+    <div class="lab-cabecera"><span class="lab-etq">Lab 2</span><span class="lab-titulo">Relajación numérica en geometrías arbitrarias (y unicidad)</span></div>
+    <div class="lab-cuerpo">
+      <div class="lab-lienzo doble"><div id="lab-relax-mapa"></div><div id="lab-relax-conv"></div></div>
+      <div class="lab-panel" id="lab-relax-panel"></div>
+    </div>
+    <div class="lab-guia">
+      <p><strong>Qué observar:</strong> malla de $72\times48$ nodos; los electrodos (contorno grueso) tienen potencial fijo y el resto se actualiza con sobrerrelajación $V\leftarrow V+\omega(\bar V_{\text{vecinos}}-V)$. A la derecha, el cambio máximo por barrido en escala logarítmica.</p>
+      <ul>
+        <li>Con $\omega=1$ (Gauss-Seidel) la convergencia es lenta; prueba $\omega\approx1.9$: el número de barridos necesarios cae drásticamente. Con $\omega\ge2$ el método diverge (por eso el control llega a 1.98).</li>
+        <li><strong>Unicidad</strong>: reinicia con «conjetura aleatoria». Tras converger, el potencial en la sonda coincide con el obtenido partiendo de ceros.</li>
+        <li>En la geometría «caja con tapa», compara el potencial en el centro con el valor exacto de la serie (para la caja de $72\times48$ celdas, $V/V_0=0.3808$; la malla lo reproduce con tres o cuatro cifras).</li>
+        <li>En «punta frente a plano», observa cómo se apiñan las equipotenciales junto a la punta: el campo es mucho mayor allí.</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="lab" id="lab-serie">
+    <div class="lab-cabecera"><span class="lab-etq">Lab 3</span><span class="lab-titulo">Caja con tapa a potencial: la serie de Fourier</span></div>
+    <div class="lab-cuerpo">
+      <div class="lab-lienzo doble"><div id="lab-serie-mapa"></div><div id="lab-serie-corte"></div></div>
+      <div class="lab-panel" id="lab-serie-panel"></div>
+    </div>
+    <div class="lab-guia">
+      <p><strong>Qué observar:</strong> a la izquierda, la serie truncada con $N$ términos impares sobre la caja $a\times b$; a la derecha, un corte horizontal a la altura $y$ que elijas (línea discontinua en el mapa).</p>
+      <ul>
+        <li>Con el corte cerca del fondo ($y/b\approx0.3$), un solo término ya es casi exacto: los modos altos se extinguen como $\e^{-n\pi(b-y)/a}$.</li>
+        <li>Con el corte en la tapa ($y=b$), la serie oscila alrededor de $V_0$ y presenta un sobrepico de $\approx0.18\,V_0$ junto a las esquinas (el 9 % del salto $2V_0$ de su extensión impar) que no desaparece al aumentar $N$ (fenómeno de Gibbs).</li>
+        <li>Con la caja cuadrada, comprueba que $V(\text{centro})\to V_0/4$.</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="lab" id="lab-esfera">
+    <div class="lab-cabecera"><span class="lab-etq">Lab 4</span><span class="lab-titulo">Conductor en un campo uniforme: esfera y cilindro</span></div>
+    <div class="lab-cuerpo">
+      <div class="lab-lienzo" id="lab-esfera-lienzo"></div>
+      <div class="lab-panel" id="lab-esfera-panel"></div>
+    </div>
+    <div class="lab-guia">
+      <p><strong>Qué observar:</strong> el campo uniforme $E_0\hat{\mathbf z}$ (de abajo arriba) se deforma alrededor del conductor. El anillo coloreado es $\sigma(\theta)$ (rojo positivo, azul negativo).</p>
+      <ul>
+        <li>Las líneas llegan siempre <em>perpendiculares</em> a la superficie, como exige un conductor.</li>
+        <li>Mueve la sonda hasta el polo: $E=3E_0$ para la esfera y $2E_0$ para el cilindro. En el ecuador, $E=0$.</li>
+        <li>Desactiva el campo externo para ver solo el dipolo inducido (esfera) o la línea dipolar (cilindro).</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<!-- ============================ 4. EJEMPLOS ============================ -->
+<section class="etapa" id="ejemplos" data-corto="Ejemplos">
+  <h2>Ejemplos resueltos</h2>
+
+  <div class="ejemplo">
+    <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 1 <span class="nombre">Carga frente a una placa metálica</span></span></div>
+    <div class="enunciado"><p>Una carga $q=2.0$ nC está a $d=5.0$ cm de una gran placa metálica conectada a tierra. Calcula la fuerza sobre la carga, la densidad de carga inducida justo debajo de ella y el trabajo necesario para llevarla al infinito.</p></div>
+    <div class="solucion" data-pasos>
+      <div class="paso"><p><strong>Fuerza</strong> (la de la imagen $-q$ a distancia $2d$): $F=\dfrac{kq^2}{(2d)^2}=\dfrac{8.988\times10^9\times(2.0\times10^{-9})^2}{0.10^2}=3.60\times10^{-6}$ N, atractiva.</p></div>
+      <div class="paso"><p><strong>Densidad inducida</strong> en $\varrho=0$: $\sigma=-\dfrac{q}{2\pi d^2}=-\dfrac{2.0\times10^{-9}}{2\pi\times0.0025}=-1.27\times10^{-7}\ \mathrm{C/m^2}$.</p></div>
+      <div class="paso"><p><strong>Trabajo.</strong> La energía del sistema es $W=-\dfrac{kq^2}{4d}=-1.80\times10^{-7}$ J; para llevar la carga al infinito hay que aportar $+1.80\times10^{-7}$ J.</p>
+        <p class="por-que">Control: es la mitad de la energía del par $q,-q$ a distancia $2d$, $-kq^2/(2d)=-3.6\times10^{-7}$ J, como se dedujo en 2.3.</p>
+        <span class="resultado">$F=3.6\ \mu$N; $\sigma(0)=-1.27\times10^{-7}$ C/m²; trabajo $1.8\times10^{-7}$ J</span></div>
+    </div>
+  </div>
+
+  <div class="ejemplo">
+    <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 2 <span class="nombre">Carga frente a una esfera a tierra</span></span></div>
+    <div class="enunciado"><p>Una esfera conductora de radio $R=10$ cm está a tierra. Una carga $q=1.0$ nC está a $a=30$ cm de su centro. Halla la carga imagen, su posición, la carga total inducida en la esfera y la fuerza sobre $q$.</p></div>
+    <div class="solucion" data-pasos>
+      <div class="paso"><p>$q'=-\dfrac{R}{a}q=-\dfrac{0.10}{0.30}\times1.0\ \mathrm{nC}=-0.333$ nC, situada a $b=\dfrac{R^2}{a}=\dfrac{0.01}{0.30}=3.33$ cm del centro, hacia la carga.</p></div>
+      <div class="paso"><p>La carga total inducida en la superficie es igual a $q'$: $-0.333$ nC. Solo un tercio de las líneas de $q$ termina en la esfera; la esfera recibe carga desde tierra.</p></div>
+      <div class="paso"><p>$F=\dfrac{k\,q\,q'}{(a-b)^2}=\dfrac{8.988\times10^9\times10^{-9}\times(-0.333\times10^{-9})}{(0.2667)^2}=-4.21\times10^{-8}$ N (atractiva).</p>
+        <p class="por-que">Comprobación con la fórmula cerrada: $kq^2Ra/(a^2-R^2)^2=8.988\times10^{-9}\times0.03/0.0064=4.21\times10^{-8}$ N ✓.</p>
+        <span class="resultado">$q'=-0.333$ nC en $b=3.33$ cm; $F\approx4.2\times10^{-8}$ N hacia la esfera</span></div>
+    </div>
+  </div>
+
+  <div class="ejemplo">
+    <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 3 <span class="nombre">Centro de una caja cuadrada</span></span></div>
+    <div class="enunciado"><p>Un tubo metálico largo de sección cuadrada tiene la cara superior aislada de las demás y a $V_0=100$ V; las otras tres están a tierra. Calcula el potencial en el eje del tubo con la serie y compáralo con el argumento de simetría.</p></div>
+    <div class="solucion" data-pasos>
+      <div class="paso"><p>En el centro, $x=a/2$, $y=b/2=a/2$: $V=\dfrac{4V_0}{\pi}\displaystyle\sum_{n\ \text{impar}}\frac{\sin(n\pi/2)}{n}\frac{\sinh(n\pi/2)}{\sinh(n\pi)}$.</p></div>
+      <div class="paso"><p>Términos: $n=1$: $\frac{4}{\pi}\times\frac{2.3013}{11.549}=0.25372$; $n=3$: $-\frac{4}{3\pi}\times\frac{55.654}{6195.8}=-0.003813$; $n=5$: $+0.0000989$… La suma converge a $0.25000$.</p></div>
+      <div class="paso"><p><strong>Simetría.</strong> Con las cuatro caras a $V_0$, $V\equiv V_0$. Las cuatro configuraciones «una cara a $V_0$» son rotaciones unas de otras y dan el mismo valor en el centro; su suma es $V_0$. Luego cada una da $V_0/4$ ✓.</p>
+        <span class="resultado">$V(\text{centro})=V_0/4=25$ V</span></div>
+    </div>
+  </div>
+
+  <div class="ejemplo">
+    <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 4 <span class="nombre">Bola metálica en un campo intenso</span></span></div>
+    <div class="enunciado"><p>Una bola metálica de $1.0$ cm de radio está en un campo uniforme de $1.0\times10^5$ V/m. ¿Cuál es el campo máximo en su superficie, la densidad de carga máxima y su momento dipolar inducido? ¿Saltarán chispas (ruptura del aire $\approx3\times10^6$ V/m)?</p></div>
+    <div class="solucion" data-pasos>
+      <div class="paso"><p>$E_{\max}=3E_0=3.0\times10^5$ V/m en los polos y $\sigma_{\max}=3\varepsilon_0E_0=3\times8.854\times10^{-12}\times10^5=2.66\times10^{-6}\ \mathrm{C/m^2}$.</p></div>
+      <div class="paso"><p>$p=4\pi\varepsilon_0R^3E_0=1.113\times10^{-10}\times10^{-6}\times10^{5}=1.11\times10^{-11}$ C·m.</p></div>
+      <div class="paso"><p>$3\times10^5\ \mathrm{V/m}\ll3\times10^6$ V/m: no hay ruptura. Haría falta $E_0\approx10^6$ V/m. Para una punta afilada el factor de amplificación es mucho mayor que 3, y la descarga empieza con campos externos bastante menores.</p>
+        <span class="resultado">$E_{\max}=3.0\times10^5$ V/m, $\sigma_{\max}=2.7\ \mu$C/m², $p=1.1\times10^{-11}$ C·m; sin ruptura</span></div>
+    </div>
+  </div>
+</section>
+
+<!-- ============================ 5. EJERCICIOS ============================ -->
+<section class="etapa" id="ejercicios" data-corto="Ejercicios">
+  <h2>Ejercicios guiados</h2>
+  <p>Toma $k=8.988\times10^9\ \mathrm{N\,m^2/C^2}$.</p>
+
+  <div class="ejercicio">
+    <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 1</span><span class="nivel nivel-1">básico</span></div>
+    <p>Una carga de $1.0$ nC está a $10$ cm de un plano conductor a tierra. ¿Con qué fuerza es atraída?</p>
+    <details class="pista"><summary>Pista</summary><div><p>La imagen $-q$ está a $10$ cm al otro lado: la distancia entre carga e imagen es $20$ cm.</p></div></details>
+    <div class="comprobar" data-tipo="num" data-respuesta="2.247e-7" data-tol="0.01" data-etiqueta="$F=$" data-unidad="N"></div>
+    <details class="solucion"><summary>Solución</summary><div><p>$F=kq^2/(2d)^2=8.988\times10^9\times10^{-18}/0.04=2.25\times10^{-7}$ N.</p></div></details>
+  </div>
+
+  <div class="ejercicio">
+    <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 2</span><span class="nivel nivel-2">intermedio</span></div>
+    <p>Para la carga frente al plano, ¿qué fracción de la carga inducida total se encuentra dentro del círculo de radio $\varrho=d$ centrado bajo la carga?</p>
+    <details class="pista"><summary>Pista</summary><div><p>Integra $\sigma(\varrho)=-qd/[2\pi(\varrho^2+d^2)^{3/2}]$ en anillos de $0$ a $\varrho$: $Q(\varrho)=-q\left[1-d/\sqrt{\varrho^2+d^2}\right]$.</p></div></details>
+    <div class="comprobar" data-tipo="num" data-respuesta="0.29289" data-tol="0.005" data-etiqueta="Fracción $=$"></div>
+    <details class="solucion"><summary>Solución</summary><div><p>Con $\varrho=d$: $1-1/\sqrt2=0.293$. Menos de un tercio de la carga inducida está bajo un círculo de radio $d$; la distribución tiene una cola larga $\propto\varrho^{-3}$. Para encerrar el 90 % hace falta $\varrho\approx10d$.</p></div></details>
+  </div>
+
+  <div class="ejercicio">
+    <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 3</span><span class="nivel nivel-1">básico</span></div>
+    <p>Una carga $q$ está a $15$ cm del centro de una esfera a tierra de radio $5$ cm. Da el cociente $q'/q$ y la distancia $b$ de la imagen al centro.</p>
+    <details class="pista"><summary>Pista</summary><div><p>$q'=-Rq/a$, $b=R^2/a$.</p></div></details>
+    <div class="comprobar" data-tipo="num" data-respuesta="-1/3" data-tol="0.005" data-etiqueta="$q'/q=$"></div>
+    <div class="comprobar" data-tipo="num" data-respuesta="1.6667" data-tol="0.005" data-etiqueta="$b=$" data-unidad="cm"></div>
+    <details class="solucion"><summary>Solución</summary><div><p>$q'/q=-5/15=-1/3$ y $b=25/15=1.667$ cm.</p></div></details>
+  </div>
+
+  <div class="ejercicio">
+    <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 4</span><span class="nivel nivel-2">intermedio</span></div>
+    <p>En una ranura semiinfinita de anchura $a=1$ ($0\lt x\lt1$, $y\gt0$) con paredes a tierra y $V\to0$ cuando $y\to\infty$, el modo de separación con $X(x)=\sin(2\pi x)$ se multiplica por una función $Y(y)$ con $Y(0)=1$. Escribe $Y(y)$.</p>
+    <details class="pista"><summary>Pista</summary><div><p>$Y''=k^2Y$ con $k=2\pi$; de las dos exponenciales, solo una se anula en el infinito.</p></div></details>
+    <div class="comprobar" data-tipo="expr" data-respuesta="exp(-2*pi*y)" data-vars="y" data-dominio='{"y":[0,1]}' data-etiqueta="$Y(y)=$"></div>
+    <details class="solucion"><summary>Solución</summary><div><p>$Y=A\e^{2\pi y}+B\e^{-2\pi y}$; la condición en el infinito impone $A=0$ y $Y(0)=1$ da $Y=\e^{-2\pi y}$. Cada modo $n$ decae con longitud característica $a/(n\pi)$: los detalles finos del potencial en la base se «olvidan» muy deprisa.</p></div></details>
+  </div>
+
+  <div class="ejercicio">
+    <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 5</span><span class="nivel nivel-2">intermedio</span></div>
+    <p>Un tubo de sección cuadrada tiene dos caras <em>contiguas</em> a $V_0$ y las otras dos a tierra. ¿Cuánto vale el potencial en el centro, en unidades de $V_0$?</p>
+    <details class="pista"><summary>Pista</summary><div><p>Superposición y el resultado del Ejemplo 3.</p></div></details>
+    <div class="comprobar" data-tipo="num" data-respuesta="0.5" data-tol="0.001" data-etiqueta="$V/V_0=$"></div>
+    <details class="solucion"><summary>Solución</summary><div><p>Es la suma de dos problemas «una cara a $V_0$», cada uno con $V_0/4$ en el centro: $V=V_0/2$. El resultado no depende de si las caras son contiguas u opuestas.</p></div></details>
+  </div>
+
+  <div class="ejercicio">
+    <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 6</span><span class="nivel nivel-3">avanzado</span></div>
+    <p>Una esfera conductora <em>aislada y neutra</em> de radio $R=10$ cm tiene una carga $q=1.0$ nC a $a=20$ cm de su centro. Calcula el módulo de la fuerza sobre la carga.</p>
+    <details class="pista"><summary>Pista 1</summary><div><p>Dos imágenes: $q'=-qR/a$ en $b=R^2/a$ y $q''=+qR/a$ en el centro.</p></div></details>
+    <details class="pista"><summary>Pista 2</summary><div><p>$F=kq^2\dfrac Ra\left[\dfrac{1}{(a-b)^2}-\dfrac1{a^2}\right]$.</p></div></details>
+    <div class="comprobar" data-tipo="num" data-respuesta="8.738e-8" data-tol="0.01" data-etiqueta="$|F|=$" data-unidad="N"></div>
+    <details class="solucion"><summary>Solución</summary><div><p>$R/a=0.5$, $b=5$ cm. $F=8.988\times10^9\times10^{-18}\times0.5\left[\frac1{0.0225}-\frac1{0.04}\right]=8.988\times10^{-9}\times0.5\times19.44=8.74\times10^{-8}$ N, atractiva. A grandes distancias decae como $1/a^5$: es la fuerza entre una carga y el dipolo que ella misma induce.</p></div></details>
+  </div>
+</section>
+
+<!-- ============================ 6. EVALUACIÓN ============================ -->
+<section class="etapa" id="evaluacion" data-corto="Evaluación">
+  <h2>Evaluación</h2>
+  <p>Responde y comprueba cada pregunta: verás la explicación al instante. Cada intento cambia el orden de las opciones y algunos datos numéricos. La clase se considera superada con un 70 %.</p>
+  <div class="quiz" data-quiz="3.1.2"></div>
+</section>
+
+<!-- ============================ RESUMEN ============================ -->
+<section id="resumen">
+  <h2>Resumen</h2>
+  <div class="resumen-lista">
+    <div class="formula-resumen">Problema: $\nabla^2V=-\rho/\varepsilon_0$ en $\mathcal V$ con $V$ (Dirichlet) o $\partial V/\partial n$ (Neumann) en $\partial\mathcal V$ $\Rightarrow$ solución única</div>
+    <div class="formula-resumen">Valor medio: $V(\mathbf r_0)=\langle V\rangle_{\text{esfera}}$; sin extremos interiores; Earnshaw</div>
+    <div class="formula-resumen">Plano: imagen $-q$ en $-d$; $\ \sigma=-\dfrac{qd}{2\pi(\varrho^2+d^2)^{3/2}}$; $\ F=\dfrac{kq^2}{4d^2}$; $\ W=-\dfrac{kq^2}{4d}$</div>
+    <div class="formula-resumen">Esfera a tierra: $q'=-\dfrac Raq$ en $b=\dfrac{R^2}{a}$; neutra aislada: además $+\dfrac Raq$ en el centro</div>
+    <div class="formula-resumen">Caja: $V=\dfrac{4V_0}{\pi}\displaystyle\sum_{n\,\text{impar}}\frac1n\sin\frac{n\pi x}{a}\frac{\sinh(n\pi y/a)}{\sinh(n\pi b/a)}$</div>
+    <div class="formula-resumen">Esfera en $E_0$: $V=-E_0\left(r-\dfrac{R^3}{r^2}\right)\cos\theta$, $\ \sigma=3\varepsilon_0E_0\cos\theta$, $\ p=4\pi\varepsilon_0R^3E_0$</div>
+    <div class="formula-resumen">Relajación: $V_{ij}=\frac14\sum_{\text{vecinos}}V+\frac{h^2\rho_{ij}}{4\varepsilon_0}$; SOR con $\omega_{\text{ópt}}\approx2/(1+\sin(\pi/N))$</div>
+  </div>
+  <ul>
+    <li>La unicidad convierte cualquier conjetura que cumpla la ecuación y las condiciones en la solución.</li>
+    <li>Las imágenes construyen funciones de Green para geometrías simples; la separación de variables, para fronteras coordenadas; la relajación, para cualquier forma.</li>
+    <li>Los conductores amplifican el campo en sus zonas convexas: factor 3 en una esfera, 2 en un cilindro, mucho más en una punta.</li>
+  </ul>
+</section>
+
+<section id="referencias">
+  <h2>Referencias y lecturas</h2>
+  <ul class="referencias">
+    <li>D. J. Griffiths, <em>Introduction to Electrodynamics</em>, 4.ª ed., Cambridge University Press, 2017, cap. 3.</li>
+    <li>J. D. Jackson, <em>Classical Electrodynamics</em>, 3.ª ed., Wiley, 1999, caps. 1–3.</li>
+    <li>W. R. Smythe, <em>Static and Dynamic Electricity</em>, 3.ª ed., McGraw-Hill, 1968 (catálogo clásico de problemas de imágenes).</li>
+    <li>W. H. Press, S. A. Teukolsky, W. T. Vetterling y B. P. Flannery, <em>Numerical Recipes</em>, 3.ª ed., Cambridge University Press, 2007 (métodos de relajación y SOR).</li>
+    <li>S. Earnshaw, «On the nature of the molecular forces which regulate the constitution of the luminiferous ether», <em>Trans. Camb. Phil. Soc.</em> 7, 97 (1842).</li>
+  </ul>
+</section>
+
+</article>
+</main>
+
+<script>
+Curso.alCargar(function () {
+  'use strict';
+  const fmt = Curso.fmt, K = Num.CONST.ke, EPS0 = Num.CONST.eps0;
+
+  function campoP(cs, x, y) { let ex = 0, ey = 0; cs.forEach(function (c) { const dx = x - c.x, dy = y - c.y, r2 = dx * dx + dy * dy; if (r2 < 1e-12) return; const f = c.q / (r2 * Math.sqrt(r2)); ex += f * dx; ey += f * dy; }); return [ex, ey]; }
+  function potP(cs, x, y) { let v = 0; cs.forEach(function (c) { v += c.q / Math.max(Math.hypot(x - c.x, y - c.y), 1e-6); }); return v; }
+  /* Línea desde (x,y) siguiendo E (sentido s) con RK4, hasta salir de la caja o entrar en una zona prohibida */
+  function trazar(F, x, y, s, caja, prohibido, ds, max) {
+    const pts = [[x, y]]; ds = ds || 0.01; max = max || 1500;
+    function d(px, py) { const e = F(px, py), m = Math.hypot(e[0], e[1]); return m > 0 ? [s * e[0] / m, s * e[1] / m] : [0, 0]; }
+    for (let k = 0; k < max; k++) {
+      const a = d(x, y), b = d(x + a[0] * ds / 2, y + a[1] * ds / 2), c = d(x + b[0] * ds / 2, y + b[1] * ds / 2), e = d(x + c[0] * ds, y + c[1] * ds);
+      x += ds * (a[0] + 2 * b[0] + 2 * c[0] + e[0]) / 6; y += ds * (a[1] + 2 * b[1] + 2 * c[1] + e[1]) / 6;
+      pts.push([x, y]);
+      if (x < caja[0] || x > caja[1] || y < caja[2] || y > caja[3]) break;
+      if (prohibido(x, y)) break;
+    }
+    return pts;
+  }
+  function flechaEn(q, pts, color) { if (pts.length < 14) return; const k = Math.floor(pts.length / 2), a = pts[k - 3], b = pts[k + 3]; q.arrow(a[0], a[1], b[0], b[1], { color: color, width: 1.2, head: 7 }); }
+
+  /* ---------- Figuras de la introducción ---------- */
+  (function () {
+    const cs = [{ x: 0.6, y: 0, q: 1 }, { x: -0.6, y: 0, q: -1 }];
+    const F = function (x, y) { return campoP(cs, x, y); };
+    const L = []; for (let i = 0; i < 16; i++) { const a = 2 * Math.PI * (i + 0.5) / 16; L.push(trazar(F, 0.6 + 0.04 * Math.cos(a), 0.04 * Math.sin(a), 1, [-0.01, 2.2, -1.3, 1.3], function (x) { return x < 0; })); }
+    new Viz.Plot2D('#fig-intro-imagen', { xmin: -0.3, xmax: 2, ymin: -1.1, ymax: 1.1, equal: true, height: 240, axes: false, grid: false,
+      draw: function (p) {
+        p.rect(-0.3, -1.1, 0.3, 2.2, { color: 'gris', fill: 'gris', fillAlpha: 0.35, width: 0 });
+        p.contour(function (x, y) { return x < 0 ? NaN : potP(cs, x, y); }, [0.25, 0.5, 1, 2, 4], { color: 'gris', dash: [4, 3], width: 1 });
+        L.forEach(function (pts) { p.path(pts, { color: 0, width: 1.3 }); flechaEn(p, pts, 0); });
+        p.point(0.6, 0, { r: 7, color: 1 });
+        p.text('V = 0', -0.15, 0.9, { size: 11, color: 'texto' });
+      } });
+    new Viz.Plot2D('#fig-intro-caja', { xmin: -0.05, xmax: 1.05, ymin: -0.05, ymax: 1.05, equal: true, height: 240, axes: false, grid: false,
+      draw: function (p) {
+        const V = function (x, y) { let s = 0; for (let n = 1; n < 60; n += 2) s += 4 / (n * Math.PI) * Math.sin(n * Math.PI * x) * Math.exp(n * Math.PI * (y - 1)) * (1 - Math.exp(-2 * n * Math.PI * y)) / (1 - Math.exp(-2 * n * Math.PI)); return (x < 0 || x > 1 || y < 0 || y > 1) ? NaN : s; };
+        p.heatmap(V, { colormap: 'magma', min: 0, max: 1, res: 4 });
+        p.contour(V, [0.05, 0.1, 0.2, 0.3, 0.5, 0.7], { color: 'texto', width: 1, n: 60 });
+        p.rect(0, 0, 1, 1, { color: 'texto', width: 2 });
+        p.line(0, 1, 1, 1, { color: 1, width: 4 });
+        p.text('V₀', 0.5, 1.03, { size: 11, color: 1, bold: true });
+      } });
+  })();
+
+  /* ---------- Lab 1: imágenes ---------- */
+  (function () {
+    const S = { modo: 'plano', q: 1, R: 0.5, imagen: true };
+    const real = { x: 0.7, y: 0.1 };
+    const p = new Viz.Plot2D('#lab-img-lienzo', { xmin: -1.6, xmax: 1.6, ymin: -1, ymax: 1, equal: true, height: 380, axes: false, grid: false });
+    function imagenes() {
+      if (S.modo === 'plano') return [{ x: -real.x, y: real.y, q: -S.q }];
+      const a = Math.hypot(real.x, real.y), b = S.R * S.R / a, ux = real.x / a, uy = real.y / a;
+      const L = [{ x: b * ux, y: b * uy, q: -S.q * S.R / a }];
+      if (S.modo === 'neutra') L.push({ x: 0, y: 0, q: S.q * S.R / a });
+      return L;
+    }
+    function dentro(x, y) { return S.modo === 'plano' ? x < 0 : Math.hypot(x, y) < S.R; }
+    function todas() { return [{ x: real.x, y: real.y, q: S.q }].concat(imagenes()); }
+    function sigma(x, y) {   // σ/(ε0) en unidades del lab: -∂V/∂n hacia la región física = E·n
+      const e = campoP(todas(), x, y);
+      if (S.modo === 'plano') return e[0];
+      const r = Math.hypot(x, y); return (e[0] * x + e[1] * y) / r;
+    }
+    let lineas = null;
+    p.draw = function (q) {
+      const cs = todas(), F = function (x, y) { return campoP(cs, x, y); };
+      if (S.modo === 'plano') q.rect(-1.6, -1, 1.6, 2, { color: 'gris', fill: 'gris', fillAlpha: 0.3, width: 0 });
+      else q.circle(0, 0, S.R, { color: 'gris', fill: 'gris', fillAlpha: 0.3, width: 0 });
+      q.contour(function (x, y) { return dentro(x, y) ? NaN : potP(cs, x, y); }, [-1, -0.5, -0.25, 0.25, 0.5, 1, 2, 4, 8], { color: 'gris', dash: [4, 3], width: 1, n: 110 });
+      if (!lineas) {
+        lineas = []; const n = 20;
+        for (let i = 0; i < n; i++) { const a = 2 * Math.PI * (i + 0.5) / n; lineas.push(trazar(F, real.x + 0.03 * Math.cos(a), real.y + 0.03 * Math.sin(a), 1, [-1.8, 1.8, -1.2, 1.2], dentro, 0.01, 1200)); }
+      }
+      lineas.forEach(function (pts) { q.path(pts, { color: 0, width: 1.3 }); flechaEn(q, pts, 0); });
+      // densidad inducida sobre el conductor
+      const N = 140;
+      if (S.modo === 'plano') {
+        let mx = 0; const vals = [];
+        for (let k = 0; k < N; k++) { const y = -1 + 2 * (k + 0.5) / N; const s = sigma(0, y); vals.push(s); mx = Math.max(mx, Math.abs(s)); }
+        vals.forEach(function (s, k) { const y0 = -1 + 2 * k / N, y1 = -1 + 2 * (k + 1) / N; q.line(0, y0, 0, y1, { color: s < 0 ? 0 : 1, width: 1 + 7 * Math.abs(s) / (mx || 1) }); });
+      } else {
+        let mx = 0; const vals = [];
+        for (let k = 0; k < N; k++) { const a = 2 * Math.PI * (k + 0.5) / N; const s = sigma(S.R * Math.cos(a), S.R * Math.sin(a)); vals.push(s); mx = Math.max(mx, Math.abs(s)); }
+        vals.forEach(function (s, k) { const a0 = 2 * Math.PI * k / N, a1 = 2 * Math.PI * (k + 1) / N; q.line(S.R * Math.cos(a0), S.R * Math.sin(a0), S.R * Math.cos(a1), S.R * Math.sin(a1), { color: s < 0 ? 0 : 1, width: 1 + 7 * Math.abs(s) / (mx || 1) }); });
+      }
+      if (S.imagen) imagenes().forEach(function (c) { q.point(c.x, c.y, { r: 4 + 4 * Math.min(1, Math.abs(c.q)), color: c.q > 0 ? 1 : 0, alpha: 0.55 }); q.text((c.q > 0 ? '+' : '') + c.q.toFixed(2) + 'q', c.x, c.y + 0.11, { size: 10, color: 'texto', bg: true }); });
+    };
+    const h = p.handle({ x: real.x, y: real.y, r: 9, color: 1, label: 'q', onDrag: function (x, y) { real.x = x; real.y = y; lineas = null; act(); },
+      constrain: function (x, y) {
+        x = Math.max(-1.5, Math.min(1.5, x)); y = Math.max(-0.92, Math.min(0.92, y));
+        if (S.modo === 'plano') x = Math.max(0.12, x);
+        else { const r = Math.hypot(x, y), rmin = S.R + 0.12; if (r < rmin) { x *= rmin / (r || 1); y *= rmin / (r || 1); if (r === 0) { x = rmin; } } }
+        return [x, y];
+      } });
+    const ui = Viz.panel('#lab-img-panel');
+    ui.radio({ label: 'Conductor', options: [['plano', 'Plano a tierra'], ['esfera', 'Esfera a tierra'], ['neutra', 'Esfera neutra']], value: S.modo, onChange: function (v) { S.modo = v; const c = h.constrain(real.x, real.y); real.x = h.x = c[0]; real.y = h.y = c[1]; lineas = null; p.redraw(); act(); } });
+    ui.slider({ label: 'Radio de la esfera $R$', min: 0.2, max: 0.7, step: 0.01, value: S.R, unit: 'm', onInput: function (v) { S.R = v; const c = h.constrain(real.x, real.y); real.x = h.x = c[0]; real.y = h.y = c[1]; lineas = null; p.redraw(); act(); } });
+    ui.checkbox({ label: 'Mostrar cargas imagen', value: true, onChange: function (v) { S.imagen = v; p.redraw(); } });
+    const L = ui.readouts([['d', 'Distancia $d$ o $a$'], ['im', 'Imagen(es)'], ['qi', 'Carga inducida (integrada)'], ['F', 'Fuerza (con $q=1$ nC, en m)']]);
+    function act() {
+      const qn = 1e-9;
+      let qind = 0;
+      if (S.modo === 'plano') {
+        // ∫ σ dA sobre el plano x=0 (3D): σ = ε0 E_x, en anillos alrededor del pie de la carga
+        const d = real.x; qind = Num.gaussLegendre(function (u) { const rho = u / (1 - u); const e = -2 * d / Math.pow(rho * rho + d * d, 1.5); return e * 2 * Math.PI * rho / ((1 - u) * (1 - u)); }, 0, 1, 40) / (4 * Math.PI);
+        L.set('d', fmt(d, 3) + ' m');
+        L.set('im', '$-q$ en $x=' + (-d).toFixed(2) + '$');
+        L.set('F', fmt(K * qn * qn / (4 * d * d), 3) + ' N');
+      } else {
+        const a = Math.hypot(real.x, real.y), b = S.R * S.R / a;
+        qind = S.modo === 'esfera' ? -S.R / a : 0;
+        // integración numérica sobre la esfera 3D de σ/ε0 = E_r (comprobación)
+        const ux = real.x / a, uy = real.y / a, cs = todas();
+        let s = 0; const NT = 40;
+        for (let i = 0; i < NT; i++) { const th = Math.PI * (i + 0.5) / NT; const z = S.R * Math.cos(th), rr = S.R * Math.sin(th);
+          // eje de simetría = dirección de la carga; integramos en θ alrededor de ese eje (azimut trivial)
+          let er = 0; cs.forEach(function (c) { const cpar = c.x * ux + c.y * uy; const dz = z - cpar, d2 = dz * dz + rr * rr; er += c.q * (z * dz + rr * rr) / (S.R * Math.pow(d2, 1.5)); });
+          s += er * 2 * Math.PI * S.R * S.R * Math.sin(th) * Math.PI / NT; }
+        qind = s / (4 * Math.PI) / S.q;
+        L.set('d', fmt(a, 3) + ' m');
+        L.set('im', fmt(-S.R / a, 3) + '$\\,q$ en $b=' + b.toFixed(3) + '$ m' + (S.modo === 'neutra' ? '; $+' + (S.R / a).toFixed(3) + 'q$ en el centro' : ''));
+        let F = -S.R / a / Math.pow(a - b, 2) + (S.modo === 'neutra' ? S.R / a / (a * a) : 0);
+        L.set('F', fmt(Math.abs(K * qn * qn * F), 3) + ' N (atractiva)');
+      }
+      L.set('qi', fmt(Math.abs(qind) < 5e-4 ? 0 : qind, 3) + '$\\,q$');
+    }
+    act();
+  })();
+
+  /* ---------- Lab 2: relajación ---------- */
+  (function () {
+    const NX = 73, NY = 49;
+    let V = new Float64Array(NX * NY), fijo = new Uint8Array(NX * NY), valor = new Float64Array(NX * NY);
+    const S = { geo: 'caja', w: 1.85, inicio: 'cero', iter: 0 };
+    let hist = [], sondaV = 0;
+    const id = function (i, j) { return j * NX + i; };
+    function geometria() {
+      fijo.fill(0); valor.fill(0);
+      for (let i = 0; i < NX; i++) { fijo[id(i, 0)] = 1; fijo[id(i, NY - 1)] = 1; }
+      for (let j = 0; j < NY; j++) { fijo[id(0, j)] = 1; fijo[id(NX - 1, j)] = 1; }
+      if (S.geo === 'caja') { for (let i = 1; i < NX - 1; i++) valor[id(i, NY - 1)] = 1; }
+      else if (S.geo === 'condensador') {
+        for (let i = 22; i <= 50; i++) { fijo[id(i, 16)] = 1; valor[id(i, 16)] = -1; fijo[id(i, 32)] = 1; valor[id(i, 32)] = 1; }
+      } else if (S.geo === 'punta') {
+        for (let j = 20; j < NY - 1; j++) { const w = Math.round((j - 20) * 0.45); for (let i = 36 - w; i <= 36 + w; i++) { fijo[id(i, j)] = 1; valor[id(i, j)] = 1; } }
+      } else if (S.geo === 'L') {
+        for (let i = 1; i < NX - 1; i++) { fijo[id(i, NY - 1)] = 1; valor[id(i, NY - 1)] = 0; }
+        for (let i = 10; i <= 62; i++) { fijo[id(i, 12)] = 1; valor[id(i, 12)] = 1; }
+        for (let j = 12; j <= 38; j++) { fijo[id(10, j)] = 1; valor[id(10, j)] = 1; }
+        for (let i = 40; i <= 46; i++) for (let j = 26; j <= 32; j++) { fijo[id(i, j)] = 1; valor[id(i, j)] = -0.5; }
+      }
+    }
+    function reiniciar() {
+      geometria();
+      const r = Num.rng(S.inicio === 'aleatorio' ? Math.floor(Math.random() * 1e6) : 1);
+      for (let k = 0; k < NX * NY; k++) V[k] = fijo[k] ? valor[k] : (S.inicio === 'aleatorio' ? r.uniform(-1, 1) : 0);
+      S.iter = 0; hist = [];
+    }
+    function barrido() {
+      let dmax = 0;
+      for (let j = 1; j < NY - 1; j++) for (let i = 1; i < NX - 1; i++) {
+        const k = id(i, j); if (fijo[k]) continue;
+        const m = 0.25 * (V[k + 1] + V[k - 1] + V[k + NX] + V[k - NX]), d = m - V[k];
+        V[k] += S.w * d; if (Math.abs(d) > dmax) dmax = Math.abs(d);
+      }
+      S.iter++; hist.push(Math.log10(Math.max(dmax, 1e-16)));
+      return dmax;
+    }
+    function muestra(x, y) {  // x∈[0,72], y∈[0,48] coordenadas de malla
+      const i = Math.max(0, Math.min(NX - 2, Math.floor(x))), j = Math.max(0, Math.min(NY - 2, Math.floor(y))), u = x - i, v = y - j;
+      return (1 - u) * (1 - v) * V[id(i, j)] + u * (1 - v) * V[id(i + 1, j)] + (1 - u) * v * V[id(i, j + 1)] + u * v * V[id(i + 1, j + 1)];
+    }
+    const pm = new Viz.Plot2D('#lab-relax-mapa', { xmin: 0, xmax: 72, ymin: 0, ymax: 48, equal: true, height: 300, axes: false, grid: false });
+    const sonda = { x: 36, y: 24 };
+    pm.draw = function (q) {
+      q.heatmap(muestra, { colormap: 'coolwarm', min: -1, max: 1, res: 4 });
+      q.contour(muestra, [-0.75, -0.5, -0.25, -0.1, 0.1, 0.25, 0.5, 0.75], { color: 'texto', width: 0.9, n: 72 });
+      for (let j = 0; j < NY; j++) for (let i = 0; i < NX; i++) { const k = id(i, j); if (fijo[k] && valor[k] !== 0) q.rect(i - 0.5, j - 0.5, 1, 1, { color: valor[k] > 0 ? 1 : 0, fill: valor[k] > 0 ? 1 : 0, fillAlpha: 0.9, width: 0 }); }
+      q.rect(0, 0, 72, 48, { color: 'texto', width: 2 });
+    };
+    pm.handle({ x: sonda.x, y: sonda.y, r: 6, color: 2, label: 'sonda', onDrag: function (x, y) { sonda.x = x; sonda.y = y; act(); }, constrain: function (x, y) { return [Math.max(1, Math.min(71, x)), Math.max(1, Math.min(47, y))]; } });
+    const pc = new Viz.Plot2D('#lab-relax-conv', { xmin: 0, xmax: 400, ymin: -12, ymax: 0, height: 300, xlabel: 'barridos', ylabel: 'log₁₀ cambio máx.' });
+    pc.draw = function (q) {
+      if (hist.length > 1) q.path(hist.map(function (v, i) { return [i + 1, v]; }), { color: 0, width: 2 });
+      q.hline(-6, { color: 'gris', width: 1 });
+    };
+    const ui = Viz.panel('#lab-relax-panel');
+    ui.select({ label: 'Geometría', options: [['caja', 'Caja con tapa a V₀'], ['condensador', 'Condensador en caja a tierra'], ['punta', 'Punta frente a plano'], ['L', 'Electrodos irregulares']], value: S.geo, onChange: function (v) { S.geo = v; reiniciar(); pm.redraw(); pc.redraw(); act(); } });
+    ui.slider({ label: 'Sobrerrelajación $\\omega$', min: 1, max: 1.98, step: 0.01, value: S.w, onInput: function (v) { S.w = v; } });
+    ui.radio({ label: 'Conjetura inicial', options: [['cero', 'Ceros'], ['aleatorio', 'Aleatoria']], value: 'cero', onChange: function (v) { S.inicio = v; reiniciar(); pm.redraw(); pc.redraw(); act(); } });
+    const anim = Viz.anim(function () {
+      if (S.iter >= 400) { anim.pause(); return; }
+      for (let k = 0; k < 4; k++) barrido();
+      pm.redraw(); pc.redraw(); act();
+    }, { el: '#lab-relax', autoplay: true });
+    ui.buttons([{ label: '❚❚ / ▶', primary: true, onClick: function () { anim.toggle(); } }, { label: 'Reiniciar', onClick: function () { reiniciar(); pm.redraw(); pc.redraw(); act(); anim.play(); } }]);
+    const L = ui.readouts([['it', 'Barridos'], ['res', 'Cambio máximo último barrido'], ['vs', '$V/V_0$ en la sonda'], ['vc', 'Exacto (caja, centro)']]);
+    function act() {
+      L.set('it', String(S.iter));
+      L.set('res', hist.length ? fmt(Math.pow(10, hist[hist.length - 1]), 2) : '—');
+      L.set('vs', muestra(sonda.x, sonda.y).toFixed(4));
+      // serie discreta exacta de la caja continua en el centro, para a = 72, b = 48
+      let s = 0; for (let n = 1; n < 80; n += 2) s += 4 / (n * Math.PI) * Math.sin(n * Math.PI / 2) * Math.sinh(n * Math.PI * 24 / 72) / Math.sinh(n * Math.PI * 48 / 72);
+      L.set('vc', S.geo === 'caja' ? s.toFixed(4) : '—');
+    }
+    reiniciar(); act();
+  })();
+
+  /* ---------- Lab 3: serie de la caja ---------- */
+  (function () {
+    const S = { N: 5, b: 1, yc: 0.5 };
+    function V(x, y) {
+      let s = 0;
+      for (let k = 0; k < S.N; k++) { const n = 2 * k + 1; s += 4 / (n * Math.PI) * Math.sin(n * Math.PI * x) * Math.exp(n * Math.PI * (y - S.b)) * (1 - Math.exp(-2 * n * Math.PI * y)) / (1 - Math.exp(-2 * n * Math.PI * S.b)); }
+      return s;
+    }
+    const pm = new Viz.Plot2D('#lab-serie-mapa', { xmin: -0.05, xmax: 1.05, ymin: -0.05, ymax: 1.55, equal: true, height: 300, axes: false, grid: false });
+    pm.draw = function (q) {
+      q.heatmap(function (x, y) { return (x < 0 || x > 1 || y < 0 || y > S.b) ? NaN : V(x, y); }, { colormap: 'magma', min: 0, max: 1.1, res: 5 });
+      q.contour(function (x, y) { return (x < 0 || x > 1 || y < 0 || y > S.b) ? NaN : V(x, y); }, [0.05, 0.1, 0.25, 0.5, 0.75, 1], { color: 'texto', width: 1, n: 50 });
+      q.rect(0, 0, 1, S.b, { color: 'texto', width: 2 });
+      q.line(0, S.b, 1, S.b, { color: 1, width: 4 });
+      q.line(0, S.yc * S.b, 1, S.yc * S.b, { color: 2, width: 1.6, dash: [5, 4] });
+    };
+    const pc = new Viz.Plot2D('#lab-serie-corte', { xmin: 0, xmax: 1, ymin: -0.1, ymax: 1.25, height: 300, xlabel: 'x / a', ylabel: 'V / V₀' });
+    pc.draw = function (q) {
+      if (S.yc >= 0.999) q.hline(1, { color: 'gris', width: 1.2 });
+      q.fn(function (x) { return V(x, S.yc * S.b); }, { color: 2, width: 2.2, samples: 600 });
+    };
+    const ui = Viz.panel('#lab-serie-panel');
+    ui.slider({ label: 'Términos $N$ (impares)', min: 1, max: 60, step: 1, value: S.N, onInput: function (v) { S.N = v; pm.redraw(); pc.redraw(); act(); } });
+    ui.slider({ label: 'Altura relativa $b/a$', min: 0.4, max: 1.5, step: 0.05, value: S.b, onInput: function (v) { S.b = v; pm.redraw(); pc.redraw(); act(); } });
+    ui.slider({ label: 'Corte $y/b$', min: 0, max: 1, step: 0.01, value: S.yc, onInput: function (v) { S.yc = v; pm.redraw(); pc.redraw(); act(); } });
+    const L = ui.readouts([['c', '$V/V_0$ en el centro'], ['m', 'Máximo del corte'], ['t', 'Peso del último término en el centro']]);
+    function act() {
+      L.set('c', V(0.5, S.b / 2).toFixed(5));
+      let mx = 0; for (let i = 0; i <= 600; i++) mx = Math.max(mx, V(i / 600, S.yc * S.b)); L.set('m', mx.toFixed(4));
+      const n = 2 * S.N - 1; L.set('t', fmt(Math.abs(4 / (n * Math.PI) * Math.exp(-n * Math.PI * S.b / 2)), 3));
+    }
+    act();
+  })();
+
+  /* ---------- Lab 4: conductor en campo uniforme ---------- */
+  (function () {
+    const S = { forma: 'esfera', E0: 1, R: 0.5, externo: true };
+    const sonda = { x: 0, y: 0.8 };
+    // En el plano xz (dibujado como x-y). Esfera: potencial 3D en un corte meridiano. Cilindro: problema 2D.
+    function E(x, z) {
+      const r2 = x * x + z * z, r = Math.sqrt(r2), R3 = Math.pow(S.R, 3), e0 = S.externo ? S.E0 : 0;
+      if (r < S.R) return [0, 0];
+      if (S.forma === 'esfera') {
+        // dipolo p ẑ con p/(4πε0) = R³E0: E = R³E0 (3 (ẑ·r̂) r̂ − ẑ)/r³
+        const c = z / r, f = R3 * S.E0 / (r2 * r);
+        return [f * 3 * c * x / r, e0 + f * (3 * c * z / r - 1)];
+      }
+      // cilindro: V = -E0 (s - R²/s) cos φ  →  dipolo lineal
+      const R2 = S.R * S.R, f = R2 * S.E0 / (r2 * r2);
+      return [f * 2 * x * z, e0 + f * (z * z - x * x)];
+    }
+    function Vp(x, z) {
+      const r = Math.hypot(x, z); if (r < S.R) return NaN;
+      const c = z / r, e0 = S.externo ? S.E0 : 0;
+      if (S.forma === 'esfera') return -e0 * r * c + S.E0 * Math.pow(S.R, 3) / (r * r) * c;
+      return -e0 * r * c + S.E0 * S.R * S.R / r * c;
+    }
+    const p = new Viz.Plot2D('#lab-esfera-lienzo', { xmin: -2, xmax: 2, ymin: -1.25, ymax: 1.25, equal: true, height: 360, axes: false, grid: false });
+    p.draw = function (q) {
+      q.contour(Vp, [-2, -1.5, -1, -0.6, -0.3, -0.1, 0.1, 0.3, 0.6, 1, 1.5, 2].map(function (v) { return v * S.E0; }), { color: 'gris', dash: [4, 3], width: 1, n: 120 });
+      const caja = [-2.1, 2.1, -1.35, 1.35], fuera = function (x, y) { return Math.hypot(x, y) < S.R * 1.002; };
+      if (S.externo) {
+        for (let i = 0; i < 17; i++) { const x0 = -1.92 + 3.84 * i / 16; const pts = trazar(E, x0, -1.24, 1, caja, fuera, 0.012, 600); q.path(pts, { color: 0, width: 1.3 }); flechaEn(q, pts, 0); }
+        // líneas que salen del hemisferio superior (completan la figura)
+        for (let i = 1; i < 10; i++) { const a = Math.PI * i / 10; const pts = trazar(E, S.R * 1.01 * Math.cos(a), S.R * 1.01 * Math.sin(a), 1, caja, fuera, 0.012, 600); q.path(pts, { color: 0, width: 1.3 }); }
+      } else {
+        for (let i = 1; i < 12; i++) { const a = Math.PI * i / 12; const pts = trazar(E, S.R * 1.01 * Math.cos(a), S.R * 1.01 * Math.sin(a), 1, caja, fuera, 0.012, 900); q.path(pts, { color: 0, width: 1.3 }); flechaEn(q, pts, 0); }
+      }
+      q.circle(0, 0, S.R, { color: 'gris', fill: 'gris', fillAlpha: 0.35, width: 0 });
+      const N = 120;
+      for (let k = 0; k < N; k++) {
+        const a0 = 2 * Math.PI * k / N, a1 = 2 * Math.PI * (k + 1) / N, s = Math.sin((a0 + a1) / 2);   // cos θ = z/r = sin(ángulo desde x)
+        q.line(S.R * Math.cos(a0), S.R * Math.sin(a0), S.R * Math.cos(a1), S.R * Math.sin(a1), { color: s >= 0 ? 1 : 0, width: 1 + 6 * Math.abs(s) });
+      }
+      const e = E(sonda.x, sonda.y), m = Math.hypot(e[0], e[1]);
+      if (m > 0) q.arrow(sonda.x, sonda.y, sonda.x + 0.3 * e[0] / m, sonda.y + 0.3 * e[1] / m, { color: 2, width: 2.4 });
+      q.text('E₀ ↑', 1.8, -1.12, { size: 12, color: 'texto' });
+    };
+    p.handle({ x: sonda.x, y: sonda.y, r: 6, color: 2, label: 'sonda', onDrag: function (x, y) { sonda.x = x; sonda.y = y; act(); },
+      constrain: function (x, y) { const r = Math.hypot(x, y); if (r < S.R * 1.001) { const f = S.R * 1.001 / (r || 1); return [x * f || S.R * 1.001, y * f]; } return [x, y]; } });
+    const ui = Viz.panel('#lab-esfera-panel');
+    ui.radio({ label: 'Conductor', options: [['esfera', 'Esfera'], ['cilindro', 'Cilindro infinito']], value: S.forma, onChange: function (v) { S.forma = v; p.redraw(); act(); } });
+    ui.slider({ label: 'Radio $R$', min: 0.2, max: 0.8, step: 0.01, value: S.R, onInput: function (v) { S.R = v; const r = Math.hypot(sonda.x, sonda.y); if (r < v) { sonda.x = 0; sonda.y = 1.001 * v; } p.redraw(); act(); } });
+    ui.checkbox({ label: 'Incluir el campo externo $E_0$', value: true, onChange: function (v) { S.externo = v; p.redraw(); act(); } });
+    const L = ui.readouts([['E', '$|\\mathbf E|/E_0$ en la sonda'], ['mx', 'Factor en el polo'], ['th', 'Ángulo polar de la sonda']]);
+    function act() {
+      const e = E(sonda.x, sonda.y);
+      L.set('E', (Math.hypot(e[0], e[1]) / S.E0).toFixed(3));
+      L.set('mx', S.externo ? (S.forma === 'esfera' ? '3 (esfera)' : '2 (cilindro)') : (S.forma === 'esfera' ? '2 (solo dipolo)' : '1 (solo dipolo)'));
+      L.set('th', (Math.acos(Math.max(-1, Math.min(1, sonda.y / Math.hypot(sonda.x, sonda.y)))) * 180 / Math.PI).toFixed(1) + '°');
+    }
+    act();
+  })();
+});
+</script>
+</body>
+</html>

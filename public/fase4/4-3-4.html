@@ -1,0 +1,665 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>4.3.4 Modelo de Ising y fenómenos críticos · Curso de Física</title>
+<link rel="stylesheet" href="../assets/css/curso.css">
+<script src="../assets/js/curso-data.js"></script>
+<script src="../assets/js/core.js"></script>
+<script src="../assets/js/num.js"></script>
+<script src="../assets/js/viz.js"></script>
+<script src="../assets/js/quiz.js"></script>
+<script src="../assets/quiz/4-3-4.js"></script>
+</head>
+<body data-id="4.3.4" data-root="..">
+<main class="contenido">
+<article class="ancho leccion">
+
+<header class="leccion-cabecera">
+  <h1>Modelo de Ising y fenómenos críticos</h1>
+  <p class="subtitulo">Cuando las partículas interactúan aparecen transiciones de fase. El modelo de Ising, la teoría de campo medio, los exponentes críticos, la universalidad y el grupo de renormalización explican por qué un imán y un fluido cerca de su punto crítico se comportan exactamente igual.</p>
+  <div class="chips">
+    <span class="chip">⏱ 3–4 h</span>
+    <span class="chip">Nivel: avanzado</span>
+    <span class="chip">Prerrequisitos: <a href="4-2-2.html">4.2.2</a> (canónico), <a href="4-1-3.html">4.1.3</a> (transiciones de fase), <a href="../fase1/1-7-4.html">1.7.4</a> (Monte Carlo y Metropolis)</span>
+  </div>
+</header>
+
+<section class="objetivos">
+  <h2>Objetivos de aprendizaje</h2>
+  <ul>
+    <li>Plantear el <strong>modelo de Ising</strong> y resolverlo exactamente en 1D con la <strong>matriz de transferencia</strong>, explicando por qué no hay transición a $T\gt0$.</li>
+    <li>Deducir la ecuación autoconsistente de <strong>campo medio</strong>, $m=\tanh[\beta(zJm+h)]$, su temperatura crítica y sus exponentes, y relacionarla con la teoría de Landau.</li>
+    <li>Definir los <strong>exponentes críticos</strong> $\alpha,\beta,\gamma,\delta,\nu,\eta$, comparar campo medio, Ising 2D (Onsager) e Ising 3D, y comprobar las relaciones de escala.</li>
+    <li>Explicar la <strong>universalidad</strong> y las ideas básicas del <strong>grupo de renormalización</strong> (bloques de Kadanoff, decimación, puntos fijos, exponente $\nu$).</li>
+    <li>Simular el Ising 2D con el algoritmo de <strong>Metropolis</strong> y medir magnetización, susceptibilidad y calor específico a partir de fluctuaciones.</li>
+  </ul>
+</section>
+
+<!-- ============================ 1. INTUICIÓN ============================ -->
+<section class="etapa" id="intuicion" data-corto="Intuición">
+  <h2>Planteamiento e intuición</h2>
+
+  <p>Calienta un imán de hierro: a 1043 K (la temperatura de Curie) pierde de golpe su magnetización espontánea. Calienta agua en un recipiente cerrado hasta 647 K y 22 MPa: la superficie entre líquido y vapor desaparece y el fluido se vuelve lechoso, porque fluctuaciones de densidad de todos los tamaños dispersan la luz (opalescencia crítica). Son sistemas sin nada en común… salvo que, cerca del punto crítico, sus magnitudes siguen <strong>leyes de potencias con los mismos exponentes</strong>. La diferencia de densidades entre líquido y vapor de un fluido se anula como $(T_c-T)^{\beta}$ con $\beta\approx0.33$, exactamente igual que la magnetización de un imán uniaxial.</p>
+
+  <div class="caja nota">
+    <div class="caja-titulo">En pocas palabras <span class="nombre">Imán, magnetización y punto crítico</span></div>
+    <p>Un <strong>ferromagneto</strong> como el hierro está hecho de átomos que se comportan como diminutas brújulas (sus espines, <a href="4-3-1.html">4.3.1</a>). Si muchas apuntan en la misma dirección, sus campos se suman y el material es un imán; la <strong>magnetización</strong> mide esa alineación neta, de 0 (todas al azar) a 1 (todas alineadas), en unidades del máximo. Un imán <strong>uniaxial</strong> es uno en el que las brújulas solo pueden apuntar en dos sentidos de un mismo eje. La <strong>temperatura de Curie</strong> es aquella por encima de la cual la agitación térmica gana y la magnetización espontánea (sin campo externo) desaparece.</p>
+    <p>Un <strong>punto crítico</strong> es el punto de una transición de fase en el que las dos fases se vuelven idénticas (líquido y vapor con la misma densidad, imán y no imán con magnetización nula). Cerca de él las magnitudes siguen <strong>leyes de potencias</strong> $\propto(T_c-T)^{\beta}$: con $\beta=0.33$, acercarse diez veces más a $T_c$ reduce la magnitud en un factor $10^{0.33}\approx2.1$. El número $\beta$ es un <strong>exponente crítico</strong> (no confundir con $\beta=1/k_BT$; el contexto los distingue).</p>
+  </div>
+
+  <p>Hasta ahora todos los gases de este módulo eran ideales: sin interacción no hay transiciones de fase (con la notable excepción, puramente estadística, de la condensación de Bose de <a href="4-3-3.html">4.3.3</a>). Para entender el orden colectivo necesitamos el modelo interactuante más simple posible: espines que solo pueden apuntar arriba o abajo y que prefieren alinearse con sus vecinos.</p>
+
+  <figure class="figura">
+    <div id="fig-mag"></div>
+    <figcaption>Magnetización espontánea del Ising 2D en la red cuadrada: solución exacta (Onsager-Yang, azul) frente a campo medio (rojo discontinuo), cada una frente a su propia temperatura crítica. La exacta cae mucho más bruscamente: $m\propto(T_c-T)^{1/8}$ frente a $(T_c-T)^{1/2}$.</figcaption>
+  </figure>
+
+  <div class="caja intuicion">
+    <div class="caja-titulo">Idea central</div>
+    <p><strong>Energía contra entropía.</strong> A baja temperatura gana la energía: los espines se alinean y aparece orden. A alta temperatura gana la entropía: hay muchísimas más configuraciones desordenadas. La transición ocurre cuando ambas tendencias se equilibran, y allí el sistema duda a todas las escalas: aparecen dominios de todos los tamaños, la <strong>longitud de correlación diverge</strong> y los detalles microscópicos dejan de importar. (La <strong>longitud de correlación</strong> $\xi$ es la distancia típica hasta la que un espín «sabe» hacia dónde apunta otro: el tamaño típico de las islas de espines alineados. Lejos de $T_c$ es de uno o dos átomos; en $T_c$ se hace infinita.)</p>
+    <p><strong>Universalidad.</strong> Si la física crítica la deciden escalas mucho mayores que la distancia entre átomos, solo pueden importar propiedades globales: la dimensión del espacio y la simetría del parámetro de orden. Por eso un imán uniaxial, una mezcla binaria y un fluido comparten exponentes. El <strong>grupo de renormalización</strong> convierte esta intuición en un cálculo.</p>
+  </div>
+
+  <p>Esta clase cierra el módulo. Necesitarás la estadística canónica de <a href="4-2-2.html">4.2.2</a>, la termodinámica de las transiciones de fase de <a href="4-1-3.html">4.1.3</a> y el método de Monte Carlo de <a href="../fase1/1-7-4.html">1.7.4</a>. Las mismas ideas reaparecen en el ferromagnetismo y la superconductividad (<a href="../fase7/7-2-4.html">7.2.4</a>) y en la teoría cuántica de campos.</p>
+</section>
+
+<!-- ============================ 2. DESARROLLO ============================ -->
+<section class="etapa" id="desarrollo" data-corto="Desarrollo">
+  <h2>Desarrollo matemático</h2>
+
+  <h3 id="modelo">2.1 El modelo de Ising</h3>
+  <div class="caja definicion">
+    <div class="caja-titulo">Definición <span class="nombre">Modelo de Ising</span></div>
+    <p>En cada nodo $i$ de una red ($N$ nodos, cada uno con $z$ vecinos próximos) hay una variable $s_i=\pm1$. La energía de una configuración $\{s\}$ es
+    $$H=-J\sum_{\langle ij\rangle}s_is_j-h\sum_is_i ,$$
+    donde $\sum_{\langle ij\rangle}$ recorre cada par de vecinos una vez, $J\gt0$ es el acoplamiento ferromagnético y $h$ el campo externo (en unidades de energía: $h=\mu B$). La función de partición es $Z=\sum_{\{s\}}\e^{-\beta H}$, una suma de $2^N$ términos.</p>
+  </div>
+  <p>Ejemplo mínimo para leer la fórmula: en la red cuadrada cada nodo tiene $z=4$ vecinos (arriba, abajo, izquierda, derecha; ojo, esta $z$ no es la fugacidad de las clases anteriores). Un par de vecinos paralelos ($s_is_j=+1$) aporta $-J$ a la energía y uno antiparalelo, $+J$: alinearse sale «barato». Con 3 espines en fila, $\uparrow\uparrow\downarrow$, y $h=0$: $H=-J[(+1)(+1)+(+1)(-1)]=0$, mientras que $\uparrow\uparrow\uparrow$ da $H=-2J$. En el campo, $\mu$ es el momento magnético de cada espín y $B$ el campo magnético aplicado. Con solo $N=100$ espines la suma tendría $2^{100}\approx10^{30}$ términos.</p>
+  <p>Las magnitudes de interés, por espín, son la <strong>magnetización</strong> $m=\frac1N\langle\sum_is_i\rangle=\frac{1}{N\beta}\partial_h\ln Z$, la <strong>susceptibilidad</strong> $\chi=\partial m/\partial h$ y el <strong>calor específico</strong> $c=\partial u/\partial T$. Derivando dos veces $\ln Z$ se obtienen las fórmulas de fluctuación-respuesta (como en <a href="4-2-3.html">4.2.3</a>):
+  $$\chi=\frac{N}{k_BT}\big(\langle m^2\rangle-\langle m\rangle^2\big),\qquad c=\frac{N}{k_BT^2}\big(\langle e^2\rangle-\langle e\rangle^2\big),$$
+  con $m$ y $e$ la magnetización y la energía por espín de cada configuración. (El paso: $\partial_h\ln Z=\beta\langle M\rangle$ con $M=\sum_is_i$; derivando otra vez, $\partial_h\langle M\rangle=\beta(\langle M^2\rangle-\langle M\rangle^2)$, porque al derivar el cociente $\sum M\e^{-\beta H}/Z$ el numerador produce $\beta\langle M^2\rangle$ y el denominador $-\beta\langle M\rangle^2$. Dividiendo por $N$ y escribiendo $M=Nm$ sale $\chi$.) Son las que usaremos en la simulación: una respuesta grande significa fluctuaciones grandes.</p>
+
+  <div class="caja aplicacion">
+    <div class="caja-titulo">Un modelo, muchos sistemas</div>
+    <ul>
+      <li><strong>Imanes uniaxiales</strong> (como FeF₂ o el Dy₃Al₅O₁₂), donde la anisotropía fuerza a los momentos a apuntar en un eje.</li>
+      <li><strong>Gas de red</strong>: con $n_i=(1+s_i)/2\in\{0,1\}$ (sitio vacío u ocupado), el Ising describe un fluido con atracción entre vecinos; $h$ hace el papel del potencial químico. La transición ferromagnética es la transición líquido-gas.</li>
+      <li><strong>Aleaciones binarias</strong> (latón β, CuZn): $s_i=\pm1$ indica qué átomo ocupa el sitio; la transición es de orden-desorden.</li>
+    </ul>
+  </div>
+
+  <h3 id="ising1d">2.2 Solución exacta en una dimensión: matriz de transferencia</h3>
+  <p>Para una cadena de $N$ espines con condiciones periódicas ($s_{N+1}=s_1$), escribimos $\e^{-\beta H}$ como un producto de factores que solo dependen de dos espines consecutivos.</p>
+
+  <div class="derivacion" data-revelar>
+    <div class="der-titulo">Ising 1D con la matriz de transferencia</div>
+    <div class="paso"><p>Con $K=\beta J$ y $b=\beta h$, repartimos el campo simétricamente entre enlaces:
+      $$\e^{-\beta H}=\prod_{i=1}^N T_{s_is_{i+1}},\qquad T_{ss'}=\exp\Big[Kss'+\tfrac b2(s+s')\Big].$$</p></div>
+    <div class="paso"><p>$T$ es una matriz $2\times2$ (índices $+1,-1$):
+      $$T=\begin{pmatrix}\e^{K+b}&\e^{-K}\\ \e^{-K}&\e^{K-b}\end{pmatrix}.$$
+      La suma sobre todos los espines es un producto de matrices con los extremos identificados: $Z=\sum_{s_1\ldots s_N}T_{s_1s_2}T_{s_2s_3}\cdots T_{s_Ns_1}=\Tr T^N$.</p>
+      <p class="por-que">Por qué: el producto de matrices es $(AB)_{ik}=\sum_jA_{ij}B_{jk}$, así que sumar sobre el espín compartido $s_2$ en $T_{s_1s_2}T_{s_2s_3}$ es exactamente multiplicar matrices: $(T^2)_{s_1s_3}$. Repitiendo con $s_3,\ldots,s_N$ queda $(T^N)_{s_1s_1}$, y la última suma sobre $s_1$ es la traza (suma de la diagonal).</p></div>
+    <div class="paso"><p>Si $\lambda_+\gt\lambda_-$ son los autovalores de $T$, $Z=\lambda_+^N+\lambda_-^N\simeq\lambda_+^N$ para $N$ grande:
+      $$\lambda_\pm=\e^K\cosh b\pm\sqrt{\e^{2K}\sinh^2b+\e^{-2K}},\qquad f=-k_BT\ln\lambda_+\ \text{(por espín)}.$$</p>
+      <p class="por-que">Detalles: en la base de autovectores (<a href="../fase1/1-3-3.html">1.3.3</a>) $T=\mathrm{diag}(\lambda_+,\lambda_-)$, luego $T^N=\mathrm{diag}(\lambda_+^N,\lambda_-^N)$ y la traza, que no depende de la base, es su suma. Los autovalores de una matriz $2\times2$ resuelven $\lambda^2-(\Tr T)\lambda+\det T=0$, con $\Tr T=2\e^K\cosh b$ y $\det T=\e^{2K}-\e^{-2K}$; usando $\cosh^2b-1=\sinh^2b$ sale la raíz de arriba. La energía libre por espín es $f=-k_BT\ln Z/N$ y, como $(\lambda_-/\lambda_+)^N\to0$, solo sobrevive $\lambda_+$. Ejemplo: con $K=1$, $b=0$, $\lambda_+=\e+\e^{-1}=3.086$ y $\lambda_-=\e-\e^{-1}=2.350$; para $N=100$, $(\lambda_-/\lambda_+)^{100}\approx10^{-12}$.</p></div>
+    <div class="paso"><p>Derivando respecto de $b$:
+      $$m=\frac{\sinh b}{\sqrt{\sinh^2b+\e^{-4K}}}.$$
+      Para $h\to0$ con $T\gt0$ fija, $m\to0$: <strong>no hay magnetización espontánea</strong>. Solo a $T=0$ ($K\to\infty$) aparece orden.</p>
+      <p class="por-que">Argumento físico (Landau): romper la cadena ordenada en dos dominios cuesta solo $2J$, pero la pared puede colocarse en $N$ posiciones, ganando una entropía $k_B\ln N$. Para $N$ grande, $\Delta F=2J-k_BT\ln N\lt0$ a cualquier $T\gt0$: el orden se destruye.</p></div>
+    <div class="paso"><p>La <strong>función de correlación</strong> $\langle s_0s_r\rangle$ mide si dos espines separados $r$ nodos tienden a apuntar igual: vale 1 si siempre coinciden, 0 si son independientes. Aquí vale $\langle s_0s_r\rangle=(\lambda_-/\lambda_+)^r=(\tanh K)^r=\e^{-r/\xi}$ (con $h=0$), con una <strong>longitud de correlación</strong>
+      $$\xi=-\frac{1}{\ln\tanh K}\ \xrightarrow{T\to0}\ \tfrac12\e^{2J/k_BT},$$
+      que diverge solo en $T=0$.</p></div>
+  </div>
+
+  <h3 id="campomedio">2.3 Teoría de campo medio</h3>
+  <p>En 2D y 3D sí hay transición, pero el problema es mucho más difícil. La aproximación más sencilla (Weiss, 1907) consiste en sustituir los vecinos de cada espín por su valor medio: cada espín «siente» un campo efectivo promedio.</p>
+
+  <div class="derivacion" data-revelar>
+    <div class="der-titulo">Ecuación autoconsistente de campo medio</div>
+    <div class="paso"><p>Escribimos $s_j=m+\delta s_j$ con $\delta s_j=s_j-m$ y despreciamos el producto de fluctuaciones $\delta s_i\,\delta s_j$:
+      $$s_is_j\approx m(s_i+s_j)-m^2 .$$</p>
+      <p class="por-que">Es exacto si las fluctuaciones de vecinos distintos no están correlacionadas: justo lo que falla cerca del punto crítico.</p></div>
+    <div class="paso"><p>Sumando sobre los $Nz/2$ enlaces, el hamiltoniano queda de espines independientes:
+      $$H_{\rm cm}=\frac{NzJm^2}{2}-\big(zJm+h\big)\sum_is_i .$$
+      Cada espín está en un <strong>campo molecular</strong> $h_{\rm ef}=zJm+h$.</p></div>
+    <div class="paso"><p>Para un espín aislado en un campo, $\langle s\rangle=\dfrac{(+1)\e^{\beta h_{\rm ef}}+(-1)\e^{-\beta h_{\rm ef}}}{\e^{\beta h_{\rm ef}}+\e^{-\beta h_{\rm ef}}}=\tanh(\beta h_{\rm ef})$. La <strong>tangente hiperbólica</strong> $\tanh x=(\e^x-\e^{-x})/(\e^x+\e^{-x})$ (<a href="../fase1/1-1-1.html">1.1.1</a>) crece de $-1$ a $+1$ en forma de S: $\tanh0=0$, $\tanh0.5=0.46$, $\tanh2=0.96$; cerca de 0 es $\tanh x\approx x$. La autoconsistencia exige que ese valor sea el propio $m$:
+      $$m=\tanh\big[\beta(zJm+h)\big].$$</p></div>
+    <div class="paso"><p>Con $h=0$, $m=0$ es siempre solución. Aparecen soluciones $m\neq0$ cuando la pendiente de $\tanh(\beta zJm)$ en el origen supera 1 (laboratorio 2):
+      $$\beta zJ\gt1\iff T\lt T_c^{\rm cm}=\frac{zJ}{k_B}.$$
+      Para la red cuadrada ($z=4$), $T_c^{\rm cm}=4J/k_B$, frente al valor exacto $2.269J/k_B$: el campo medio sobrestima el orden porque ignora las fluctuaciones.</p></div>
+    <div class="paso"><p>Cerca de $T_c$, con $\tanh x\approx x-x^3/3$ y $t=T/T_c$:
+      $$m=\frac mt-\frac{m^3}{3t^3}\ \Longrightarrow\ m^2\approx3t^2(1-t)\ \Longrightarrow\ m\approx\sqrt3\,(1-T/T_c)^{1/2}.$$
+      (Con $h=0$, $\beta zJ=T_c/T=1/t$, de ahí el argumento $m/t$. Dividiendo por $m\neq0$: $1=\frac1t-\frac{m^2}{3t^3}$, luego $m^2=3t^3\big(\frac1t-1\big)=3t^2(1-t)$, y cerca de $T_c$, $t\approx1$. Ejemplo: a $T=0.96\,T_c$, $m\approx\sqrt{3\cdot0.04}=0.35$.)
+      Exponente $\beta=1/2$. Análogamente se obtienen $\chi\propto|T-T_c|^{-1}$ ($\gamma=1$), $m\propto h^{1/3}$ en $T_c$ ($\delta=3$) y un salto finito del calor específico, $\Delta c=\tfrac32k_B$ ($\alpha=0$).</p></div>
+  </div>
+
+  <div class="ec-clave"><span class="ec-nombre">Campo medio</span>
+    $$m=\tanh\!\left(\frac{zJm+h}{k_BT}\right),\qquad k_BT_c^{\rm cm}=zJ,\qquad m\simeq\sqrt3\left(1-\frac{T}{T_c}\right)^{1/2}$$
+  </div>
+
+  <h4>Teoría de Landau</h4>
+  <p>La energía libre de campo medio por espín es $f(m)=\tfrac12zJm^2-k_BT\ln[2\cosh\beta(zJm+h)]$. Desarrollándola en potencias de $m$ con $h=0$:
+  $f(m)\approx-k_BT\ln2+\frac{zJ}{2}\Big(1-\frac{zJ}{k_BT}\Big)m^2+\frac{(zJ)^4}{12(k_BT)^3}m^4\ \approx\ f_0+\frac a2(T-T_c)\,m^2+\frac b4m^4,$
+  con $a=k_B$ y $b=k_BT_c/3$ cerca de $T_c$ (usando $\ln\cosh x\approx x^2/2-x^4/12$ y $zJ=k_BT_c$). Minimizando, $a(T-T_c)m+bm^3=0$ da de nuevo $m^2=3(1-T/T_c)$.
+  Landau (1937) propuso que esta forma es genérica: cerca de una transición continua, la energía libre es una función analítica del <strong>parámetro de orden</strong> $m$ con la simetría del problema ($m\to-m$ excluye términos impares). Por encima de $T_c$ el mínimo está en $m=0$; por debajo, el coeficiente de $m^2$ cambia de signo y aparecen dos mínimos simétricos $\pm m_0$ con $m_0\propto(T_c-T)^{1/2}$: es la <strong>ruptura espontánea de simetría</strong>. Todos los exponentes «clásicos» salen de esta forma, independientemente del sistema.</p>
+
+  <div class="caja cuidado">
+    <div class="caja-titulo">Cuándo falla el campo medio</div>
+    <p>El campo medio ignora las fluctuaciones, que cerca de $T_c$ se correlacionan sobre distancias $\xi\to\infty$. El <strong>criterio de Ginzburg</strong> muestra que las fluctuaciones son despreciables solo en dimensión $d\gt4$ (la dimensión crítica superior del Ising). En $d=1$ el campo medio predice una transición que no existe; en $d=2,3$ da exponentes equivocados. En cambio, funciona bien para interacciones de largo alcance (cada espín ve muchos vecinos) y para la superconductividad convencional, donde $\xi$ es enorme comparada con la distancia entre electrones.</p>
+  </div>
+
+  <h3 id="onsager">2.4 La solución exacta de Onsager en 2D</h3>
+  <p>En 1944 Lars Onsager resolvió exactamente el Ising 2D en la red cuadrada sin campo, una de las grandes proezas de la física matemática. Sus resultados principales:</p>
+  <ul>
+    <li><strong>Temperatura crítica</strong>: $\sinh(2J/k_BT_c)=1$, es decir,
+    $$\frac{k_BT_c}{J}=\frac{2}{\ln(1+\sqrt2)}=2.26919\ldots,\qquad K_c=\beta_cJ=\tfrac12\ln(1+\sqrt2)=0.44069 .$$
+    El valor se puede obtener también de la <strong>dualidad de Kramers-Wannier</strong> (1941), que relaciona alta y baja temperatura mediante $\sinh2K\,\sinh2K^*=1$: si hay una sola transición, debe estar en el punto autodual.</li>
+    <li><strong>Magnetización espontánea</strong> (anunciada por Onsager y demostrada por C. N. Yang en 1952):
+    $$m_0(T)=\Big[1-\sinh^{-4}(2J/k_BT)\Big]^{1/8}\qquad(T\lt T_c),$$
+    de donde $\beta=1/8$.</li>
+    <li><strong>Calor específico</strong>: diverge logarítmicamente, $c\sim-\ln|T-T_c|$ ($\alpha=0$, pero con divergencia). La energía por espín en $T_c$ vale $-\sqrt2\,J$.</li>
+  </ul>
+
+  <h3 id="exponentes">2.5 Exponentes críticos y relaciones de escala</h3>
+  <p>Con la temperatura reducida $\tau=(T-T_c)/T_c$, los exponentes describen cómo se anulan o divergen las magnitudes en el punto crítico:</p>
+  <div class="tabla-scroll"><table>
+    <thead><tr><th>Magnitud</th><th>Comportamiento</th><th>Campo medio</th><th>Ising 2D (exacto)</th><th>Ising 3D</th></tr></thead>
+    <tbody>
+      <tr><td>Calor específico</td><td>$c\sim|\tau|^{-\alpha}$</td><td>$0$ (salto)</td><td>$0$ (log)</td><td>$0.110$</td></tr>
+      <tr><td>Parámetro de orden</td><td>$m\sim(-\tau)^{\beta}$</td><td>$1/2$</td><td>$1/8$</td><td>$0.3264$</td></tr>
+      <tr><td>Susceptibilidad</td><td>$\chi\sim|\tau|^{-\gamma}$</td><td>$1$</td><td>$7/4$</td><td>$1.2371$</td></tr>
+      <tr><td>Isoterma crítica</td><td>$m\sim h^{1/\delta}$</td><td>$3$</td><td>$15$</td><td>$4.790$</td></tr>
+      <tr><td>Longitud de correlación</td><td>$\xi\sim|\tau|^{-\nu}$</td><td>$1/2$</td><td>$1$</td><td>$0.62997$</td></tr>
+      <tr><td>Correlación en $T_c$</td><td>$G(r)\sim r^{-(d-2+\eta)}$</td><td>$0$</td><td>$1/4$</td><td>$0.0363$</td></tr>
+    </tbody>
+  </table></div>
+  <p>Los valores 3D proceden del <em>bootstrap</em> conforme ($\nu=0.629971$, $\eta=0.0362978$; Kos, Poland, Simmons-Duffin y Vichi, 2016) y de las relaciones de escala; concuerdan con las simulaciones de Monte Carlo y con experimentos en fluidos y mezclas, donde se mide $\beta\approx0.32$–$0.33$.</p>
+
+  <p>Los seis exponentes no son independientes. La <strong>hipótesis de escala</strong> (Widom, Kadanoff) —la energía libre singular es una función homogénea, $f_s(\tau,h)=|\tau|^{2-\alpha}\Phi(h/|\tau|^{\Delta})$, y la única longitud relevante es $\xi$— implica:</p>
+  $$\alpha+2\beta+\gamma=2\ \ (\text{Rushbrooke}),\quad \gamma=\beta(\delta-1)\ \ (\text{Widom}),\quad \gamma=\nu(2-\eta)\ \ (\text{Fisher}),\quad \nu d=2-\alpha\ \ (\text{Josephson}).$$
+  <p>Compruébalo con el Ising 2D: $0+\tfrac14+\tfrac74=2$ ✓; $\tfrac18(15-1)=\tfrac74$ ✓; $1\cdot(2-\tfrac14)=\tfrac74$ ✓; $1\cdot2=2-0$ ✓. Con dos exponentes se obtienen todos. El campo medio cumple las tres primeras, pero la de Josephson solo en $d=4$: otra señal de que $d=4$ es la dimensión crítica superior.</p>
+
+  <h3 id="universalidad">2.6 Universalidad</h3>
+  <p>Los experimentos muestran que los exponentes críticos dependen solo de:</p>
+  <ol>
+    <li>la <strong>dimensión</strong> espacial $d$;</li>
+    <li>la <strong>simetría</strong> y el número de componentes del parámetro de orden (Ising: un escalar con simetría $\pm$; XY: un vector plano; Heisenberg: un vector 3D);</li>
+    <li>el alcance de las interacciones (corto o largo).</li>
+  </ol>
+  <p>No dependen del tipo de red, del valor de $J$, de si hay interacciones a segundos vecinos, ni de si el sistema es un imán o un fluido. Todos los sistemas con los mismos tres ingredientes forman una <strong>clase de universalidad</strong>. La temperatura crítica, en cambio, <em>no</em> es universal (cambia con $J$ y con la red). Por ejemplo, el punto crítico líquido-vapor del CO₂ (304 K), del xenón (290 K) o del agua (647 K) pertenecen a la clase del Ising 3D, igual que la transición de una mezcla binaria de líquidos.</p>
+
+  <h3 id="rg">2.7 Introducción al grupo de renormalización</h3>
+  <div class="caja nota">
+    <div class="caja-titulo">En pocas palabras <span class="nombre">Transformación iterada y punto fijo</span></div>
+    <p>Si una regla $K\mapsto K'=R(K)$ se aplica una y otra vez, el valor «fluye». Un <strong>punto fijo</strong> es un valor que no cambia, $R(K^*)=K^*$. Es <strong>estable</strong> si los valores cercanos se acercan a él al iterar, e <strong>inestable</strong> si se alejan. Ejemplo cotidiano: pulsa repetidamente la tecla coseno de una calculadora (en radianes) y llegarás siempre a $0.739$, el punto fijo estable de $\cos x=x$. Lo que importa aquí es que el comportamiento a gran escala de un sistema lo decide el punto fijo hacia el que fluye, no el valor de partida.</p>
+  </div>
+
+  <p>Kadanoff (1966) propuso agrupar los espines en <strong>bloques</strong> de lado $b$ y sustituir cada bloque por un único «superespín» (por ejemplo, con la regla de la mayoría). Si el sistema original tenía acoplamiento $K$, el sistema de bloques —con distancias reducidas en un factor $b$— se describe con un acoplamiento efectivo $K'=R(K)$. Wilson (1971) convirtió esta idea en un método de cálculo, el <strong>grupo de renormalización</strong> (RG), y recibió el Nobel en 1982.</p>
+
+  <div class="derivacion" data-revelar>
+    <div class="der-titulo">Decimación exacta de la cadena de Ising</div>
+    <div class="paso"><p>En la cadena 1D con $h=0$, sumamos sobre los espines pares (los «eliminamos»). Cada espín par $s_2$ aparece solo en dos factores:
+      $$\sum_{s_2=\pm1}\e^{Ks_2(s_1+s_3)}=2\cosh\big[K(s_1+s_3)\big].$$</p></div>
+    <div class="paso"><p>Queremos escribirlo como $A\,\e^{K's_1s_3}$, de la misma forma que el original. Hay dos casos: $s_1=s_3$ da $2\cosh2K=A\e^{K'}$; $s_1=-s_3$ da $2=A\e^{-K'}$. Dividiendo:
+      $$\e^{2K'}=\cosh2K\ \Longrightarrow\ K'=\tfrac12\ln\cosh2K,\qquad\text{equivalentemente}\ \tanh K'=\tanh^2K.$$</p></div>
+    <div class="paso"><p>Hemos pasado de $N$ espines con acoplamiento $K$ a $N/2$ espines con acoplamiento $K'$ y la red el doble de espaciada ($b=2$). Como $\tanh K\lt1$, $\tanh K'=\tanh^2K\lt\tanh K$ y, por tanto, $K'\lt K$: <strong>iterando, el acoplamiento fluye hacia $K=0$</strong> (temperatura infinita) desde cualquier valor finito. Con números: $K=1\to0.663\to0.351\to0.114\to0.013\to\ldots$ Los puntos fijos son $K^*=0$ (estable, desorden) y $K^*=\infty$ (inestable, $T=0$). Que no haya punto fijo intermedio es la versión RG de «no hay transición en 1D».</p>
+      <p class="por-que">Comprobación: la longitud de correlación medida en espaciados de red debe reducirse a la mitad: $\xi(K')=-1/\ln\tanh^2K=\xi(K)/2$ ✓.</p></div>
+    <div class="paso"><p><strong>En 2D</strong> la decimación genera nuevos acoplamientos (segundos vecinos, cuatro espines…) y no se cierra. La aproximación de <strong>Migdal-Kadanoff</strong> traslada enlaces para cerrar la recursión; con $b=2$ en la red cuadrada se obtiene $K'=\tfrac12\ln\cosh4K$. Ahora sí hay un punto fijo no trivial $K^*=0.3047$ (frente al exacto $0.4407$): los acoplamientos menores fluyen al desorden y los mayores al orden.</p></div>
+  </div>
+
+  <div class="caja teorema">
+    <div class="caja-titulo">Resultado <span class="nombre">Exponentes desde el punto fijo</span></div>
+    <p>Cerca de un punto fijo $K^*$, linealizamos (Taylor a primer orden, usando $R(K^*)=K^*$): $K'-K^*\approx\lambda\,(K-K^*)$ con $\lambda=R'(K^*)$. Cada iteración reduce las longitudes en $b$, así que $\xi(K')=\xi(K)/b$. Si $\xi\sim|K-K^*|^{-\nu}$, entonces $|\lambda(K-K^*)|^{-\nu}=b^{-1}|K-K^*|^{-\nu}$, y
+    $$\nu=\frac{\ln b}{\ln\lambda}.$$
+    (Tomando logaritmos: $-\nu\ln\lambda=-\ln b$.) Para Migdal-Kadanoff en 2D, derivando $R(K)=\tfrac12\ln\cosh4K$ se obtiene $\lambda=2\tanh4K^*=1.68$ y $\nu=1.34$ (exacto: 1). Los exponentes son propiedades del <em>punto fijo</em>, no del sistema de partida: todos los sistemas que fluyen al mismo punto fijo comparten exponentes. Esa es la explicación de la universalidad. Las direcciones con $\lambda\gt1$ (temperatura, campo) son <strong>relevantes</strong>; las demás (detalles microscópicos), <strong>irrelevantes</strong>.</p>
+  </div>
+
+  <h3 id="metropolis">2.8 Simulación de Monte Carlo: algoritmo de Metropolis</h3>
+  <p>Para $N=64^2=4096$ espines hay $2^{4096}$ configuraciones: imposible sumarlas. El método de Monte Carlo (<a href="../fase1/1-7-4.html">1.7.4</a>) genera configuraciones con la probabilidad de Boltzmann mediante una cadena de Markov que cumple el <strong>balance detallado</strong>, $P(a)W(a\to b)=P(b)W(b\to a)$:</p>
+  <div class="caja nota">
+    <div class="caja-titulo">En pocas palabras <span class="nombre">Cadena de Markov y balance detallado</span></div>
+    <p>Una <strong>cadena de Markov</strong> es un paseo aleatorio entre configuraciones en el que el siguiente paso depende solo de dónde estás ahora, con probabilidad $W(a\to b)$ de saltar de $a$ a $b$. El <strong>balance detallado</strong> pide que, en equilibrio, el flujo de $a$ a $b$ iguale al de $b$ a $a$; si se cumple, tras muchos pasos el paseo visita cada configuración con la frecuencia $P(a)\propto\e^{-E_a/k_BT}$ que queremos. Comprobación con la regla de abajo: si $E_b\gt E_a$, $W(a\to b)=\e^{-\Delta E/k_BT}$ y $W(b\to a)=1$, así que $W(a\to b)/W(b\to a)=\e^{-(E_b-E_a)/k_BT}=P(b)/P(a)$ ✓. Ejemplo: con $\Delta E=4J$ y $k_BT=2J$, la inversión se acepta con probabilidad $\e^{-2}=0.135$.</p>
+  </div>
+  <ol>
+    <li>Elegir un espín $i$ al azar.</li>
+    <li>Calcular el cambio de energía si se invierte: $\Delta E=2s_i\big(J\sum_{j\in\text{vec}(i)}s_j+h\big)$ (los términos de $H$ que contienen $s_i$ son $-s_i(J\sum_js_j+h)$; al cambiar $s_i\to-s_i$ cambian de signo, y la diferencia es el doble). En la red cuadrada, $J\sum s_j\in\{-4J,-2J,0,2J,4J\}$, así que basta con tabular cinco exponenciales.</li>
+    <li>Si $\Delta E\le0$, aceptar la inversión; si $\Delta E\gt0$, aceptarla con probabilidad $\e^{-\Delta E/k_BT}$.</li>
+  </ol>
+  <p>Un <strong>barrido</strong> son $N$ intentos. Tras descartar los barridos iniciales (termalización), se promedian $|m|$, $e$ y sus cuadrados. En una red finita, la simetría $m\to-m$ hace que $\langle m\rangle=0$ siempre (el sistema acaba volteándose), por lo que se usa $\langle|m|\rangle$. Cerca de $T_c$ aparece la <strong>ralentización crítica</strong>: los dominios grandes tardan mucho en decorrelacionarse (el tiempo crece como $\xi^z$ con $z\approx2.17$ para Metropolis), y algoritmos de cúmulos como el de Wolff resuelven el problema.</p>
+
+  <div class="caja nota">
+    <div class="caja-titulo">Efectos de tamaño finito</div>
+    <p>En una red de lado $L$ la longitud de correlación no puede superar $L$: los picos de $\chi$ y $c$ son finitos y se desplazan. La teoría de escala de tamaño finito predice $\chi_{\max}\propto L^{\gamma/\nu}=L^{7/4}$ en 2D; midiendo cómo crecen los picos con $L$ se extraen los exponentes. Es la técnica estándar de los estudios numéricos.</p>
+  </div>
+</section>
+
+<!-- ============================ 3. LABORATORIO ============================ -->
+<section class="etapa" id="laboratorio" data-corto="Laboratorio">
+  <h2>Laboratorio interactivo</h2>
+  <p>Unidades: $J=k_B=1$, de modo que las temperaturas se dan en unidades de $J/k_B$ y $T_c^{\rm Onsager}=2.269$.</p>
+
+  <div class="lab" id="lab-ising">
+    <div class="lab-cabecera"><span class="lab-etq">Lab 1</span><span class="lab-titulo">Ising 2D con Metropolis</span></div>
+    <div class="lab-cuerpo">
+      <div class="lab-lienzo doble"><div id="lab-ising-red"></div><div id="lab-ising-serie"></div></div>
+      <div class="lab-panel" id="lab-ising-panel"></div>
+    </div>
+    <div class="lab-guia">
+      <p><strong>Qué observar:</strong> a la izquierda, la red (claro: $s=+1$; oscuro: $s=-1$) con condiciones periódicas. A la derecha, la evolución de $|m|$ (azul) y de $-e/2$ (rojo) por barrido, con la magnetización de Onsager (discontinua). Las medias y las fluctuaciones se acumulan desde el último cambio de parámetros.</p>
+      <ul>
+        <li>Empieza en $T=1.5$ desde una configuración aleatoria: verás crecer dominios que compiten hasta que uno gana (a veces queda una franja estable). Pulsa «Todo +1» y comprueba que $|m|$ se estabiliza cerca de $0.987$ (Onsager).</li>
+        <li>Pon $T=3.5$: dominios pequeños y efímeros, $|m|$ pequeño ($\sim1/\sqrt N$).</li>
+        <li>Pulsa «$T=T_c$»: aparecen dominios de todos los tamaños (estructura fractal) y $|m|$ fluctúa enormemente. Compara $\chi$ y $c$ a $T=2.0$, $2.27$ y $2.6$: los máximos están cerca de $T_c$.</li>
+        <li>Con $T=1.8$ y el sistema imanado hacia $+$, aplica $h=-0.3$: la magnetización se invierte por nucleación de un dominio.</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="lab" id="lab-cm">
+    <div class="lab-cabecera"><span class="lab-etq">Lab 2</span><span class="lab-titulo">Campo medio: solución gráfica de la autoconsistencia</span></div>
+    <div class="lab-cuerpo">
+      <div class="lab-lienzo doble"><div id="lab-cm-graf"></div><div id="lab-cm-mt"></div></div>
+      <div class="lab-panel" id="lab-cm-panel"></div>
+    </div>
+    <div class="lab-guia">
+      <p><strong>Qué observar:</strong> con $t=k_BT/zJ$ y $b=h/zJ$, las soluciones de $m=\tanh[(m+b)/t]$ son los cortes entre la recta $y=m$ y la curva $y=\tanh[(m+b)/t]$. A la derecha, según el selector, la curva $m(t)$ o la energía libre de Landau $f(m)$.</p>
+      <ul>
+        <li>Con $b=0$, baja $t$ por debajo de 1: la pendiente de la tangente hiperbólica en el origen, $1/t$, supera 1 y aparecen dos soluciones no nulas.</li>
+        <li>En la vista $f(m)$, observa cómo el mínimo único se desdobla en dos (ruptura de simetría). Con $b\neq0$ un mínimo se vuelve metaestable y, a campo suficiente, desaparece: es el origen de la histéresis.</li>
+        <li>Compara la $m(t)$ de campo medio con la exacta de Onsager (cada una frente a su $T_c$): cerca de $t=1$ la exacta es mucho más abrupta ($\beta=1/8$).</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="lab" id="lab-bloques">
+    <div class="lab-cabecera"><span class="lab-etq">Lab 3</span><span class="lab-titulo">Bloques de espines: renormalización en el espacio real</span></div>
+    <div class="lab-cuerpo">
+      <div class="lab-lienzo"><div class="fig-grid dos"><div><div id="lab-bloques-0"></div><div class="fig-pie">Red original 128×128</div></div><div><div id="lab-bloques-1"></div><div class="fig-pie">Bloques 2×2 → 64×64</div></div><div><div id="lab-bloques-2"></div><div class="fig-pie">Bloques 4×4 → 32×32</div></div><div><div id="lab-bloques-3"></div><div class="fig-pie">Bloques 8×8 → 16×16</div></div></div></div>
+      <div class="lab-panel" id="lab-bloques-panel"></div>
+    </div>
+    <div class="lab-guia">
+      <p><strong>Qué observar:</strong> una red de 128×128 evoluciona con Metropolis; cada panel siguiente aplica la regla de la mayoría a bloques 2×2 del anterior (los empates se resuelven con el espín superior izquierdo). Mirar los bloques es «alejarse» del sistema.</p>
+      <ul>
+        <li>A $T=1.1\,T_c$: cada nivel parece más desordenado que el anterior. La correlación entre vecinos de bloque disminuye: el flujo va hacia $T=\infty$.</li>
+        <li>A $T=0.9\,T_c$: cada nivel parece más ordenado; la correlación crece hacia 1: el flujo va hacia $T=0$.</li>
+        <li>A $T=T_c$: todos los niveles se parecen estadísticamente (autosemejanza). Es el punto fijo inestable del RG.</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="lab" id="lab-flujo">
+    <div class="lab-cabecera"><span class="lab-etq">Lab 4</span><span class="lab-titulo">Flujo del grupo de renormalización: puntos fijos y exponente $\nu$</span></div>
+    <div class="lab-cuerpo">
+      <div class="lab-lienzo" id="lab-flujo-lienzo"></div>
+      <div class="lab-panel" id="lab-flujo-panel"></div>
+    </div>
+    <div class="lab-guia">
+      <p><strong>Qué observar:</strong> diagrama de telaraña de la recursión $K_{n+1}=R(K_n)$. Los cortes de $R(K)$ con la diagonal son los puntos fijos.</p>
+      <ul>
+        <li>Cadena 1D, $R(K)=\tfrac12\ln\cosh2K$: desde cualquier $K_0$ el flujo va a 0. No hay transición.</li>
+        <li>Migdal-Kadanoff 2D, $R(K)=\tfrac12\ln\cosh4K$: empieza un poco por encima y un poco por debajo de $K^*$ y observa cómo se alejan en sentidos opuestos (punto fijo inestable).</li>
+        <li>Lee $\lambda=R'(K^*)$ y $\nu=\ln2/\ln\lambda$. Compara $K^*$ con el exacto $K_c=0.4407$ (línea gris).</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<!-- ============================ 4. EJEMPLOS ============================ -->
+<section class="etapa" id="ejemplos" data-corto="Ejemplos">
+  <h2>Ejemplos resueltos</h2>
+
+  <div class="ejemplo">
+    <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 1 <span class="nombre">Campo medio frente a Onsager</span></span></div>
+    <div class="enunciado"><p>Para el Ising en la red cuadrada, calcula la magnetización espontánea a $T=1.8\,J/k_B$ con campo medio y con la fórmula exacta.</p></div>
+    <div class="solucion" data-pasos>
+      <div class="paso"><p><strong>Campo medio.</strong> $T_c^{\rm cm}=4$, así que $t=0.45$. Resolvemos $m=\tanh(m/0.45)$ iterando desde $m=1$: $0.9768\to0.9743\to\cdots\to m=0.9740$.</p></div>
+      <div class="paso"><p><strong>Exacto.</strong> $2J/k_BT=1.111$, $\sinh1.111=1.3543$, $\sinh^{-4}=0.2973$. Entonces $m_0=(1-0.2973)^{1/8}=0.7027^{1/8}=0.9569$.</p></div>
+      <div class="paso"><p><strong>Comparación.</strong> Lejos de la transición ambos están cerca de 1 y difieren un 2 %. Pero a $T=2.3$ el campo medio da todavía $m=0.92$ mientras que el sistema real ya está desordenado ($T\gt T_c=2.269$): el campo medio sobrestima mucho la temperatura crítica.</p>
+        <span class="resultado">$m_{\rm cm}=0.974$, $\ m_{\rm exacta}=0.957$</span></div>
+    </div>
+  </div>
+
+  <div class="ejemplo">
+    <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 2 <span class="nombre">Comprobar las relaciones de escala en 3D</span></span></div>
+    <div class="enunciado"><p>A partir de $\nu=0.629971$ y $\eta=0.0362978$ (bootstrap conforme), obtén $\gamma$, $\alpha$, $\beta$ y $\delta$ del Ising 3D.</p></div>
+    <div class="solucion" data-pasos>
+      <div class="paso"><p><strong>Fisher</strong>: $\gamma=\nu(2-\eta)=0.629971\times1.963702=1.2371$.</p></div>
+      <div class="paso"><p><strong>Josephson</strong> ($d=3$): $\alpha=2-3\nu=0.1101$.</p></div>
+      <div class="paso"><p><strong>Rushbrooke</strong>: $\beta=(2-\alpha-\gamma)/2=(2-0.1101-1.2371)/2=0.3264$. (Equivale a $\beta=\nu(d-2+\eta)/2$.)</p></div>
+      <div class="paso"><p><strong>Widom</strong>: $\delta=1+\gamma/\beta=1+1.2371/0.3264=4.790$.</p>
+        <p class="por-que">Sensatez: todos están entre los valores de campo medio y los de 2D ($\beta$: $1/8\lt0.326\lt1/2$), como cabe esperar en una dimensión intermedia; y $\alpha\gt0$ indica que $c$ diverge (débilmente).</p>
+        <span class="resultado">$\gamma=1.237$, $\alpha=0.110$, $\beta=0.326$, $\delta=4.79$</span></div>
+    </div>
+  </div>
+
+  <div class="ejemplo">
+    <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 3 <span class="nombre">Longitud de correlación de la cadena</span></span></div>
+    <div class="enunciado"><p>Una cadena de Ising tiene $J/k_B=50$ K. Calcula la longitud de correlación (en espaciados de red) a 100 K y a 25 K, y comprueba que una decimación reduce $\xi$ a la mitad.</p></div>
+    <div class="solucion" data-pasos>
+      <div class="paso"><p>A 100 K, $K=0.5$: $\tanh0.5=0.4621$ y $\xi=-1/\ln0.4621=1.295$. A 25 K, $K=2$: $\tanh2=0.9640$, $\xi=-1/\ln0.9640=27.3$ (la aproximación $\tfrac12\e^{2K}=27.3$ ya es excelente).</p></div>
+      <div class="paso"><p>Decimación desde $K=2$: $\tanh K'=\tanh^2K=0.9293$, $K'=1.654$ y $\xi(K')=-1/\ln0.9293=13.6\approx27.3/2$ ✓.</p>
+        <span class="resultado">$\xi(100\ \mathrm K)=1.30$, $\ \xi(25\ \mathrm K)=27.3$ espaciados</span></div>
+    </div>
+  </div>
+</section>
+
+<!-- ============================ 5. EJERCICIOS ============================ -->
+<section class="etapa" id="ejercicios" data-corto="Ejercicios">
+  <h2>Ejercicios guiados</h2>
+
+  <div class="ejercicio">
+    <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 1</span><span class="nivel nivel-1">básico</span></div>
+    <p>Un material bidimensional se describe con el Ising en la red cuadrada con $J/k_B=100$ K. ¿Cuál es su temperatura crítica?</p>
+    <details class="pista"><summary>Pista</summary><div><p>$k_BT_c=2J/\ln(1+\sqrt2)$.</p></div></details>
+    <div class="comprobar" data-tipo="num" data-respuesta="226.92" data-tol="0.005" data-etiqueta="$T_c=$" data-unidad="K"></div>
+    <details class="solucion"><summary>Solución</summary><div><p>$T_c=2.26919\times100=226.9$ K. El campo medio predeciría 400 K.</p></div></details>
+  </div>
+
+  <div class="ejercicio">
+    <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 2</span><span class="nivel nivel-1">básico</span></div>
+    <p>En una simulación de Metropolis del Ising 2D con $h=0$ a $T=2.269\,J/k_B$, un espín está alineado con sus cuatro vecinos. ¿Con qué probabilidad se acepta su inversión?</p>
+    <details class="pista"><summary>Pista</summary><div><p>$\Delta E=2s_iJ\sum s_j=8J$.</p></div></details>
+    <div class="comprobar" data-tipo="num" data-respuesta="0.02944" data-tol="0.01" data-etiqueta="$P=$"></div>
+    <details class="solucion"><summary>Solución</summary><div><p>$P=\e^{-8/2.269}=\e^{-3.526}=0.0294$. Solo uno de cada 34 intentos tiene éxito: crear una «burbuja» en un dominio ordenado es costoso.</p></div></details>
+  </div>
+
+  <div class="ejercicio">
+    <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 3</span><span class="nivel nivel-2">intermedio</span></div>
+    <p>Con los exponentes exactos del Ising 2D $\beta=1/8$ y $\gamma=7/4$, obtén $\delta$ con la relación de Widom.</p>
+    <details class="pista"><summary>Pista</summary><div><p>$\gamma=\beta(\delta-1)$.</p></div></details>
+    <div class="comprobar" data-tipo="num" data-respuesta="15" data-tol="0.001" data-etiqueta="$\delta=$"></div>
+    <details class="solucion"><summary>Solución</summary><div><p>$\delta=1+\gamma/\beta=1+14=15$: en $T_c$, la magnetización responde al campo como $m\propto h^{1/15}$, de forma extremadamente no lineal.</p></div></details>
+  </div>
+
+  <div class="ejercicio">
+    <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 4</span><span class="nivel nivel-2">intermedio</span></div>
+    <p>Aplica una vez la decimación de la cadena de Ising a $K=1$. ¿Cuánto vale $K'$?</p>
+    <details class="pista"><summary>Pista</summary><div><p>$K'=\tfrac12\ln\cosh2K$.</p></div></details>
+    <div class="comprobar" data-tipo="num" data-respuesta="0.66250" data-tol="0.002" data-etiqueta="$K'=$"></div>
+    <details class="solucion"><summary>Solución</summary><div><p>$\cosh2=3.7622$, $\ln3.7622=1.3250$, $K'=0.6625$. Comprobación: $\tanh0.6625=0.5800=\tanh^21=0.7616^2$ ✓.</p></div></details>
+  </div>
+
+  <div class="ejercicio">
+    <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 5</span><span class="nivel nivel-2">intermedio</span></div>
+    <p>Calcula la magnetización espontánea exacta del Ising 2D a $T=2.0\,J/k_B$.</p>
+    <details class="pista"><summary>Pista</summary><div><p>$m_0=[1-\sinh^{-4}(2J/k_BT)]^{1/8}$ con $2J/k_BT=1$.</p></div></details>
+    <div class="comprobar" data-tipo="num" data-respuesta="0.91132" data-tol="0.002" data-etiqueta="$m_0=$"></div>
+    <details class="solucion"><summary>Solución</summary><div><p>$\sinh1=1.1752$, $\sinh^{-4}1=0.5240$, $m_0=0.4760^{1/8}=0.9113$. Puedes contrastarlo con el laboratorio 1 (en una red de 64×64 se obtiene un valor muy próximo).</p></div></details>
+  </div>
+
+  <div class="ejercicio">
+    <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 6</span><span class="nivel nivel-3">avanzado</span></div>
+    <p>En campo medio con $h=0$, escribe la magnetización espontánea aproximada como función de $t=T/T_c$ para $t$ ligeramente menor que 1 (a orden más bajo).</p>
+    <details class="pista"><summary>Pista</summary><div><p>Desarrolla $\tanh(m/t)\approx m/t-m^3/(3t^3)$ y aproxima $t^2\approx1$ en el resultado.</p></div></details>
+    <div class="comprobar" data-tipo="expr" data-respuesta="sqrt(3*(1-t))" data-vars="t" data-dominio='{"t":[0.9,0.995]}' data-tol="0.03" data-etiqueta="$m\approx$"></div>
+    <details class="solucion"><summary>Solución</summary><div><p>$m=m/t-m^3/3t^3\Rightarrow m^2=3t^2(1-t)\approx3(1-t)$, $m\approx\sqrt{3(1-t)}$: exponente $\beta=1/2$. Con $t=0.9$ da 0.548, frente a la solución numérica 0.525.</p></div></details>
+  </div>
+
+  <div class="ejercicio">
+    <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 7</span><span class="nivel nivel-3">avanzado</span></div>
+    <p>Para la recursión de Migdal-Kadanoff $K'=\tfrac12\ln\cosh4K$, el punto fijo no trivial es $K^*=0.30469$. Calcula $\lambda=\dd K'/\dd K$ en $K^*$ y el exponente $\nu=\ln2/\ln\lambda$.</p>
+    <details class="pista"><summary>Pista</summary><div><p>$\dd K'/\dd K=2\tanh4K$.</p></div></details>
+    <div class="comprobar" data-tipo="num" data-respuesta="1.3383" data-tol="0.005" data-etiqueta="$\nu=$"></div>
+    <details class="solucion"><summary>Solución</summary><div><p>$\tanh(1.2188)=0.8393$, $\lambda=1.6786$, $\ln\lambda=0.5180$ y $\nu=0.6931/0.5180=1.338$. El exacto es $\nu=1$: la aproximación capta la física (punto fijo inestable, $\nu$ finito) pero no el valor preciso.</p></div></details>
+  </div>
+</section>
+
+<!-- ============================ 6. EVALUACIÓN ============================ -->
+<section class="etapa" id="evaluacion" data-corto="Evaluación">
+  <h2>Evaluación</h2>
+  <p>Responde y comprueba cada pregunta: verás la explicación al instante. Cada intento cambia el orden de las opciones y algunos datos numéricos. La clase se considera superada con un 70 %.</p>
+  <div class="quiz" data-quiz="4.3.4"></div>
+</section>
+
+<!-- ============================ RESUMEN ============================ -->
+<section id="resumen">
+  <h2>Resumen</h2>
+  <div class="resumen-lista">
+    <div class="formula-resumen">$H=-J\sum_{\langle ij\rangle}s_is_j-h\sum_is_i$; $\ \chi=\frac{N}{k_BT}(\langle m^2\rangle-\langle m\rangle^2)$, $\ c=\frac{N}{k_BT^2}(\langle e^2\rangle-\langle e\rangle^2)$</div>
+    <div class="formula-resumen">1D: $Z=\Tr T^N$, $\lambda_\pm=\e^K\cosh b\pm\sqrt{\e^{2K}\sinh^2b+\e^{-2K}}$; sin transición; $\xi=-1/\ln\tanh K$</div>
+    <div class="formula-resumen">Campo medio: $m=\tanh[\beta(zJm+h)]$, $k_BT_c=zJ$; $\beta=\tfrac12,\gamma=1,\delta=3,\alpha=0,\nu=\tfrac12$</div>
+    <div class="formula-resumen">Onsager: $k_BT_c/J=2/\ln(1+\sqrt2)=2.269$, $\ m_0=[1-\sinh^{-4}(2\beta J)]^{1/8}$; $\beta=\tfrac18,\gamma=\tfrac74,\delta=15,\nu=1,\eta=\tfrac14$</div>
+    <div class="formula-resumen">Escala: $\alpha+2\beta+\gamma=2$, $\gamma=\beta(\delta-1)$, $\gamma=\nu(2-\eta)$, $\nu d=2-\alpha$</div>
+    <div class="formula-resumen">RG: 1D $\tanh K'=\tanh^2K$; MK 2D $K'=\tfrac12\ln\cosh4K$; $\ \nu=\ln b/\ln R'(K^*)$</div>
+  </div>
+  <ul>
+    <li>Las transiciones de fase resultan de la competencia entre energía y entropía; en 1D (interacciones de corto alcance) la entropía siempre gana a $T\gt0$.</li>
+    <li>El campo medio da la imagen cualitativa (Landau, ruptura de simetría) pero falla en los exponentes para $d\lt4$.</li>
+    <li>Cerca del punto crítico $\xi\to\infty$: los exponentes dependen solo de dimensión y simetría (universalidad), y el RG lo explica con los puntos fijos.</li>
+  </ul>
+</section>
+
+<section id="referencias">
+  <h2>Referencias y lecturas</h2>
+  <ul class="referencias">
+    <li>N. Goldenfeld, <em>Lectures on Phase Transitions and the Renormalization Group</em>, Addison-Wesley, 1992.</li>
+    <li>J. M. Yeomans, <em>Statistical Mechanics of Phase Transitions</em>, Oxford University Press, 1992 (campo medio, matriz de transferencia y RG en el espacio real).</li>
+    <li>R. K. Pathria y P. D. Beale, <em>Statistical Mechanics</em>, 3.ª ed., Academic Press, 2011 (caps. 12–14).</li>
+    <li>M. E. J. Newman y G. T. Barkema, <em>Monte Carlo Methods in Statistical Physics</em>, Oxford University Press, 1999 (Metropolis, Wolff y tamaño finito).</li>
+    <li>L. Onsager, «Crystal Statistics. I», <em>Physical Review</em> 65, 117 (1944); C. N. Yang, «The Spontaneous Magnetization of a Two-Dimensional Ising Model», <em>Physical Review</em> 85, 808 (1952).</li>
+    <li>F. Kos, D. Poland, D. Simmons-Duffin y A. Vichi, «Precision islands in the Ising and O(N) models», <em>Journal of High Energy Physics</em> 2016(8), 36 (arXiv:1603.04436): $\nu=0.629971(4)$, $\eta=0.0362978(20)$ del Ising 3D.</li>
+    <li>K. G. Wilson, «The renormalization group: Critical phenomena and the Kondo problem», <em>Reviews of Modern Physics</em> 47, 773 (1975).</li>
+  </ul>
+</section>
+
+</article>
+</main>
+
+<script>
+Curso.alCargar(function () {
+  'use strict';
+  const fmt = Curso.fmt;
+  const TC = 2 / Math.log(1 + Math.SQRT2);
+  function onsager(T) { if (T >= TC) return 0; return Math.pow(1 - Math.pow(Math.sinh(2 / T), -4), 0.125); }
+  function mcm(t, b) { // solución estable de m = tanh((m+b)/t) partiendo del signo de b (o +)
+    let m = b < 0 ? -1 : 1; for (let i = 0; i < 4000; i++) { const n = Math.tanh((m + b) / t); if (Math.abs(n - m) < 1e-13) { m = n; break; } m = n; } return m;
+  }
+
+  /* --- Red de Ising con Metropolis (J = k_B = 1) --- */
+  function Red(L, semilla) {
+    this.L = L; this.N = L * L; this.s = new Int8Array(this.N); this.rng = Num.rng(semilla);
+    this.aleatoria();
+  }
+  Red.prototype.aleatoria = function () { for (let i = 0; i < this.N; i++) this.s[i] = this.rng() < 0.5 ? 1 : -1; };
+  Red.prototype.llenar = function (v) { this.s.fill(v); };
+  Red.prototype.barrido = function (T, h) {
+    const L = this.L, N = this.N, s = this.s, r = this.rng;
+    for (let n = 0; n < N; n++) {
+      const i = (r() * N) | 0, x = i % L, y = (i - x) / L;
+      const sum = s[y * L + (x + 1) % L] + s[y * L + (x + L - 1) % L] + s[((y + 1) % L) * L + x] + s[((y + L - 1) % L) * L + x];
+      const dE = 2 * s[i] * (sum + h);
+      if (dE <= 0 || r() < Math.exp(-dE / T)) s[i] = -s[i];
+    }
+  };
+  Red.prototype.medir = function () {
+    const L = this.L, s = this.s; let M = 0, E = 0;
+    for (let y = 0; y < L; y++) for (let x = 0; x < L; x++) { const v = s[y * L + x]; M += v; E -= v * (s[y * L + (x + 1) % L] + s[((y + 1) % L) * L + x]); }
+    return { m: M / this.N, e: E / this.N };
+  };
+  function dibujarRed(q, s, L) {
+    q.heatmap(function (x, y) { const i = Math.min(L - 1, Math.floor(x)), j = Math.min(L - 1, Math.floor(y)); return s[j * L + i]; }, { colormap: 'gris', min: -1.6, max: 1.4, res: 2, suave: false });
+  }
+
+  /* ---------- Figura de la introducción ---------- */
+  new Viz.Plot2D('#fig-mag', { xmin: 0, xmax: 1.3, ymin: 0, ymax: 1.08, height: 240, xlabel: 'T / T_c', ylabel: 'm₀',
+    draw: function (p) {
+      p.fn(function (t) { return t < 1 ? mcm(t, 0) : 0; }, { color: 1, width: 2.2, dash: true, from: 0.02, samples: 300 });
+      p.fn(function (t) { return onsager(t * TC); }, { color: 0, width: 2.6, from: 0.02, samples: 400 });
+      p.legend([{ label: 'Onsager (2D exacto)', color: 0 }, { label: 'campo medio', color: 1, dash: true }]);
+    } });
+
+  /* ---------- Lab 1: Ising 2D con Metropolis ---------- */
+  (function () {
+    const S = { L: 64, T: 2.0, h: 0, vel: 2 };
+    let red = new Red(S.L, 11), serie = [], acum, barridos = 0;
+    function reiniciarAcum() { acum = { n: 0, m: 0, m2: 0, e: 0, e2: 0, desc: 30 }; }
+    reiniciarAcum();
+    const pr = new Viz.Plot2D('#lab-ising-red', { xmin: 0, xmax: S.L, ymin: 0, ymax: S.L, aspect: 1, maxHeight: 330, equal: true, axes: false, grid: false });
+    pr.draw = function (q) { dibujarRed(q, red.s, red.L); };
+    const ps = new Viz.Plot2D('#lab-ising-serie', { xmin: 0, xmax: 300, ymin: 0, ymax: 1.05, height: 330, xlabel: 'medidas recientes', ylabel: '|m|, −e/2' });
+    ps.draw = function (q) {
+      q.hline(onsager(S.T), { color: 0, dash: true, width: 1.2 });
+      q.path(serie.map(function (d, i) { return [i, Math.abs(d.m)]; }), { color: 0, width: 2 });
+      q.path(serie.map(function (d, i) { return [i, -d.e / 2]; }), { color: 1, width: 1.6 });
+      q.legend([{ label: '|m|', color: 0 }, { label: '−e/2', color: 1 }, { label: 'Onsager', color: 0, dash: true }]);
+    };
+    function paso() {
+      for (let k = 0; k < S.vel; k++) { red.barrido(S.T, S.h); barridos++; }
+      const d = red.medir(); serie.push(d); if (serie.length > 300) serie.shift();
+      if (acum.desc > 0) acum.desc--; else { const am = Math.abs(d.m); acum.n++; acum.m += am; acum.m2 += d.m * d.m; acum.e += d.e; acum.e2 += d.e * d.e; }
+      pr.redraw(); ps.redraw(); act(d);
+    }
+    const anim = Viz.anim(function () { paso(); }, { el: '#lab-ising', autoplay: true });
+    const ui = Viz.panel('#lab-ising-panel');
+    const sT = ui.slider({ label: 'Temperatura $T$', min: 0.5, max: 5, step: 0.01, value: S.T, onInput: function (v) { S.T = v; reiniciarAcum(); act(); ps.redraw(); } });
+    ui.slider({ label: 'Campo $h$', min: -1, max: 1, step: 0.01, value: S.h, onInput: function (v) { S.h = v; reiniciarAcum(); } });
+    ui.slider({ label: 'Barridos por fotograma', min: 1, max: 20, step: 1, value: S.vel, onInput: function (v) { S.vel = v; } });
+    ui.select({ label: 'Tamaño de la red', options: [['32', '32 × 32'], ['64', '64 × 64'], ['128', '128 × 128']], value: '64', onChange: function (v) {
+      S.L = +v; red = new Red(S.L, 11); serie = []; barridos = 0; reiniciarAcum(); pr.setView(0, S.L, 0, S.L); act(); } });
+    ui.buttons([{ label: '❚❚ / ▶', primary: true, onClick: function () { anim.toggle(); } }, { label: 'Un barrido', onClick: function () { paso(); } }]);
+    ui.buttons([{ label: 'Aleatoria', onClick: function () { red.aleatoria(); reiniciarAcum(); pr.redraw(); } }, { label: 'Todo +1', onClick: function () { red.llenar(1); reiniciarAcum(); pr.redraw(); } }, { label: '$T=T_c$', onClick: function () { sT.set(2.27); } }]);
+    const L = ui.readouts([['m', 'Magnetización $m$'], ['e', 'Energía por espín $e$'], ['am', '$\\langle|m|\\rangle$ (media)'], ['ch', 'Susceptibilidad $\\chi$'], ['c', 'Calor específico $c$'], ['on', 'Onsager $m_0(T)$'], ['b', 'Barridos / medidas']]);
+    function act(d) {
+      d = d || red.medir();
+      L.set('m', fmt(d.m, 4)); L.set('e', fmt(d.e, 4)); L.set('on', fmt(onsager(S.T), 4));
+      if (acum.n > 1) {
+        const m = acum.m / acum.n, m2 = acum.m2 / acum.n, e = acum.e / acum.n, e2 = acum.e2 / acum.n;
+        L.set('am', fmt(m, 4)); L.set('ch', fmt(red.N / S.T * Math.max(0, m2 - m * m), 4)); L.set('c', fmt(red.N / (S.T * S.T) * Math.max(0, e2 - e * e), 4));
+      } else { L.set('am', 'termalizando…'); L.set('ch', '—'); L.set('c', '—'); }
+      L.set('b', barridos + ' / ' + acum.n);
+    }
+    act();
+  })();
+
+  /* ---------- Lab 2: campo medio ---------- */
+  (function () {
+    const S = { t: 0.8, b: 0, vista: 'mt' };
+    function raices() {
+      const g = function (m) { return Math.tanh((m + S.b) / S.t) - m; }, out = [];
+      const n = 2000; let a = -1.2, fa = g(a);
+      for (let i = 1; i <= n; i++) { const x = -1.2 + 2.4 * i / n, fx = g(x); if (fa === 0) out.push(a); else if (fa * fx < 0) out.push(Num.bisect(g, a, x, 1e-12)); a = x; fa = fx; }
+      return out;
+    }
+    function fL(m) { return 0.5 * m * m - S.t * Math.log(2 * Math.cosh((m + S.b) / S.t)); } // f/(zJ)
+    const pg = new Viz.Plot2D('#lab-cm-graf', { xmin: -1.3, xmax: 1.3, ymin: -1.3, ymax: 1.3, height: 300, equal: true, axes: 'center', xlabel: 'm' });
+    pg.draw = function (q) {
+      q.fn(function (m) { return m; }, { color: 'tenue', width: 1.6 });
+      q.fn(function (m) { return Math.tanh((m + S.b) / S.t); }, { color: 0, width: 2.5 });
+      raices().forEach(function (m) {
+        const est = (1 - Math.pow(Math.tanh((m + S.b) / S.t), 2)) / S.t < 1;
+        q.point(m, m, { color: est ? 1 : 'gris', r: est ? 6 : 4.5, hueco: !est });
+      });
+      q.label('$y=m$', 1.05, 1.18, { tex: true, color: 'tenue' });
+    };
+    const pm = new Viz.Plot2D('#lab-cm-mt', { xmin: 0, xmax: 1.4, ymin: -0.05, ymax: 1.08, height: 300, xlabel: 't = k_BT/zJ', ylabel: 'm' });
+    pm.draw = function (q) {
+      if (S.vista === 'mt') {
+        q.fn(function (t) { return mcm(t, Math.abs(S.b)); }, { color: 1, width: 2.4, from: 0.02, samples: 300 });
+        q.fn(function (t) { return onsager(t * TC); }, { color: 0, width: 2, dash: true, from: 0.02, samples: 300 });
+        q.point(S.t, Math.abs(mcm(S.t, Math.abs(S.b))), { color: 1, r: 5 });
+        q.legend([{ label: 'campo medio (|b|)', color: 1 }, { label: 'Onsager, T/T_c', color: 0, dash: true }]);
+      } else {
+        const f0 = fL(0);
+        q.fn(function (m) { return fL(m) - f0; }, { color: 1, width: 2.5 });
+        raices().forEach(function (m) { q.point(m, fL(m) - f0, { color: 3, r: 4.5 }); });
+      }
+    };
+    function vista() {
+      if (S.vista === 'mt') { pm.o.xlabel = 't = k_BT/zJ'; pm.o.ylabel = 'm'; pm.setView(0, 1.4, -0.05, 1.08); }
+      else { let mn = Infinity, mx = -Infinity; const f0 = fL(0); for (let i = 0; i <= 200; i++) { const v = fL(-1.2 + 2.4 * i / 200) - f0; mn = Math.min(mn, v); mx = Math.max(mx, v); } pm.o.xlabel = 'm'; pm.o.ylabel = '[f(m) − f(0)] / zJ'; pm.setView(-1.2, 1.2, mn - 0.05 * (mx - mn + 1e-3), mn + 0.6 * (mx - mn) + 1e-3); }
+    }
+    const ui = Viz.panel('#lab-cm-panel');
+    ui.slider({ label: 'Temperatura $t=k_BT/zJ$', min: 0.1, max: 1.4, step: 0.005, value: S.t, onInput: function (v) { S.t = v; todo(); } });
+    ui.slider({ label: 'Campo $b=h/zJ$', min: -0.3, max: 0.3, step: 0.005, value: S.b, onInput: function (v) { S.b = v; todo(); } });
+    ui.radio({ label: 'Vista derecha', options: [['mt', 'm(t)'], ['f', 'f(m) de Landau']], value: S.vista, onChange: function (v) { S.vista = v; todo(); } });
+    const L = ui.readouts([['n', 'Número de soluciones'], ['m', 'Soluciones $m$'], ['p', 'Pendiente en el origen $1/t$'], ['ap', 'Aprox. $\\sqrt{3(1-t)}$'], ['T', '$T$ (red cuadrada, $z=4$)']]);
+    function todo() {
+      const r = raices();
+      L.set('n', String(r.length)); L.set('m', r.map(function (m) { return fmt(m, 4); }).join(', '));
+      L.set('p', fmt(1 / S.t, 4)); L.set('ap', S.t < 1 ? fmt(Math.sqrt(3 * (1 - S.t)), 4) : '—'); L.set('T', fmt(4 * S.t, 4) + ' J/k_B');
+      pg.redraw(); vista();
+    }
+    todo();
+  })();
+
+  /* ---------- Lab 3: bloques de espines ---------- */
+  (function () {
+    const L0 = 128;
+    const S = { r: 1.0 };
+    const red = new Red(L0, 5);
+    let niveles = [];
+    function bloquear(s, L) {
+      const M = L / 2, o = new Int8Array(M * M);
+      for (let y = 0; y < M; y++) for (let x = 0; x < M; x++) {
+        const a = s[(2 * y) * L + 2 * x], sum = a + s[(2 * y) * L + 2 * x + 1] + s[(2 * y + 1) * L + 2 * x] + s[(2 * y + 1) * L + 2 * x + 1];
+        o[y * M + x] = sum > 0 ? 1 : sum < 0 ? -1 : a;
+      }
+      return o;
+    }
+    function calcular() { niveles = [red.s]; let L = L0; for (let k = 0; k < 3; k++) { niveles.push(bloquear(niveles[k], L)); L /= 2; } }
+    function corr(s, L) { let c = 0; for (let y = 0; y < L; y++) for (let x = 0; x < L; x++) { const v = s[y * L + x]; c += v * (s[y * L + (x + 1) % L] + s[((y + 1) % L) * L + x]); } return c / (2 * L * L); }
+    function mag(s) { let m = 0; for (let i = 0; i < s.length; i++) m += s[i]; return m / s.length; }
+    const pl = [];
+    for (let k = 0; k < 4; k++) {
+      const L = L0 >> k;
+      const p = new Viz.Plot2D('#lab-bloques-' + k, { xmin: 0, xmax: L, ymin: 0, ymax: L, aspect: 1, maxHeight: 220, equal: true, axes: false, grid: false });
+      p.draw = (function (kk, LL) { return function (q) { if (niveles[kk]) dibujarRed(q, niveles[kk], LL); }; })(k, L);
+      pl.push(p);
+    }
+    for (let i = 0; i < 40; i++) red.barrido(S.r * TC, 0);
+    const anim = Viz.anim(function () { red.barrido(S.r * TC, 0); calcular(); pl.forEach(function (p) { p.redraw(); }); act(); }, { el: '#lab-bloques', autoplay: true });
+    const ui = Viz.panel('#lab-bloques-panel');
+    const sl = ui.slider({ label: 'Temperatura $T/T_c$', min: 0.7, max: 1.4, step: 0.01, value: S.r, onInput: function (v) { S.r = v; act(); } });
+    ui.buttons([{ label: '0.9 T_c', onClick: function () { sl.set(0.9); } }, { label: 'T_c', onClick: function () { sl.set(1); } }, { label: '1.1 T_c', onClick: function () { sl.set(1.1); } }]);
+    ui.buttons([{ label: '❚❚ / ▶', primary: true, onClick: function () { anim.toggle(); } }, { label: 'Aleatoria', onClick: function () { red.aleatoria(); calcular(); pl.forEach(function (p) { p.redraw(); }); act(); } }]);
+    const L = ui.readouts([['T', 'Temperatura'], ['n0', 'Nivel 0 (128²): corr. · |m|'], ['n1', 'Nivel 1 (64²): corr. · |m|'], ['n2', 'Nivel 2 (32²): corr. · |m|'], ['n3', 'Nivel 3 (16²): corr. · |m|']]);
+    function act() {
+      if (!niveles.length) calcular();
+      let Lk = L0;
+      for (let k = 0; k < 4; k++) { L.set('n' + k, fmt(corr(niveles[k], Lk), 3) + ' · ' + fmt(Math.abs(mag(niveles[k])), 3)); Lk /= 2; }
+      L.set('T', fmt(S.r * TC, 4) + ' J/k_B');
+    }
+    calcular(); pl.forEach(function (p) { p.redraw(); }); act();
+  })();
+
+  /* ---------- Lab 4: flujo del RG ---------- */
+  (function () {
+    const modelos = {
+      d1: { R: function (K) { return 0.5 * Math.log(Math.cosh(2 * K)); }, dR: function (K) { return Math.tanh(2 * K); }, nom: 'Cadena 1D' },
+      mk: { R: function (K) { return 0.5 * Math.log(Math.cosh(4 * K)); }, dR: function (K) { return 2 * Math.tanh(4 * K); }, nom: 'Migdal-Kadanoff 2D' }
+    };
+    const S = { mod: 'mk', K0: 0.32, n: 8 };
+    function puntoFijo() { const M = modelos[S.mod]; if (S.mod === 'd1') return null; return Num.bisect(function (K) { return M.R(K) - K; }, 0.1, 1, 1e-14); }
+    function iterar() { const M = modelos[S.mod], out = [S.K0]; let K = S.K0; for (let i = 0; i < S.n; i++) { K = M.R(K); out.push(K); if (K > 50) break; } return out; }
+    const p = new Viz.Plot2D('#lab-flujo-lienzo', { xmin: 0, xmax: 1.2, ymin: 0, ymax: 1.2, height: 340, equal: true, xlabel: 'K', ylabel: "K' = R(K)" });
+    p.draw = function (q) {
+      const M = modelos[S.mod];
+      q.fn(function (K) { return K; }, { color: 'tenue', width: 1.4 });
+      q.fn(M.R, { color: 0, width: 2.5 });
+      q.vline(0.5 * Math.log(1 + Math.SQRT2), { color: 'gris', width: 1, dash: [3, 4] });
+      const Ks = puntoFijo(); if (Ks) q.point(Ks, Ks, { color: 1, r: 6, label: 'K*' });
+      const it = iterar(), pts = [[it[0], 0]];
+      for (let i = 0; i + 1 < it.length; i++) { pts.push([it[i], it[i + 1]]); pts.push([it[i + 1], it[i + 1]]); }
+      q.path(pts.filter(function (pt) { return pt[0] < 3 && pt[1] < 3; }), { color: 3, width: 1.6 });
+      q.point(it[0], 0, { color: 3, r: 5 });
+    };
+    const ui = Viz.panel('#lab-flujo-panel');
+    ui.select({ label: 'Recursión', options: [['mk', 'Migdal-Kadanoff 2D (b = 2)'], ['d1', 'Decimación cadena 1D (b = 2)']], value: S.mod, onChange: function (v) { S.mod = v; todo(); } });
+    ui.slider({ label: 'Acoplamiento inicial $K_0=J/k_BT$', min: 0.02, max: 1.2, step: 0.001, value: S.K0, onInput: function (v) { S.K0 = v; todo(); } });
+    ui.slider({ label: 'Iteraciones', min: 1, max: 20, step: 1, value: S.n, onInput: function (v) { S.n = v; todo(); } });
+    const L = ui.readouts([['k', 'Secuencia $K_n$'], ['ks', 'Punto fijo $K^*$'], ['l', '$\\lambda=R\'(K^*)$'], ['nu', '$\\nu=\\ln2/\\ln\\lambda$'], ['tc', '$k_BT_c/J=1/K^*$']]);
+    function todo() {
+      const it = iterar(), Ks = puntoFijo();
+      L.set('k', it.slice(0, 7).map(function (K) { return fmt(K, 3); }).join(', ') + (it.length > 7 ? '…' : ''));
+      if (Ks) { const lam = modelos[S.mod].dR(Ks); L.set('ks', fmt(Ks, 5) + ' (exacto 0.44069)'); L.set('l', fmt(lam, 4)); L.set('nu', fmt(Math.log(2) / Math.log(lam), 4) + ' (exacto 1)'); L.set('tc', fmt(1 / Ks, 4) + ' (exacto 2.269)'); }
+      else { L.set('ks', 'solo 0 e ∞'); L.set('l', '—'); L.set('nu', '—'); L.set('tc', 'no hay transición'); }
+      p.redraw();
+    }
+    todo();
+  })();
+});
+</script>
+</body>
+</html>

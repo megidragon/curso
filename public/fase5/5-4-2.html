@@ -1,0 +1,867 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>5.4.2 Protocolos y algoritmos cuánticos · Curso de Física</title>
+<link rel="stylesheet" href="../assets/css/curso.css">
+<script src="../assets/js/curso-data.js"></script>
+<script src="../assets/js/core.js"></script>
+<script src="../assets/js/num.js"></script>
+<script src="../assets/js/viz.js"></script>
+<script src="../assets/js/quiz.js"></script>
+<script src="../assets/quiz/5-4-2.js"></script>
+<style>
+#lab-tele .q-ket { line-height: 1.9; word-break: break-word; }
+</style>
+</head>
+<body data-id="5.4.2" data-root="..">
+<main class="contenido">
+<article class="ancho leccion">
+
+<header class="leccion-cabecera">
+  <h1>Protocolos y algoritmos cuánticos</h1>
+  <p class="subtitulo">Teleportación, codificación superdensa, criptografía BB84 y los algoritmos de Deutsch-Jozsa y Grover: qué se puede hacer con superposición, entrelazamiento e interferencia que no se puede hacer clásicamente.</p>
+  <div class="chips">
+    <span class="chip">⏱ 3 h</span>
+    <span class="chip">Nivel: mecánica cuántica avanzada</span>
+    <span class="chip">Prerrequisitos: <a href="5-4-1.html">5.4.1</a> (qubits y puertas), <a href="5-1-4.html">5.1.4</a> (entrelazamiento)</span>
+  </div>
+</header>
+
+<section class="objetivos">
+  <h2>Objetivos de aprendizaje</h2>
+  <ul>
+    <li>Deducir el protocolo de <strong>teleportación</strong> reescribiendo el estado inicial en la base de Bell, y explicar por qué no permite comunicación más rápida que la luz.</li>
+    <li>Describir la <strong>codificación superdensa</strong> (2 bits clásicos con 1 qubit) y su relación con la teleportación.</li>
+    <li>Ejecutar el protocolo <strong>BB84</strong> y calcular la tasa de error (QBER) que introduce un espía de tipo interceptar-reenviar.</li>
+    <li>Explicar el retroceso de fase (<em>phase kickback</em>) y resolver el problema de <strong>Deutsch-Jozsa</strong> con una sola consulta.</li>
+    <li>Analizar el algoritmo de <strong>Grover</strong> como una rotación en un plano y calcular el número óptimo de iteraciones y la probabilidad de éxito.</li>
+  </ul>
+</section>
+
+<!-- ============================ 1. INTUICIÓN ============================ -->
+<section class="etapa" id="intuicion" data-corto="Intuición">
+  <h2>Planteamiento e intuición</h2>
+  <p>Alicia tiene un qubit en un estado desconocido $\ket\psi$ y quiere que Bob, en otro laboratorio, tenga ese mismo estado. No puede medirlo y enviar el resultado por teléfono: una medida le daría un solo bit y destruiría $\alpha$ y $\beta$. No puede copiarlo (<a href="5-4-1.html">5.4.1</a>). Tampoco tiene un canal cuántico para enviar el qubit. ¿Está perdida?</p>
+  <p>No, si previamente compartieron un par entrelazado. En 1993 Bennett, Brassard, Crépeau, Jozsa, Peres y Wootters demostraron que <strong>un par de Bell más dos bits clásicos</strong> bastan para transferir un qubit arbitrario. El original se destruye en el proceso (como exige la no clonación) y Bob no tiene nada útil hasta que recibe los dos bits (como exige la relatividad).</p>
+
+  <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Canal clásico, canal cuántico y ebit</span></div>
+    <p>Un <strong>canal clásico</strong> es cualquier medio que transmite bits ordinarios: una llamada, un correo, una fibra óptica con pulsos de luz encendidos o apagados. Un <strong>canal cuántico</strong> transmite qubits intactos, sin medirlos por el camino: por ejemplo, una fibra que lleva fotones individuales sin perturbar su polarización. Es mucho más difícil de construir. Un <strong>ebit</strong> es la unidad de entrelazamiento: un par de qubits en un estado de Bell, como $\ket{\Phi^+}=(\ket{00}+\ket{11})/\sqrt2$ (<a href="5-4-1.html">5.4.1</a>), con un qubit en cada laboratorio. Teleportar significa transferir el <em>estado</em> (los números $\alpha,\beta$), no materia: la partícula de Bob ya estaba allí.</p>
+  </div>
+
+  <figure class="figura">
+    <div id="fig-intro-tele"></div>
+    <figcaption>Circuito de teleportación. Las líneas simples son qubits; las dobles, bits clásicos. Arriba, el qubit de Alicia en el estado $\ket\psi$; en medio y abajo, el par de Bell compartido. Alicia hace una medida de Bell (CNOT, $H$ y medida) y envía los resultados $m_1m_2$; Bob aplica $X^{m_2}$ y $Z^{m_1}$.</figcaption>
+  </figure>
+
+  <div class="caja intuicion">
+    <div class="caja-titulo">Idea central</div>
+    <p><strong>El entrelazamiento es un recurso, como la energía.</strong> Un par de Bell compartido, combinado con comunicación clásica, permite teleportar un qubit (1 ebit + 2 bits → 1 qubit) o, al revés, enviar dos bits con un solo qubit (1 ebit + 1 qubit → 2 bits). Ninguno de los dos protocolos transmite información más deprisa que la luz.</p>
+    <p><strong>La perturbación por la medida es un recurso de seguridad.</strong> En BB84, un espía que mide los fotones en la base equivocada los altera de forma detectable: la física cuántica convierte el espionaje en errores medibles.</p>
+    <p><strong>La interferencia es el motor de los algoritmos.</strong> Deutsch-Jozsa y Grover preparan superposiciones de todas las entradas y luego hacen interferir las amplitudes para que la respuesta correcta salga reforzada.</p>
+  </div>
+  <p>En esta clase usaremos el simulador de vector de estado de <a href="5-4-1.html">5.4.1</a> para ejecutar cada protocolo paso a paso, y la esfera de Bloch para ver llegar el estado a Bob. En <a href="5-4-3.html">5.4.3</a> veremos por qué cuesta tanto mantener vivos los estados entrelazados que todos estos protocolos necesitan.</p>
+</section>
+
+<!-- ============================ 2. DESARROLLO ============================ -->
+<section class="etapa" id="desarrollo" data-corto="Desarrollo">
+  <h2>Desarrollo matemático</h2>
+
+  <h3 id="bell">2.1 La base de Bell como herramienta</h3>
+  <p>Los cuatro estados de Bell forman una base ortonormal de dos qubits:</p>
+  $$\ket{\Phi^\pm}=\frac{\ket{00}\pm\ket{11}}{\sqrt2},\qquad\ket{\Psi^\pm}=\frac{\ket{01}\pm\ket{10}}{\sqrt2}.$$
+  <p>Invirtiendo estas definiciones expresamos la base computacional en la de Bell:</p>
+  $$\ket{00}=\frac{\ket{\Phi^+}+\ket{\Phi^-}}{\sqrt2},\quad \ket{11}=\frac{\ket{\Phi^+}-\ket{\Phi^-}}{\sqrt2},\quad \ket{01}=\frac{\ket{\Psi^+}+\ket{\Psi^-}}{\sqrt2},\quad \ket{10}=\frac{\ket{\Psi^+}-\ket{\Psi^-}}{\sqrt2}.$$
+  <p>Dos hechos que usaremos sin cesar: (1) los cuatro estados de Bell se obtienen de $\ket{\Phi^+}$ actuando con una puerta de Pauli <em>en un solo qubit</em>:
+  $$(I\otimes I)\ket{\Phi^+}=\ket{\Phi^+},\quad (X\otimes I)\ket{\Phi^+}=\ket{\Psi^+},\quad (Z\otimes I)\ket{\Phi^+}=\ket{\Phi^-},\quad (ZX\otimes I)\ket{\Phi^+}=\ket{\Psi^-};$$
+  y (2) el circuito «CNOT seguido de $H$ en el control» transforma la base de Bell en la computacional: $\ket{\Phi^+}\to\ket{00}$, $\ket{\Psi^+}\to\ket{01}$, $\ket{\Phi^-}\to\ket{10}$, $\ket{\Psi^-}\to\ket{11}$. Midiendo después en la base computacional se realiza una <strong>medida de Bell</strong>.</p>
+  <p>Comprobemos un caso del hecho (1). $X\otimes I$ aplica $X$ al primer qubit y deja el segundo igual: $\ket{00}\to\ket{10}$ y $\ket{11}\to\ket{01}$. Por tanto $(X\otimes I)\ket{\Phi^+}=(\ket{10}+\ket{01})/\sqrt2=\ket{\Psi^+}$. Igual con $Z$, que solo cambia el signo cuando el primer qubit vale 1: $(Z\otimes I)\ket{\Phi^+}=(\ket{00}-\ket{11})/\sqrt2=\ket{\Phi^-}$.</p>
+
+  <h3 id="teleportacion">2.2 Teleportación cuántica</h3>
+  <p>Numeramos los qubits: 1 es el de Alicia con $\ket\psi=\alpha\ket0+\beta\ket1$; 2 y 3 forman el par $\ket{\Phi^+}_{23}$, con el 2 en manos de Alicia y el 3 en las de Bob.</p>
+
+  <div class="derivacion" data-revelar>
+    <div class="der-titulo">Deducción del protocolo de teleportación</div>
+    <div class="paso"><p>Estado inicial de los tres qubits:
+      $$\ket{\Psi_0}=\ket\psi_1\ket{\Phi^+}_{23}=\frac{1}{\sqrt2}\Big[\alpha\ket{0}_1(\ket{00}+\ket{11})_{23}+\beta\ket{1}_1(\ket{00}+\ket{11})_{23}\Big].$$</p></div>
+    <div class="paso"><p>Reagrupamos separando los qubits 1 y 2 (los de Alicia) del 3 (el de Bob):
+      $$\ket{\Psi_0}=\frac{1}{\sqrt2}\Big[\alpha\ket{00}_{12}\ket0_3+\alpha\ket{01}_{12}\ket1_3+\beta\ket{10}_{12}\ket0_3+\beta\ket{11}_{12}\ket1_3\Big].$$</p></div>
+    <div class="paso"><p>Sustituimos los estados $\ket{ab}_{12}$ por su expresión en la base de Bell (sección 2.1) y agrupamos por estados de Bell:
+      Por ejemplo, para el coeficiente de $\ket{\Phi^+}$: el término $\alpha\ket{00}_{12}\ket0_3$ aporta $\alpha\tfrac{1}{\sqrt2}\ket{\Phi^+}\ket0$ (porque $\ket{00}=(\ket{\Phi^+}+\ket{\Phi^-})/\sqrt2$) y $\beta\ket{11}_{12}\ket1_3$ aporta $\beta\tfrac1{\sqrt2}\ket{\Phi^+}\ket1$. Con el $\tfrac1{\sqrt2}$ de delante queda $\tfrac12\ket{\Phi^+}(\alpha\ket0+\beta\ket1)$. Los otros tres se obtienen igual:
+      $$\ket{\Psi_0}=\frac12\Big[\ket{\Phi^+}_{12}(\alpha\ket0+\beta\ket1)_3+\ket{\Phi^-}_{12}(\alpha\ket0-\beta\ket1)_3+\ket{\Psi^+}_{12}(\beta\ket0+\alpha\ket1)_3+\ket{\Psi^-}_{12}(-\beta\ket0+\alpha\ket1)_3\Big].$$</p>
+      <p class="por-que">No hemos hecho nada físico: solo hemos reescrito el <em>mismo</em> vector en otra base. Pero la reescritura es reveladora: en cada término, el qubit de Bob ya está en una versión de $\ket\psi$ «girada» por una puerta de Pauli.</p></div>
+    <div class="paso"><p>Identificamos los estados de Bob: $\alpha\ket0-\beta\ket1=Z\ket\psi$, $\beta\ket0+\alpha\ket1=X\ket\psi$, $-\beta\ket0+\alpha\ket1=XZ\ket\psi$. Por tanto
+      $$\ket{\Psi_0}=\frac12\Big[\ket{\Phi^+}\ket\psi+\ket{\Phi^-}Z\ket\psi+\ket{\Psi^+}X\ket\psi+\ket{\Psi^-}XZ\ket\psi\Big].$$</p></div>
+    <div class="paso"><p>Alicia hace una medida de Bell sobre 1 y 2: obtiene cada uno de los cuatro resultados con probabilidad $1/4$ (independiente de $\alpha,\beta$: no aprende nada de $\ket\psi$). Con el circuito CNOT$_{1\to2}$ + $H_1$, los resultados $(m_1,m_2)=(0,0),(1,0),(0,1),(1,1)$ corresponden a $\Phi^+,\Phi^-,\Psi^+,\Psi^-$, y el qubit de Bob queda en
+      $$X^{m_2}Z^{m_1}\ket\psi .$$</p></div>
+    <div class="paso"><p>Alicia envía $m_1m_2$ (dos bits) por un canal clásico. Bob aplica $X^{m_2}$ y luego $Z^{m_1}$:
+      $$Z^{m_1}X^{m_2}\,X^{m_2}Z^{m_1}\ket\psi=\ket\psi .$$
+      ¡Teleportado! El qubit 1 de Alicia ha quedado en $\ket{m_1}$: el original ha desaparecido.</p>
+      <p class="por-que">Usamos $X^2=Z^2=I$. Toda la información sobre $\alpha$ y $\beta$ viajó «a través» de las correlaciones del par entrelazado; los dos bits clásicos solo dicen qué rotación deshacer.</p></div>
+  </div>
+
+  <div class="ec-clave"><span class="ec-nombre">Ecuación clave · Teleportación</span>
+    $$\ket\psi_1\ket{\Phi^+}_{23}=\frac12\sum_{m_1,m_2\in\{0,1\}}\ket{B_{m_1m_2}}_{12}\;X^{m_2}Z^{m_1}\ket\psi_3,\qquad \text{corrección: } Z^{m_1}X^{m_2}$$
+  </div>
+
+  <div class="caja cuidado">
+    <div class="caja-titulo">¿Más rápido que la luz? No.</div>
+    <p>Justo después de la medida de Alicia, y antes de recibir los bits, el estado de Bob es uno de $\{\ket\psi,Z\ket\psi,X\ket\psi,XZ\ket\psi\}$ con probabilidad $1/4$ cada uno. Su matriz densidad es
+    $$\rho_B=\frac14\sum_{P\in\{I,Z,X,XZ\}}P\ket\psi\!\bra\psi P^\dagger=\frac I2,$$
+    el estado máximamente mezclado, <em>sea cual sea</em> $\ket\psi$ (aplicar las cuatro Pauli con igual peso «despolariza» cualquier estado: los vectores de Bloch $\pm r_x,\pm r_y,\pm r_z$ se cancelan). Bob no puede extraer ninguna información hasta que le llegan los bits clásicos, que viajan como mucho a la velocidad de la luz. Lo comprobarás en el Lab 1: el vector de Bloch de Bob es nulo hasta que se aplica la corrección (promediando sobre resultados).</p>
+  </div>
+
+  <p><strong>¿Qué haría un protocolo clásico?</strong> Si Alicia midiera $\ket\psi$ y enviara el resultado, Bob prepararía $\ket0$ o $\ket1$. La fidelidad media de este «medir y preparar» es $2/3$ (la misma integral que en la clonación de <a href="5-4-1.html">5.4.1</a>), y puede demostrarse que ningún protocolo sin entrelazamiento supera $2/3$. Por eso los experimentos de teleportación deben superar ese umbral para ser convincentes.</p>
+
+  <div class="caja historia">
+    <div class="caja-titulo">Experimentos</div>
+    <p>La primera teleportación de la polarización de un fotón se publicó en 1997 (Bouwmeester, Pan, Mattle, Eibl, Weinfurter y Zeilinger, en Innsbruck), casi a la vez que una variante del grupo de De Martini en Roma. Desde entonces se ha teleportado entre iones atrapados, átomos en cavidades y circuitos superconductores. En 2017 el satélite chino <em>Micius</em> teleportó estados de fotones desde una estación terrestre en el Tíbet hasta el satélite, a distancias de hasta unos 1400 km (Ren y colaboradores, <em>Nature</em> 2017).</p>
+  </div>
+
+  <h3 id="superdensa">2.3 Codificación superdensa</h3>
+  <p>Es el protocolo «inverso» (Bennett y Wiesner, 1992). Alicia y Bob comparten $\ket{\Phi^+}$. Alicia quiere enviar dos bits $b_1b_2$ pero solo puede mandar <em>un</em> qubit.</p>
+  <ol>
+    <li>Alicia aplica a su qubit $Z^{b_1}X^{b_2}$. Por el hecho (1) de la sección 2.1, el par queda en uno de los cuatro estados de Bell: $00\to\Phi^+$, $01\to\Psi^+$, $10\to\Phi^-$, $11\to\Psi^-$.</li>
+    <li>Envía su qubit a Bob.</li>
+    <li>Bob, que ahora tiene los dos qubits, hace la medida de Bell (CNOT y $H$) y obtiene exactamente $\ket{b_1b_2}$.</li>
+  </ol>
+  <p>Sin entrelazamiento previo, el <strong>teorema de Holevo</strong> limita a 1 bit la información clásica recuperable de un qubit. (En palabras: aunque $\alpha$ y $\beta$ contengan infinitos decimales, ninguna medida sobre un qubit aislado permite leer más de un bit fiable.) Con un ebit compartido se duplica. No hay contradicción con la causalidad: el qubit de Bob tuvo que viajar antes desde la fuente del par. El primer experimento (con fotones, distinguiendo tres de los cuatro estados de Bell) lo realizaron Mattle, Weinfurter, Kwiat y Zeilinger en 1996.</p>
+
+  <h3 id="bb84">2.4 Distribución cuántica de claves: BB84</h3>
+  <p>La criptografía clásica más segura, el <em>cuaderno de un solo uso</em> (one-time pad), cifra un mensaje sumándole bit a bit una clave aleatoria tan larga como el mensaje. Es incondicionalmente segura… si Alicia y Bob comparten una clave secreta. El problema es distribuirla. Bennett y Brassard (1984), inspirándose en la «codificación conjugada» de Stephen Wiesner (escrita hacia 1970 y publicada en 1983), propusieron hacerlo con fotones.</p>
+
+  <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Clave secreta y cuaderno de un solo uso</span></div>
+    <p>Una <strong>clave</strong> es una cadena de bits aleatorios que solo conocen emisor y receptor. Para cifrar, se suma bit a bit módulo 2 (XOR, $\oplus$): mensaje $1011\oplus$ clave $0110=1101$, que es lo que viaja. Bob vuelve a sumar la clave: $1101\oplus0110=1011$, el mensaje original. Quien intercepte $1101$ sin conocer la clave no aprende nada, porque cualquier mensaje de 4 bits es igual de probable. La dificultad es que la clave debe ser tan larga como el mensaje, usarse una sola vez y llegar a Bob sin que nadie la vea: eso es lo que resuelve BB84. Una <strong>función hash</strong>, que aparece en el paso 5, es una regla que comprime una cadena larga en otra más corta mezclando sus bits.</p>
+  </div>
+
+  <div class="caja definicion">
+    <div class="caja-titulo">Protocolo <span class="nombre">BB84</span></div>
+    <ol>
+      <li><strong>Envío.</strong> Para cada fotón, Alicia elige al azar un bit $a$ y una base: rectilínea $+$ $\{\ket0,\ket1\}$ (polarización horizontal/vertical) o diagonal $\times$ $\{\ket+,\ket-\}$ (a $\pm45^\circ$). Codifica $a$ en esa base y envía el fotón.</li>
+      <li><strong>Medida.</strong> Bob elige al azar, independientemente, una base y mide.</li>
+      <li><strong>Cribado</strong> (<em>sifting</em>). Por un canal clásico público (autenticado, pero que todos pueden escuchar), anuncian las bases, <em>no</em> los bits. Conservan solo los casos en que coincidieron: aproximadamente la mitad. Sin espía ni ruido, sus bits coinciden.</li>
+      <li><strong>Estimación del error.</strong> Revelan y comparan una muestra aleatoria de los bits cribados para estimar la tasa de error cuántica (QBER).</li>
+      <li><strong>Corrección de errores y amplificación de privacidad.</strong> Si el QBER está por debajo de un umbral, corrigen los errores con un protocolo clásico y comprimen la clave (con funciones hash) para dejar al espía con información despreciable. Si no, abortan.</li>
+    </ol>
+  </div>
+
+  <p>En la deducción siguiente $P(A\mid B)$ es una <strong>probabilidad condicionada</strong>: la probabilidad de $A$ sabiendo que ha ocurrido $B$. Para sucesos encadenados se multiplican probabilidades: si Eva se equivoca de base con probabilidad $\tfrac12$ y, en ese caso, Bob obtiene un bit erróneo con probabilidad $\tfrac12$, el error total por esa vía es $\tfrac12\cdot\tfrac12=\tfrac14$. Los caminos que se excluyen entre sí se suman.</p>
+
+  <div class="derivacion" data-revelar>
+    <div class="der-titulo">QBER que introduce un espía que intercepta y reenvía</div>
+    <div class="paso"><p>Eva intercepta un fotón, lo mide en una base elegida al azar y reenvía a Bob un fotón preparado en el estado que obtuvo. Solo importan los casos cribados, en los que Bob usó la base de Alicia.</p></div>
+    <div class="paso"><p><strong>Eva acierta la base</strong> (probabilidad $1/2$): obtiene el bit correcto, reenvía el estado original y Bob lo mide sin error. Contribución al error: $0$.</p></div>
+    <div class="paso"><p><strong>Eva se equivoca de base</strong> (probabilidad $1/2$): obtiene un resultado al azar y reenvía un estado de la base conjugada, por ejemplo $\ket+$ cuando Alicia envió $\ket0$. Bob mide en la base de Alicia y, como $|\braket{0|+}|^2=1/2$, obtiene el bit erróneo con probabilidad $1/2$.</p></div>
+    <div class="paso"><p>Combinando: $P(\text{error}\mid\text{interceptado})=\tfrac12\cdot0+\tfrac12\cdot\tfrac12=\tfrac14$. Si Eva intercepta una fracción $f$ de los fotones y el canal tiene además una probabilidad de error propia $p$ (independiente),
+      $$\mathrm{QBER}=\frac f4(1-p)+\Big(1-\frac f4\Big)p\ \approx\ \frac f4+p .$$</p>
+      <p class="por-que">El primer término: Eva provoca el error y el canal no lo «deshace»; el segundo: Eva no provoca error pero el canal sí. La incertidumbre cuántica asegura que Eva no puede saber la base antes de medir y que no puede copiar el fotón para medirlo después (no clonación).</p></div>
+    <div class="paso"><p>Si Alicia y Bob comparan $n$ bits cribados y Eva interceptó todos, la probabilidad de que ninguno muestre error es $(3/4)^n$. Con $n=20$ ya es $0.0032$; con $n=50$, $5.7\times10^{-7}$.</p></div>
+  </div>
+
+  <div class="ec-clave"><span class="ec-nombre">Ecuación clave · BB84 con interceptar-reenviar</span>
+    $$\mathrm{QBER}=\frac f4(1-p)+\Big(1-\frac f4\Big)p,\qquad P(\text{Eva no detectada en }n\text{ bits}\mid f=1)=\Big(\frac34\Big)^n$$
+  </div>
+
+  <p>El ataque interceptar-reenviar es el más sencillo, no el más astuto. Contra el ataque más general permitido por la mecánica cuántica, Shor y Preskill (2000) demostraron que BB84 con corrección de errores y amplificación de privacidad unidireccionales genera una clave segura mientras el QBER sea menor que aproximadamente el <strong>11 %</strong>. Por encima, hay que abortar.</p>
+
+  <div class="caja cuidado">
+    <div class="caja-titulo">La seguridad teórica no es la seguridad del aparato</div>
+    <p>Las pruebas de seguridad suponen dispositivos ideales. Las fuentes reales suelen ser láseres atenuados que a veces emiten dos fotones (lo que permite el ataque de <em>separación del número de fotones</em>, contrarrestado con los <em>estados señuelo</em>), y los detectores pueden ser manipulados con luz intensa. La criptografía cuántica práctica es un campo de ingeniería de seguridad activo. El primer prototipo de BB84 (Bennett y colaboradores, 1989–1992) transmitía a 32.5 cm por el aire; hoy hay enlaces de fibra de cientos de kilómetros y enlaces por satélite.</p>
+  </div>
+
+  <h3 id="dj">2.5 Oráculos y el algoritmo de Deutsch-Jozsa</h3>
+  <p>Un <strong>oráculo</strong> es una caja negra que evalúa una función booleana $f:\{0,1\}^n\to\{0,1\}$. Para que sea una operación cuántica legítima debe ser reversible: $U_f\ket x\ket y=\ket x\ket{y\oplus f(x)}$.</p>
+
+  <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Función booleana, reversibilidad y caja negra</span></div>
+    <p>$\{0,1\}^n$ es el conjunto de cadenas de $n$ bits (para $n=2$: $00,01,10,11$). Una <strong>función booleana</strong> asigna a cada cadena un 0 o un 1; por ejemplo, $f(x_1x_2)=x_1$ vale 0 en $00,01$ y 1 en $10,11$. Una <strong>caja negra</strong> (oráculo) es una función de la que no ves el interior: solo puedes preguntarle valores, y lo que se cuenta es cuántas preguntas haces. <strong>Reversible</strong> significa que de la salida se puede recuperar la entrada; las operaciones unitarias lo son siempre. Una $f$ que lleva dos entradas al mismo valor no es reversible, por eso se guarda $x$ y se suma $f(x)$ a un bit auxiliar $y$: con $y=0$ la salida es $\ket x\ket{f(x)}$, y aplicando $U_f$ otra vez se vuelve a $\ket x\ket0$, porque $f(x)\oplus f(x)=0$.</p>
+  </div>
+
+  <div class="derivacion" data-revelar>
+    <div class="der-titulo">Retroceso de fase (<em>phase kickback</em>)</div>
+    <div class="paso"><p>Pon el qubit auxiliar en $\ket-=(\ket0-\ket1)/\sqrt2$ y aplica el oráculo:
+      $$U_f\ket x\ket-=\ket x\frac{\ket{f(x)}-\ket{1\oplus f(x)}}{\sqrt2}.$$</p></div>
+    <div class="paso"><p>Si $f(x)=0$ queda $\ket x\ket-$; si $f(x)=1$ queda $\ket x(\ket1-\ket0)/\sqrt2=-\ket x\ket-$. En los dos casos:
+      $$U_f\ket x\ket-=(-1)^{f(x)}\ket x\ket- .$$</p>
+      <p class="por-que">El valor de la función no se escribe en el auxiliar: «retrocede» como una <strong>fase</strong> sobre el registro de entrada. El auxiliar no cambia y podemos olvidarlo. Esa fase, invisible por sí sola, se vuelve visible al hacer interferir los términos.</p></div>
+    <div class="paso"><p>Sobre una superposición, por linealidad: $U_f\sum_xc_x\ket x\ket-=\sum_x(-1)^{f(x)}c_x\ket x\ket-$. Una sola llamada al oráculo marca con un signo todas las entradas a la vez.</p></div>
+  </div>
+
+  <p><strong>Problema de Deutsch-Jozsa (1992).</strong> Se promete que $f$ es <em>constante</em> (igual en todas las entradas) o <em>equilibrada</em> (vale 0 en exactamente la mitad). ¿Cuál de las dos? Clásicamente, en el peor caso hay que consultar $2^{n-1}+1$ entradas. Cuánticamente basta una consulta:</p>
+  <ol>
+    <li>Prepara $\ket{0}^{\otimes n}\ket1$ y aplica $H$ a todos: $\frac{1}{\sqrt{2^n}}\sum_x\ket x\ket-$.</li>
+    <li>Llama al oráculo: $\frac{1}{\sqrt{2^n}}\sum_x(-1)^{f(x)}\ket x\ket-$.</li>
+    <li>Aplica $H^{\otimes n}$ al registro, usando $H^{\otimes n}\ket x=\frac{1}{\sqrt{2^n}}\sum_y(-1)^{x\cdot y}\ket y$ (con $x\cdot y=\sum_ix_iy_i$ mód 2):
+    <br>Esta fórmula sale de $H\ket0=(\ket0+\ket1)/\sqrt2$ y $H\ket1=(\ket0-\ket1)/\sqrt2$, que se resumen en $H\ket{x}=\tfrac1{\sqrt2}\sum_{y}(-1)^{xy}\ket y$: el signo es negativo solo si $x=y=1$. Para $n$ qubits se multiplican los factores y los exponentes se suman. Ejemplo con $n=2$: $H^{\otimes2}\ket{10}=\tfrac12(\ket{00}+\ket{01}-\ket{10}-\ket{11})$, negativo justo donde $x\cdot y=1\cdot y_1+0\cdot y_2=1$.
+    $$\sum_y\Big[\frac{1}{2^n}\sum_x(-1)^{f(x)+x\cdot y}\Big]\ket y .$$</li>
+    <li>Mide. La amplitud de $y=0\cdots0$ es $\frac{1}{2^n}\sum_x(-1)^{f(x)}$: vale $\pm1$ si $f$ es constante y $0$ si es equilibrada.</li>
+  </ol>
+  <p>Así, <strong>«todo ceros» ⇔ constante</strong>, con certeza. La ventaja exponencial desaparece si se admite un pequeño error (un algoritmo clásico aleatorio que consulta unas pocas entradas acierta con alta probabilidad), pero el algoritmo fue la primera demostración de que la interferencia cuántica puede ahorrar consultas, y su estructura (Hadamard–oráculo–Hadamard) reaparece en Bernstein-Vazirani, Simon y, finalmente, en el algoritmo de factorización de Shor.</p>
+
+  <h3 id="grover">2.6 El algoritmo de búsqueda de Grover</h3>
+  <p>Problema: entre $N=2^n$ elementos hay uno marcado $w$, y un oráculo responde $f(x)=1$ si $x=w$. Clásicamente hacen falta en promedio $N/2$ consultas (y $N-1$ en el peor caso). Grover (1996) encontró un algoritmo cuántico que necesita del orden de $\frac\pi4\sqrt N$.</p>
+  <p>El algoritmo parte de la superposición uniforme $\ket s=H^{\otimes n}\ket0=\frac1{\sqrt N}\sum_x\ket x$ y repite $k$ veces el <strong>operador de Grover</strong> $G=D\,O$, con:</p>
+  <ul>
+    <li>el oráculo de fase $O=I-2\ket w\!\bra w$, que cambia el signo de la amplitud marcada (retroceso de fase);</li>
+    <li>la <strong>difusión</strong> $D=2\ket s\!\bra s-I$, que es una «inversión respecto a la media»: si $\ket\phi=\sum_xc_x\ket x$ y $\bar c=\frac1N\sum_xc_x$, entonces $D\ket\phi=\sum_x(2\bar c-c_x)\ket x$. Se implementa como $H^{\otimes n}(2\ket0\!\bra0-I)H^{\otimes n}$.</li>
+  </ul>
+
+  <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Proyector e inversión respecto a la media</span></div>
+    <p>$\ket w\!\bra w$ (un ket por un bra) es una matriz llamada <strong>proyector</strong>: aplicada a un estado, conserva solo su componente sobre $\ket w$. Así $I-2\ket w\!\bra w$ deja igual todo lo demás y cambia el signo de esa componente. Ejemplo completo con $N=4$ y $w=2$: el estado inicial tiene amplitudes $(\tfrac12,\tfrac12,\tfrac12,\tfrac12)$; el oráculo da $(\tfrac12,\tfrac12,-\tfrac12,\tfrac12)$, cuya media es $\bar c=\tfrac14$; la difusión pone $2\bar c-c_x$: $(0,0,1,0)$. ¡Con una sola iteración sale $w$ con certeza! La amplitud negativa, «por debajo de la media», se refleja hacia arriba y crece; las demás, al reflejarse, se anulan.</p>
+  </div>
+
+  <div class="derivacion" data-revelar>
+    <div class="der-titulo">Grover como rotación en un plano</div>
+    <div class="paso"><p>Define $\ket{w^\perp}=\frac{1}{\sqrt{N-1}}\sum_{x\ne w}\ket x$ (superposición de los no marcados). El estado inicial está en el plano generado por $\ket w$ y $\ket{w^\perp}$:
+      $$\ket s=\sin\vartheta\,\ket w+\cos\vartheta\,\ket{w^\perp},\qquad \sin\vartheta=\frac1{\sqrt N}.$$</p></div>
+    <div class="paso"><p>En ese plano, $O$ es una <strong>reflexión</strong> respecto al eje $\ket{w^\perp}$ (cambia el signo de la componente $\ket w$) y $D$ es una reflexión respecto al eje $\ket s$. Ninguna de las dos saca el estado del plano.</p></div>
+    <div class="paso"><p>La composición de dos reflexiones respecto a ejes que forman un ángulo $\vartheta$ es una <strong>rotación de ángulo $2\vartheta$</strong>. Partiendo de un ángulo $\vartheta$ sobre $\ket{w^\perp}$, tras $k$ iteraciones:
+      $$G^k\ket s=\sin\big((2k+1)\vartheta\big)\ket w+\cos\big((2k+1)\vartheta\big)\ket{w^\perp}.$$</p>
+      <p class="por-que">Es un resultado geométrico elemental: reflejar en un espejo y luego en otro girado $\vartheta$ equivale a girar $2\vartheta$ (así funcionan los periscopios y los caleidoscopios).</p></div>
+    <div class="paso"><p>La probabilidad de medir $w$ es $P_k=\sin^2((2k+1)\vartheta)$, máxima cuando $(2k+1)\vartheta\approx\pi/2$:
+      $$k_{\rm opt}=\left\lfloor\frac{\pi}{4\vartheta}\right\rfloor\approx\frac\pi4\sqrt N\quad(N\gg1).$$</p>
+      <p class="por-que">Para $N$ grande, $\vartheta\approx1/\sqrt N$. Si te pasas de $k_{\rm opt}$, el estado sigue girando y la probabilidad <strong>vuelve a bajar</strong>: el algoritmo no es «cuanto más, mejor». Lo verás en el Lab 3.</p>
+      <p class="por-que">$\lfloor u\rfloor$ es la <strong>parte entera</strong> de $u$ (redondeo hacia abajo): $\lfloor 2.7\rfloor=2$. Hace falta porque $k$ es un número de iteraciones.</p></div>
+  </div>
+
+  <div class="ec-clave"><span class="ec-nombre">Ecuación clave · Grover</span>
+    $$P_k=\sin^2\!\big((2k+1)\vartheta\big),\qquad \sin\vartheta=\sqrt{\frac MN},\qquad k_{\rm opt}=\left\lfloor\frac\pi{4\vartheta}\right\rfloor\approx\frac\pi4\sqrt{\frac NM}$$
+  </div>
+  <p>La generalización a $M$ elementos marcados solo cambia $\sin\vartheta=\sqrt{M/N}$. Bennett, Bernstein, Brassard y Vazirani (1997) demostraron que ningún algoritmo cuántico puede resolver la búsqueda no estructurada con menos de $\Omega(\sqrt N)$ consultas: ($\Omega(g)$ significa «al menos del orden de $g$», la cota inferior análoga a $\order{g}$) Grover es <strong>óptimo</strong>. La aceleración es cuadrática, no exponencial: para $N=10^6$, unas 785 consultas frente a $5\times10^5$ de media.</p>
+
+  <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">RSA y aritmética modular</span></div>
+    <p>$a\bmod N$ es el resto de dividir $a$ entre $N$: $17\bmod5=2$. La sucesión $a^x\bmod N$ se repite periódicamente; con $a=2$ y $N=15$: $1,2,4,8,1,2,4,8\ldots$, periodo 4. Conocer ese periodo permite factorizar $N$: $\gcd(2^{4/2}-1,15)=\gcd(3,15)=3$ y $15=3\times5$. <strong>RSA</strong> es el sistema de cifrado de clave pública más usado en internet; su seguridad se basa en que factorizar números de cientos de cifras es inabordable para ordenadores clásicos.</p>
+  </div>
+
+  <div class="caja historia">
+    <div class="caja-titulo">¿Y Shor? Situación real</div>
+    <p>El algoritmo de Shor (1994) factoriza enteros en tiempo polinómico usando la transformada de Fourier cuántica para hallar el periodo de $a^x\bmod N$, lo que amenaza a RSA. Las demostraciones experimentales honestas solo han factorizado números minúsculos (15 en 2001, con resonancia magnética nuclear; 21 en 2012, con fotones), y usando versiones simplificadas que presuponen parte de la respuesta. Las estimaciones de recursos para romper RSA de 2048 bits han bajado de unos 20 millones de qubits físicos ruidosos (Gidney y Ekerå, 2019) a menos de un millón funcionando menos de una semana (Gidney, preprint de 2025), suponiendo errores de puerta del 0.1 % y corrección de errores completa. Los procesadores actuales están aún muy lejos de esa escala; por precaución, ya se están desplegando estándares de criptografía «poscuántica».</p>
+  </div>
+</section>
+
+<!-- ============================ 3. LABORATORIO ============================ -->
+<section class="etapa" id="laboratorio" data-corto="Laboratorio">
+  <h2>Laboratorio interactivo</h2>
+  <p>Cuatro protocolos ejecutados sobre el vector de estado exacto (teleportación, Deutsch-Jozsa, superdensa, Grover) o mediante Monte Carlo fotón a fotón (BB84).</p>
+
+  <div class="lab" id="lab-tele">
+    <div class="lab-cabecera"><span class="lab-etq">Lab 1</span><span class="lab-titulo">Teleportación paso a paso</span></div>
+    <div class="lab-cuerpo">
+      <div class="lab-lienzo doble"><div id="lab-tele-circ"></div><div id="lab-tele-bloch"></div></div>
+      <div class="lab-panel" id="lab-tele-panel"></div>
+    </div>
+    <div class="lab-guia">
+      <p><strong>Qué observar:</strong> a la izquierda, el circuito con el paso actual; a la derecha, la esfera de Bloch del qubit de <strong>Bob</strong> (flecha roja, su estado reducido) y el estado a teleportar (flecha azul discontinua).</p>
+      <ul>
+        <li>Pasos 0–1: Bob tiene todavía $\ket0$ (longitud 1). Pasos 2–4: una vez creado el par de Bell, el vector de Bloch de Bob tiene longitud 0. Aunque Alicia manipule sus qubits, nada cambia para Bob (no señalización).</li>
+        <li>Paso 5 (medida): la flecha de Bob salta a la superficie, pero en general apunta a otro sitio: es $X^{m_2}Z^{m_1}\ket\psi$. Sin los bits de Alicia no sabe qué rotación deshacer.</li>
+        <li>Pasos 6–7: las correcciones llevan la flecha exactamente a $\ket\psi$ (fidelidad 1.0000).</li>
+        <li>Pulsa «Repetir 1000 veces»: los cuatro resultados salen con frecuencia ≈ 0.25 sea cual sea $\ket\psi$, y la fidelidad final es siempre 1.</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="lab" id="lab-bb84">
+    <div class="lab-cabecera"><span class="lab-etq">Lab 2</span><span class="lab-titulo">BB84 con espía: tasa de error cuántica</span></div>
+    <div class="lab-cuerpo">
+      <div class="lab-lienzo doble"><div id="lab-bb84-tabla"></div><div id="lab-bb84-qber"></div></div>
+      <div class="lab-panel" id="lab-bb84-panel"></div>
+    </div>
+    <div class="lab-guia">
+      <p><strong>Qué observar:</strong> la tabla muestra los 12 primeros fotones (→/↑ base rectilínea, ↗/↖ diagonal; ✔ conservado tras el cribado, ✖ error). La gráfica acumula el QBER medido en cada tanda frente a la predicción $\frac f4(1-p)+(1-\frac f4)p$ y el umbral del 11 %.</p>
+      <ul>
+        <li>Sin espía ni ruido ($f=0$, $p=0$): QBER exactamente 0 y se conserva ≈ 50 % de los fotones.</li>
+        <li>Con $f=1$: QBER ≈ 25 %. Busca en la tabla un fotón en que Eva usó la base equivocada y Bob obtuvo un error.</li>
+        <li>¿Qué fracción máxima puede interceptar Eva sin superar el 11 % con $p=0$? (Respuesta: $f\approx0.44$.) ¿Y con $p=3\,\%$?</li>
+        <li>Con 200 fotones el QBER medido fluctúa mucho; con 5000 se acerca a la teoría. Por eso hacen falta claves largas.</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="lab" id="lab-grover">
+    <div class="lab-cabecera"><span class="lab-etq">Lab 3</span><span class="lab-titulo">Grover: amplificación de amplitud animada</span></div>
+    <div class="lab-cuerpo">
+      <div class="lab-lienzo doble"><div id="lab-grover-amp"></div><div id="lab-grover-p"></div></div>
+      <div class="lab-panel" id="lab-grover-panel"></div>
+    </div>
+    <div class="lab-guia">
+      <p><strong>Qué observar:</strong> a la izquierda, las amplitudes (reales) de los $N$ estados; la barra roja es el elemento marcado y la línea discontinua, la media $\bar c$. Cada iteración se anima en dos fases: el oráculo invierte la barra roja; la difusión refleja todas las barras respecto a la media. A la derecha, $P_k$ simulada (puntos) y teórica $\sin^2((2k+1)\vartheta)$.</p>
+      <ul>
+        <li>Con $n=2$ ($N=4$): una sola iteración da probabilidad <strong>exactamente</strong> 1 ($\vartheta=30^\circ$).</li>
+        <li>Con $n=3$: tras 2 iteraciones, $P=0.945$; una tercera la hunde a $0.330$.</li>
+        <li>Con $n=8$ ($N=256$): $k_{\rm opt}=12\approx\frac\pi4\sqrt{256}=12.6$. Observa cómo la media baja a medida que la barra roja crece.</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="lab" id="lab-dj">
+    <div class="lab-cabecera"><span class="lab-etq">Lab 4</span><span class="lab-titulo">Deutsch-Jozsa y codificación superdensa</span></div>
+    <div class="lab-cuerpo">
+      <div class="lab-lienzo doble"><div id="lab-dj-a"></div><div id="lab-dj-b"></div></div>
+      <div class="lab-panel" id="lab-dj-panel"></div>
+    </div>
+    <div class="lab-guia">
+      <p><strong>Qué observar:</strong></p>
+      <ul>
+        <li><em>Deutsch-Jozsa</em> ($n=3$): a la izquierda, las amplitudes del registro tras el oráculo, $(-1)^{f(x)}/\sqrt8$; a la derecha, las probabilidades finales tras la segunda capa de Hadamard. Si $f$ es constante, todo va a $\ket{000}$; si es equilibrada, $P(000)=0$ exactamente. Prueba varias funciones equilibradas aleatorias.</li>
+        <li><em>Codificación superdensa</em>: elige dos bits. A la izquierda, el estado del par tras la codificación de Alicia (uno de los estados de Bell; el color indica la fase); a la derecha, el resultado de la medida de Bell de Bob: los dos bits, con probabilidad 1.</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<!-- ============================ 4. EJEMPLOS ============================ -->
+<section class="etapa" id="ejemplos" data-corto="Ejemplos">
+  <h2>Ejemplos resueltos</h2>
+
+  <div class="ejemplo">
+    <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 1 <span class="nombre">Una tirada concreta de teleportación</span></span></div>
+    <div class="enunciado"><p>Alicia quiere teleportar $\ket\psi=\frac{\sqrt3}{2}\ket0+\frac12\ket1$ y obtiene $m_1m_2=11$. ¿En qué estado queda Bob antes de corregir? ¿Qué fidelidad tiene ese estado con $\ket\psi$? ¿Qué debe hacer?</p></div>
+    <div class="solucion" data-pasos>
+      <div class="paso"><p><strong>Estado de Bob.</strong> Con $m_1m_2=11$, Bob tiene $XZ\ket\psi$. $Z\ket\psi=\frac{\sqrt3}2\ket0-\frac12\ket1$; aplicando $X$: $XZ\ket\psi=-\frac12\ket0+\frac{\sqrt3}2\ket1$.</p></div>
+      <div class="paso"><p><strong>Fidelidad.</strong> $\braket{\psi|XZ\psi}=\frac{\sqrt3}2\cdot(-\frac12)+\frac12\cdot\frac{\sqrt3}2=0$. ¡El estado de Bob es <em>ortogonal</em> al original! En la esfera de Bloch: $\ket\psi$ está en el plano $xz$ con $\theta=\pi/3$, y $XZ=-\ii Y$ es una rotación de $\pi$ alrededor de $y$, que lo lleva a $\theta=\pi/3+\pi$, el punto antipodal.</p></div>
+      <div class="paso"><p><strong>Corrección.</strong> Bob aplica $X$ (porque $m_2=1$) y después $Z$ (porque $m_1=1$): $ZX\cdot XZ\ket\psi=\ket\psi$.</p>
+        <p class="por-que">Sensatez: sin los bits clásicos, el estado de Bob podría estar incluso en el polo opuesto; en promedio su fidelidad es 1/2, la de adivinar.</p>
+        <span class="resultado">Antes: $-\frac12\ket0+\frac{\sqrt3}2\ket1$ (fidelidad 0); tras $X$ y $Z$: $\ket\psi$</span></div>
+    </div>
+  </div>
+
+  <div class="ejemplo">
+    <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 2 <span class="nombre">¿Abortar la clave?</span></span></div>
+    <div class="enunciado"><p>En un enlace BB84 por fibra, el error intrínseco del sistema es $p=2.0\,\%$. Eva intercepta y reenvía el 40 % de los fotones. Alicia envía $10^5$ fotones. Estima la longitud de la clave cribada, el QBER y la decisión.</p></div>
+    <div class="solucion" data-pasos>
+      <div class="paso"><p><strong>Cribado.</strong> Las bases coinciden con probabilidad $1/2$: unos $5\times10^4$ bits (suponiendo que todos los fotones llegan; en la práctica las pérdidas en fibra reducen mucho este número).</p></div>
+      <div class="paso"><p><strong>QBER.</strong> $f/4=0.10$. $\mathrm{QBER}=0.10\times0.98+0.90\times0.02=0.098+0.018=0.116$.</p></div>
+      <div class="paso"><p><strong>Decisión.</strong> $11.6\,\%\gt11\,\%$: por encima del umbral de Shor-Preskill, deben <strong>abortar</strong>. Sin Eva el QBER sería el 2 %, perfectamente utilizable.</p>
+        <p class="por-que">Control de sensatez: la aproximación $f/4+p=12\,\%$ sobreestima un poco porque no descuenta los casos en que dos errores se cancelan.</p>
+        <span class="resultado">≈ $5\times10^4$ bits cribados; QBER ≈ 11.6 % → abortar</span></div>
+    </div>
+  </div>
+
+  <div class="ejemplo">
+    <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 3 <span class="nombre">Grover con 8 elementos, a mano</span></span></div>
+    <div class="enunciado"><p>$N=8$, un elemento marcado. Sigue las amplitudes durante dos iteraciones usando la regla «inversión respecto a la media» y compara con $\sin^2((2k+1)\vartheta)$.</p></div>
+    <div class="solucion" data-pasos>
+      <div class="paso"><p><strong>Inicio.</strong> Todas las amplitudes valen $1/\sqrt8=0.3536$.</p></div>
+      <div class="paso"><p><strong>Iteración 1.</strong> Oráculo: la marcada pasa a $-0.3536$. Media: $\bar c=(7\times0.3536-0.3536)/8=0.2652$. Difusión $c\to2\bar c-c$: no marcadas $0.5303-0.3536=0.1768$; marcada $0.5303+0.3536=0.8839$. $P_1=0.8839^2=0.781$.</p></div>
+      <div class="paso"><p><strong>Iteración 2.</strong> Oráculo: $-0.8839$. Media: $(7\times0.1768-0.8839)/8=0.0442$. No marcadas: $0.0884-0.1768=-0.0884$; marcada: $0.0884+0.8839=0.9723$. $P_2=0.9453$.</p></div>
+      <div class="paso"><p><strong>Comprobación.</strong> $\vartheta=\arcsin(1/\sqrt8)=0.3614$ rad: $\sin^2(3\vartheta)=0.7813$ ✓ y $\sin^2(5\vartheta)=0.9453$ ✓. $k_{\rm opt}=\lfloor\pi/(4\times0.3614)\rfloor=2$. Una tercera iteración daría $\sin^2(7\vartheta)=0.330$: peor.</p>
+        <span class="resultado">$P_1=0.781$, $P_2=0.945$ (óptimo), $P_3=0.330$</span></div>
+    </div>
+  </div>
+
+  <div class="ejemplo">
+    <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 4 <span class="nombre">Deutsch-Jozsa con dos bits</span></span></div>
+    <div class="enunciado"><p>Para $n=2$ y la función equilibrada $f(x_1x_2)=x_1\oplus x_2$, calcula las amplitudes finales del algoritmo de Deutsch-Jozsa.</p></div>
+    <div class="solucion" data-pasos>
+      <div class="paso"><p>Tras el oráculo, las fases son $(-1)^{f}$: $f(00)=0,\ f(01)=1,\ f(10)=1,\ f(11)=0$, así que el registro está en $\frac12(\ket{00}-\ket{01}-\ket{10}+\ket{11})=\ket-\ket-$.</p></div>
+      <div class="paso"><p>$H\otimes H$ lleva $\ket-\ket-$ a $\ket1\ket1$. Amplitud final de $\ket{11}$: $1$; la de $\ket{00}$: $\frac14(1-1-1+1)=0$ ✓ (equilibrada).</p>
+        <p class="por-que">En general, para $f(x)=a\cdot x$ (lineal), el algoritmo devuelve exactamente $\ket a$: es el algoritmo de Bernstein-Vazirani, que halla $a$ con una sola consulta.</p>
+        <span class="resultado">Resultado $\ket{11}$ con probabilidad 1; $P(00)=0$ → equilibrada</span></div>
+    </div>
+  </div>
+</section>
+
+<!-- ============================ 5. EJERCICIOS ============================ -->
+<section class="etapa" id="ejercicios" data-corto="Ejercicios">
+  <h2>Ejercicios guiados</h2>
+
+  <div class="ejercicio">
+    <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 1</span><span class="nivel nivel-1">básico</span></div>
+    <p>En BB84 sin espía y sin ruido, ¿qué fracción de los fotones enviados forma parte de la clave cribada (suponiendo que todos llegan)?</p>
+    <details class="pista"><summary>Pista</summary><div><p>Alicia y Bob eligen base al azar e independientemente entre dos.</p></div></details>
+    <div class="comprobar" data-tipo="num" data-respuesta="0.5" data-tol="0.001" data-etiqueta="Fracción $=$"></div>
+    <details class="solucion"><summary>Solución</summary><div><p>$P(\text{misma base})=\tfrac12\cdot\tfrac12+\tfrac12\cdot\tfrac12=\tfrac12$. La otra mitad se descarta.</p></div></details>
+  </div>
+
+  <div class="ejercicio">
+    <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 2</span><span class="nivel nivel-1">básico</span></div>
+    <p>Eva intercepta todos los fotones. Alicia y Bob comparan 20 bits cribados. ¿Qué probabilidad tiene Eva de no ser detectada?</p>
+    <details class="pista"><summary>Pista</summary><div><p>Cada bit cribado muestra error con probabilidad $1/4$.</p></div></details>
+    <div class="comprobar" data-tipo="num" data-respuesta="0.75^20" data-tol="0.01" data-etiqueta="$P=$"></div>
+    <details class="solucion"><summary>Solución</summary><div><p>$(3/4)^{20}=3.17\times10^{-3}$. Para bajar de $10^{-6}$ hacen falta $n\ge\ln10^{-6}/\ln0.75=48.02$, es decir, 49 bits.</p></div></details>
+  </div>
+
+  <div class="ejercicio">
+    <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 3</span><span class="nivel nivel-2">intermedio</span></div>
+    <p>Una base de datos no estructurada tiene $N=1024$ entradas y una marcada. ¿Cuántas iteraciones de Grover son óptimas y cuál es entonces la probabilidad de éxito?</p>
+    <details class="pista"><summary>Pista 1</summary><div><p>$\vartheta=\arcsin(1/32)$, $k_{\rm opt}=\lfloor\pi/(4\vartheta)\rfloor$.</p></div></details>
+    <details class="pista"><summary>Pista 2</summary><div><p>$P=\sin^2((2k+1)\vartheta)$.</p></div></details>
+    <div class="comprobar" data-tipo="num" data-respuesta="25" data-tol="0.001" data-etiqueta="$k_{\rm opt}=$"></div>
+    <div class="comprobar" data-tipo="num" data-respuesta="0.99946" data-tol="0.0005" data-etiqueta="$P=$"></div>
+    <details class="solucion"><summary>Solución</summary><div><p>$\vartheta=\arcsin(0.03125)=0.031255$ rad; $\pi/(4\vartheta)=25.13$, luego $k=25$ y $P=\sin^2(51\times0.031255)=0.99946$. Clásicamente harían falta de media 512 consultas.</p></div></details>
+  </div>
+
+  <div class="ejercicio">
+    <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 4</span><span class="nivel nivel-2">intermedio</span></div>
+    <p>Un sistema BB84 tiene un error intrínseco $p=3\,\%$ y Eva intercepta el 30 % de los fotones. Calcula el QBER. ¿Pueden generar clave?</p>
+    <details class="pista"><summary>Pista</summary><div><p>$\mathrm{QBER}=\frac f4(1-p)+(1-\frac f4)p$.</p></div></details>
+    <div class="comprobar" data-tipo="num" data-respuesta="0.1005" data-tol="0.003" data-etiqueta="QBER $=$"></div>
+    <details class="solucion"><summary>Solución</summary><div><p>$f/4=0.075$: $0.075\times0.97+0.925\times0.03=0.07275+0.02775=0.1005$, un 10.05 %. Está por debajo del 11 %: aún pueden extraer una clave, aunque mucho más corta tras la amplificación de privacidad (el margen es pequeño).</p></div></details>
+  </div>
+
+  <div class="ejercicio">
+    <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 5</span><span class="nivel nivel-2">intermedio</span></div>
+    <p>En la teleportación, demuestra que el estado de Bob promediado sobre los cuatro resultados de Alicia es $I/2$. Si $\ket\psi$ tiene vector de Bloch $\mathbf r=(r_x,r_y,r_z)$, ¿cuál es la componente $z$ del vector de Bloch promedio de Bob antes de la corrección?</p>
+    <details class="pista"><summary>Pista</summary><div><p>$X$ invierte $r_y$ y $r_z$; $Z$ invierte $r_x$ y $r_y$; $XZ$ invierte $r_x$ y $r_z$.</p></div></details>
+    <div class="comprobar" data-tipo="num" data-respuesta="0" data-tol-abs="0.001" data-etiqueta="$\bar r_z=$"></div>
+    <details class="solucion"><summary>Solución</summary><div><p>Los cuatro vectores son $(r_x,r_y,r_z)$, $(-r_x,-r_y,r_z)$ [Z], $(r_x,-r_y,-r_z)$ [X] y $(-r_x,r_y,-r_z)$ [XZ]. Cada componente aparece dos veces con cada signo: el promedio es $\mathbf 0$, es decir $\rho_B=I/2$.</p></div></details>
+  </div>
+
+  <div class="ejercicio">
+    <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 6</span><span class="nivel nivel-3">avanzado</span></div>
+    <p>Hay $M=4$ elementos marcados entre $N=64$. ¿Cuál es el número óptimo de iteraciones de Grover y la probabilidad de obtener <em>alguno</em> de los marcados?</p>
+    <details class="pista"><summary>Pista</summary><div><p>Ahora $\sin\vartheta=\sqrt{M/N}=1/4$.</p></div></details>
+    <div class="comprobar" data-tipo="num" data-respuesta="3" data-tol="0.001" data-etiqueta="$k_{\rm opt}=$"></div>
+    <div class="comprobar" data-tipo="num" data-respuesta="0.96132" data-tol="0.001" data-etiqueta="$P=$"></div>
+    <details class="solucion"><summary>Solución</summary><div><p>$\vartheta=\arcsin(0.25)=0.25268$ rad; $\pi/(4\vartheta)=3.108\Rightarrow k=3$; $P=\sin^2(7\vartheta)=0.9613$. (Curiosamente es el mismo número que para $N=16$, $M=1$: solo importa la razón $M/N$.)</p></div></details>
+  </div>
+</section>
+
+<!-- ============================ 6. EVALUACIÓN ============================ -->
+<section class="etapa" id="evaluacion" data-corto="Evaluación">
+  <h2>Evaluación</h2>
+  <p>Responde y comprueba cada pregunta: verás la explicación al instante. Algunos datos cambian en cada intento. La clase se considera superada con un 70 %.</p>
+  <div class="quiz" data-quiz="5.4.2"></div>
+</section>
+
+<!-- ============================ RESUMEN ============================ -->
+<section id="resumen">
+  <h2>Resumen</h2>
+  <div class="resumen-lista">
+    <div class="formula-resumen">Teleportación: $\ket\psi\ket{\Phi^+}=\frac12\sum\ket{B_{m_1m_2}}X^{m_2}Z^{m_1}\ket\psi$; 1 ebit + 2 bits → 1 qubit; fidelidad clásica máxima $2/3$</div>
+    <div class="formula-resumen">Superdensa: $Z^{b_1}X^{b_2}$ en el qubit de Alicia + medida de Bell; 1 ebit + 1 qubit → 2 bits</div>
+    <div class="formula-resumen">BB84: cribado ≈ 1/2; $\ \mathrm{QBER}=\frac f4(1-p)+(1-\frac f4)p$; $\ (3/4)^n$; umbral ≈ 11 %</div>
+    <div class="formula-resumen">Retroceso de fase: $U_f\ket x\ket-=(-1)^{f(x)}\ket x\ket-$; $\ $DJ: amplitud de $\ket0^{\otimes n}$ $=\frac1{2^n}\sum_x(-1)^{f(x)}$</div>
+    <div class="formula-resumen">Grover: $G=(2\ket s\!\bra s-I)(I-2\ket w\!\bra w)$, $\ P_k=\sin^2((2k+1)\vartheta)$, $\ k_{\rm opt}\approx\frac\pi4\sqrt{N/M}$</div>
+  </div>
+  <ul>
+    <li>El entrelazamiento es un recurso que, con comunicación clásica, sustituye a un canal cuántico (y viceversa). Nunca permite señalizar más rápido que la luz.</li>
+    <li>La seguridad de BB84 se basa en que medir en la base equivocada perturba el estado y en que no se puede clonar.</li>
+    <li>Los algoritmos cuánticos convierten información en fases y las hacen interferir. Grover da una aceleración cuadrática y óptima; Shor, exponencial, pero exige máquinas tolerantes a fallos que aún no existen.</li>
+  </ul>
+</section>
+
+<section id="referencias">
+  <h2>Referencias y lecturas</h2>
+  <ul class="referencias">
+    <li>M. A. Nielsen e I. L. Chuang, <em>Quantum Computation and Quantum Information</em>, Cambridge University Press, 2010 (caps. 1, 6 y 12).</li>
+    <li>C. H. Bennett, G. Brassard, C. Crépeau, R. Jozsa, A. Peres y W. K. Wootters, <em>Phys. Rev. Lett.</em> <strong>70</strong>, 1895 (1993) (teleportación).</li>
+    <li>C. H. Bennett y S. J. Wiesner, <em>Phys. Rev. Lett.</em> <strong>69</strong>, 2881 (1992) (codificación superdensa); K. Mattle et al., <em>Phys. Rev. Lett.</em> <strong>76</strong>, 4656 (1996).</li>
+    <li>C. H. Bennett y G. Brassard, «Quantum cryptography: Public key distribution and coin tossing», <em>Proc. IEEE Int. Conf. on Computers, Systems and Signal Processing</em>, Bangalore, pp. 175–179 (1984); reimpreso en <em>Theor. Comput. Sci.</em> <strong>560</strong>, 7 (2014), <a href="https://arxiv.org/abs/2003.06557" target="_blank" rel="noopener">arXiv:2003.06557</a>.</li>
+    <li>P. W. Shor y J. Preskill, «Simple proof of security of the BB84 quantum key distribution protocol», <em>Phys. Rev. Lett.</em> <strong>85</strong>, 441 (2000).</li>
+    <li>D. Deutsch y R. Jozsa, <em>Proc. R. Soc. Lond. A</em> <strong>439</strong>, 553 (1992); L. K. Grover, <em>Phys. Rev. Lett.</em> <strong>79</strong>, 325 (1997).</li>
+    <li>D. Bouwmeester et al., «Experimental quantum teleportation», <em>Nature</em> <strong>390</strong>, 575 (1997); J.-G. Ren et al., «Ground-to-satellite quantum teleportation», <em>Nature</em> <strong>549</strong>, 70 (2017).</li>
+    <li>C. Gidney, «How to factor 2048 bit RSA integers with less than a million noisy qubits», preprint <a href="https://arxiv.org/abs/2505.15917" target="_blank" rel="noopener">arXiv:2505.15917</a> (2025); C. Gidney y M. Ekerå, <em>Quantum</em> <strong>5</strong>, 433 (2021).</li>
+  </ul>
+</section>
+
+</article>
+</main>
+
+<script>
+Curso.alCargar(function () {
+  'use strict';
+  function TX(s) { return '$' + s + '$'; }
+  const fmt = Curso.fmt, PI = Math.PI, R2 = Math.SQRT1_2;
+
+  /* ======== Simulador de vector de estado (local a esta página) ======== */
+  function Estado(n) { this.n = n; this.N = 1 << n; this.re = new Float64Array(this.N); this.im = new Float64Array(this.N); this.re[0] = 1; }
+  Estado.prototype.copia = function () { const e = new Estado(this.n); e.re.set(this.re); e.im.set(this.im); return e; };
+  Estado.prototype.u1 = function (q, M) {
+    const m = 1 << (this.n - 1 - q), re = this.re, im = this.im;
+    for (let i = 0; i < this.N; i++) {
+      if (i & m) continue; const j = i | m;
+      const xr = re[i], xi = im[i], yr = re[j], yi = im[j];
+      re[i] = M[0] * xr - M[1] * xi + M[2] * yr - M[3] * yi; im[i] = M[0] * xi + M[1] * xr + M[2] * yi + M[3] * yr;
+      re[j] = M[4] * xr - M[5] * xi + M[6] * yr - M[7] * yi; im[j] = M[4] * xi + M[5] * xr + M[6] * yi + M[7] * yr;
+    }
+    return this;
+  };
+  Estado.prototype.cnot = function (c, t) {
+    const mc = 1 << (this.n - 1 - c), mt = 1 << (this.n - 1 - t), re = this.re, im = this.im;
+    for (let i = 0; i < this.N; i++) if ((i & mc) && !(i & mt)) { const j = i | mt; let a = re[i]; re[i] = re[j]; re[j] = a; a = im[i]; im[i] = im[j]; im[j] = a; }
+    return this;
+  };
+  Estado.prototype.prob = function (x) { return this.re[x] * this.re[x] + this.im[x] * this.im[x]; };
+  Estado.prototype.bloch = function (q) {
+    const m = 1 << (this.n - 1 - q); let p0 = 0, p1 = 0, cr = 0, ci = 0;
+    for (let i = 0; i < this.N; i++) {
+      if (i & m) { p1 += this.prob(i); continue; }
+      const j = i | m; p0 += this.prob(i);
+      cr += this.re[i] * this.re[j] + this.im[i] * this.im[j];
+      ci += this.im[i] * this.re[j] - this.re[i] * this.im[j];
+    }
+    return [2 * cr, -2 * ci, p0 - p1];
+  };
+  /* Proyección de la medida del qubit q con resultado b (renormaliza) */
+  Estado.prototype.proyectar = function (q, b) {
+    const m = 1 << (this.n - 1 - q); let nr = 0;
+    for (let i = 0; i < this.N; i++) { if (((i & m) ? 1 : 0) !== b) { this.re[i] = 0; this.im[i] = 0; } else nr += this.prob(i); }
+    const f = 1 / Math.sqrt(nr); for (let i = 0; i < this.N; i++) { this.re[i] *= f; this.im[i] *= f; }
+    return this;
+  };
+  Estado.prototype.pBit = function (q, b) { const m = 1 << (this.n - 1 - q); let s = 0; for (let i = 0; i < this.N; i++) if (((i & m) ? 1 : 0) === b) s += this.prob(i); return s; };
+  const G = { H: [R2, 0, R2, 0, R2, 0, -R2, 0], X: [0, 0, 1, 0, 1, 0, 0, 0], Z: [1, 0, 0, 0, 0, 0, -1, 0] };
+  function bin(x, n) { let s = ''; for (let k = n - 1; k >= 0; k--) s += (x >> k) & 1; return s; }
+  function coef(re, im) {
+    const r = Math.abs(re) < 5e-4 ? 0 : re, i = Math.abs(im) < 5e-4 ? 0 : im;
+    if (i === 0) return r.toFixed(3);
+    if (r === 0) return i.toFixed(3) + '\\,\\mathrm{i}';
+    return '(' + r.toFixed(3) + (i >= 0 ? '+' : '-') + Math.abs(i).toFixed(3) + '\\,\\mathrm{i})';
+  }
+  function ketHTML(e) {
+    const partes = [];
+    for (let x = 0; x < e.N; x++) {
+      if (e.prob(x) < 1e-7) continue;
+      let c = coef(e.re[x], e.im[x]);
+      if (partes.length && c.charAt(0) !== '-') c = '+' + c;
+      partes.push(TX(c + '\\ket{' + bin(x, e.n) + '}'));
+    }
+    return '<span class="q-ket">' + partes.join(' ') + '</span>';
+  }
+  function colorFase(re, im) { return Viz.colormap('fase', (Math.atan2(im, re) + PI) / (2 * PI)); }
+  function esferaBloch(q) {
+    q.sphere([0, 0, 0], 1, { color: 'azul', alpha: 0.08, n: 16 });
+    const circ = function (f) { q.curve(f, 0, 2 * PI, { color: 'tenue', width: 1, samples: 90 }); };
+    circ(function (u) { return [Math.cos(u), Math.sin(u), 0]; });
+    circ(function (u) { return [Math.cos(u), 0, Math.sin(u)]; });
+    q.line([-1.3, 0, 0], [1.3, 0, 0], { color: 'eje', width: 1 });
+    q.line([0, -1.3, 0], [0, 1.3, 0], { color: 'eje', width: 1 });
+    q.line([0, 0, -1.3], [0, 0, 1.3], { color: 'eje', width: 1 });
+    q.label('$\\ket{0}$', [0, 0, 1.45], { tex: true });
+    q.label('$\\ket{1}$', [0, 0, -1.45], { tex: true });
+    q.label('$x$', [1.45, 0, 0], { tex: true });
+    q.label('$y$', [0, 1.45, 0], { tex: true });
+  }
+
+  /* ---------- Figura: circuito de teleportación ---------- */
+  function dibujarTele(q, paso, med) {
+    const ys = [2, 1, 0], nombres = ['q1', 'q2', 'q3'], ini = ['|ψ⟩', '|0⟩', '|0⟩'];
+    for (let k = 0; k < 3; k++) { q.line(1.1, ys[k], k < 2 ? 7.6 : 10.6, ys[k], { color: 'texto', width: 1.4 }); q.text(nombres[k], 1.02, ys[k], { size: 12, align: 'right' }); q.text(ini[k], 1.45, ys[k] + 0.3, { size: 12, color: 'tenue' }); }
+    const al = function (s) { return paso === undefined || paso >= s ? 1 : 0.35; };
+    function caja(x, y, t, s) { q.rect(x - 0.32, y - 0.3, 0.64, 0.6, { color: 0, width: 1.6, fill: 0, fillAlpha: 0.2, alpha: al(s) }); q.text(t, x, y, { bold: true, size: 13, alpha: al(s) }); }
+    function cnot(x, yc, yt, s) { q.line(x, yc, x, yt, { color: 0, width: 2, alpha: al(s) }); q.point(x, yc, { r: 5, color: 0, alpha: al(s) }); q.point(x, yt, { r: 10, color: 0, hueco: true, alpha: al(s) }); q.line(x, yt - 0.17, x, yt + 0.17, { color: 0, width: 2, alpha: al(s) }); }
+    caja(2, 1, 'H', 1); cnot(3, 1, 0, 2); cnot(4.5, 2, 1, 3); caja(5.6, 2, 'H', 4);
+    [2, 1].forEach(function (y, i) {
+      q.rect(6.7, y - 0.3, 0.7, 0.6, { color: 3, width: 1.6, fill: 3, fillAlpha: 0.2, alpha: al(5) });
+      q.text(med && paso >= 5 ? String(med[i]) : 'M', 7.05, y, { bold: true, size: 13, alpha: al(5) });
+    });
+    // líneas clásicas dobles
+    [[2, 9.6, 6], [1, 8.6, 5]].forEach(function (c) {
+      const y = c[0], x = c[1];
+      q.line(7.45, y + 0.04, x + 0.03, y + 0.04, { color: 'tenue', width: 1.2 }); q.line(7.45, y - 0.04, x - 0.03, y - 0.04, { color: 'tenue', width: 1.2 });
+      q.line(x - 0.04, y, x - 0.04, 0.3, { color: 'tenue', width: 1.2 }); q.line(x + 0.04, y, x + 0.04, 0.3, { color: 'tenue', width: 1.2 });
+    });
+    caja(8.6, 0, 'X', 6); caja(9.6, 0, 'Z', 7);
+    q.text('Alicia', 4, 2.65, { size: 12, color: 'tenue' }); q.text('Bob', 10.3, 0.55, { size: 12, color: 'tenue' });
+    if (paso !== undefined) q.line(paso === 0 ? 1.4 : [0, 2.5, 3.7, 5.05, 6.15, 7.6, 9.1, 10.2][paso], -0.55, paso === 0 ? 1.4 : [0, 2.5, 3.7, 5.05, 6.15, 7.6, 9.1, 10.2][paso], 2.55, { color: 1, width: 1.6, dash: [5, 4] });
+  }
+  new Viz.Plot2D('#fig-intro-tele', { xmin: 0, xmax: 11, ymin: -0.7, ymax: 2.9, height: 220, axes: false, grid: false,
+    draw: function (q) { dibujarTele(q); } });
+
+  /* ---------- Lab 1: teleportación ---------- */
+  (function () {
+    const S = { th: 1.1, ph: 0.9, paso: 0, med: null, est: null };
+    let rng = Num.rng(5);
+    const DESC = ['Estado inicial |ψ⟩|0⟩|0⟩', 'H en q2', 'CNOT q2→q3: par de Bell compartido', 'CNOT q1→q2 (Alicia)', 'H en q1 (Alicia)', 'Alicia mide q1 y q2', 'Bob aplica X^m₂', 'Bob aplica Z^m₁: ¡teleportado!'];
+    function psi() { return [Math.cos(S.th / 2), 0, Math.sin(S.th / 2) * Math.cos(S.ph), Math.sin(S.th / 2) * Math.sin(S.ph)]; }
+    function inicial() {
+      const e = new Estado(3), a = psi();
+      e.re[0] = a[0]; e.im[0] = a[1]; e.re[4] = a[2]; e.im[4] = a[3];
+      return e;
+    }
+    function hasta(k, r, med) {   // ejecuta hasta el paso k; med = [m1,m2] fijados o null (se sortean con r)
+      const e = inicial(); let m = med;
+      if (k >= 1) e.u1(1, G.H);
+      if (k >= 2) e.cnot(1, 2);
+      if (k >= 3) e.cnot(0, 1);
+      if (k >= 4) e.u1(0, G.H);
+      if (k >= 5) {
+        if (!m) { const m1 = r() < e.pBit(0, 1) ? 1 : 0; e.proyectar(0, m1); const m2 = r() < e.pBit(1, 1) ? 1 : 0; e.proyectar(1, m2); m = [m1, m2]; }
+        else { e.proyectar(0, m[0]); e.proyectar(1, m[1]); }
+      }
+      if (k >= 6 && m[1]) e.u1(2, G.X);
+      if (k >= 7 && m[0]) e.u1(2, G.Z);
+      return { e: e, m: m };
+    }
+    const circ = new Viz.Plot2D('#lab-tele-circ', { xmin: 0, xmax: 11, ymin: -0.7, ymax: 2.9, height: 230, axes: false, grid: false });
+    circ.draw = function (q) { dibujarTele(q, S.paso, S.med); };
+    const bl = new Viz.Plot3D('#lab-tele-bloch', { height: 300, rango: 1.5, ejes: false, az: -2.2, el: 0.35 });
+    bl.draw = function (q) {
+      esferaBloch(q);
+      const t = [Math.sin(S.th) * Math.cos(S.ph), Math.sin(S.th) * Math.sin(S.ph), Math.cos(S.th)];
+      q.line([0, 0, 0], t, { color: 0, width: 2.4, dash: [5, 4] }); q.point(t, { r: 4, color: 0 });
+      const r = S.est.bloch(2), L = Math.hypot(r[0], r[1], r[2]);
+      if (L > 0.02) q.arrow([0, 0, 0], r, { color: 1, width: 3.2 }); else q.point([0, 0, 0], { r: 6, color: 1 });
+    };
+    function rehacer() { const h = hasta(S.paso, rng, S.paso >= 5 ? S.med : null); S.est = h.e; if (S.paso >= 5) S.med = h.m; act(); }
+    const ui = Viz.panel('#lab-tele-panel');
+    ui.slider({ label: 'Estado a teleportar: $\\theta$', min: 0, max: 3.14, step: 0.01, value: S.th, unit: 'rad', onInput: function (v) { S.th = v; rehacer(); } });
+    ui.slider({ label: 'Estado a teleportar: $\\varphi$', min: 0, max: 6.28, step: 0.01, value: S.ph, unit: 'rad', onInput: function (v) { S.ph = v; rehacer(); } });
+    ui.buttons([
+      { label: 'Paso ▶', primary: true, onClick: function () { if (S.paso < 7) { S.paso++; if (S.paso === 5) S.med = null; rehacer(); } } },
+      { label: '◀ Paso', onClick: function () { if (S.paso > 0) { S.paso--; if (S.paso < 5) S.med = null; rehacer(); } } },
+      { label: 'Reiniciar', onClick: function () { S.paso = 0; S.med = null; rehacer(); } }
+    ]);
+    ui.buttons([{ label: 'Repetir 1000 veces', onClick: function () {
+      const c = [0, 0, 0, 0], r = Num.rng(); let F = 0;
+      const t = [Math.sin(S.th) * Math.cos(S.ph), Math.sin(S.th) * Math.sin(S.ph), Math.cos(S.th)];
+      for (let k = 0; k < 1000; k++) { const h = hasta(7, r, null); c[2 * h.m[0] + h.m[1]]++; const b = h.e.bloch(2); F += (1 + b[0] * t[0] + b[1] * t[1] + b[2] * t[2]) / 2; }
+      cajaRep.innerHTML = '<strong>1000 repeticiones:</strong> 00: ' + c[0] + ' · 01: ' + c[1] + ' · 10: ' + c[2] + ' · 11: ' + c[3] + '; fidelidad media ' + (F / 1000).toFixed(4);
+    } }]);
+    const L = ui.readouts([['p', 'Paso'], ['m', 'Resultados $m_1m_2$'], ['b', 'Bob: $|\\mathbf r_B|$'], ['F', 'Fidelidad $F$']]);
+    const cajaKet = ui.html(''), cajaRep = ui.html('');
+    function act() {
+      L.set('p', S.paso + ': ' + DESC[S.paso]);
+      cajaKet.innerHTML = '<strong>Estado de los 3 qubits:</strong> ' + ketHTML(S.est); Curso.renderMath(cajaKet);
+      L.set('m', S.paso >= 5 && S.med ? S.med[0] + '' + S.med[1] : '—');
+      const r = S.est.bloch(2), t = [Math.sin(S.th) * Math.cos(S.ph), Math.sin(S.th) * Math.sin(S.ph), Math.cos(S.th)];
+      L.set('b', Math.hypot(r[0], r[1], r[2]).toFixed(4));
+      L.set('F', ((1 + r[0] * t[0] + r[1] * t[1] + r[2] * t[2]) / 2).toFixed(4));
+      circ.redraw(); bl.redraw();
+    }
+    rehacer();
+  })();
+
+  /* ---------- Lab 2: BB84 ---------- */
+  (function () {
+    const S = { N: 1000, f: 0, p: 0, filas: [] };
+    let rng = Num.rng(84);
+    const puntos = [];
+    const SIMB = [['→', '↑'], ['↗', '↖']];
+    function qberTeo() { const q = S.f / 4; return q * (1 - S.p) + (1 - q) * S.p; }
+    function enviar() {
+      let cribados = 0, errores = 0, evaSabe = 0; S.filas = [];
+      for (let i = 0; i < S.N; i++) {
+        const a = rng() < 0.5 ? 1 : 0, ba = rng() < 0.5 ? 1 : 0;
+        let bit = a, base = ba, be = -1, ebit = -1;
+        if (rng() < S.f) {            // Eva intercepta y reenvía
+          be = rng() < 0.5 ? 1 : 0;
+          ebit = be === base ? bit : (rng() < 0.5 ? 1 : 0);
+          bit = ebit; base = be;
+        }
+        const bb = rng() < 0.5 ? 1 : 0;
+        let b = bb === base ? bit : (rng() < 0.5 ? 1 : 0);
+        if (rng() < S.p) b = 1 - b;   // ruido del canal
+        const keep = bb === ba, err = keep && b !== a;
+        if (keep) { cribados++; if (err) errores++; if (be === ba) evaSabe++; }
+        if (i < 12) S.filas.push({ a: a, ba: ba, be: be, bb: bb, b: b, keep: keep, err: err });
+      }
+      const q = cribados ? errores / cribados : 0;
+      puntos.push([S.f, q]); if (puntos.length > 80) puntos.shift();
+      S.res = { cribados: cribados, errores: errores, q: q, eva: cribados ? evaSabe / cribados : 0 };
+      act();
+    }
+    const tab = new Viz.Plot2D('#lab-bb84-tabla', { xmin: -3.6, xmax: 12, ymin: -0.6, ymax: 6.6, height: 260, axes: false, grid: false });
+    tab.draw = function (q) {
+      const filas = ['Alicia: bit', 'Alicia: envía', 'Eva: base', 'Bob: base', 'Bob: bit', 'Cribado'];
+      filas.forEach(function (t, k) { q.text(t, -0.4, 6 - k, { size: 11, align: 'right', color: 'tenue' }); });
+      S.filas.forEach(function (r, i) {
+        const x = i + 0.5;
+        if (r.keep) q.rect(i + 0.06, -0.45, 0.88, 6.9, { color: 2, width: 0, fill: 2, fillAlpha: 0.12 });
+        q.text(String(r.a), x, 6, { size: 13, bold: true });
+        q.text(SIMB[r.ba][r.a], x, 5, { size: 15, color: r.ba ? 4 : 0 });
+        q.text(r.be < 0 ? '·' : (r.be ? '×' : '+'), x, 4, { size: 14, color: r.be < 0 ? 'tenue' : 1, bold: true });
+        q.text(r.bb ? '×' : '+', x, 3, { size: 14, bold: true });
+        q.text(String(r.b), x, 2, { size: 13, bold: true, color: r.err ? 1 : 'texto' });
+        q.text(r.keep ? (r.err ? '✖' : '✔') : '–', x, 1, { size: 13, color: r.keep ? (r.err ? 1 : 2) : 'tenue' });
+      });
+      q.text('fotón →', 6, -0.2, { size: 11, color: 'tenue' });
+    };
+    const gr = new Viz.Plot2D('#lab-bb84-qber', { xmin: 0, xmax: 1, ymin: 0, ymax: 0.4, height: 260, xlabel: 'fracción interceptada f', ylabel: 'QBER' });
+    gr.draw = function (q) {
+      q.hline(0.11, { color: 1, width: 1.4 }); q.text('umbral 11 %', 0.02, 0.125, { align: 'left', size: 11, color: 1 });
+      q.fn(function (f) { const a = f / 4; return a * (1 - S.p) + (1 - a) * S.p; }, { color: 0, width: 2.2 });
+      puntos.forEach(function (pt) { q.point(pt[0], pt[1], { r: 3.5, color: 3 }); });
+      if (S.res) q.point(S.f, S.res.q, { r: 6, color: 1 });
+    };
+    const ui = Viz.panel('#lab-bb84-panel');
+    ui.slider({ label: 'Fotones enviados $N$', min: 100, max: 5000, step: 100, value: S.N, onInput: function (v) { S.N = v; } });
+    ui.slider({ label: 'Fracción interceptada por Eva $f$', min: 0, max: 1, step: 0.01, value: S.f, onInput: function (v) { S.f = v; act(); } });
+    ui.slider({ label: 'Error del canal $p$', min: 0, max: 0.1, step: 0.005, value: S.p, onInput: function (v) { S.p = v; act(); } });
+    ui.buttons([
+      { label: 'Enviar fotones', primary: true, onClick: enviar },
+      { label: 'Borrar gráfica', onClick: function () { puntos.length = 0; gr.redraw(); } }
+    ]);
+    const L = ui.readouts([['c', 'Clave cribada'], ['e', 'Errores'], ['q', 'QBER medido'], ['t', 'QBER teórico'], ['ev', 'Eva conoce'], ['d', 'Decisión']]);
+    function act() {
+      L.set('t', (100 * qberTeo()).toFixed(2) + ' %');
+      if (S.res) {
+        L.set('c', S.res.cribados + ' de ' + S.N);
+        L.set('e', String(S.res.errores));
+        L.set('q', (100 * S.res.q).toFixed(2) + ' %');
+        L.set('ev', (100 * S.res.eva).toFixed(1) + ' %');
+        L.set('d', S.res.q > 0.11 ? '⚠ Abortar' : '✔ Seguir');
+      }
+      tab.redraw(); gr.redraw();
+    }
+    enviar();
+  })();
+
+  /* ---------- Lab 3: Grover ---------- */
+  (function () {
+    const S = { n: 3, w: 5, k: 0, fase: 0, s: 0, hist: [] };
+    let amp = null, ini = null, fin = null;     // amplitudes reales
+    function N() { return 1 << S.n; }
+    function wEf() { return S.w % N(); }
+    function theta() { return Math.asin(1 / Math.sqrt(N())); }
+    function kopt() { return Math.floor(PI / (4 * theta())); }
+    function reiniciar() { amp = new Float64Array(N()).fill(1 / Math.sqrt(N())); S.k = 0; S.fase = 0; S.s = 0; ini = null; fin = null; S.hist = [[0, amp[wEf()] * amp[wEf()]]]; vista(); act(); }
+    function media(a) { let m = 0; for (let i = 0; i < a.length; i++) m += a[i]; return m / a.length; }
+    function prepararFase() {
+      ini = Float64Array.from(amp); fin = Float64Array.from(amp);
+      if (S.fase === 0) fin[wEf()] = -fin[wEf()];
+      else { const m = media(ini); for (let i = 0; i < fin.length; i++) fin[i] = 2 * m - ini[i]; }
+    }
+    function avanzar(dt) {
+      if (!ini) prepararFase();
+      S.s = Math.min(1, S.s + dt / 0.6);
+      for (let i = 0; i < amp.length; i++) amp[i] = ini[i] + (fin[i] - ini[i]) * S.s;
+      if (S.s >= 1) {
+        amp = fin; ini = null; S.s = 0;
+        if (S.fase === 1) { S.k++; S.hist.push([S.k, amp[wEf()] * amp[wEf()]]); }
+        S.fase = 1 - S.fase;
+        return true;
+      }
+      return false;
+    }
+    const pa = new Viz.Plot2D('#lab-grover-amp', { xmin: -1, xmax: 8, ymin: -1.05, ymax: 1.05, height: 260, xlabel: 'x', ylabel: 'amplitud' });
+    pa.draw = function (q) {
+      q.hline(0, { color: 'eje', width: 1, dash: false });
+      const w = wEf(), anch = Math.max(0.5, 0.8);
+      const xs = [], hs = [];
+      for (let i = 0; i < amp.length; i++) if (i !== w) { xs.push(i); hs.push(amp[i]); }
+      q.bars(xs, hs, anch, { color: 0, alpha: 0.7 });
+      q.bars([w], [amp[w]], anch, { color: 1, alpha: 0.9 });
+      const m = media(amp); q.hline(m, { color: 3, width: 1.6 });
+      q.text(S.fase === 0 ? 'siguiente: oráculo' : 'siguiente: difusión', amp.length * 0.98, 0.93, { align: 'right', size: 12, color: 'tenue' });
+    };
+    const pp = new Viz.Plot2D('#lab-grover-p', { xmin: 0, xmax: 10, ymin: 0, ymax: 1.05, height: 260, xlabel: 'iteraciones k', ylabel: 'P(w)' });
+    pp.draw = function (q) {
+      const t = theta();
+      q.fn(function (k) { return Math.pow(Math.sin((2 * k + 1) * t), 2); }, { color: 0, width: 1.6, dash: true });
+      for (let k = 0; k <= pp.xmax; k++) q.point(k, Math.pow(Math.sin((2 * k + 1) * t), 2), { r: 3, color: 0, hueco: true });
+      q.vline(kopt(), { color: 2, width: 1.2 });
+      S.hist.forEach(function (h) { q.point(h[0], h[1], { r: 5, color: 1 }); });
+    };
+    function vista() {
+      pa.setView(-1, N(), -1.05, 1.05);
+      const kmax = Math.max(4, Math.ceil(2.6 * kopt()) + 1);
+      pp.setView(0, kmax, 0, 1.05);
+    }
+    const anim = Viz.anim(function (t, dt) {
+      const kmax = Math.max(4, Math.ceil(2.6 * kopt()) + 1);
+      if (S.k >= kmax) { anim.pause(); bt.innerHTML = '▶ Animar'; return; }
+      avanzar(dt); act();
+    }, { el: '#lab-grover' });
+    const ui = Viz.panel('#lab-grover-panel');
+    ui.slider({ label: 'Número de qubits $n$', min: 2, max: 8, step: 1, value: S.n, onInput: function (v) { S.n = v; reiniciar(); } });
+    ui.slider({ label: 'Elemento marcado $w$ (módulo $N$)', min: 0, max: 255, step: 1, value: S.w, onInput: function (v) { S.w = v; reiniciar(); } });
+    const bt = ui.buttons([
+      { label: '▶ Animar', primary: true, onClick: function (e, b) { anim.toggle(); b.innerHTML = anim.isPlaying() ? '❚❚ Pausa' : '▶ Animar'; } },
+      { label: 'Una iteración', onClick: function () { anim.pause(); bt.innerHTML = '▶ Animar'; let g = 0; while (g < 4 && !(avanzar(1) && S.fase === 0)) g++; act(); } },
+      { label: 'Reiniciar', onClick: function () { anim.pause(); bt.innerHTML = '▶ Animar'; reiniciar(); } }
+    ])[0];
+    const L = ui.readouts([['N', '$N=2^n$, $w$'], ['th', '$\\vartheta=\\arcsin(1/\\sqrt N)$'], ['k', 'Iteraciones $k$'], ['p', '$P(w)$ simulada'], ['pt', '$\\sin^2((2k+1)\\vartheta)$'], ['ko', '$k_{\\rm opt}$ y $\\frac\\pi4\\sqrt N$']]);
+    function act() {
+      const t = theta(), w = wEf();
+      L.set('N', N() + ', w = ' + w);
+      L.set('th', t.toFixed(4) + ' rad');
+      L.set('k', S.k + (S.s > 0 ? (S.fase === 0 ? ' (oráculo…)' : ' (difusión…)') : ''));
+      L.set('p', (amp[w] * amp[w]).toFixed(4));
+      L.set('pt', Math.pow(Math.sin((2 * S.k + 1) * t), 2).toFixed(4));
+      L.set('ko', kopt() + ' ; ' + (PI / 4 * Math.sqrt(N())).toFixed(2));
+      pa.redraw(); pp.redraw();
+    }
+    reiniciar();
+  })();
+
+  /* ---------- Lab 4: Deutsch-Jozsa y superdensa ---------- */
+  (function () {
+    const S = { modo: 'dj', fun: 'c0', f: [0, 0, 0, 0, 0, 0, 0, 0], bits: '10' };
+    let rng = Num.rng(3);
+    function construir() {
+      const x = [0, 1, 2, 3, 4, 5, 6, 7];
+      if (S.fun === 'c0') S.f = x.map(function () { return 0; });
+      else if (S.fun === 'c1') S.f = x.map(function () { return 1; });
+      else if (S.fun === 'b1') S.f = x.map(function (v) { return (v >> 2) & 1; });
+      else if (S.fun === 'bp') S.f = x.map(function (v) { return ((v >> 2) ^ (v >> 1) ^ v) & 1; });
+      else { const p = rng.shuffle(x.slice()); S.f = x.map(function () { return 0; }); p.slice(0, 4).forEach(function (v) { S.f[v] = 1; }); }
+    }
+    function dj() {     // amplitudes tras oráculo (reales) y finales
+      const tras = S.f.map(function (v) { return (v ? -1 : 1) / Math.sqrt(8); });
+      const finAmp = [];
+      for (let y = 0; y < 8; y++) { let s = 0; for (let x = 0; x < 8; x++) { let d = x & y, par = 0; while (d) { par ^= d & 1; d >>= 1; } s += (S.f[x] ^ par) ? -1 : 1; } finAmp.push(s / 8); }
+      return { tras: tras, fin: finAmp };
+    }
+    function sd() {
+      const e = new Estado(2); e.u1(0, G.H); e.cnot(0, 1);       // |Φ+⟩
+      if (S.bits[1] === '1') e.u1(0, G.X);
+      if (S.bits[0] === '1') e.u1(0, G.Z);
+      const cod = e.copia();
+      e.cnot(0, 1); e.u1(0, G.H);
+      return { cod: cod, dec: e };
+    }
+    const A = new Viz.Plot2D('#lab-dj-a', { xmin: -0.7, xmax: 7.7, ymin: -0.6, ymax: 0.6, height: 240, axes: 'box', grid: true, ylabel: 'amplitud' });
+    A.draw = function (q) {
+      if (S.modo === 'dj') {
+        const r = dj();
+        for (let x = 0; x < 8; x++) { q.bars([x], [r.tras[x]], 0.7, { color: S.f[x] ? 1 : 0, alpha: 0.8 }); q.text(bin(x, 3), x, -0.53, { size: 11 }); q.text('f=' + S.f[x], x, 0.53, { size: 11, color: 'tenue' }); }
+        q.hline(0, { color: 'eje', width: 1, dash: false });
+      } else {
+        const r = sd();
+        for (let x = 0; x < 4; x++) { const pr = r.cod.prob(x); if (pr > 1e-9) q.bars([x], [pr], 0.7, { color: colorFase(r.cod.re[x], r.cod.im[x]), alpha: 0.85 }); q.text('|' + bin(x, 2) + '⟩', x, -0.07, { size: 12 }); }
+      }
+    };
+    const B = new Viz.Plot2D('#lab-dj-b', { xmin: -0.7, xmax: 7.7, ymin: -0.12, ymax: 1.08, height: 240, axes: 'box', grid: true, ylabel: 'probabilidad' });
+    B.draw = function (q) {
+      if (S.modo === 'dj') {
+        const r = dj();
+        for (let y = 0; y < 8; y++) { const pr = r.fin[y] * r.fin[y]; if (pr > 1e-12) q.bars([y], [pr], 0.7, { color: y === 0 ? 2 : 3, alpha: 0.85 }); q.text(bin(y, 3), y, -0.07, { size: 11 }); }
+      } else {
+        const r = sd();
+        for (let x = 0; x < 4; x++) { const pr = r.dec.prob(x); if (pr > 1e-9) q.bars([x], [pr], 0.7, { color: 2, alpha: 0.85 }); q.text('|' + bin(x, 2) + '⟩', x, -0.07, { size: 12 }); }
+      }
+    };
+    function vista() {
+      if (S.modo === 'dj') { A.setView(-0.7, 7.7, -0.6, 0.6); A.o.ylabel = 'amplitud tras el oráculo'; B.setView(-0.7, 7.7, -0.12, 1.08); }
+      else { A.setView(-0.7, 3.7, -0.12, 1.08); A.o.ylabel = 'prob. tras codificar'; B.setView(-0.7, 3.7, -0.12, 1.08); }
+    }
+    const ui = Viz.panel('#lab-dj-panel');
+    const cDJ = [], cSD = [];
+    ui.radio({ label: 'Experimento', options: [['dj', 'Deutsch-Jozsa'], ['sd', 'Superdensa']], value: 'dj', onChange: function (v) {
+      S.modo = v;
+      cDJ.forEach(function (c) { c.el.style.display = v === 'dj' ? '' : 'none'; });
+      cSD.forEach(function (c) { c.el.style.display = v === 'sd' ? '' : 'none'; });
+      act();
+    } });
+    cDJ.push(ui.select({ label: 'Función $f$ (3 bits)', options: [['c0', 'Constante 0'], ['c1', 'Constante 1'], ['b1', 'Equilibrada: f = x₁'], ['bp', 'Equilibrada: paridad x₁⊕x₂⊕x₃'], ['br', 'Equilibrada aleatoria']], value: 'c0', onChange: function (v) { S.fun = v; construir(); act(); } }));
+    const bN = ui.buttons([{ label: 'Nueva equilibrada aleatoria', onClick: function () { S.fun = 'br'; selF().set('br', true); construir(); act(); } }])[0];
+    cDJ.push({ el: bN.parentElement });
+    function selF() { return cDJ[0]; }
+    cSD.push(ui.select({ label: 'Bits que envía Alicia $b_1b_2$', options: [['00', '00'], ['01', '01'], ['10', '10'], ['11', '11']], value: S.bits, onChange: function (v) { S.bits = v; act(); } }));
+    cSD.forEach(function (c) { c.el.style.display = 'none'; });
+    const L = ui.readouts([['a', '—'], ['b', '—'], ['c', '—']]);
+    function act() {
+      vista();
+      if (S.modo === 'dj') {
+        const r = dj(), p0 = r.fin[0] * r.fin[0], s = S.f.reduce(function (a, b) { return a + b; }, 0);
+        L.setEtiqueta('a', 'Tabla de $f$'); L.set('a', S.f.join(''));
+        L.setEtiqueta('b', '$P(000)$'); L.set('b', p0.toFixed(4) + (p0 > 0.5 ? ' → constante' : ' → equilibrada') + (s === 0 || s === 8 ? '' : ''));
+        L.setEtiqueta('c', 'Consultas clásicas'); L.set('c', '5 (cuántica: 1)');
+      } else {
+        const r = sd(); let y = 0; for (let x = 0; x < 4; x++) if (r.dec.prob(x) > 0.5) y = x;
+        const nombres = { '00': 'Φ⁺', '01': 'Ψ⁺', '10': 'Φ⁻', '11': 'Ψ⁻' };
+        L.setEtiqueta('a', 'Puerta de Alicia'); L.set('a', (S.bits[0] === '1' ? 'Z' : '') + (S.bits[1] === '1' ? 'X' : '') || 'I');
+        L.setEtiqueta('b', 'Estado del par tras codificar'); L.set('b', nombres[S.bits] + ': ' + ketHTML(r.cod));
+        L.setEtiqueta('c', 'Bob lee (prob.)'); L.set('c', bin(y, 2) + ' (' + r.dec.prob(y).toFixed(4) + ')');
+      }
+      A.redraw(); B.redraw();
+    }
+    construir(); act();
+  })();
+});
+</script>
+</body>
+</html>

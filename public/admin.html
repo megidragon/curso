@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Administración · Curso de Física</title>
+<link rel="stylesheet" href="assets/css/curso.css">
+<script src="assets/js/curso-data.js"></script>
+<script src="assets/js/core.js"></script>
+<script src="assets/js/viz.js"></script>
+<script src="assets/js/panel-progreso.js"></script>
+</head>
+<body data-root="." class="sin-sidebar">
+<main class="contenido">
+  <div class="ancho" style="max-width:1100px">
+    <div class="migas"><a href="index.html">Inicio</a><span class="sep">›</span><span>Administración</span></div>
+    <h1>Administración del curso</h1>
+    <div id="zona"><p>Comprobando permisos…</p></div>
+  </div>
+</main>
+<script>
+Curso.alCargar(function () {
+  const S = Curso.servidor, esc = Curso.esc, api = Curso.cuenta.api, zona = document.getElementById('zona');
+  function iniciar() {
+    if (!S.activo) { zona.innerHTML = '<div class="caja nota"><p>La administración necesita el servidor del curso (<code>npm start</code>).</p></div>'; return; }
+    if (!S.usuario) { zona.innerHTML = '<div class="caja nota"><p><a href="cuenta.html?volver=admin.html">Inicia sesión</a> con una cuenta de administrador.</p></div>'; return; }
+    if (S.usuario.rol !== 'admin') { zona.innerHTML = '<div class="caja cuidado"><p>Esta página es solo para administradores.</p></div>'; return; }
+    lista();
+  }
+  function lista() {
+    zona.innerHTML = '<p>Cargando usuarios…</p>';
+    api('GET', '/api/admin/usuarios').then(function (r) {
+      const us = r.usuarios;
+      const media = function (u) { return u.media === null || u.media === undefined ? '—' : PanelProgreso.pill(u.media); };
+      zona.innerHTML = '<p class="subtitulo">' + us.length + ' cuenta' + (us.length === 1 ? '' : 's') + ' registradas. Pulsa en una fila para ver el progreso y los intentos de esa persona.</p>' +
+        '<div class="filtros"><button class="btn btn-peq" id="b-csv" type="button">⬇ Exportar resumen CSV</button></div>' +
+        '<div class="panel-tarjeta tabla-scroll"><table class="tabla-datos"><thead><tr><th>Usuario</th><th>Nombre</th><th>Rol</th><th>Alta</th><th>Último acceso</th><th class="num">Visitadas</th><th class="num">Aprobadas</th><th class="num">Cuestionarios</th><th class="num">Exámenes</th><th class="num">Media</th><th class="num">Tiempo</th></tr></thead><tbody>' +
+        us.map(function (u) {
+          return '<tr class="clicable" data-id="' + u.id + '"><td>@' + esc(u.usuario) + '</td><td>' + esc(u.nombre) + '</td><td>' + (u.rol === 'admin' ? 'admin' : 'estudiante') + '</td><td>' + PanelProgreso.fecha(u.creado) + '</td><td>' + PanelProgreso.fecha(u.ultimo_acceso) + '</td>' +
+            '<td class="num">' + u.visitadas + '</td><td class="num">' + u.completadas + ' / ' + r.totalSubs + '</td><td class="num">' + u.intentos_quiz + '</td><td class="num">' + u.intentos_examen + '</td><td class="num">' + media(u) + '</td><td class="num">' + PanelProgreso.duracion(u.tiempo_seg) + '</td></tr>';
+        }).join('') + '</tbody></table></div><div id="detalle-usuario"></div>';
+      zona.querySelectorAll('tr[data-id]').forEach(function (tr) { tr.addEventListener('click', function () { usuario(Number(tr.getAttribute('data-id'))); }); });
+      document.getElementById('b-csv').addEventListener('click', function () {
+        const filas = [['usuario', 'nombre', 'rol', 'alta', 'ultimo_acceso', 'visitadas', 'aprobadas', 'cuestionarios', 'examenes', 'media_%', 'tiempo_s']].concat(us.map(function (u) {
+          return [u.usuario, u.nombre, u.rol, new Date(u.creado).toISOString(), u.ultimo_acceso ? new Date(u.ultimo_acceso).toISOString() : '', u.visitadas, u.completadas, u.intentos_quiz, u.intentos_examen, u.media === null ? '' : Math.round(100 * u.media), u.tiempo_seg];
+        }));
+        const csv = '﻿' + filas.map(function (f) { return f.map(function (c) { const s = String(c); return /[";\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; }).join(';'); }).join('\r\n');
+        const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' })); a.download = 'usuarios-curso-fisica.csv';
+        document.body.appendChild(a); a.click(); setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 500);
+      });
+    }).catch(function (e) { zona.innerHTML = '<div class="caja cuidado"><p>' + esc(e.message) + '</p></div>'; });
+  }
+  function usuario(id) {
+    const d = document.getElementById('detalle-usuario');
+    d.innerHTML = '<p>Cargando…</p>';
+    api('GET', '/api/admin/usuarios/' + id).then(function (r) {
+      const u = r.usuario;
+      d.innerHTML = '<h2>@' + esc(u.usuario) + ' · ' + esc(u.nombre) + '</h2>' +
+        '<div class="filtros"><button class="btn btn-peq" id="b-rol" type="button">' + (u.rol === 'admin' ? 'Quitar rol de administrador' : 'Hacer administrador') + '</button>' +
+        '<button class="btn btn-peq" id="b-borrar" type="button" style="color:var(--err);border-color:var(--err)">Eliminar cuenta</button></div>' +
+        '<div id="du-tarjetas"></div><h3>Evolución</h3><div class="panel-tarjeta"><div id="du-grafica"></div></div><h3>Intentos</h3><div class="panel-tarjeta" id="du-historial"></div><h3>Avance por módulo</h3><div id="du-modulos"></div>';
+      PanelProgreso.tarjetas(document.getElementById('du-tarjetas'), { progreso: r.progreso, intentos: r.intentos, tiempo: r.estadisticas.tiempo_seg });
+      PanelProgreso.grafica(document.getElementById('du-grafica'), r.intentos);
+      PanelProgreso.historial(document.getElementById('du-historial'), r.intentos, function (iid) { return api('GET', '/api/admin/usuarios/' + id + '/intentos/' + iid); }, { nombreArchivo: 'intentos-' + u.usuario });
+      PanelProgreso.modulos(document.getElementById('du-modulos'), r.progreso);
+      document.getElementById('b-rol').addEventListener('click', function () {
+        api('POST', '/api/admin/usuarios/' + id + '/rol', { rol: u.rol === 'admin' ? 'estudiante' : 'admin' }).then(function () { Curso.aviso('Rol actualizado'); lista(); }).catch(function (e) { Curso.aviso(e.message); });
+      });
+      document.getElementById('b-borrar').addEventListener('click', function () {
+        if (!confirm('¿Eliminar la cuenta @' + u.usuario + ' con todo su progreso e intentos? No se puede deshacer.')) return;
+        api('DELETE', '/api/admin/usuarios/' + id, {}).then(function () { Curso.aviso('Cuenta eliminada'); lista(); }).catch(function (e) { Curso.aviso(e.message); });
+      });
+      d.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }).catch(function (e) { d.innerHTML = '<div class="caja cuidado"><p>' + esc(e.message) + '</p></div>'; });
+  }
+  if (S.comprobado || !S.activo) iniciar(); else { let h = false; Curso.on('sesion', function () { if (!h) { h = true; iniciar(); } }); }
+});
+</script>
+</body>
+</html>

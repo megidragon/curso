@@ -1,0 +1,24 @@
+#!/usr/bin/env node
+/* Publica clases añadiendo sus ids a `listos` en public/assets/js/curso-data.js (solo toca esa línea).
+ *   node _dev/publicar.mjs 1.6            → todas las clases del módulo 1.6
+ *   node _dev/publicar.mjs 1.6.1 1.6.2    → clases concretas
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+import vm from 'node:vm';
+import { fileURLToPath } from 'node:url';
+
+const archivo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../public/assets/js/curso-data.js');
+const src = fs.readFileSync(archivo, 'utf8');
+const leer = s => { const c = { window: {} }; vm.createContext(c); vm.runInContext(s, c); return c.window.CURSO_DATA; };
+const D = leer(src);
+const todos = D.fases.flatMap(f => f.modulos.flatMap(m => m.submodulos.map(s => s.id)));
+const pedidos = process.argv.slice(2).flatMap(a => /^\d\.\d$/.test(a) ? todos.filter(id => id.startsWith(a + '.')) : [a]);
+const malos = pedidos.filter(id => !todos.includes(id));
+if (!pedidos.length || malos.length) { console.error('Ids no válidos: ' + (malos.join(', ') || '(ninguno)')); process.exit(1); }
+const listos = [...new Set([...D.listos, ...pedidos])].sort((a, b) => todos.indexOf(a) - todos.indexOf(b));
+const nueva = src.replace(/^(\s*)listos:\s*\[[^\]]*\],/m, (m, sp) => sp + 'listos: [' + listos.map(i => "'" + i + "'").join(', ') + '],');
+const D2 = leer(nueva);
+if (D2.listos.length !== listos.length || D2.fases.flatMap(f => f.modulos.flatMap(m => m.submodulos)).length !== todos.length) { console.error('Comprobación fallida; no se escribe.'); process.exit(1); }
+fs.writeFileSync(archivo, nueva);
+console.log('Publicadas ' + listos.length + ' clases: ' + listos.join(' '));

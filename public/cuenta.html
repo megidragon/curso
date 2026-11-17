@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mi cuenta · Curso de Física</title>
+<link rel="stylesheet" href="assets/css/curso.css">
+<script src="assets/js/curso-data.js"></script>
+<script src="assets/js/core.js"></script>
+</head>
+<body data-root="." class="sin-sidebar">
+<main class="contenido">
+  <div class="ancho" style="max-width:720px">
+    <div class="migas"><a href="index.html">Inicio</a><span class="sep">›</span><span>Cuenta</span></div>
+    <h1 id="titulo">Cuenta</h1>
+    <div id="zona"><p>Comprobando la sesión…</p></div>
+  </div>
+</main>
+<script>
+Curso.alCargar(function () {
+  const zona = document.getElementById('zona'), titulo = document.getElementById('titulo');
+  const S = Curso.servidor, esc = Curso.esc;
+  const params = new URLSearchParams(location.search);
+  let volver = params.get('volver') || 'progreso.html';
+  if (!/^\/(?!\/)/.test(volver) && !/^[\w./-]+\.html(\?[\w=.&%-]*)?$/.test(volver)) volver = 'progreso.html';
+
+  if (!S.activo) { sinServidor(); return; }
+  if (S.comprobado) pintar(); else Curso.on('sesion', pintar);
+  let pintado = false;
+  function pintar() {
+    if (pintado) return; pintado = true;
+    if (S.usuario) miCuenta(); else acceso();
+  }
+
+  function sinServidor() {
+    titulo.textContent = 'Cuenta y base de datos';
+    zona.innerHTML = '<div class="panel-tarjeta"><p>Estás abriendo el curso directamente desde los archivos, sin el servidor. En este modo tu progreso, tus intentos y tus resultados se guardan <strong>solo en este navegador</strong>.</p>' +
+      '<p>Para tener cuentas de usuario y guardar todo en la base de datos del curso, arranca el servidor desde la carpeta del proyecto:</p>' +
+      '<pre><code>npm start</code></pre><p>y abre <a href="http://127.0.0.1:3000/">http://127.0.0.1:3000</a>. Al crear tu cuenta podrás importar lo que hayas hecho aquí.</p>' +
+      '<p><a class="btn btn-primario" href="progreso.html">Ver mi progreso local</a></p></div>';
+  }
+
+  function acceso() {
+    titulo.textContent = 'Entrar al curso';
+    const hayLocal = Curso.progreso.hayLocal();
+    const casillaImportar = hayLocal ? '<label class="check"><input type="checkbox" name="importar" checked> <span>Importar a mi cuenta el progreso guardado en este navegador</span></label>' : '';
+    zona.innerHTML =
+      '<p class="subtitulo">Con una cuenta, tus clases, cuestionarios, exámenes y resultados se guardan en la base de datos y los recuperas desde cualquier navegador.</p>' +
+      '<div class="pestanas" id="pst">' +
+      '<div class="pst-panel" data-titulo="Iniciar sesión"><div class="panel-tarjeta"><form class="formulario" id="f-entrar" autocomplete="on">' +
+      '<label>Usuario<input name="usuario" autocomplete="username" required minlength="3" maxlength="32"></label>' +
+      '<label>Contraseña<input name="clave" type="password" autocomplete="current-password" required minlength="8"></label>' + casillaImportar +
+      '<div class="error" role="alert"></div><div><button class="btn btn-primario" type="submit">Entrar</button></div></form></div></div>' +
+      '<div class="pst-panel" data-titulo="Crear cuenta"><div class="panel-tarjeta">' + (S.registroAbierto ? '<form class="formulario" id="f-registro" autocomplete="on">' +
+      '<label>Nombre<input name="nombre" autocomplete="name" required maxlength="60"><span class="ayuda">Así aparecerás en el curso.</span></label>' +
+      '<label>Usuario<input name="usuario" autocomplete="username" required minlength="3" maxlength="32" pattern="[A-Za-z0-9._\\-]{3,32}"><span class="ayuda">3–32 caracteres: letras, números, punto, guion o guion bajo.</span></label>' +
+      '<label>Contraseña<input name="clave" type="password" autocomplete="new-password" required minlength="8"><span class="ayuda">Al menos 8 caracteres.</span></label>' +
+      '<label>Repite la contraseña<input name="clave2" type="password" autocomplete="new-password" required minlength="8"></label>' + casillaImportar +
+      '<div class="error" role="alert"></div><div><button class="btn btn-primario" type="submit">Crear cuenta</button></div></form>' : '<p>El registro de nuevas cuentas está cerrado en este servidor. Pide una cuenta a quien lo administra.</p>') +
+      '</div></div></div>' +
+      '<p style="color:var(--text-3);font-size:.88rem">La primera cuenta que se crea en un servidor nuevo es la de administrador y puede ver los resultados de todos los usuarios.</p>';
+    Curso.iniciarComponentes(zona);
+    if (params.get('modo') === 'registro') { const b = zona.querySelectorAll('.pst-barra button')[1]; if (b) b.click(); }
+    const fe = document.getElementById('f-entrar');
+    fe.addEventListener('submit', function (e) {
+      e.preventDefault();
+      enviar(fe, function () { return Curso.cuenta.entrar(fe.usuario.value.trim(), fe.clave.value); });
+    });
+    const fr = document.getElementById('f-registro');
+    if (fr) fr.addEventListener('submit', function (e) {
+      e.preventDefault();
+      if (fr.clave.value !== fr.clave2.value) { fr.querySelector('.error').textContent = 'Las contraseñas no coinciden.'; return; }
+      enviar(fr, function () { return Curso.cuenta.registrar(fr.usuario.value.trim(), fr.nombre.value.trim(), fr.clave.value); });
+    });
+  }
+
+  function enviar(form, accion) {
+    const err = form.querySelector('.error'), boton = form.querySelector('button[type=submit]');
+    err.textContent = ''; boton.disabled = true;
+    accion().then(function () {
+      const imp = form.querySelector('input[name=importar]');
+      return (imp && imp.checked ? Curso.cuenta.importarLocal().then(function (r) { Curso.aviso('Importadas ' + r.subs + ' clases y ' + r.intentos + ' intentos.'); }) : Promise.resolve());
+    }).then(function () { setTimeout(function () { location.href = volver; }, 300); })
+      .catch(function (e) { err.textContent = e.message || 'No se pudo completar la operación.'; boton.disabled = false; });
+  }
+
+  function miCuenta() {
+    const u = S.usuario;
+    titulo.textContent = 'Mi cuenta';
+    const hayLocal = Curso.progreso.hayLocal();
+    zona.innerHTML =
+      '<div class="panel-tarjeta"><p style="display:flex;gap:.8rem;align-items:center;margin:0"><span class="avatar" style="width:44px;height:44px;font-size:1.2rem">' + esc((u.nombre || u.usuario).charAt(0).toUpperCase()) + '</span>' +
+      '<span><strong style="font-size:1.15rem">' + esc(u.nombre) + '</strong><br><span style="color:var(--text-3)">@' + esc(u.usuario) + (u.rol === 'admin' ? ' · administrador' : ' · estudiante') + '</span></span></p>' +
+      '<p class="hero-acciones" style="margin:1rem 0 0"><a class="btn btn-primario" href="progreso.html">Ver mi progreso e intentos</a>' + (u.rol === 'admin' ? '<a class="btn" href="admin.html">Administración</a>' : '') + '<button class="btn" id="b-salir" type="button">Cerrar sesión</button></p></div>' +
+      (hayLocal ? '<div class="caja nota"><div class="caja-titulo">Progreso sin importar</div><p>Este navegador tiene progreso guardado sin cuenta. ¿Quieres añadirlo a tu cuenta?</p><p><button class="btn btn-peq btn-primario" id="b-importar" type="button">Importar ahora</button></p></div>' : '') +
+      '<h2>Cambiar la contraseña</h2><div class="panel-tarjeta"><form class="formulario" id="f-clave"><label>Contraseña actual<input name="actual" type="password" autocomplete="current-password" required></label>' +
+      '<label>Nueva contraseña<input name="nueva" type="password" autocomplete="new-password" required minlength="8"></label><label>Repite la nueva contraseña<input name="nueva2" type="password" autocomplete="new-password" required minlength="8"></label>' +
+      '<div class="error" role="alert"></div><div><button class="btn" type="submit">Cambiar contraseña</button></div></form></div>' +
+      '<h2>Eliminar la cuenta</h2><div class="panel-tarjeta"><p>Se borrarán definitivamente tu cuenta, tu progreso y todos tus intentos. Esta acción no se puede deshacer.</p>' +
+      '<form class="formulario" id="f-borrar"><label>Escribe tu contraseña para confirmar<input name="clave" type="password" autocomplete="current-password" required></label><div class="error" role="alert"></div><div><button class="btn" type="submit" style="color:var(--err);border-color:var(--err)">Eliminar mi cuenta</button></div></form></div>';
+    document.getElementById('b-salir').addEventListener('click', function () { Curso.cuenta.salir().then(function () { location.href = 'index.html'; }); });
+    const bi = document.getElementById('b-importar');
+    if (bi) bi.addEventListener('click', function () { bi.disabled = true; Curso.cuenta.importarLocal().then(function (r) { Curso.aviso('Importadas ' + r.subs + ' clases y ' + r.intentos + ' intentos.'); bi.closest('.caja').remove(); }).catch(function (e) { Curso.aviso(e.message); bi.disabled = false; }); });
+    const fc = document.getElementById('f-clave');
+    fc.addEventListener('submit', function (e) {
+      e.preventDefault();
+      const err = fc.querySelector('.error');
+      if (fc.nueva.value !== fc.nueva2.value) { err.textContent = 'Las contraseñas nuevas no coinciden.'; return; }
+      Curso.cuenta.api('POST', '/api/cuenta/clave', { actual: fc.actual.value, nueva: fc.nueva.value }).then(function () { fc.reset(); err.textContent = ''; Curso.aviso('Contraseña cambiada. Se cerraron las demás sesiones.'); }).catch(function (e2) { err.textContent = e2.message; });
+    });
+    const fb = document.getElementById('f-borrar');
+    fb.addEventListener('submit', function (e) {
+      e.preventDefault();
+      if (!confirm('¿Seguro? Se borrarán tu cuenta y todos tus resultados de forma permanente.')) return;
+      Curso.cuenta.api('DELETE', '/api/cuenta', { clave: fb.clave.value }).then(function () { location.href = 'index.html'; }).catch(function (e2) { fb.querySelector('.error').textContent = e2.message; });
+    });
+  }
+});
+</script>
+</body>
+</html>

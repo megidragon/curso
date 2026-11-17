@@ -1,0 +1,900 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>1.5.2 Ecuaciones en derivadas parciales · Curso de Física</title>
+<link rel="stylesheet" href="../assets/css/curso.css">
+<script src="../assets/js/curso-data.js"></script>
+<script src="../assets/js/core.js"></script>
+<script src="../assets/js/num.js"></script>
+<script src="../assets/js/viz.js"></script>
+<script src="../assets/js/quiz.js"></script>
+<script src="../assets/quiz/1-5-2.js"></script>
+</head>
+<body data-id="1.5.2" data-root="..">
+<main class="contenido">
+<article class="ancho leccion">
+
+<header class="leccion-cabecera">
+  <h1>Ecuaciones en derivadas parciales: ondas, difusión, Laplace y Poisson</h1>
+  <p class="subtitulo">Las tres ecuaciones que gobiernan casi toda la física de campos: cómo se deducen, qué comportamiento describe cada una y cómo se resuelven en el ordenador de forma estable.</p>
+  <div class="chips">
+    <span class="chip">⏱ 3 h</span>
+    <span class="chip">Nivel: fundamentos universitarios</span>
+    <span class="chip">Prerrequisitos: <a href="1-5-1.html">1.5.1 EDO</a>, <a href="1-2-3.html">1.2.3 Derivadas parciales</a>, <a href="1-4-1.html">1.4.1 Operadores diferenciales</a></span>
+  </div>
+</header>
+
+<section class="objetivos">
+  <h2>Objetivos de aprendizaje</h2>
+  <ul>
+    <li><strong>Deducir</strong> la ecuación de ondas para una cuerda tensa y la ecuación del calor a partir de la conservación de la energía y la ley de Fourier.</li>
+    <li>Obtener la <strong>solución de d'Alembert</strong> y usarla para explicar la propagación, la reflexión y la causalidad.</li>
+    <li>Describir la <strong>solución fundamental</strong> de la difusión y la ley de escala $\Delta x\sim\sqrt{Dt}$.</li>
+    <li>Plantear las ecuaciones de <strong>Laplace y Poisson</strong> en electrostática, demostrar la propiedad del valor medio y el teorema de unicidad.</li>
+    <li><strong>Clasificar</strong> una EDP lineal de segundo orden (hiperbólica, parabólica, elíptica) y elegir las condiciones iniciales y de contorno adecuadas.</li>
+    <li>Discretizar las tres ecuaciones por <strong>diferencias finitas</strong> y analizar su estabilidad (condición CFL y análisis de von Neumann).</li>
+  </ul>
+</section>
+
+<!-- ============================ 1. INTUICIÓN ============================ -->
+<section class="etapa" id="intuicion" data-corto="Intuición">
+  <h2>Planteamiento e intuición</h2>
+  <p>Tres experimentos de cocina y de laboratorio:</p>
+  <ol>
+    <li>Pulsas una cuerda de guitarra en un punto. La deformación se divide en dos pulsos que corren hacia los extremos, se reflejan invertidos y vuelven: la forma <strong>viaja sin deformarse</strong>.</li>
+    <li>Calientas el centro de una varilla metálica con un soplete y lo retiras. El punto caliente no viaja: <strong>se ensancha y se aplana</strong>, cada vez más despacio, hasta que la varilla queda uniforme.</li>
+    <li>Conectas una placa metálica a una batería dentro de una caja conectada a tierra. Tras un instante brevísimo, el potencial eléctrico en el aire de la caja <strong>deja de cambiar</strong>: adopta la configuración más «suave» compatible con los bordes.</li>
+  </ol>
+
+<div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Cuerda, calor, potencial eléctrico y «tierra»</span></div><p>Los tres experimentos son tres fenómenos distintos. Una <strong>cuerda tensa</strong> (guitarra, piano) vibra porque la tensión tira de cada trozo hacia la posición recta. El <strong>calor</strong> es energía que pasa espontáneamente de lo caliente a lo frío; la <strong>temperatura</strong> mide cuánto de «caliente» está cada punto. El <strong>potencial eléctrico</strong> $\phi$ (<a href="1-4-1.html">1.4.1</a>), medido en voltios, es la energía por unidad de carga en cada punto del espacio: una pila de $9\ \mathrm V$ mantiene $9\ \mathrm V$ de diferencia entre sus bornes. «Conectar a tierra» significa fijar un objeto a potencial $0$ uniéndolo al suelo, que actúa como un depósito enorme de carga.</p><p>En las figuras, $u(x,t)$ es la magnitud que estudiamos (desplazamiento de la cuerda, temperatura o potencial) y los subíndices indican derivadas parciales: $u_{tt}$ es la segunda derivada respecto de $t$ y $u_{xx}$ respecto de $x$. $\nabla^2$ es el laplaciano, $\nabla^2u=u_{xx}+u_{yy}+u_{zz}$ (<a href="1-4-1.html">1.4.1</a>).</p></div>
+    <figure class="figura">
+    <div class="fig-grid">
+      <div><div id="fig152-ondas"></div><div class="fig-pie">Ondas: $u_{tt}=c^2u_{xx}$. Un pulso se divide y viaja</div></div>
+      <div><div id="fig152-calor"></div><div class="fig-pie">Difusión: $u_t=Du_{xx}$. El pico se ensancha como $\sqrt t$</div></div>
+      <div><div id="fig152-laplace"></div><div class="fig-pie">Laplace: $\nabla^2\phi=0$. Equilibrio fijado por los bordes</div></div>
+    </div>
+    <figcaption>Las tres ecuaciones canónicas de segundo orden. Izquierda: perfil de una cuerda en $t=0$ y en dos instantes posteriores. Centro: temperatura en $t=0.002$, $0.01$ y $0.04$ (unidades de $L^2/D$). Derecha: potencial en una caja cuadrada con la tapa superior a $V_0$ y el resto a tierra, con sus equipotenciales.</figcaption>
+  </figure>
+
+  <p>Cada fenómeno depende ahora de <em>varias</em> variables (posición y tiempo, o dos o tres coordenadas espaciales), y la ley local relaciona derivadas parciales respecto de todas ellas: es una <strong>ecuación en derivadas parciales</strong> (EDP). Sorprendentemente, la mayor parte de la física clásica y cuántica se reduce a tres prototipos:</p>
+
+  <div class="caja intuicion">
+    <div class="caja-titulo">Idea central</div>
+    <p><strong>La segunda derivada espacial mide la diferencia entre un punto y la media de sus vecinos.</strong> Si $u_{xx}\gt0$ en un punto, los vecinos están más altos que él (la curva es cóncava hacia arriba). Las tres ecuaciones dicen qué hace el sistema con esa diferencia:</p>
+    <ul>
+      <li><strong>Ondas</strong> ($u_{tt}=c^2u_{xx}$): la diferencia produce una <em>aceleración</em> hacia la media. El punto se pasa de largo y oscila: hay inercia, la información viaja a velocidad finita $c$ y la energía se conserva.</li>
+      <li><strong>Difusión</strong> ($u_t=Du_{xx}$): la diferencia produce una <em>velocidad</em> hacia la media. No hay inercia: los picos se erosionan, las irregularidades desaparecen y el proceso es irreversible.</li>
+      <li><strong>Laplace</strong> ($\nabla^2u=0$): no hay diferencia. Cada punto vale exactamente la media de su entorno: es el estado final de equilibrio, determinado solo por los bordes.</li>
+    </ul>
+  </div>
+
+  <p>En <a href="1-4-1.html">1.4.1</a> conociste el laplaciano $\nabla^2$; en <a href="1-5-1.html">1.5.1</a>, las EDO. Aquí combinamos ambos. Esta clase se centra en <em>deducir</em> las ecuaciones, entender sus propiedades cualitativas y resolverlas numéricamente. En <a href="1-5-3.html">1.5.3</a> aprenderás a resolverlas analíticamente por separación de variables, y en la fase 3 usarás Laplace y Poisson para toda la electrostática (<a href="../fase3/3-1-2.html">3.1.2</a>) y la ecuación de ondas para la luz (<a href="../fase3/3-3-1.html">3.3.1</a>).</p>
+</section>
+
+<!-- ============================ 2. DESARROLLO ============================ -->
+<section class="etapa" id="desarrollo" data-corto="Desarrollo">
+  <h2>Desarrollo matemático</h2>
+
+  <h3 id="clasificacion">2.1 Qué es una EDP y cómo se clasifica</h3>
+  <p>Una EDP relaciona una función de varias variables, $u(x,y,\ldots)$ o $u(\mathbf r,t)$, con sus derivadas parciales. Usaremos la notación de subíndices: $u_t=\partial u/\partial t$, $u_{xx}=\partial^2u/\partial x^2$. Como en las EDO, una EDP es <strong>lineal</strong> si $u$ y sus derivadas aparecen a la primera potencia, y entonces vale el <strong>principio de superposición</strong>: si $u_1$ y $u_2$ son soluciones de la ecuación homogénea, $c_1u_1+c_2u_2$ también lo es. Toda esta clase trata EDP lineales.</p>
+
+<div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Derivadas parciales y la clasificación por cónicas</span></div><p>Una <strong>derivada parcial</strong> mide cómo cambia una función de varias variables al mover una sola y dejar fijas las demás. Ejemplo: si $u(x,t)=x^2t$, entonces $u_x=2xt$, $u_{xx}=2t$, $u_t=x^2$ y la derivada cruzada $u_{xt}=2x$. Lo viste en <a href="1-4-1.html">1.4.1</a>.</p><p>Las <strong>cónicas</strong> son las curvas que se obtienen al cortar un cono: elipse ($x^2+y^2=1$, con $B^2-AC=-1\lt0$), parábola ($y=x^2$) e hipérbola ($x^2-y^2=1$, con $B^2-AC=1\gt0$). Los nombres elíptica, parabólica e hiperbólica se toman prestados de ellas: el mismo signo que decide la forma de la curva decide cómo se comportan las soluciones de la EDP.</p></div>
+    <p>La EDP lineal de segundo orden más general en dos variables es</p>
+  $$A\,u_{xx}+2B\,u_{xy}+C\,u_{yy}+(\text{términos de orden menor})=0 .$$
+  <p>Su comportamiento depende del signo del <strong>discriminante</strong> $B^2-AC$, por analogía con las cónicas $Ax^2+2Bxy+Cy^2=1$:</p>
+  <div class="tabla-scroll"><table>
+    <thead><tr><th>Tipo</th><th>Condición</th><th>Prototipo</th><th>Física</th><th>Problema bien planteado</th></tr></thead>
+    <tbody>
+      <tr><td><strong>Hiperbólica</strong></td><td>$B^2-AC\gt0$</td><td>$u_{tt}-c^2u_{xx}=0$</td><td>ondas, propagación a velocidad finita</td><td>$u$ y $u_t$ iniciales + condiciones de contorno</td></tr>
+      <tr><td><strong>Parabólica</strong></td><td>$B^2-AC=0$</td><td>$u_t-Du_{xx}=0$</td><td>difusión, calor, Schrödinger (con $D$ imaginario)</td><td>$u$ inicial + condiciones de contorno</td></tr>
+      <tr><td><strong>Elíptica</strong></td><td>$B^2-AC\lt0$</td><td>$u_{xx}+u_{yy}=0$</td><td>equilibrio, electrostática, flujo estacionario</td><td>solo condiciones de contorno en todo el borde</td></tr>
+    </tbody>
+  </table></div>
+  <p>Para la ecuación de ondas, con $(x,y)\to(x,t)$: $A=-c^2$, $B=0$, $C=1$, y $B^2-AC=c^2\gt0$. Para el calor, $A=-D$, $B=C=0$: discriminante nulo. Para Laplace, $A=C=1$, $B=0$: $-1\lt0$.</p>
+
+  <div class="caja definicion">
+    <div class="caja-titulo">Definición <span class="nombre">Condiciones de contorno</span></div>
+    <ul>
+      <li><strong>Dirichlet</strong>: se fija el valor de $u$ en el borde (extremo de cuerda atado, temperatura fijada por un termostato, conductor a potencial conocido).</li>
+      <li><strong>Neumann</strong>: se fija la derivada normal $\partial u/\partial n$ (extremo libre, pared aislada térmicamente con flujo nulo, carga superficial conocida).</li>
+      <li><strong>Robin</strong>: una combinación $\alpha u+\beta\,\partial u/\partial n=g$ (pérdida de calor por convección según la ley de Newton).</li>
+    </ul>
+  </div>
+<p>La <strong>derivada normal</strong> $\partial u/\partial n$ es la derivada en la dirección perpendicular al borde, hacia fuera: en el extremo derecho de una varilla es $u_x$; en el izquierdo, $-u_x$. Ejemplo: si la temperatura cerca de una pared es $T=20+3x$ (en $^\circ\mathrm C$, $x$ en metros), la derivada normal en esa pared vale $3\ \mathrm{^\circ C/m}$ y hay flujo de calor; una pared aislada exige que valga $0$.</p>
+    <p>Hadamard llamó <strong>bien planteado</strong> a un problema con solución que existe, es única y depende continuamente de los datos. Las condiciones adecuadas dependen del tipo: si a la ecuación de Laplace le das, como a la de ondas, el valor y la derivada en una línea (problema de Cauchy), el problema está <em>mal planteado</em>; y la ecuación del calor hacia atrás en el tiempo también lo está (lo veremos en 2.3).</p>
+
+  <h3 id="ondas">2.2 La ecuación de ondas</h3>
+<div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Densidad lineal, tensión y aproximación de ángulo pequeño</span></div><p>La <strong>densidad lineal</strong> $\mu$ es la masa por metro de cuerda: una cuerda de guitarra de $0{,}65\ \mathrm m$ y $3\ \mathrm g$ tiene $\mu\approx4{,}6\ \mathrm{g/m}$. La <strong>tensión</strong> $T$ es la fuerza con que está estirada (unos $70\ \mathrm N$ en una guitarra); se transmite a lo largo de la cuerda y en cada punto tira en la dirección tangente. Con esos valores, $c=\sqrt{70/0{,}0046}\approx120\ \mathrm{m/s}$.</p><p>Para ángulos pequeños, $\sin\theta\approx\tan\theta\approx\theta$ (en radianes): con $\theta=0{,}1$, $\sin\theta=0{,}0998$ y $\tan\theta=0{,}1003$. Y $\tan\theta$ es exactamente la pendiente $u_x$ de la cuerda. Esta aproximación hace la ecuación <strong>lineal</strong>.</p></div>
+    <p>Consideremos una cuerda de densidad lineal $\mu$ (kg/m) sometida a una tensión $T$ (N), con desplazamientos transversales pequeños $u(x,t)$.</p>
+  <div class="derivacion" data-revelar>
+    <div class="der-titulo">Deducción de la ecuación de ondas para una cuerda</div>
+    <div class="paso"><p>Aislamos un trozo entre $x$ y $x+\Delta x$, de masa $\mu\Delta x$. Sobre él actúan las tensiones de los trozos vecinos, tangentes a la cuerda. Si $\theta(x)$ es el ángulo de la cuerda con la horizontal, la fuerza vertical neta es
+      $$F_y=T\sin\theta(x+\Delta x)-T\sin\theta(x).$$</p>
+      <p class="por-que">Suponemos que la cuerda solo se mueve en vertical y que la tensión es la misma en todos los puntos (la componente horizontal de la fuerza neta es despreciable para ángulos pequeños).</p></div>
+    <div class="paso"><p>Para ángulos pequeños, $\sin\theta\approx\tan\theta=u_x$ (la pendiente). Entonces
+      $$F_y\approx T\big[u_x(x+\Delta x,t)-u_x(x,t)\big]\approx T\,u_{xx}\,\Delta x .$$</p>
+<p class="por-que">El segundo «$\approx$» es la definición de derivada (<a href="1-2-1.html">1.2.1</a>): la diferencia de pendientes entre dos puntos cercanos dividida por su distancia, $[u_x(x+\Delta x)-u_x(x)]/\Delta x$, tiende a $u_{xx}$ cuando $\Delta x\to0$.</p>
+        <p class="por-que">La fuerza neta es proporcional a la <em>curvatura</em>: un trozo recto no siente fuerza, porque las tensiones de ambos lados se cancelan.</p></div>
+    <div class="paso"><p>Segunda ley de Newton para el trozo: $(\mu\Delta x)\,u_{tt}=T\,u_{xx}\,\Delta x$. Dividiendo por $\mu\Delta x$:
+      $$u_{tt}=c^2u_{xx},\qquad c=\sqrt{\frac{T}{\mu}} .$$</p>
+      <p class="por-que">Comprobación dimensional: $[T/\mu]=\mathrm{N}/(\mathrm{kg/m})=\mathrm{m^2/s^2}$. ✓ Más tensión, ondas más rápidas; cuerda más pesada, más lentas.</p></div>
+  </div>
+  <div class="ec-clave"><span class="ec-nombre">Ecuación de ondas</span>
+    $$\frac{\partial^2u}{\partial t^2}=c^2\,\nabla^2u,\qquad\text{cuerda: }c=\sqrt{T/\mu}$$
+  </div>
+  <p>La misma ecuación aparece en muchos sistemas: el sonido en un gas, con $c=\sqrt{\gamma p/\rho}\approx343$ m/s en aire a $20\ ^\circ\mathrm C$; las ondas en una membrana (2D); y las ondas electromagnéticas en el vacío, con $c=1/\sqrt{\mu_0\varepsilon_0}$ (lo deducirás de las ecuaciones de Maxwell en <a href="../fase3/3-2-1.html">3.2.1</a>). En <a href="../fase2/2-4-5.html">2.4.5</a> la obtendrás también como límite continuo de una cadena de masas y muelles.</p>
+
+  <h4>La solución de d'Alembert</h4>
+  <p>En 1747 Jean le Rond d'Alembert encontró la solución general en una dimensión con un cambio de variables genial:</p>
+  <div class="derivacion" data-revelar>
+    <div class="der-titulo">Deducción de la fórmula de d'Alembert</div>
+    <div class="paso"><p>Introducimos las <strong>coordenadas características</strong> $\xi=x-ct$, $\eta=x+ct$. Por la regla de la cadena, $\partial_x=\partial_\xi+\partial_\eta$ y $\partial_t=-c\,\partial_\xi+c\,\partial_\eta$. Entonces
+      $$u_{tt}-c^2u_{xx}=c^2(\partial_\eta-\partial_\xi)^2u-c^2(\partial_\eta+\partial_\xi)^2u=-4c^2\,u_{\xi\eta}.$$</p><p class="por-que">Por qué: $u$ depende de $x$ a través de $\xi$ y de $\eta$, y ambas cambian en $1$ por cada unidad de $x$; la regla de la cadena (<a href="1-4-1.html">1.4.1</a>) da $u_x=u_\xi\cdot1+u_\eta\cdot1$. Con $t$, $\xi$ cambia en $-c$ y $\eta$ en $+c$, de modo que $u_t=-cu_\xi+cu_\eta$. Aplicando cada operador dos veces, $u_{xx}=u_{\xi\xi}+2u_{\xi\eta}+u_{\eta\eta}$ y $u_{tt}=c^2(u_{\xi\xi}-2u_{\xi\eta}+u_{\eta\eta})$; al restar, $u_{tt}-c^2u_{xx}=-4c^2u_{\xi\eta}$.</p></div>
+    <div class="paso"><p>La ecuación de ondas es simplemente $u_{\xi\eta}=0$. Integrando respecto de $\eta$: $u_\xi$ no depende de $\eta$, es una función $F'(\xi)$. Integrando respecto de $\xi$:
+      $$u(x,t)=F(x-ct)+G(x+ct).$$</p>
+      <p class="por-que">Toda solución es la suma de una forma que viaja hacia $+x$ y otra que viaja hacia $-x$, ambas a velocidad $c$ y sin deformarse (recuerda las ondas viajeras de <a href="1-1-1.html">1.1.1</a>).</p></div>
+    <div class="paso"><p>Imponemos las condiciones iniciales $u(x,0)=f(x)$, $u_t(x,0)=g(x)$:
+      $$F(x)+G(x)=f(x),\qquad -cF'(x)+cG'(x)=g(x)\ \Rightarrow\ G(x)-F(x)=\frac1c\int_0^xg(s)\,\dd s+K .$$</p></div>
+    <div class="paso"><p>Resolviendo el sistema para $F$ y $G$ y sustituyendo:
+      $$u(x,t)=\frac{f(x-ct)+f(x+ct)}{2}+\frac{1}{2c}\int_{x-ct}^{x+ct}g(s)\,\dd s .$$</p>
+      <p class="por-que">Si la cuerda parte del reposo ($g=0$), la forma inicial se divide en dos mitades iguales que se separan. Es lo que muestra la figura de la introducción.</p></div>
+  </div>
+  <div class="ec-clave"><span class="ec-nombre">Fórmula de d'Alembert</span>
+    $$u(x,t)=\frac{f(x-ct)+f(x+ct)}{2}+\frac{1}{2c}\int_{x-ct}^{x+ct}g(s)\,\dd s$$
+  </div>
+  <p>Tres consecuencias físicas:</p>
+  <ul>
+    <li><strong>Causalidad y velocidad finita.</strong> $u(x,t)$ depende solo de los datos iniciales en $[x-ct,\,x+ct]$, el <em>dominio de dependencia</em>. Una perturbación localizada tarda un tiempo $d/c$ en llegar a distancia $d$. Esta idea, en cuatro dimensiones, es el <em>cono de luz</em> de la relatividad.</li>
+    <li><strong>Reflexión.</strong> En un extremo fijo ($u(0,t)=0$) el problema equivale a extender $f$ de forma <em>impar</em> a $x\lt0$: llega un pulso imagen invertido que cancela el desplazamiento en el extremo. El pulso reflejado sale <strong>invertido</strong>. En un extremo libre ($u_x=0$), la extensión es <em>par</em> y el pulso vuelve sin invertirse.</li>
+    <li><strong>Conservación de la energía.</strong> La energía de la cuerda, $E=\int\big(\tfrac12\mu u_t^2+\tfrac12Tu_x^2\big)\dd x$ (cinética más elástica), cumple $\dot E=\big[T\,u_xu_t\big]_{\text{extremos}}$, que se anula con extremos fijos o libres. La ecuación de ondas es <em>reversible</em>: cambiando $t\to-t$ sigue siendo la misma.</li>
+  </ul>
+
+  <h3 id="difusion">2.3 La ecuación de difusión (o del calor)</h3>
+<div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Calor específico, conductividad, flujo y difusividad</span></div><p>El <strong>calor específico</strong> $c_p$ es la energía necesaria para calentar $1\ \mathrm{kg}$ en $1\ \mathrm K$: para el agua, unos $4180\ \mathrm{J/(kg\,K)}$. La <strong>densidad</strong> $\rho$ es la masa por volumen ($1000\ \mathrm{kg/m^3}$ el agua). La <strong>conductividad térmica</strong> $k$ dice con qué facilidad conduce el calor un material (cobre, $\approx400$; madera, $\approx0{,}1\ \mathrm{W/(m\,K)}$). El <strong>flujo de calor</strong> $q$ es la potencia que atraviesa cada metro cuadrado de sección: con $q=100\ \mathrm{W/m^2}$ y una sección de $1\ \mathrm{cm^2}=10^{-4}\ \mathrm{m^2}$, pasan $0{,}01\ \mathrm W$.</p><p>La divergencia $\divg$, el gradiente $\grad$ y el laplaciano los estudiaste en <a href="1-4-1.html">1.4.1</a>: el gradiente apunta hacia donde la función crece más deprisa, la divergencia mide cuánto «sale» de un punto. La <strong>difusividad</strong> $D=k/(\rho c_p)$ combina todo: grande si el material conduce bien y cuesta poco calentarlo.</p></div>
+    <p>Ahora una varilla de sección $A$, densidad $\rho$, calor específico $c_p$ y conductividad térmica $k$ (W/(m·K)), con temperatura $T(x,t)$.</p>
+  <div class="derivacion" data-revelar>
+    <div class="der-titulo">Deducción de la ecuación del calor</div>
+    <div class="paso"><p><strong>Conservación de la energía</strong> en el trozo $[x,x+\Delta x]$. Su energía interna es $\rho c_pT\,A\Delta x$, y cambia por el calor que entra por la izquierda menos el que sale por la derecha. Si $q(x,t)$ es el flujo de calor (W/m²):
+      $$\pdv{}{t}\big(\rho c_pT\,A\Delta x\big)=A\,q(x)-A\,q(x+\Delta x)\approx-A\,q_x\,\Delta x\quad\Longrightarrow\quad \rho c_p\,T_t=-q_x .$$</p>
+      <p class="por-que">Es una <strong>ecuación de continuidad</strong>, $\partial_t(\text{densidad})+\divg(\text{flujo})=0$, como la de la carga eléctrica o la masa de un fluido.</p></div>
+    <div class="paso"><p><strong>Ley de Fourier</strong> (empírica): el calor fluye de lo caliente a lo frío, proporcionalmente al gradiente,
+      $$q=-k\,T_x .$$</p></div>
+    <div class="paso"><p>Sustituyendo:
+      $$T_t=D\,T_{xx},\qquad D=\frac{k}{\rho c_p}\ \ (\mathrm{m^2/s}),$$
+      la <strong>difusividad térmica</strong>. En tres dimensiones, $q=-k\grad T$ y $\divg q=-k\nabla^2T$, de modo que $T_t=D\nabla^2T$.</p>
+      <p class="por-que">La misma estructura (continuidad + flujo proporcional al gradiente) da la difusión de partículas (ley de Fick, $\mathbf J=-D\grad n$), la de la carga en un conductor resistivo o la viscosidad (difusión de momento).</p></div>
+  </div>
+  <div class="ec-clave"><span class="ec-nombre">Ecuación de difusión</span>
+    $$\frac{\partial u}{\partial t}=D\,\nabla^2u+\frac{s}{\rho c_p}\qquad(s:\ \text{fuente de calor por unidad de volumen})$$
+  </div>
+  <div class="tabla-scroll"><table>
+    <thead><tr><th>Material</th><th>Cobre</th><th>Aluminio</th><th>Acero (1 % C)</th><th>Aire (300 K)</th><th>Vidrio</th><th>Agua (25 °C)</th></tr></thead>
+    <tbody><tr><th>$D$ ($\mathrm{m^2/s}$)</th><td>$1.11\times10^{-4}$</td><td>$9.7\times10^{-5}$</td><td>$1.17\times10^{-5}$</td><td>$1.9\times10^{-5}$</td><td>$3.4\times10^{-7}$</td><td>$1.43\times10^{-7}$</td></tr></tbody>
+  </table></div>
+
+<div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Gaussiana, varianza y $\exp$</span></div><p>$\exp(u)$ es otra forma de escribir $\e^u$. La fórmula del núcleo del calor es una <strong>gaussiana</strong> o campana (<a href="1-2-2.html">1.2.2</a>): máxima en $x=0$ y simétrica. Su <strong>varianza</strong> $\langle x^2\rangle$ es el promedio de $x^2$ con peso $G$: mide la anchura al cuadrado. Con $D=10^{-4}\ \mathrm{m^2/s}$ (cobre) y $t=100\ \mathrm s$, $\langle x^2\rangle=2Dt=0{,}02\ \mathrm{m^2}$, es decir, una anchura típica $\sqrt{0{,}02}\approx14\ \mathrm{cm}$. La condición $\int G\,\dd x=1$ dice que el calor total (normalizado a 1) se conserva.</p></div>
+    <h4>La solución fundamental: un pulso que se ensancha</h4>
+  <p>¿Qué ocurre si depositamos instantáneamente una cantidad de calor en un punto de una varilla infinita? La respuesta es la <strong>solución fundamental</strong> o <strong>núcleo del calor</strong>:</p>
+  <div class="ec-clave"><span class="ec-nombre">Núcleo del calor (1D)</span>
+    $$G(x,t)=\frac{1}{\sqrt{4\pi Dt}}\,\exp\!\left(-\frac{x^2}{4Dt}\right),\qquad \int_{-\infty}^{\infty}G\,\dd x=1,\qquad \langle x^2\rangle=2Dt$$
+  </div>
+  <div class="derivacion" data-revelar>
+    <div class="der-titulo">Cómo se obtiene (y se comprueba) el núcleo del calor</div>
+    <div class="paso"><p><strong>Análisis dimensional.</strong> El único parámetro es $D$ (m²/s). Con $x$ y $t$ solo se puede formar una combinación adimensional, $\zeta=x/\sqrt{Dt}$. Además, el calor total $\int u\,\dd x$ se conserva, así que la anchura crece como $\sqrt{Dt}$ y la altura debe decrecer como $1/\sqrt{Dt}$. Probamos
+      $$u=\frac{1}{\sqrt{Dt}}\,\Phi(\zeta),\qquad \zeta=\frac{x}{\sqrt{Dt}} .$$</p></div>
+    <div class="paso"><p>Sustituyendo en $u_t=Du_{xx}$ (con $\zeta_t=-\zeta/2t$, $\zeta_x=1/\sqrt{Dt}$), todos los factores de $t$ se simplifican y queda la EDO
+      $$\Phi''+\tfrac12\big(\zeta\Phi\big)'=0\quad\Longrightarrow\quad \Phi'+\tfrac12\zeta\Phi=0 ,$$
+      tras integrar una vez (la constante es cero porque $\Phi$ y $\Phi'$ se anulan en el infinito).</p>
+<p class="por-que">El detalle: con $u=(Dt)^{-1/2}\Phi(\zeta)$, la regla de la cadena da $u_t=(Dt)^{-1/2}\big[-\tfrac1{2t}\Phi-\tfrac{\zeta}{2t}\Phi'\big]$ y $u_{xx}=(Dt)^{-1/2}\,\tfrac{1}{Dt}\,\Phi''$. Al imponer $u_t=Du_{xx}$ y multiplicar por $t\,(Dt)^{1/2}$ queda $-\tfrac12(\Phi+\zeta\Phi')=\Phi''$, y $\Phi+\zeta\Phi'=(\zeta\Phi)'$. Por eso la ecuación es una derivada exacta y se integra una vez.</p>
+        <p class="por-que">Esta reducción de una EDP a una EDO con una variable de semejanza es una técnica general: las soluciones <em>autosemejantes</em>.</p></div>
+    <div class="paso"><p>Es separable: $\Phi=C\,\e^{-\zeta^2/4}$, y la normalización con la integral gaussiana de <a href="1-2-2.html">1.2.2</a>, $\int\e^{-\zeta^2/4}\dd\zeta=2\sqrt\pi$, da $C=1/(2\sqrt\pi)$. Resultado: $G=\e^{-x^2/4Dt}/\sqrt{4\pi Dt}$.</p></div>
+    <div class="paso"><p><strong>Comprobación directa.</strong> Con $\ln G=-\tfrac12\ln t-x^2/4Dt+\cte$:
+      $$\frac{G_t}{G}=-\frac1{2t}+\frac{x^2}{4Dt^2},\qquad \frac{G_{xx}}{G}=\left(\frac{x}{2Dt}\right)^2-\frac{1}{2Dt},$$
+      y efectivamente $G_t=D\,G_{xx}$. ✓ Su varianza es la de una gaussiana con $\sigma^2=2Dt$.</p></div>
+  </div>
+  <p>Por superposición, una distribución inicial cualquiera $f(x)$ evoluciona como $u(x,t)=\int G(x-s,t)\,f(s)\,\dd s$: cada trocito de calor inicial se difunde con su propia campana. Propiedades clave:</p>
+  <ul>
+    <li><strong>Ley de la raíz cuadrada.</strong> La distancia típica recorrida crece como $\sqrt{2Dt}$, no como $t$. Para calentar el doble de distancia se necesita el cuádruple de tiempo. En <a href="1-7-2.html">1.7.2</a> verás que es la ley de las caminatas aleatorias: la difusión es el comportamiento colectivo de muchos pasos al azar.</li>
+    <li><strong>Suavizado.</strong> Cualquier dato inicial, aunque tenga saltos, se vuelve infinitamente derivable para todo $t\gt0$. Las estructuras finas (longitud de onda $\lambda$) desaparecen en un tiempo $\sim\lambda^2/D$.</li>
+    <li><strong>Velocidad infinita.</strong> $G(x,t)\gt0$ para todo $x$ y todo $t\gt0$: el calor «llega» instantáneamente a todas partes, aunque en cantidad exponencialmente pequeña. Es una idealización (el modelo continuo deja de valer a escalas moleculares).</li>
+    <li><strong>Principio del máximo e irreversibilidad.</strong> El máximo de $u$ en una región se alcanza en el instante inicial o en el borde: nunca aparecen puntos calientes nuevos espontáneamente. La ecuación no es invariante bajo $t\to-t$. Hacia atrás en el tiempo está mal planteada: un error de amplitud $\epsilon$ en el modo de número de onda $k$ crece como $\epsilon\,\e^{Dk^2t}$, sin límite al aumentar $k$.</li>
+  </ul>
+
+  <div class="caja cuidado">
+    <div class="caja-titulo">Difusión no es propagación</div>
+    <p>Es tentador hablar de la «velocidad» a la que se difunde el calor, pero no existe: el frente avanza como $\sqrt t$, cada vez más despacio. Una estimación de órdenes de magnitud útil es $t\sim L^2/D$. Para una sartén de aluminio de 5 mm de grosor, $t\sim(5\times10^{-3})^2/10^{-4}\approx0.25$ s; para un pavo de 10 cm de radio (difusividad parecida a la del agua), $t\sim0.01/1.4\times10^{-7}\approx7\times10^4$ s, unas 20 horas. Esta estimación tosca exagera: el modo más lento de una esfera decae con el tiempo $R^2/(\pi^2D)\approx2$ horas (el factor $\pi^2$ lo justificarás en <a href="1-5-3.html">1.5.3</a>), del orden de lo que tarda de verdad un asado. Por eso los asados son lentos y los filetes finos, rápidos.</p>
+  </div>
+
+  <h3 id="laplace">2.4 Las ecuaciones de Laplace y Poisson</h3>
+  <p>Si un problema de difusión se deja evolucionar mucho tiempo con condiciones de contorno fijas, llega a un estado estacionario, $u_t=0$, y queda $\nabla^2u=0$. Pero la ecuación de Laplace tiene su protagonismo propio en la electrostática:</p>
+<div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Densidad de carga, ley de Gauss y campo conservativo</span></div><p>La <strong>densidad de carga</strong> $\rho$ es la carga por unidad de volumen (en $\mathrm{C/m^3}$); $\varepsilon_0\approx8{,}85\times10^{-12}\ \mathrm{F/m}$ es la constante eléctrica del vacío. La <strong>ley de Gauss</strong> dice que las líneas de campo eléctrico nacen en las cargas positivas y mueren en las negativas: $\divg\mathbf E$ mide cuántas nacen en cada punto. Que el campo sea <strong>conservativo</strong> ($\rot\mathbf E=0$, <a href="1-4-1.html">1.4.1</a>) permite escribirlo como $\mathbf E=-\grad\phi$: el campo apunta «cuesta abajo» del potencial. Ejemplo: si $\phi=-5x$ voltios, $\mathbf E=(5,0,0)\ \mathrm{V/m}$.</p></div>
+    <div class="derivacion" data-revelar>
+    <div class="der-titulo">De la ley de Gauss a la ecuación de Poisson</div>
+    <div class="paso"><p>La ley de Gauss en forma diferencial dice que las cargas son las fuentes del campo eléctrico:
+      $$\divg\mathbf E=\frac{\rho}{\varepsilon_0}.$$</p></div>
+    <div class="paso"><p>En electrostática el campo es conservativo ($\rot\mathbf E=0$), así que deriva de un potencial: $\mathbf E=-\grad\phi$.</p></div>
+    <div class="paso"><p>Sustituyendo, $\divg(-\grad\phi)=\rho/\varepsilon_0$, es decir:
+      $$\nabla^2\phi=-\frac{\rho}{\varepsilon_0}\quad(\text{Poisson}),\qquad \nabla^2\phi=0\ \text{ donde }\rho=0\quad(\text{Laplace}).$$</p>
+      <p class="por-que">Una sola ecuación escalar sustituye a las tres componentes del campo. La gravitación newtoniana da lo mismo con $\nabla^2\Phi=4\pi G\rho_m$ (el signo cambia porque las masas se atraen).</p></div>
+  </div>
+<p>Ejemplo de función armónica: $\phi=x^2-y^2$, pues $\phi_{xx}+\phi_{yy}=2-2=0$. En el origen vale $0$ y, sobre la circunferencia unidad, vale $\cos^2\theta-\sin^2\theta=\cos2\theta$, cuya media es también $0$.</p>
+    <p>Las soluciones de la ecuación de Laplace se llaman <strong>funciones armónicas</strong>. Su propiedad esencial es la que anunciaba la intuición:</p>
+  <div class="caja teorema">
+    <div class="caja-titulo">Teorema <span class="nombre">Propiedad del valor medio</span></div>
+    <p>Si $\nabla^2\phi=0$ en una región, el valor de $\phi$ en cualquier punto es igual a la media de $\phi$ sobre cualquier circunferencia (en 2D) o esfera (en 3D) centrada en ese punto y contenida en la región.</p>
+  </div>
+  <div class="derivacion" data-revelar>
+    <div class="der-titulo">Demostración en dos dimensiones</div>
+    <div class="paso"><p>Definimos la media sobre la circunferencia de radio $r$ centrada en $\mathbf r_0$:
+      $$M(r)=\frac{1}{2\pi}\int_0^{2\pi}\phi(\mathbf r_0+r\,\hat{\mathbf n}(\theta))\,\dd\theta,\qquad \hat{\mathbf n}=(\cos\theta,\sin\theta).$$
+      Cuando $r\to0$, $M(r)\to\phi(\mathbf r_0)$ por continuidad.</p></div>
+    <div class="paso"><p>Derivamos respecto de $r$ dentro de la integral: $\dv{M}{r}=\frac1{2\pi}\int_0^{2\pi}\grad\phi\cdot\hat{\mathbf n}\,\dd\theta=\frac{1}{2\pi r}\oint_{C_r}\grad\phi\cdot\hat{\mathbf n}\,\dd\ell$, porque $\dd\ell=r\,\dd\theta$.</p></div>
+    <div class="paso"><p>Por el teorema de la divergencia en el plano (<a href="1-4-3.html">1.4.3</a>), el flujo de $\grad\phi$ a través de la circunferencia es la integral de $\divg\grad\phi=\nabla^2\phi$ sobre el disco, que es cero:
+      $$\dv{M}{r}=\frac{1}{2\pi r}\iint_{D_r}\nabla^2\phi\,\dd A=0 .$$</p></div>
+    <div class="paso"><p>Luego $M(r)$ es constante e igual a su límite: $M(r)=\phi(\mathbf r_0)$ para todo $r$. $\blacksquare$</p>
+      <p class="por-que">En 3D la demostración es idéntica con una esfera. La versión discreta (cada nodo de una malla es la media de sus cuatro vecinos) es la base del método de relajación del Lab 3.</p></div>
+  </div>
+  <p>Consecuencias directas del teorema:</p>
+  <ul>
+    <li><strong>Principio del máximo</strong>: una función armónica no puede tener máximos ni mínimos locales en el interior (si un punto fuera un máximo estricto, sería mayor que la media de su entorno). Los extremos están en el borde.</li>
+    <li><strong>Teorema de Earnshaw</strong>: una carga no puede estar en equilibrio <em>estable</em> en un campo electrostático en el vacío, porque su energía potencial $q\phi$ no tiene mínimos donde no hay cargas. Por eso las trampas de iones usan campos oscilantes (trampa de Paul) o magnéticos (trampa de Penning).</li>
+  </ul>
+
+<p>La <strong>identidad de Green</strong> que se usa a continuación es la integración por partes en varias dimensiones: $\int_V w\nabla^2w\,\dd V=\oint_{\partial V}w\,\partial_nw\,\dd S-\int_V|\grad w|^2\dd V$, que sale de aplicar el teorema de la divergencia (<a href="1-4-3.html">1.4.3</a>) al campo $w\grad w$. $\partial V$ denota el borde de la región $V$.</p>
+    <div class="caja teorema">
+    <div class="caja-titulo">Teorema <span class="nombre">Unicidad del problema de Dirichlet</span></div>
+    <p>La ecuación de Poisson $\nabla^2\phi=-\rho/\varepsilon_0$ en una región $V$ con $\phi$ dado en el borde $\partial V$ tiene como mucho una solución. (Con condiciones de Neumann, la solución es única salvo una constante.)</p>
+  </div>
+  <p><em>Demostración.</em> Si $\phi_1$ y $\phi_2$ son soluciones, su diferencia $w$ es armónica y nula en el borde. Por la identidad de Green, $\int_V|\grad w|^2\,\dd V=\oint_{\partial V}w\,\partial_nw\,\dd S-\int_Vw\,\nabla^2w\,\dd V=0$. Entonces $\grad w=0$, $w$ es constante y, como vale 0 en el borde, $w\equiv0$. $\blacksquare$ Este teorema es una herramienta de trabajo: si adivinas una solución (por simetría, por superposición, por el método de imágenes de <a href="../fase3/3-1-2.html">3.1.2</a>), es <em>la</em> solución.</p>
+
+<div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Delta de Dirac (recordatorio)</span></div><p>La <strong>delta de Dirac</strong> $\delta^3(\mathbf r)$ (presentada en <a href="1-3-4.html">1.3.4</a>) representa una cantidad concentrada en un solo punto: vale cero en todas partes salvo en el origen y su integral es $1$. Una carga puntual $q$ en el origen tiene densidad $\rho=q\,\delta^3(\mathbf r)$. Una <strong>función de Green</strong> es la respuesta a una fuente puntual; sumando respuestas (superposición) se obtiene la respuesta a cualquier fuente. $\mathbf r'$ es la posición de cada trocito de carga y $\dd^3r'$ su volumen.</p></div>
+    <h4>La función de Green de Poisson</h4>
+  <p>El potencial de una carga puntual, $\phi=q/(4\pi\varepsilon_0r)$, cumple Laplace en todas partes salvo en el origen. Allí, la ley de Gauss exige que el flujo de $\mathbf E$ a través de cualquier esfera sea $q/\varepsilon_0$, lo que se escribe $\nabla^2(1/r)=-4\pi\,\delta^3(\mathbf r)$ (la delta de Dirac, <a href="1-6-4.html">1.6.4</a>). Por superposición, una distribución de carga cualquiera da</p>
+  $$\phi(\mathbf r)=\frac{1}{4\pi\varepsilon_0}\int\frac{\rho(\mathbf r')}{|\mathbf r-\mathbf r'|}\,\dd^3r' .$$
+  <p>En dos dimensiones (cargas lineales infinitas, de densidad $\lambda$ por unidad de longitud), el papel de $1/r$ lo hace el logaritmo: $\phi=-\frac{\lambda}{2\pi\varepsilon_0}\ln r+\cte$. Lo verás en el Lab 4, que resuelve Poisson en 2D.</p>
+
+  <h3 id="numerico">2.5 Diferencias finitas y estabilidad</h3>
+<p>Antes del cálculo, una idea: en el ordenador no se guarda la función entera, sino sus valores en una <strong>malla</strong> de puntos separados $\Delta x$, por ejemplo $x=0;\ 0{,}1;\ 0{,}2;\ldots$, y en instantes separados $\Delta t$. El superíndice $n$ en $u_i^n$ es el número del instante, no una potencia. La serie de <strong>Taylor</strong> (<a href="1-4-1.html">1.4.1</a>) es $u(x\pm\Delta x)=u\pm\Delta x\,u_x+\tfrac{\Delta x^2}{2}u_{xx}\pm\tfrac{\Delta x^3}{6}u_{xxx}+\cdots$; al sumar las dos se cancelan los términos con signo $\pm$ y se despeja $u_{xx}$. Ejemplo: con $u=x^2$ y $\Delta x=0{,}1$ en $x=1$: $(1{,}21-2+0{,}81)/0{,}01=2$, exacto.</p>
+    <p>Las EDP con geometrías o coeficientes realistas casi nunca tienen solución cerrada. El método más directo es sustituir las derivadas por <strong>diferencias finitas</strong> en una malla $x_i=i\,\Delta x$, $t_n=n\,\Delta t$, con $u_i^n\approx u(x_i,t_n)$. Sumando los desarrollos de Taylor de $u(x\pm\Delta x)$, los términos impares se cancelan:</p>
+  $$u_{xx}(x_i)=\frac{u_{i+1}-2u_i+u_{i-1}}{\Delta x^2}-\frac{\Delta x^2}{12}\,u_{xxxx}+\cdots$$
+  <p>El error es de orden $\Delta x^2$: dividir la malla por dos reduce el error a la cuarta parte. Pero discretizar no basta: un esquema puede ser <strong>consistente</strong> (su error de truncamiento tiende a cero) y aun así dar resultados explosivos si es <strong>inestable</strong>. El teorema de equivalencia de Lax dice que, para problemas lineales bien planteados, convergencia = consistencia + estabilidad.</p>
+
+  <h4>Difusión: el esquema explícito y su estabilidad</h4>
+  <p>El esquema más simple (FTCS: <em>forward time, centered space</em>) avanza con la derivada temporal hacia delante:</p>
+  $$u_i^{n+1}=u_i^n+r\,\big(u_{i+1}^n-2u_i^n+u_{i-1}^n\big),\qquad r=\frac{D\,\Delta t}{\Delta x^2}.$$
+  <div class="derivacion" data-revelar>
+    <div class="der-titulo">Análisis de estabilidad de von Neumann</div>
+    <div class="paso"><p>Como el esquema es lineal, estudiamos cada modo de Fourier por separado: $u_i^n=g^n\,\e^{\ii k i\Delta x}$, donde $g$ es el <strong>factor de amplificación</strong> por paso de tiempo.</p><p class="por-que">Un <strong>modo de Fourier</strong> es una onda pura, $\e^{\ii kx}=\cos kx+\ii\sin kx$, de número de onda $k$ (longitud de onda $2\pi/k$). Cualquier perfil se puede escribir como suma de ondas puras (<a href="1-6-3.html">1.6.3</a>). $g^n$ sí es una potencia: tras $n$ pasos, el modo se ha multiplicado por $g$ $n$ veces.</p>
+      <p class="por-que">Cualquier error de redondeo es una superposición de modos. Si algún modo tiene $|g|\gt1$, crece exponencialmente y destruye la solución.</p></div>
+    <div class="paso"><p>Sustituyendo y dividiendo por $g^n\e^{\ii ki\Delta x}$:
+      $$g=1+r\big(\e^{\ii k\Delta x}-2+\e^{-\ii k\Delta x}\big)=1+r\,(2\cos k\Delta x-2)=1-4r\sin^2\frac{k\Delta x}{2}.$$</p><p class="por-que">Se usan dos identidades: $\e^{\ii\theta}+\e^{-\ii\theta}=2\cos\theta$ (fórmula de Euler, <a href="1-1-3.html">1.1.3</a>) y $1-\cos\theta=2\sin^2(\theta/2)$.</p></div>
+    <div class="paso"><p>$g$ es real y menor que 1. La condición $|g|\le1$ exige $g\ge-1$ para todo $k$. El caso peor es el modo más corto que admite la malla, $k\Delta x=\pi$ (alternancia $+,-,+,-$), con $\sin^2=1$:
+      $$1-4r\ge-1\quad\Longleftrightarrow\quad r=\frac{D\,\Delta t}{\Delta x^2}\le\frac12 .$$</p></div>
+    <div class="paso"><p><strong>Interpretación.</strong> Con $r\gt\tfrac12$, el modo en zigzag cambia de signo y crece en cada paso. La condición es dura: si divides $\Delta x$ entre 2 para tener más resolución, debes dividir $\Delta t$ entre 4. Los esquemas <em>implícitos</em> (Euler implícito, Crank-Nicolson) son incondicionalmente estables a cambio de resolver un sistema lineal tridiagonal en cada paso.</p>
+      <p class="por-que">Compara con la solución exacta: el modo $k$ debería decaer como $\e^{-Dk^2\Delta t}$ por paso. Para $k\Delta x$ pequeño, $g\approx1-r(k\Delta x)^2=1-Dk^2\Delta t$: coinciden a primer orden. ✓</p></div>
+  </div>
+  <div class="ec-clave"><span class="ec-nombre">Condiciones de estabilidad</span>
+    $$\text{difusión (FTCS): }\ r=\frac{D\,\Delta t}{\Delta x^2}\le\frac12,\qquad\text{ondas (salto de rana): }\ C=\frac{c\,\Delta t}{\Delta x}\le1\ \ (\text{CFL})$$
+  </div>
+
+  <h4>Ondas: el esquema de salto de rana y la condición CFL</h4>
+  <p>Centrando también la derivada temporal: $u_i^{n+1}=2u_i^n-u_i^{n-1}+C^2\big(u_{i+1}^n-2u_i^n+u_{i-1}^n\big)$, con el <strong>número de Courant</strong> $C=c\Delta t/\Delta x$. El mismo análisis da $g^2-2\big(1-2C^2\sin^2\tfrac{k\Delta x}2\big)g+1=0$. El producto de las dos raíces es 1, así que la estabilidad exige que ambas tengan módulo 1, lo que ocurre si el coeficiente central está en $[-1,1]$: $C\le1$. Es la condición de <strong>Courant-Friedrichs-Lewy</strong> (1928), con un significado físico precioso: en un paso, la información numérica viaja una celda; la física viaja $c\Delta t$. Si $c\Delta t\gt\Delta x$, la onda real llega a puntos que el esquema todavía no «sabe» que deben moverse. Y con $C=1$ exacto, el esquema reproduce d'Alembert sin error (compruébalo en el Lab 1).</p>
+
+  <h4>Laplace: relajación</h4>
+  <p>Con la misma malla en 2D ($\Delta x=\Delta y=h$), la ecuación de Poisson discreta es</p>
+  $$u_{i,j}=\frac{u_{i+1,j}+u_{i-1,j}+u_{i,j+1}+u_{i,j-1}}{4}+\frac{h^2}{4}\,\frac{\rho_{i,j}}{\varepsilon_0}:$$
+  <p>con $\rho=0$, cada nodo es la media de sus cuatro vecinos (el valor medio discreto). Es un sistema lineal enorme pero muy disperso. Se resuelve <strong>iterando</strong>:</p>
+  <ul>
+    <li><strong>Jacobi</strong>: se calcula la nueva malla entera con los valores de la iteración anterior. Es equivalente a hacer evolucionar la ecuación del calor hasta el estado estacionario. Lento: en una malla de $N\times N$ intervalos, el error decrece en un factor $\rho_J=\cos(\pi/N)$ por iteración; para $N=40$, unas 750 iteraciones por cada cifra decimal.</li>
+    <li><strong>Gauss-Seidel</strong>: usa los valores nuevos en cuanto se calculan. Converge el doble de rápido ($\rho=\cos^2(\pi/N)$).</li>
+    <li><strong>Sobrerrelajación (SOR)</strong>: exagera cada corrección multiplicándola por $\omega\in(1,2)$. Con el valor óptimo $\omega_{\text{opt}}=2/(1+\sin(\pi/N))$ ($1.854$ para $N=40$), bastan unas 15 iteraciones por cifra decimal. Para mallas grandes se usan métodos multimalla o la FFT.</li>
+  </ul>
+</section>
+
+<!-- ============================ 3. LABORATORIO ============================ -->
+<section class="etapa" id="laboratorio" data-corto="Laboratorio">
+  <h2>Laboratorio interactivo</h2>
+  <p>Cuatro simulaciones por diferencias finitas. En las dos primeras puedes violar a propósito la condición de estabilidad y ver qué ocurre; en todas hay una referencia exacta para comprobar el método.</p>
+
+  <div class="lab" id="lab152-cuerda">
+    <div class="lab-cabecera"><span class="lab-etq">Lab 1</span><span class="lab-titulo">Cuerda vibrante: salto de rana frente a d'Alembert</span></div>
+    <div class="lab-cuerpo">
+      <div class="lab-lienzo" id="lab152-cuerda-lienzo"></div>
+      <div class="lab-panel" id="lab152-cuerda-panel"></div>
+    </div>
+    <div class="lab-guia">
+      <p><strong>Qué observar:</strong> la curva gruesa es la simulación numérica (200 intervalos) y la discontinua fina, la solución exacta de d'Alembert con las extensiones impar (extremos fijos) o par (extremos libres). Unidades: cuerda de longitud 1 y $c=1$, así que un viaje de ida y vuelta dura 2.</p>
+      <ul>
+        <li>Con el pulso gaussiano centrado, mira cómo se divide en dos mitades de la mitad de altura (d'Alembert con $g=0$).</li>
+        <li>Observa la reflexión: con extremos fijos el pulso vuelve <strong>invertido</strong>; con extremos libres, derecho y con el doble de altura en el instante del rebote.</li>
+        <li>Pon $C=1$: el error frente a d'Alembert queda en el nivel del redondeo. Con $C=0.5$ aparece <em>dispersión numérica</em> (pequeñas ondulaciones detrás del pulso de la cuerda pulsada): las componentes de longitud de onda corta viajan algo más despacio en la malla.</li>
+        <li>Sube $C$ por encima de 1 y reinicia: la condición CFL se viola y el modo en zigzag crece exponencialmente. La energía, que debería conservarse, se dispara.</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="lab" id="lab152-calor">
+    <div class="lab-cabecera"><span class="lab-etq">Lab 2</span><span class="lab-titulo">Difusión del calor en una barra: estabilidad del esquema explícito</span></div>
+    <div class="lab-cuerpo">
+      <div class="lab-lienzo doble"><div id="lab152-calor-perfil"></div><div id="lab152-calor-mapa"></div></div>
+      <div class="lab-panel" id="lab152-calor-panel"></div>
+    </div>
+    <div class="lab-guia">
+      <p><strong>Qué observar:</strong> barra de cobre de 1 m ($D=1.11\times10^{-4}\ \mathrm{m^2/s}$) con 100 intervalos ($\Delta x=1$ cm). A la izquierda, el perfil de temperatura simulado (curva gruesa) y la solución exacta en serie de Fourier (discontinua; la deducirás en <a href="1-5-3.html">1.5.3</a>). A la derecha, el termograma: la posición en horizontal y el tiempo hacia arriba.</p>
+      <ul>
+        <li>Con el punto caliente, el pico baja y se ensancha; su anchura cuadrática media crece como $\sigma^2=\sigma_0^2+2Dt$ (lectura) mientras el pulso no note los extremos (los primeros ~100 s); después los extremos a 0 °C absorben calor de las colas y $\sigma^2$ medido queda por debajo.</li>
+        <li>Con el modo «seno + armónico», el armónico $\sin5\pi x$ desaparece $25$ veces más deprisa que el fundamental: la difusión borra antes los detalles finos.</li>
+        <li>Con extremos aislados (Neumann), el calor total se conserva y la barra tiende a la temperatura media; con extremos a 0 °C, el calor sale por los extremos.</li>
+        <li>Sube $r$ por encima de 0.5 y reinicia: aparece un zigzag que crece en cada paso con factor $|1-4r|$. Con $r=0.5$ el esquema es estable pero el modo más corto se invierte en cada paso; con $r\le0.25$ todos los factores son positivos.</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="lab" id="lab152-laplace">
+    <div class="lab-cabecera"><span class="lab-etq">Lab 3</span><span class="lab-titulo">Relajación de Laplace en 2D: Jacobi, Gauss-Seidel y SOR</span></div>
+    <div class="lab-cuerpo">
+      <div class="lab-lienzo doble"><div id="lab152-laplace-mapa"></div><div id="lab152-laplace-conv"></div></div>
+      <div class="lab-panel" id="lab152-laplace-panel"></div>
+    </div>
+    <div class="lab-guia">
+      <p><strong>Qué observar:</strong> una caja cuadrada con una malla de $40\times40$ intervalos. Los nodos del borde (y los conductores interiores) tienen el potencial fijo; los demás parten de 0 y se van sustituyendo por la media de sus vecinos. A la derecha, el máximo cambio por iteración en escala logarítmica.</p>
+      <ul>
+        <li>Con la «tapa a $V_0$», el potencial en el centro debe valer exactamente $V_0/4$: si sumas las cuatro configuraciones con la tapa caliente en cada lado obtienes $V_0$ en todo el borde, y por simetría las cuatro contribuyen igual al centro. Mira cuántas iteraciones necesita cada método para acercarse.</li>
+        <li>Compara las pendientes de convergencia: Jacobi y Gauss-Seidel son casi horizontales; SOR con $\omega\approx1.85$ cae decenas de veces más deprisa. Prueba $\omega=1.98$: converge peor que el óptimo.</li>
+        <li>Con la «punta», las equipotenciales se apiñan alrededor del extremo: el campo es más intenso cerca de las puntas (por eso funcionan los pararrayos).</li>
+        <li>Comprueba el principio del máximo: el potencial interior nunca supera el máximo de los bordes ni baja del mínimo.</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="lab" id="lab152-poisson">
+    <div class="lab-cabecera"><span class="lab-etq">Lab 4</span><span class="lab-titulo">Ecuación de Poisson con cargas en una caja conectada a tierra</span></div>
+    <div class="lab-cuerpo">
+      <div class="lab-lienzo" id="lab152-poisson-lienzo"></div>
+      <div class="lab-panel" id="lab152-poisson-panel"></div>
+    </div>
+    <div class="lab-guia">
+      <p><strong>Qué observar:</strong> cada punto es una carga lineal perpendicular a la pantalla (por eso el problema es 2D), dentro de una caja conductora a $\phi=0$. El potencial se calcula resolviendo $\nabla^2\phi=-\rho/\varepsilon_0$ por SOR en una malla de $64\times64$ intervalos (en unidades con $\lambda/\varepsilon_0=1$ para una carga unidad). <strong>Arrastra las cargas</strong> y el potencial se recalcula; las flechas muestran $\mathbf E=-\grad\phi$.</p>
+      <ul>
+        <li>Con una sola carga lejos de las paredes, comprueba que $\phi(\mathbf r_0+3h)-\phi(\mathbf r_0+6h)\approx\frac{q}{2\pi}\ln2=0.110\,q$ (lectura): el potencial de una carga lineal es logarítmico.</li>
+        <li>Acerca una carga a una pared: las líneas de campo llegan perpendiculares a la pared y se curvan como si hubiera una carga imagen de signo opuesto detrás (método de imágenes, <a href="../fase3/3-1-2.html">3.1.2</a>).</li>
+        <li>Con un dipolo, el potencial cae mucho más deprisa a distancia. Con dos cargas iguales aparece un punto de silla entre ellas: allí $\mathbf E=0$, pero no es un mínimo del potencial (Earnshaw).</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<!-- ============================ 4. EJEMPLOS ============================ -->
+<section class="etapa" id="ejemplos" data-corto="Ejemplos">
+  <h2>Ejemplos resueltos</h2>
+
+  <div class="ejemplo">
+    <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 1 <span class="nombre">Tensión de una cuerda de guitarra</span></span></div>
+    <div class="enunciado"><p>La cuerda La (A2) de una guitarra tiene una longitud vibrante de $L=0.65$ m, una densidad lineal $\mu=5.0$ g/m y su frecuencia fundamental es $f_1=110$ Hz. Sabiendo que el modo fundamental tiene longitud de onda $\lambda_1=2L$, calcula la velocidad de las ondas y la tensión de la cuerda.</p></div>
+    <div class="solucion" data-pasos>
+      <div class="paso"><p><strong>Velocidad.</strong> En el modo fundamental cabe media longitud de onda entre los extremos fijos: $\lambda_1=2L=1.30$ m. Entonces $c=\lambda_1f_1=1.30\times110=143$ m/s.</p></div>
+      <div class="paso"><p><strong>Tensión.</strong> De $c=\sqrt{T/\mu}$: $T=\mu c^2=5.0\times10^{-3}\times143^2=102$ N.</p>
+        <p class="por-que">Control de sensatez: ~100 N equivale a colgar unos 10 kg de la cuerda, el orden de magnitud real de las cuerdas de guitarra (60–120 N). Un pulso tarda $L/c=4.5$ ms en recorrer la cuerda, la mitad del periodo de 9.1 ms. ✓</p>
+        <span class="resultado">$c=143$ m/s, $T\approx102$ N</span></div>
+    </div>
+  </div>
+
+  <div class="ejemplo">
+    <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 2 <span class="nombre">Un pulso de calor en tres materiales</span></span></div>
+    <div class="enunciado"><p>Se deposita un pulso de calor muy localizado en el centro de una barra larga. ¿Cuánto tarda la distribución de temperatura en tener una anchura cuadrática media $\sigma=5.0$ cm si la barra es de cobre, de acero (1 % C) o es una columna de agua quieta?</p></div>
+    <div class="solucion" data-pasos>
+      <div class="paso"><p><strong>Planteamiento.</strong> El perfil es el núcleo del calor, una gaussiana con $\sigma^2=2Dt$. Despejando: $t=\sigma^2/(2D)$, con $\sigma^2=2.5\times10^{-3}\ \mathrm{m^2}$.</p></div>
+      <div class="paso"><p><strong>Cobre</strong> ($D=1.11\times10^{-4}$): $t=2.5\times10^{-3}/2.22\times10^{-4}=11.3$ s. <strong>Acero</strong> ($1.17\times10^{-5}$): $107$ s. <strong>Agua</strong> ($1.43\times10^{-7}$): $8.7\times10^3$ s $\approx2.4$ h.</p>
+        <p class="por-que">El agua difunde el calor casi mil veces más despacio que el cobre. En la práctica, en el agua domina la <em>convección</em> (el líquido caliente sube), que es mucho más eficaz. Y si quisiéramos $\sigma=10$ cm, el tiempo se multiplicaría por 4, no por 2.</p>
+        <span class="resultado">cobre 11 s; acero 107 s; agua 2.4 h</span></div>
+    </div>
+  </div>
+
+  <div class="ejemplo">
+    <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 3 <span class="nombre">Elegir el paso de tiempo de una simulación</span></span></div>
+    <div class="enunciado"><p>Quieres simular con el esquema explícito el enfriamiento de una barra de cobre de 1 m durante 60 s, con resolución $\Delta x=1$ mm. ¿Qué paso de tiempo máximo puedes usar y cuántos pasos necesitas? ¿Qué pasaría con $\Delta x=0.5$ mm?</p></div>
+    <div class="solucion" data-pasos>
+      <div class="paso"><p><strong>Condición de estabilidad.</strong> $r=D\Delta t/\Delta x^2\le\tfrac12$, luego
+        $$\Delta t\le\frac{\Delta x^2}{2D}=\frac{(10^{-3})^2}{2\times1.11\times10^{-4}}=4.5\times10^{-3}\ \mathrm s .$$</p></div>
+      <div class="paso"><p><strong>Coste.</strong> $60/0.0045\approx1.33\times10^4$ pasos, cada uno sobre 1000 nodos: $\sim10^7$ operaciones, trivial para un ordenador.</p></div>
+      <div class="paso"><p><strong>Refinando.</strong> Con $\Delta x=0.5$ mm, $\Delta t$ baja a la cuarta parte y hay el doble de nodos: el coste se multiplica por 8. En 3D, refinar a la mitad multiplica el coste por $2^3\times4=32$. Esta escalada es la razón de ser de los métodos implícitos.</p>
+        <span class="resultado">$\Delta t_{\max}=4.5$ ms, unos $1.3\times10^4$ pasos</span></div>
+    </div>
+  </div>
+
+  <div class="ejemplo">
+    <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 4 <span class="nombre">El centro de una caja con la tapa a potencial $V_0$</span></span></div>
+    <div class="enunciado"><p>Una caja cuadrada muy larga (problema 2D) tiene tres paredes conectadas a tierra y la cuarta, aislada de las demás, a potencial $V_0$. ¿Cuánto vale el potencial en el centro? No hace falta resolver ninguna ecuación.</p></div>
+    <div class="solucion" data-pasos>
+      <div class="paso"><p><strong>Superposición.</strong> Sean $\phi_1,\phi_2,\phi_3,\phi_4$ las soluciones con la pared $k$-ésima a $V_0$ y las demás a 0. La suma $\Phi=\phi_1+\phi_2+\phi_3+\phi_4$ es armónica (la ecuación es lineal) y vale $V_0$ en <em>todo</em> el borde.</p></div>
+      <div class="paso"><p><strong>Unicidad.</strong> La constante $V_0$ también es armónica y cumple esas condiciones; por el teorema de unicidad, $\Phi\equiv V_0$.</p></div>
+      <div class="paso"><p><strong>Simetría.</strong> Al girar el cuadrado $90^\circ$ alrededor del centro, cada $\phi_k$ se convierte en la siguiente; en el centro (que no se mueve) las cuatro valen lo mismo. Luego $4\phi_1(\text{centro})=V_0$.</p>
+        <p class="por-que">La serie exacta de <a href="1-5-3.html">1.5.3</a> da $\sum_{n\text{ impar}}\frac{4V_0}{n\pi}\frac{\sinh(n\pi/2)}{\sinh n\pi}\sin\frac{n\pi}2=0.2500\,V_0$, y el Lab 3 lo comprueba numéricamente.</p>
+        <span class="resultado">$\phi(\text{centro})=V_0/4$</span></div>
+    </div>
+  </div>
+</section>
+
+<!-- ============================ 5. EJERCICIOS ============================ -->
+<section class="etapa" id="ejercicios" data-corto="Ejercicios">
+  <h2>Ejercicios guiados</h2>
+
+  <div class="ejercicio">
+    <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 1</span><span class="nivel nivel-1">básico</span></div>
+    <p>Una cuerda de densidad lineal $\mu=2.0$ g/m está sometida a una tensión de 80 N. ¿A qué velocidad viajan las ondas transversales?</p>
+    <details class="pista"><summary>Pista</summary><div><p>$c=\sqrt{T/\mu}$, con $\mu$ en kg/m.</p></div></details>
+    <div class="comprobar" data-tipo="num" data-respuesta="200" data-tol="0.005" data-etiqueta="$c=$" data-unidad="m/s"></div>
+    <details class="solucion"><summary>Solución</summary><div><p>$c=\sqrt{80/0.002}=\sqrt{4\times10^4}=200$ m/s.</p></div></details>
+  </div>
+
+  <div class="ejercicio">
+    <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 2</span><span class="nivel nivel-1">básico</span></div>
+    <p>Una cuerda infinita con $c=1$ parte del reposo con la forma $u(x,0)=\e^{-x^2}$. Calcula $u(1,2)$.</p>
+    <details class="pista"><summary>Pista</summary><div><p>Fórmula de d'Alembert con $g=0$: $u=\tfrac12[f(x-ct)+f(x+ct)]$.</p></div></details>
+    <div class="comprobar" data-tipo="num" data-respuesta="0.184001" data-tol="0.002" data-etiqueta="$u(1,2)=$"></div>
+    <details class="solucion"><summary>Solución</summary><div><p>$u(1,2)=\tfrac12\left[\e^{-(1-2)^2}+\e^{-(1+2)^2}\right]=\tfrac12(\e^{-1}+\e^{-9})=0.1840$. Casi todo viene del pulso que viaja hacia la derecha (centrado en $x=2$ en ese instante).</p></div></details>
+  </div>
+
+  <div class="ejercicio">
+    <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 3</span><span class="nivel nivel-2">intermedio</span></div>
+    <p>Una molécula pequeña tiene en agua un coeficiente de difusión $D=1.0\times10^{-9}\ \mathrm{m^2/s}$. ¿Cuál es su desplazamiento cuadrático medio <em>en una dirección</em>, $\sqrt{\langle x^2\rangle}$, al cabo de una hora?</p>
+    <details class="pista"><summary>Pista</summary><div><p>$\langle x^2\rangle=2Dt$ (en cada dirección cartesiana).</p></div></details>
+    <div class="comprobar" data-tipo="num" data-respuesta="2.683" data-tol="0.005" data-etiqueta="$\sqrt{\langle x^2\rangle}=$" data-unidad="mm"></div>
+    <details class="solucion"><summary>Solución</summary><div><p>$\sqrt{2\times10^{-9}\times3600}=2.68\times10^{-3}$ m $=2.68$ mm. ¡Solo unos milímetros en una hora! Por eso las células grandes no pueden depender solo de la difusión para transportar sustancias y usan transporte activo.</p></div></details>
+  </div>
+
+  <div class="ejercicio">
+    <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 4</span><span class="nivel nivel-2">intermedio</span></div>
+    <p>Para simular con el esquema explícito una barra de aluminio ($D=9.7\times10^{-5}\ \mathrm{m^2/s}$) con $\Delta x=2.0$ mm, ¿cuál es el paso de tiempo máximo estable?</p>
+    <details class="pista"><summary>Pista</summary><div><p>$\Delta t\le\Delta x^2/(2D)$.</p></div></details>
+    <div class="comprobar" data-tipo="num" data-respuesta="0.020619" data-tol="0.005" data-etiqueta="$\Delta t_{\max}=$" data-unidad="s"></div>
+    <details class="solucion"><summary>Solución</summary><div><p>$\Delta t\le(2\times10^{-3})^2/(2\times9.7\times10^{-5})=4\times10^{-6}/1.94\times10^{-4}=0.0206$ s.</p></div></details>
+  </div>
+
+  <div class="ejercicio">
+    <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 5</span><span class="nivel nivel-2">intermedio</span></div>
+    <p>Una caja cuadrada (problema 2D) tiene sus cuatro paredes, aisladas entre sí, a 10 V, 20 V, 30 V y 40 V. ¿Cuánto vale el potencial en el centro?</p>
+    <details class="pista"><summary>Pista</summary><div><p>Usa el resultado del Ejemplo 4 para cada pared y suma.</p></div></details>
+    <div class="comprobar" data-tipo="num" data-respuesta="25" data-tol="0.001" data-etiqueta="$\phi(\text{centro})=$" data-unidad="V"></div>
+    <details class="solucion"><summary>Solución</summary><div><p>Cada pared contribuye con un cuarto de su potencial: $(10+20+30+40)/4=25$ V. Es una media de los valores del borde: en general el potencial en un punto es la media del borde ponderada por un peso que depende del punto (la «medida armónica»); en el centro de un cuadrado, por simetría, cada lado recibe el mismo peso, $1/4$.</p></div></details>
+  </div>
+
+  <div class="ejercicio">
+    <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 6</span><span class="nivel nivel-3">avanzado</span></div>
+    <p>Clasifica la EDP $u_{xx}+4u_{xy}+3u_{yy}=0$. Escribe su tipo.</p>
+    <details class="pista"><summary>Pista</summary><div><p>Identifica $A$, $2B$ y $C$, y calcula $B^2-AC$.</p></div></details>
+    <div class="comprobar" data-tipo="texto" data-respuesta="hiperbólica" data-aceptar="hiperbólica|hiperbolica|hiperbólico|hiperbolico" data-etiqueta="Tipo:"></div>
+    <details class="solucion"><summary>Solución</summary><div><p>$A=1$, $2B=4\Rightarrow B=2$, $C=3$: $B^2-AC=4-3=1\gt0$, <strong>hiperbólica</strong>. De hecho, el operador se factoriza: $(\partial_x+\partial_y)(\partial_x+3\partial_y)u=0$, con dos familias de características $y-x=\cte$ e $y-3x=\cte$, y la solución general es $u=F(y-x)+G(y-3x)$.</p></div></details>
+  </div>
+
+  <div class="ejercicio">
+    <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 7</span><span class="nivel nivel-3">avanzado</span></div>
+    <p>Una esfera de radio $R$ tiene carga uniforme de densidad $\rho$. Resolviendo la ecuación de Poisson en coordenadas esféricas, $\frac1{r^2}\big(r^2\phi'\big)'=-\rho/\varepsilon_0$ para $r\lt R$ (con $\phi$ regular en el origen y continua con $\phi'$ en $r=R$, donde fuera vale $Q/4\pi\varepsilon_0r$), calcula el cociente $\phi(0)/\phi(R)$.</p>
+    <details class="pista"><summary>Pista 1</summary><div><p>Integra una vez: $r^2\phi'=-\rho r^3/(3\varepsilon_0)$ (la constante es cero por regularidad). Integra otra vez: $\phi=-\rho r^2/(6\varepsilon_0)+K$.</p></div></details>
+    <details class="pista"><summary>Pista 2</summary><div><p>La continuidad en $R$ con $Q=\tfrac43\pi R^3\rho$ da $K=\rho R^2/(2\varepsilon_0)$.</p></div></details>
+    <div class="comprobar" data-tipo="num" data-respuesta="1.5" data-tol="0.001" data-etiqueta="$\phi(0)/\phi(R)=$"></div>
+    <details class="solucion"><summary>Solución</summary><div><p>$\phi(r)=\frac{\rho}{6\varepsilon_0}(3R^2-r^2)$ dentro. Entonces $\phi(0)=\rho R^2/(2\varepsilon_0)$ y $\phi(R)=\rho R^2/(3\varepsilon_0)$: el cociente es $3/2$. Comprobación: $\phi(R)=\rho R^2/3\varepsilon_0=Q/(4\pi\varepsilon_0R)$. ✓ El potencial tiene un máximo en el centro, lo que no contradice el principio del máximo porque allí hay carga ($\nabla^2\phi\neq0$).</p></div></details>
+  </div>
+</section>
+
+<!-- ============================ 6. EVALUACIÓN ============================ -->
+<section class="etapa" id="evaluacion" data-corto="Evaluación">
+  <h2>Evaluación</h2>
+  <p>Responde y comprueba cada pregunta: verás la explicación al instante. Algunas preguntas cambian sus datos en cada intento. La clase se considera superada con un 70 %.</p>
+  <div class="quiz" data-quiz="1.5.2"></div>
+</section>
+
+<!-- ============================ RESUMEN ============================ -->
+<section id="resumen">
+  <h2>Resumen</h2>
+  <div class="resumen-lista">
+    <div class="formula-resumen">Ondas: $u_{tt}=c^2\nabla^2u$, $\ c=\sqrt{T/\mu}$; $\ u=\tfrac12[f(x-ct)+f(x+ct)]+\frac1{2c}\int_{x-ct}^{x+ct}g$</div>
+    <div class="formula-resumen">Difusión: $u_t=D\nabla^2u$, $\ D=k/\rho c_p$; $\ G=\e^{-x^2/4Dt}/\sqrt{4\pi Dt}$, $\ \langle x^2\rangle=2Dt$, $\ t\sim L^2/D$</div>
+    <div class="formula-resumen">Poisson: $\nabla^2\phi=-\rho/\varepsilon_0$; Laplace $\nabla^2\phi=0$: valor medio, sin extremos interiores, solución única con datos de Dirichlet</div>
+    <div class="formula-resumen">Clasificación: $B^2-AC\gt0$ hiperbólica, $=0$ parabólica, $\lt0$ elíptica</div>
+    <div class="formula-resumen">$u_{xx}\approx(u_{i+1}-2u_i+u_{i-1})/\Delta x^2$; estabilidad: $D\Delta t/\Delta x^2\le\tfrac12$ (FTCS), $c\Delta t/\Delta x\le1$ (CFL)</div>
+  </div>
+  <ul>
+    <li>Ondas: inercia, velocidad finita, energía conservada, reversibles. Difusión: sin inercia, suavizado, $\sqrt t$, irreversible. Laplace: equilibrio, cada punto es la media de su entorno.</li>
+    <li>Las condiciones que hacen un problema bien planteado dependen del tipo de ecuación.</li>
+    <li>Un esquema numérico necesita consistencia <em>y</em> estabilidad; el análisis de von Neumann estudia el factor de amplificación de cada modo de Fourier.</li>
+  </ul>
+</section>
+
+<section id="referencias">
+  <h2>Referencias y lecturas</h2>
+  <ul class="referencias">
+    <li>W. A. Strauss, <em>Partial Differential Equations: An Introduction</em>, 2.ª ed., Wiley, 2008 (clasificación, d'Alembert, difusión, principio del máximo, funciones armónicas).</li>
+    <li>R. Haberman, <em>Applied Partial Differential Equations</em>, 5.ª ed., Pearson, 2013 (deducción física de las ecuaciones del calor y de ondas).</li>
+    <li>D. J. Griffiths, <em>Introduction to Electrodynamics</em>, 4.ª ed., Cambridge University Press, 2017 (ecuaciones de Poisson y Laplace, valor medio, teoremas de unicidad, método de relajación).</li>
+    <li>W. H. Press, S. A. Teukolsky, W. T. Vetterling y B. P. Flannery, <em>Numerical Recipes</em>, 3.ª ed., Cambridge University Press, 2007 (cap. 20: ecuaciones en derivadas parciales, análisis de von Neumann, relajación y SOR).</li>
+    <li>R. Courant, K. Friedrichs y H. Lewy, «Über die partiellen Differenzengleichungen der mathematischen Physik», <em>Mathematische Annalen</em> 100, 32–74 (1928): origen de la condición CFL.</li>
+    <li>Difusividades térmicas: J. H. Lienhard IV y J. H. Lienhard V, <em>A Heat Transfer Textbook</em>, Phlogiston Press (edición libre en <a href="https://ahtt.mit.edu/" target="_blank" rel="noopener">ahtt.mit.edu</a>), y la tabla recopilada en <a href="https://en.wikipedia.org/wiki/Thermal_diffusivity" target="_blank" rel="noopener">«Thermal diffusivity»</a> (con sus fuentes primarias).</li>
+  </ul>
+</section>
+
+</article>
+</main>
+
+<script>
+Curso.alCargar(function () {
+  'use strict';
+  const fmt = Curso.fmt;
+
+  /* ---------- Figuras de la introducción ---------- */
+  (function () {
+    const f = function (x) { return Math.exp(-Math.pow((x - 0.5) / 0.06, 2)); };
+    new Viz.Plot2D('#fig152-ondas', { xmin: 0, xmax: 1, ymin: -0.1, ymax: 1.1, height: 170, xlabel: 'x', ylabel: 'u',
+      draw: function (p) {
+        p.fn(f, { color: 'tenue', width: 1.6, dash: true, samples: 400 });
+        [0.15, 0.3].forEach(function (t, i) { p.fn(function (x) { return 0.5 * (f(x - t) + f(x + t)); }, { color: i, width: 2.2, samples: 400 }); });
+      } });
+    const g = function (x, t) { const s2 = 0.0004 + 2 * t; return Math.sqrt(0.0004 / s2) * Math.exp(-Math.pow(x - 0.5, 2) / (2 * s2)); };
+    new Viz.Plot2D('#fig152-calor', { xmin: 0, xmax: 1, ymin: 0, ymax: 1.1, height: 170, xlabel: 'x', ylabel: 'T',
+      draw: function (p) {
+        p.fn(function (x) { return g(x, 0); }, { color: 'tenue', width: 1.6, dash: true, samples: 400 });
+        [0.002, 0.01, 0.04].forEach(function (t, i) { p.fn(function (x) { return g(x, t); }, { color: [1, 3, 2][i], width: 2.2, samples: 300 }); });
+      } });
+    function serie(x, y) { let s = 0; for (let n = 1; n < 60; n += 2) s += 4 / (n * Math.PI) * Math.sinh(n * Math.PI * y) / Math.sinh(n * Math.PI) * Math.sin(n * Math.PI * x); return s; }
+    new Viz.Plot2D('#fig152-laplace', { xmin: 0, xmax: 1, ymin: 0, ymax: 1, height: 170, equal: true, axes: false, grid: false,
+      draw: function (p) {
+        p.heatmap(function (x, y) { return y > 0.995 ? 1 : serie(x, y); }, { colormap: 'inferno', min: 0, max: 1, res: 4 });
+        p.contour(serie, [0.05, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.8], { color: 'texto', width: 1, n: 60 });
+      } });
+  })();
+
+  /* ---------- Lab 1: cuerda vibrante (salto de rana) ---------- */
+  (function () {
+    const N = 200, dx = 1 / N;
+    const S = { forma: 'gauss', C: 0.9, borde: 'fijo', pos: 0.5 };
+    let u0, u1, t, inestable;
+    function f0(x) {
+      if (S.forma === 'gauss') return Math.exp(-Math.pow((x - S.pos) / 0.05, 2));
+      if (S.forma === 'pulsada') { const a = Math.min(0.95, Math.max(0.05, S.pos)); return x <= a ? x / a : (1 - x) / (1 - a); }
+      return Math.exp(-Math.pow((x - 0.3) / 0.04, 2)) - 0.6 * Math.exp(-Math.pow((x - 0.7) / 0.06, 2));
+    }
+    function fExt(x) { // extensión periódica (periodo 2), impar (fijo) o par (libre)
+      let y = ((x % 2) + 2) % 2, s = 1;
+      if (y > 1) { y = 2 - y; if (S.borde === 'fijo') s = -1; }
+      return s * f0(y);
+    }
+    function exacta(x) { return 0.5 * (fExt(x - t) + fExt(x + t)); }
+    function reiniciar() {
+      const dt = S.C * dx, C2 = S.C * S.C;
+      u0 = new Float64Array(N + 1); u1 = new Float64Array(N + 1);
+      for (let i = 0; i <= N; i++) u0[i] = f0(i * dx);
+      if (S.borde === 'fijo') { u0[0] = 0; u0[N] = 0; }
+      for (let i = 0; i <= N; i++) {
+        const l = i > 0 ? u0[i - 1] : u0[1], r = i < N ? u0[i + 1] : u0[N - 1];
+        u1[i] = u0[i] + 0.5 * C2 * (l - 2 * u0[i] + r);
+      }
+      if (S.borde === 'fijo') { u1[0] = 0; u1[N] = 0; }
+      t = dt; inestable = false;
+    }
+    function paso() {
+      const C2 = S.C * S.C, u2 = new Float64Array(N + 1);
+      for (let i = 0; i <= N; i++) {
+        const l = i > 0 ? u1[i - 1] : u1[1], r = i < N ? u1[i + 1] : u1[N - 1];
+        u2[i] = 2 * u1[i] - u0[i] + C2 * (l - 2 * u1[i] + r);
+      }
+      if (S.borde === 'fijo') { u2[0] = 0; u2[N] = 0; }
+      u0 = u1; u1 = u2; t += S.C * dx;
+    }
+    function energia() {
+      const dt = S.C * dx; let E = 0;
+      // energía discreta que el salto de rana conserva exactamente (producto de pendientes en dos pasos consecutivos)
+      for (let i = 0; i < N; i++) { E += 0.5 * (u1[i + 1] - u1[i]) * (u0[i + 1] - u0[i]) / (dx * dx) * dx; }
+      for (let i = 0; i <= N; i++) { E += 0.5 * Math.pow((u1[i] - u0[i]) / dt, 2) * dx * (i === 0 || i === N ? 0.5 : 1); }
+      return E;
+    }
+    reiniciar();
+    const E0 = { v: energia() };
+    const p = new Viz.Plot2D('#lab152-cuerda-lienzo', { xmin: 0, xmax: 1, ymin: -1.3, ymax: 1.3, height: 300, xlabel: 'x / L', ylabel: 'u' });
+    p.draw = function (q) {
+      q.hline(0, { color: 'tenue', width: 1, dash: false });
+      q.fn(exacta, { color: 0, width: 1.4, dash: [5, 4], samples: 500 });
+      const pts = []; for (let i = 0; i <= N; i++) pts.push([i * dx, Math.max(-50, Math.min(50, u1[i]))]);
+      q.path(pts, { color: 1, width: 2.4 });
+      q.point(0, 0, { r: 4, color: 'texto', hueco: S.borde !== 'fijo' }); q.point(1, 0, { r: 4, color: 'texto', hueco: S.borde !== 'fijo' });
+      if (inestable) q.text('¡Inestable! C > 1 viola la condición CFL', 0.5, 1.1, { color: 'rojo', bold: true, size: 14 });
+    };
+    const ui = Viz.panel('#lab152-cuerda-panel');
+    ui.select({ label: 'Forma inicial (parte del reposo)', options: [['gauss', 'Pulso gaussiano'], ['pulsada', 'Cuerda pulsada (triángulo)'], ['dos', 'Dos pulsos de signo opuesto']], value: S.forma, onChange: function (v) { S.forma = v; nuevo(); } });
+    ui.slider({ label: 'Posición del pulso / punto pulsado', min: 0.1, max: 0.9, step: 0.01, value: S.pos, onInput: function (v) { S.pos = v; nuevo(); } });
+    ui.radio({ label: 'Extremos', options: [['fijo', 'Fijos'], ['libre', 'Libres']], value: S.borde, onChange: function (v) { S.borde = v; nuevo(); } });
+    ui.slider({ label: 'Número de Courant $C=c\\Delta t/\\Delta x$', min: 0.2, max: 1.1, step: 0.01, value: S.C, onInput: function (v) { S.C = v; nuevo(); } });
+    const L = ui.readouts([['t', 'Tiempo $ct/L$'], ['dt', 'Paso $\\Delta t$'], ['E', 'Energía / inicial'], ['err', 'Error máx. frente a d\'Alembert']]);
+    function nuevo() { reiniciar(); E0.v = energia(); p.redraw(); act(); }
+    function act() {
+      let err = 0; for (let i = 0; i <= N; i++) err = Math.max(err, Math.abs(u1[i] - exacta(i * dx)));
+      L.set('t', fmt(t, 4)); L.set('dt', fmt(S.C * dx, 3));
+      L.set('E', fmt(energia() / E0.v, 6)); L.set('err', fmt(err, 3));
+    }
+    let acc = 0, cnt = 0;
+    const anim = Viz.anim(function (tt, dt) {
+      acc += dt * 0.4;
+      const h = S.C * dx;
+      while (acc > h) { paso(); acc -= h; if (!inestable) { for (let i = 0; i <= N; i += 7) if (Math.abs(u1[i]) > 5) { inestable = true; break; } } }
+      if (inestable) { let m = 0; for (let i = 0; i <= N; i++) m = Math.max(m, Math.abs(u1[i])); if (m > 1e12) { anim.pause(); } }
+      p.redraw(); if (++cnt % 4 === 0) act();
+    }, { el: '#lab152-cuerda', autoplay: true });
+    ui.buttons([{ label: '❚❚ / ▶', primary: true, onClick: function () { anim.toggle(); } }, { label: 'Reiniciar', onClick: function () { nuevo(); } }]);
+    act();
+  })();
+
+  /* ---------- Lab 2: difusión del calor (FTCS) ---------- */
+  (function () {
+    const N = 100, Lb = 1, dx = Lb / N, D = 1.11e-4, NM = 200, FILAS = 140;
+    const S = { ci: 'punto', borde: 'dir', r: 0.4 };
+    let u, t, coef, mapa, tMapa, dtMapa;
+    const sig0 = 0.03;
+    function f0(x) {
+      if (S.ci === 'punto') return 100 * Math.exp(-Math.pow(x - 0.5, 2) / (2 * sig0 * sig0));
+      if (S.ci === 'escalon') return x < 0.5 ? 100 : 0;
+      if (S.ci === 'seno') return 100 * Math.sin(Math.PI * x);
+      return 100 * Math.sin(Math.PI * x) + 50 * Math.sin(5 * Math.PI * x);
+    }
+    function coeficientes() { // serie de senos (Dirichlet) o cosenos (Neumann) del perfil inicial
+      coef = new Float64Array(NM + 1);
+      const M = 4000, h = Lb / M;
+      for (let n = 0; n <= NM; n++) {
+        if (S.borde === 'dir' && n === 0) continue;
+        let s = 0;
+        for (let k = 0; k <= M; k++) {
+          const x = k * h, w = (k === 0 || k === M) ? 1 : (k % 2 ? 4 : 2);
+          s += w * f0(x) * (S.borde === 'dir' ? Math.sin(n * Math.PI * x / Lb) : Math.cos(n * Math.PI * x / Lb));
+        }
+        s *= h / 3;
+        coef[n] = S.borde === 'dir' ? 2 / Lb * s : (n === 0 ? s / Lb : 2 / Lb * s);
+      }
+    }
+    function exacta(x) {
+      let s = 0;
+      for (let n = 0; n <= NM; n++) {
+        if (!coef[n]) continue;
+        const k = n * Math.PI / Lb, e = Math.exp(-D * k * k * t);
+        if (e < 1e-14) break;
+        s += coef[n] * e * (S.borde === 'dir' ? Math.sin(k * x) : Math.cos(k * x));
+      }
+      return s;
+    }
+    function reiniciar() {
+      u = new Float64Array(N + 1);
+      for (let i = 0; i <= N; i++) u[i] = f0(i * dx);
+      if (S.borde === 'dir') { u[0] = 0; u[N] = 0; }
+      t = 0; coeficientes();
+      mapa = []; tMapa = 0; dtMapa = 3000 / FILAS; mapa.push(Array.from(u));
+    }
+    function paso() {
+      const dt = S.r * dx * dx / D, un = new Float64Array(N + 1);
+      for (let i = 1; i < N; i++) un[i] = u[i] + S.r * (u[i + 1] - 2 * u[i] + u[i - 1]);
+      if (S.borde === 'dir') { un[0] = 0; un[N] = 0; }
+      else { un[0] = u[0] + 2 * S.r * (u[1] - u[0]); un[N] = u[N] + 2 * S.r * (u[N - 1] - u[N]); }
+      u = un; t += dt;
+      if (t >= (mapa.length) * dtMapa && mapa.length < FILAS) mapa.push(Array.from(u));
+    }
+    reiniciar();
+    const pp = new Viz.Plot2D('#lab152-calor-perfil', { xmin: 0, xmax: 1, ymin: -10, ymax: 110, height: 290, xlabel: 'x (m)', ylabel: 'T (°C)' });
+    pp.draw = function (q) {
+      q.fn(exacta, { color: 0, width: 1.6, dash: [5, 4], samples: 300 });
+      const pts = []; for (let i = 0; i <= N; i++) pts.push([i * dx, Math.max(-500, Math.min(500, u[i]))]);
+      q.path(pts, { color: 1, width: 2.4 });
+      if (S.r > 0.5) { let m = 0; for (let i = 0; i <= N; i++) m = Math.max(m, Math.abs(u[i])); if (m > 120) q.text('¡Inestable! r > 1/2', 0.5, 100, { color: 'rojo', bold: true, size: 14 }); }
+    };
+    const pm = new Viz.Plot2D('#lab152-calor-mapa', { xmin: 0, xmax: 1, ymin: 0, ymax: 3000, height: 290, xlabel: 'x (m)', ylabel: 't (s)' });
+    pm.draw = function (q) {
+      q.heatmap(function (x, y) {
+        const fila = Math.floor(y / dtMapa); if (fila >= mapa.length) return NaN;
+        const v = mapa[fila][Math.min(N, Math.round(x / dx))];
+        return Math.max(-10, Math.min(160, v));
+      }, { colormap: 'inferno', min: 0, max: S.ci === 'dos' ? 150 : 100, res: 3, suave: false });
+    };
+    const ui = Viz.panel('#lab152-calor-panel');
+    ui.select({ label: 'Temperatura inicial', options: [['punto', 'Punto caliente (gaussiana)'], ['escalon', 'Escalón: mitad izquierda a 100 °C'], ['seno', 'Modo fundamental sen(πx)'], ['dos', 'Seno + armónico sen(5πx)']], value: S.ci, onChange: function (v) { S.ci = v; nuevo(); } });
+    ui.radio({ label: 'Extremos', options: [['dir', 'A 0 °C'], ['neu', 'Aislados']], value: S.borde, onChange: function (v) { S.borde = v; nuevo(); } });
+    ui.slider({ label: 'Parámetro $r=D\\Delta t/\\Delta x^2$', min: 0.05, max: 0.6, step: 0.01, value: S.r, onInput: function (v) { S.r = v; nuevo(); } });
+    const L = ui.readouts([['t', 'Tiempo'], ['dt', 'Paso $\\Delta t$'], ['g', 'Factor zigzag $g$'], ['Q', 'Calor / inicial'], ['s', '$\\sigma^2$ medido'], ['st', '$\\sigma_0^2+2Dt$'], ['err', 'Error vs. serie']]);
+    let Q0 = 1;
+    function calor() { let s = 0; for (let i = 0; i <= N; i++) s += u[i] * (i === 0 || i === N ? 0.5 : 1); return s * dx; }
+    function nuevo() { reiniciar(); Q0 = calor(); const top = S.ci === 'dos' ? 160 : 110; pp.setView(0, 1, S.ci === 'dos' ? -30 : -10, top); pm.redraw(); act(); }
+    function act() {
+      let err = 0; for (let i = 0; i <= N; i += 2) err = Math.max(err, Math.abs(u[i] - exacta(i * dx)));
+      L.set('t', fmt(t, 4) + ' s'); L.set('dt', fmt(S.r * dx * dx / D, 3) + ' s');
+      L.set('g', fmt(1 - 4 * S.r, 3) + (S.r > 0.5 ? ' ⚠' : ''));
+      L.set('Q', fmt(calor() / Q0, 5));
+      if (S.ci === 'punto') {
+        let m0 = 0, m1 = 0, m2 = 0; for (let i = 0; i <= N; i++) { const x = i * dx; m0 += u[i]; m1 += u[i] * x; m2 += u[i] * x * x; }
+        const mu = m1 / m0, var_ = m2 / m0 - mu * mu;
+        L.set('s', fmt(var_ * 1e4, 4) + ' cm²'); L.set('st', fmt((sig0 * sig0 + 2 * D * t) * 1e4, 4) + ' cm²');
+      } else { L.set('s', '—'); L.set('st', '—'); }
+      L.set('err', fmt(err, 3) + ' °C');
+    }
+    Q0 = calor();
+    let cnt = 0;
+    const anim = Viz.anim(function (tt, dt) {
+      const avance = dt * 120, h = S.r * dx * dx / D; // 120 s simulados por segundo real
+      let n = Math.max(1, Math.round(avance / h));
+      if (S.r > 0.5) n = 1;
+      if (t > 3000) { anim.pause(); return; }
+      for (let k = 0; k < n; k++) paso();
+      let m = 0; for (let i = 0; i <= N; i++) m = Math.max(m, Math.abs(u[i]));
+      if (m > 1e8) anim.pause();
+      pp.redraw(); if (++cnt % 3 === 0) { pm.redraw(); act(); }
+    }, { el: '#lab152-calor', autoplay: true });
+    ui.buttons([{ label: '❚❚ / ▶', primary: true, onClick: function () { anim.toggle(); } }, { label: 'Reiniciar', onClick: function () { nuevo(); anim.play(); } }]);
+    act();
+  })();
+
+  /* ---------- Lab 3: relajación de Laplace ---------- */
+  (function () {
+    const N = 40, h = 1 / N;
+    const S = { conf: 'tapa', met: 'sor', w: 2 / (1 + Math.sin(Math.PI / N)), ipf: 5 };
+    let phi, fijo, it, hist;
+    function config() {
+      phi = []; fijo = [];
+      for (let i = 0; i <= N; i++) { phi.push(new Float64Array(N + 1)); fijo.push(new Uint8Array(N + 1)); }
+      for (let k = 0; k <= N; k++) { fijo[k][0] = fijo[k][N] = fijo[0][k] = fijo[N][k] = 1; }
+      if (S.conf === 'tapa') { for (let i = 1; i < N; i++) phi[i][N] = 1; }
+      else if (S.conf === 'cuatro') { for (let k = 1; k < N; k++) { phi[k][N] = 1; phi[N][k] = 0.5; phi[k][0] = 0; phi[0][k] = -0.5; } }
+      else if (S.conf === 'condensador') { for (let i = 12; i <= 28; i++) { phi[i][26] = 1; fijo[i][26] = 1; phi[i][14] = -1; fijo[i][14] = 1; } }
+      else { for (let j = 0; j <= 20; j++) { phi[20][j] = 1; fijo[20][j] = 1; } }
+      it = 0; hist = [];
+    }
+    function iterar() {
+      let dmax = 0;
+      if (S.met === 'jacobi') {
+        const nuevo = phi.map(function (c) { return Float64Array.from(c); });
+        for (let i = 1; i < N; i++) for (let j = 1; j < N; j++) if (!fijo[i][j]) {
+          const v = 0.25 * (phi[i + 1][j] + phi[i - 1][j] + phi[i][j + 1] + phi[i][j - 1]);
+          dmax = Math.max(dmax, Math.abs(v - phi[i][j])); nuevo[i][j] = v;
+        }
+        phi = nuevo;
+      } else {
+        const w = S.met === 'gs' ? 1 : S.w;
+        for (let i = 1; i < N; i++) for (let j = 1; j < N; j++) if (!fijo[i][j]) {
+          const v = 0.25 * (phi[i + 1][j] + phi[i - 1][j] + phi[i][j + 1] + phi[i][j - 1]);
+          const d = w * (v - phi[i][j]); dmax = Math.max(dmax, Math.abs(d)); phi[i][j] += d;
+        }
+      }
+      it++; hist.push([it, Math.log10(Math.max(dmax, 1e-16))]);
+      return dmax;
+    }
+    config();
+    function val(x, y) {
+      if (x < 0 || x > 1 || y < 0 || y > 1) return NaN;
+      const fx = x / h, fy = y / h, i = Math.min(N - 1, Math.max(0, Math.floor(fx))), j = Math.min(N - 1, Math.max(0, Math.floor(fy)));
+      const a = fx - i, b = fy - j;
+      return (1 - a) * (1 - b) * phi[i][j] + a * (1 - b) * phi[i + 1][j] + (1 - a) * b * phi[i][j + 1] + a * b * phi[i + 1][j + 1];
+    }
+    const pm = new Viz.Plot2D('#lab152-laplace-mapa', { xmin: 0, xmax: 1, ymin: 0, ymax: 1, height: 320, equal: true, axes: false, grid: false });
+    pm.draw = function (q) {
+      q.heatmap(val, { colormap: 'coolwarm', min: -1, max: 1, res: 3, alpha: 0.85 });
+      q.contour(val, [-0.9, -0.7, -0.5, -0.3, -0.1, 0.05, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9], { color: 'texto', width: 0.9, n: 60 });
+      q.point(0.5, 0.5, { r: 3.5, color: 'texto', hueco: true });
+    };
+    const pc = new Viz.Plot2D('#lab152-laplace-conv', { xmin: 0, xmax: 400, ymin: -8, ymax: 0, height: 320, xlabel: 'iteración', ylabel: 'log₁₀ (cambio máximo)' });
+    let historiales = {};
+    pc.draw = function (q) {
+      const col = { jacobi: 0, gs: 3, sor: 1 };
+      Object.keys(historiales).forEach(function (k) { if (k !== S.met) q.path(historiales[k], { color: col[k], width: 1.4, alpha: 0.5 }); });
+      q.path(hist, { color: col[S.met], width: 2.4 });
+    };
+    pc.legend([{ label: 'Jacobi', color: 0 }, { label: 'Gauss-Seidel', color: 3 }, { label: 'SOR', color: 1 }]);
+    const ui = Viz.panel('#lab152-laplace-panel');
+    ui.select({ label: 'Configuración', options: [['tapa', 'Tapa superior a V₀, resto a 0'], ['cuatro', 'Cuatro lados: 1, 0.5, 0, −0.5'], ['condensador', 'Condensador de placas ±1 V'], ['punta', 'Punta conductora a V₀']], value: S.conf, onChange: function (v) { S.conf = v; historiales = {}; config(); pm.redraw(); pc.redraw(); act(); } });
+    ui.radio({ label: 'Método', options: [['jacobi', 'Jacobi'], ['gs', 'Gauss-Seidel'], ['sor', 'SOR']], value: S.met, onChange: function (v) { if (hist.length) historiales[S.met] = hist.slice(); S.met = v; config(); pm.redraw(); pc.redraw(); act(); } });
+    ui.slider({ label: 'Factor de SOR $\\omega$', min: 1, max: 1.99, step: 0.005, value: S.w, onInput: function (v) { S.w = v; if (S.met === 'sor') { config(); pm.redraw(); pc.redraw(); act(); } } });
+    ui.slider({ label: 'Iteraciones por fotograma', min: 1, max: 40, step: 1, value: S.ipf, onInput: function (v) { S.ipf = v; } });
+    const L = ui.readouts([['it', 'Iteraciones'], ['d', 'Último cambio máximo'], ['c', '$\\phi$(centro)'], ['ex', 'Valor exacto en el centro'], ['wopt', '$\\omega_{\\text{opt}}=2/(1+\\sin\\pi/N)$']]);
+    function act() {
+      L.set('it', String(it)); L.set('d', hist.length ? fmt(Math.pow(10, hist[hist.length - 1][1]), 3) : '—');
+      L.set('c', fmt(phi[N / 2][N / 2], 6));
+      L.set('ex', S.conf === 'tapa' ? '0.25 (= V₀/4)' : S.conf === 'cuatro' ? '0.25 (media de los lados)' : S.conf === 'condensador' ? '0 (antisimetría)' : '—');
+      L.set('wopt', fmt(2 / (1 + Math.sin(Math.PI / N)), 4));
+    }
+    let cnt = 0;
+    const anim = Viz.anim(function () {
+      if (it >= 400) { anim.pause(); bot.textContent = '▶ Relajar'; return; }
+      let d = 1;
+      for (let k = 0; k < S.ipf && it < 400; k++) d = iterar();
+      if (d < 1e-9) { anim.pause(); bot.textContent = '▶ Relajar'; }
+      pm.redraw(); pc.redraw(); if (++cnt % 2 === 0) act();
+    }, { el: '#lab152-laplace' });
+    const bot = ui.buttons([{ label: '▶ Relajar', primary: true, onClick: function (e, b) {
+      if (it >= 400) { historiales[S.met] = hist.slice(); config(); }
+      anim.toggle(); b.textContent = anim.isPlaying() ? '❚❚ Pausa' : '▶ Relajar';
+    } }, { label: 'Reiniciar', onClick: function () { anim.pause(); bot.textContent = '▶ Relajar'; config(); pm.redraw(); pc.redraw(); act(); } }])[0];
+    for (let k = 0; k < 30; k++) iterar();
+    act();
+  })();
+
+  /* ---------- Lab 4: Poisson con cargas ---------- */
+  (function () {
+    const N = 64, h = 1 / N;
+    const PRE = {
+      una: [[0.5, 0.5, 1]],
+      pared: [[0.18, 0.5, 1]],
+      dipolo: [[0.42, 0.5, 1], [0.58, 0.5, -1]],
+      iguales: [[0.36, 0.5, 1], [0.64, 0.5, 1]],
+      cuatro: [[0.35, 0.35, 1], [0.65, 0.65, 1], [0.35, 0.65, -1], [0.65, 0.35, -1]]
+    };
+    const S = { pre: 'una', campo: true };
+    let cargas = [], phi = [], rho = [], its = 0, res = 0;
+    for (let i = 0; i <= N; i++) { phi.push(new Float64Array(N + 1)); rho.push(new Float64Array(N + 1)); }
+    function fuentes() {
+      for (let i = 0; i <= N; i++) rho[i].fill(0);
+      cargas.forEach(function (c) {
+        const i = Math.round(c.x / h), j = Math.round(c.y / h);
+        if (i > 0 && i < N && j > 0 && j < N) rho[i][j] += c.q / (h * h); // densidad de una carga lineal unidad (λ/ε0 = q)
+      });
+    }
+    const w = 2 / (1 + Math.sin(Math.PI / N));
+    function resolver(maxIt) {
+      fuentes(); its = 0;
+      for (let k = 0; k < maxIt; k++) {
+        let d = 0;
+        for (let i = 1; i < N; i++) for (let j = 1; j < N; j++) {
+          const v = 0.25 * (phi[i + 1][j] + phi[i - 1][j] + phi[i][j + 1] + phi[i][j - 1] + h * h * rho[i][j]);
+          const dd = w * (v - phi[i][j]); phi[i][j] += dd; if (Math.abs(dd) > d) d = Math.abs(dd);
+        }
+        its++; res = d;
+        if (d < 1e-7) break;
+      }
+    }
+    function val(x, y) {
+      if (x < 0 || x > 1 || y < 0 || y > 1) return NaN;
+      const fx = x / h, fy = y / h, i = Math.min(N - 1, Math.max(0, Math.floor(fx))), j = Math.min(N - 1, Math.max(0, Math.floor(fy)));
+      const a = fx - i, b = fy - j;
+      return (1 - a) * (1 - b) * phi[i][j] + a * (1 - b) * phi[i + 1][j] + (1 - a) * b * phi[i][j + 1] + a * b * phi[i + 1][j + 1];
+    }
+    const p = new Viz.Plot2D('#lab152-poisson-lienzo', { xmin: 0, xmax: 1, ymin: 0, ymax: 1, height: 400, equal: true, axes: false, grid: false });
+    p.draw = function (q) {
+      let m = 0.05; for (let i = 0; i <= N; i++) for (let j = 0; j <= N; j++) m = Math.max(m, Math.abs(phi[i][j]));
+      const esc = Math.min(m, 0.6);
+      q.heatmap(val, { colormap: 'coolwarm', min: -esc, max: esc, res: 3, alpha: 0.85 });
+      const niv = []; for (let k = -6; k <= 6; k++) if (k) niv.push(k * esc / 7);
+      q.contour(val, niv, { color: 'texto', width: 0.8, n: 64 });
+      if (S.campo) {
+        for (let i = 2; i < N - 1; i += 4) for (let j = 2; j < N - 1; j += 4) {
+          const Ex = -(phi[i + 1][j] - phi[i - 1][j]) / (2 * h), Ey = -(phi[i][j + 1] - phi[i][j - 1]) / (2 * h), E = Math.hypot(Ex, Ey);
+          if (E < 1e-6) continue;
+          const l = 0.022; q.arrow(i * h - l * Ex / E, j * h - l * Ey / E, i * h + l * Ex / E, j * h + l * Ey / E, { color: 'texto', width: 1, head: 5, alpha: Math.min(1, 0.25 + 0.15 * Math.log10(1 + E)) });
+        }
+      }
+      q.rect(0, 0, 1, 1, { color: 'gris', width: 3 });
+    };
+    function crearHandles() {
+      p.handles.length = 0;
+      cargas.forEach(function (c) {
+        c.h = p.handle({ x: c.x, y: c.y, r: 8, color: c.q > 0 ? 'rojo' : 'azul', label: c.q > 0 ? '+' : '−',
+          constrain: function (x, y) { return [Math.max(2 * h, Math.min(1 - 2 * h, x)), Math.max(2 * h, Math.min(1 - 2 * h, y))]; },
+          onDrag: function (x, y) { c.x = x; c.y = y; resolver(80); act(); },
+          onEnd: function () { resolver(3000); p.redraw(); act(); } });
+      });
+    }
+    function cargar(nombre) {
+      cargas = PRE[nombre].map(function (c) { return { x: c[0], y: c[1], q: c[2] }; });
+      for (let i = 0; i <= N; i++) phi[i].fill(0);
+      crearHandles(); resolver(3000); p.redraw(); act();
+    }
+    const ui = Viz.panel('#lab152-poisson-panel');
+    ui.select({ label: 'Configuración', options: [['una', 'Una carga en el centro'], ['pared', 'Carga cerca de una pared'], ['dipolo', 'Dipolo'], ['iguales', 'Dos cargas iguales'], ['cuatro', 'Cuadrupolo']], value: S.pre, onChange: function (v) { S.pre = v; cargar(v); } });
+    ui.buttons([{ label: 'Añadir +', onClick: function () { if (cargas.length < 8) { cargas.push({ x: 0.25 + 0.5 * Math.random(), y: 0.25 + 0.5 * Math.random(), q: 1 }); crearHandles(); resolver(3000); p.redraw(); act(); } } },
+      { label: 'Añadir −', onClick: function () { if (cargas.length < 8) { cargas.push({ x: 0.25 + 0.5 * Math.random(), y: 0.25 + 0.5 * Math.random(), q: -1 }); crearHandles(); resolver(3000); p.redraw(); act(); } } },
+      { label: 'Quitar última', onClick: function () { if (cargas.length > 1) { cargas.pop(); crearHandles(); resolver(3000); p.redraw(); act(); } } }]);
+    ui.checkbox({ label: 'Mostrar el campo $\\mathbf E$', value: S.campo, onChange: function (v) { S.campo = v; p.redraw(); } });
+    const L = ui.readouts([['n', 'Cargas'], ['it', 'Iteraciones SOR'], ['r', 'Residuo final'], ['dl', '$\\phi(3h)-\\phi(6h)$ junto a la 1.ª carga'], ['teo', '$\\frac{q}{2\\pi}\\ln 2$']]);
+    function act() {
+      L.set('n', String(cargas.length)); L.set('it', String(its)); L.set('r', fmt(res, 2));
+      const c = cargas[0], i = Math.round(c.x / h), j = Math.round(c.y / h);
+      if (i + 6 <= N) L.set('dl', fmt(phi[i + 3][j] - phi[i + 6][j], 4)); else L.set('dl', '—');
+      L.set('teo', fmt(c.q * Math.LN2 / (2 * Math.PI), 4));
+    }
+    cargar(S.pre);
+  })();
+});
+</script>
+</body>
+</html>

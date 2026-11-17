@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mi progreso · Curso de Física</title>
+<link rel="stylesheet" href="assets/css/curso.css">
+<script src="assets/js/curso-data.js"></script>
+<script src="assets/js/core.js"></script>
+<script src="assets/js/viz.js"></script>
+<script src="assets/js/panel-progreso.js"></script>
+</head>
+<body data-root=".">
+<main class="contenido">
+  <div class="ancho">
+    <div class="migas"><a href="index.html">Inicio</a><span class="sep">›</span><span>Mi progreso</span></div>
+    <h1>Mi progreso</h1>
+    <p class="subtitulo" id="quien">Cargando…</p>
+    <div id="tarjetas"></div>
+    <h2>Evolución de tus resultados</h2>
+    <div class="panel-tarjeta"><div id="grafica"></div></div>
+    <h2>Historial de intentos</h2>
+    <p>Pulsa sobre un intento para ver qué preguntas acertaste y cuáles no.</p>
+    <div class="panel-tarjeta" id="historial"></div>
+    <h2>Avance por módulo</h2>
+    <div id="modulos"></div>
+  </div>
+</main>
+<script>
+Curso.alCargar(function () {
+  const S = Curso.servidor, esc = Curso.esc;
+  function cargar() {
+    const quien = document.getElementById('quien');
+    if (S.usuario) quien.innerHTML = 'Cuenta de <strong>' + esc(S.usuario.nombre) + '</strong> (@' + esc(S.usuario.usuario) + ') · datos guardados en la base de datos del curso. <a href="cuenta.html">Mi cuenta</a>';
+    else if (S.activo) quien.innerHTML = 'Sin sesión: estos datos están guardados solo en este navegador. <a href="cuenta.html?volver=progreso.html">Inicia sesión o crea una cuenta</a> para guardarlos en la base de datos.';
+    else quien.innerHTML = 'Modo sin servidor: datos guardados solo en este navegador. Ejecuta <code>npm start</code> para usar cuentas y base de datos.';
+    const P = Curso.progreso.todo();
+    const est = S.usuario ? Curso.cuenta.api('GET', '/api/estadisticas').catch(function () { return null; }) : Promise.resolve(null);
+    Promise.all([Curso.progreso.intentos(), est]).then(function (r) {
+      const intentos = r[0] || [], e = r[1];
+      PanelProgreso.tarjetas(document.getElementById('tarjetas'), { progreso: P, intentos: intentos, tiempo: e ? e.tiempo_seg : undefined });
+      PanelProgreso.grafica(document.getElementById('grafica'), intentos);
+      PanelProgreso.historial(document.getElementById('historial'), intentos, function (id) { return Curso.progreso.intento(id); }, { nombreArchivo: 'mis-intentos-fisica' });
+      PanelProgreso.modulos(document.getElementById('modulos'), P);
+    }).catch(function (err) {
+      document.getElementById('historial').innerHTML = '<div class="caja cuidado"><p>No se pudieron cargar los intentos: ' + esc(err.message) + '</p></div>';
+    });
+  }
+  if (!S.activo || S.comprobado) cargar(); else { let hecho = false; Curso.on('sesion', function () { if (!hecho) { hecho = true; cargar(); } }); }
+});
+</script>
+</body>
+</html>

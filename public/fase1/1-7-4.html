@@ -1,0 +1,813 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>1.7.4 Métodos numéricos para la física · Curso de Física</title>
+<link rel="stylesheet" href="../assets/css/curso.css">
+<script src="../assets/js/curso-data.js"></script>
+<script src="../assets/js/core.js"></script>
+<script src="../assets/js/num.js"></script>
+<script src="../assets/js/viz.js"></script>
+<script src="../assets/js/quiz.js"></script>
+<script src="../assets/quiz/1-7-4.js"></script>
+</head>
+<body data-id="1.7.4" data-root="..">
+<main class="contenido">
+<article class="ancho leccion">
+
+<header class="leccion-cabecera">
+  <h1>Métodos numéricos para la física</h1>
+  <p class="subtitulo">Diferencias finitas, integradores de ecuaciones diferenciales (Euler, Runge-Kutta, Verlet simpléctico), estabilidad numérica y el método de Monte Carlo: cómo convertir la física en un algoritmo fiable.</p>
+  <div class="chips">
+    <span class="chip">⏱ 3 h</span>
+    <span class="chip">Nivel: fundamentos universitarios</span>
+    <span class="chip">Prerrequisitos: <a href="1-2-1.html">1.2.1 Derivadas y Taylor</a>, <a href="1-5-1.html">1.5.1 EDO</a>, <a href="1-7-2.html">1.7.2 Ley de los grandes números</a></span>
+  </div>
+</header>
+
+<section class="objetivos">
+  <h2>Objetivos de aprendizaje</h2>
+  <ul>
+    <li>Entender la aritmética de <strong>coma flotante</strong> (épsilon de máquina, cancelación) y aproximar derivadas con <strong>diferencias finitas</strong>, equilibrando el error de truncamiento con el de redondeo.</li>
+    <li>Programar los integradores de <strong>Euler, Runge-Kutta (RK2, RK4) y Verlet</strong> y predecir cómo decrece su error al reducir el paso.</li>
+    <li>Analizar la <strong>estabilidad</strong> de un integrador con la ecuación de prueba $y'=\lambda y$, dibujar su región de estabilidad y reconocer los problemas rígidos.</li>
+    <li>Explicar por qué los integradores <strong>simplécticos</strong> conservan la energía a largo plazo en osciladores y órbitas, y los demás no.</li>
+    <li>Estimar integrales con el <strong>método de Monte Carlo</strong>, justificar que su error es $\propto1/\sqrt N$ en cualquier dimensión y muestrear la distribución de Boltzmann con el <strong>algoritmo de Metropolis</strong>.</li>
+  </ul>
+</section>
+
+<!-- ============================ 1. INTUICIÓN ============================ -->
+<section class="etapa" id="intuicion" data-corto="Intuición">
+  <h2>Planteamiento e intuición</h2>
+
+  <p>Quieres simular la Tierra alrededor del Sol durante mil años. La ecuación es sencilla, $\ddot{\mathbf r}=-GM\mathbf r/r^3$, y el ordenador hace mil millones de operaciones por segundo. Escribes el método más obvio: en cada paso de tiempo $h$, avanzas la posición con la velocidad y la velocidad con la aceleración. Al cabo de unas cuantas vueltas la órbita se ha convertido en una espiral y la Tierra escapa del sistema solar. No hay ningún error de programación: el método es <em>inestable</em> para este problema. Cambiando el orden de dos líneas de código (actualizar primero la velocidad y usarla para la posición) la órbita se mantiene cerrada durante millones de vueltas.</p>
+
+  <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Ecuación diferencial y paso de tiempo</span></div>
+    <p>Un punto encima de una letra indica derivada respecto al tiempo: $\dot{\mathbf r}$ es la velocidad y $\ddot{\mathbf r}$ la aceleración. La ecuación $\ddot{\mathbf r}=-GM\mathbf r/r^3$ es una <strong>ecuación diferencial</strong>: no da la posición directamente, sino cómo cambia la velocidad en cada instante (la gravedad del Sol, de masa $M$, tira hacia él con intensidad $GM/r^2$; <a href="1-5-1.html">1.5.1</a>). El ordenador la resuelve a trozos: elige un <strong>paso de tiempo</strong> $h$ pequeño y supone que durante ese intervalo la velocidad y la aceleración apenas cambian. Ejemplo: si un coche está en $x=0$ con $v=20$ m/s, tras $h=0.1$ s estará aproximadamente en $x=0+20\cdot0.1=2$ m. Repitiendo eso millones de veces se reconstruye la trayectoria, y cada repetición comete un pequeño error; esta clase trata de cómo controlarlo.</p>
+  </div>
+
+  <figure class="figura">
+    <div class="fig-grid">
+      <div><div id="fig174-euler"></div><div class="fig-pie">Euler explícito: la energía crece en cada paso</div></div>
+      <div><div id="fig174-simp"></div><div class="fig-pie">Euler simpléctico: el mismo coste, órbita cerrada</div></div>
+      <div><div id="fig174-mc"></div><div class="fig-pie">Monte Carlo: $\pi\approx4\times$ fracción de dardos dentro</div></div>
+    </div>
+    <figcaption>Izquierda y centro: una órbita de Kepler con excentricidad 0.5 integrada 3 vueltas con el mismo paso $h=0.01$ (en unidades en que el periodo es $2\pi$). Solo cambia el orden de las actualizaciones. Derecha: 2000 puntos al azar en un cuadrado; la fracción que cae dentro del cuarto de círculo estima $\pi/4$.</figcaption>
+  </figure>
+
+  <div class="caja intuicion">
+    <div class="caja-titulo">Idea central</div>
+    <p><strong>Discretizar es aproximar, y toda aproximación tiene un error que hay que controlar.</strong> El error de truncamiento disminuye al reducir el paso $h$ como una potencia $h^p$ (el <em>orden</em> del método); el error de redondeo, en cambio, crece al reducir $h$. Hay un paso óptimo.</p>
+    <p><strong>La precisión no basta: el método tiene que respetar la estructura de la física.</strong> Un método de orden alto puede perder energía sistemáticamente; uno de orden bajo pero <em>simpléctico</em> la conserva durante tiempos larguísimos, porque respeta la geometría de la mecánica hamiltoniana.</p>
+    <p><strong>El azar es una herramienta de cálculo.</strong> Promediar una función en $N$ puntos aleatorios da su integral con un error $\sigma/\sqrt N$, sea cual sea la dimensión. Es el único método práctico para integrales en espacios de muchísimas dimensiones, como los de la física estadística.</p>
+  </div>
+
+  <p>Ya has usado estas ideas sin nombrarlas: las reglas del trapecio y de Simpson de <a href="1-2-2.html">1.2.2</a>, el esquema explícito para la ecuación de difusión del Lab 4 de <a href="1-7-2.html">1.7.2</a> y todos los laboratorios del curso, que integran ecuaciones diferenciales con las funciones de <code>Num</code>. Aquí vemos qué hay dentro de esas cajas negras y cuándo fallan. Lo usarás en la dinámica orbital (<a href="../fase2/2-3-1.html">2.3.1</a>), en el caos (<a href="../fase2/2-3-3.html">2.3.3</a>) y en el modelo de Ising (<a href="../fase4/4-3-4.html">4.3.4</a>).</p>
+</section>
+
+<!-- ============================ 2. DESARROLLO ============================ -->
+<section class="etapa" id="desarrollo" data-corto="Desarrollo">
+  <h2>Desarrollo matemático</h2>
+
+  <h3 id="flotante">2.1 Números en coma flotante</h3>
+  <p>Un ordenador representa los números reales con un número finito de bits. El formato estándar (IEEE 754, «doble precisión», el que usa JavaScript) guarda un número como $\pm m\times2^e$ con una mantisa $m$ de 53 bits significativos y un exponente $e$ entre $-1022$ y $1023$. Consecuencias:</p>
+  <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Bits y coma flotante</span></div>
+    <p>Un <strong>bit</strong> es una cifra binaria, $0$ o $1$. La «coma flotante» es la notación científica en base 2: igual que escribimos $6.02\times10^{23}$ (cifras significativas $6.02$, exponente $23$), el ordenador escribe $1.0110\ldots\times2^{e}$. La <em>mantisa</em> son las cifras significativas y el <em>exponente</em> dice dónde va la coma. Ejemplo: $12=1.5\times2^3$. Como solo caben 53 cifras binarias (unas 16 decimales), números tan sencillos como $0.1$ no se pueden guardar exactamente, y en JavaScript $0.1+0.2$ da $0.30000000000000004$. Ese pequeño error de <strong>redondeo</strong> está en todas las cuentas del ordenador.</p>
+  </div>
+  <ul>
+    <li><strong>Precisión relativa finita.</strong> El <em>épsilon de máquina</em> $\varepsilon=2^{-52}\approx2.22\times10^{-16}$ es la distancia de 1 al siguiente número representable. Cada operación introduce un error relativo de hasta $\varepsilon/2$: unas 16 cifras decimales.</li>
+    <li><strong>Rango finito.</strong> De $\sim2\times10^{-308}$ a $\sim1.8\times10^{308}$. Fuera, desbordamiento ($\infty$) o subdesbordamiento ($0$).</li>
+    <li><strong>No asociatividad.</strong> $(10^{16}+1)-10^{16}=0$, pero $10^{16}-10^{16}+1=1$. El orden de las operaciones importa.</li>
+  </ul>
+  <div class="caja cuidado">
+    <div class="caja-titulo">Cancelación catastrófica</div>
+    <p>Restar dos números casi iguales destruye cifras significativas: si coinciden en 12 cifras, la diferencia solo conserva unas 4 correctas. Ejemplo: $f(x)=(1-\cos x)/x^2$ vale $1/2$ cuando $x\to0$, pero para $x=10^{-8}$ el ordenador calcula $\cos x=1$ exactamente (porque $x^2/2=5\times10^{-17}\lt\varepsilon/2$) y devuelve $0$. Reescribiendo $1-\cos x=2\sin^2(x/2)$ se obtiene $0.5$ correcto. La regla: <strong>reformula las expresiones para evitar restar cantidades casi iguales</strong>. Es exactamente lo que ocurre al calcular derivadas numéricas con $h$ muy pequeño.</p>
+  </div>
+
+  <h3 id="diferencias">2.2 Diferencias finitas</h3>
+  <p>La derivada es un límite, $f'(x)=\lim_{h\to0}[f(x+h)-f(x)]/h$; el ordenador no puede tomar límites, así que usa un $h$ pequeño pero finito. ¿Cuánto nos equivocamos? El desarrollo de Taylor (<a href="1-2-1.html">1.2.1</a>) lo dice:</p>
+  $$f(x\pm h)=f(x)\pm hf'(x)+\frac{h^2}{2}f''(x)\pm\frac{h^3}{6}f'''(x)+\frac{h^4}{24}f^{(4)}(x)\pm\cdots$$
+
+  <div class="derivacion" data-revelar>
+    <div class="der-titulo">Errores de truncamiento y de redondeo de las diferencias finitas</div>
+    <div class="paso"><p><strong>Diferencia hacia delante.</strong> Despejando del desarrollo con $+h$:
+      $$D_+f=\frac{f(x+h)-f(x)}{h}=f'(x)+\frac h2f''(x)+\order{h^2}.$$
+      El error de truncamiento es de orden $h$: método de <em>primer orden</em>.</p>
+      <p class="por-que">Despejar significa: restar $f(x)$ a los dos lados del desarrollo y dividir por $h$; los términos que sobran, $\frac h2f''+\frac{h^2}6f'''+\cdots$, son el error. La notación $\order{h^2}$ («del orden de $h^2$») agrupa todos los términos que, para $h$ pequeño, son como $h^2$ o menores. Ejemplo con $f=\sin x$ en $x=1$ y $h=0.1$: $D_+f=(0.891207-0.841471)/0.1=0.4974$, frente a $\cos1=0.5403$; el error $0.043$ coincide con $\frac h2|f''|=0.05\cdot0.841=0.042$.</p></div>
+    <div class="paso"><p><strong>Diferencia centrada.</strong> Restando los desarrollos con $+h$ y $-h$, los términos pares se cancelan:
+      $$D_0f=\frac{f(x+h)-f(x-h)}{2h}=f'(x)+\frac{h^2}{6}f'''(x)+\order{h^4}.$$
+      Con el mismo número de evaluaciones, el error es de <em>segundo orden</em>: dividir $h$ por 10 divide el error por 100.</p>
+      <p class="por-que">Al restar, $f(x)$ y $\frac{h^2}2f''$ aparecen con el mismo signo en los dos desarrollos y se van; $hf'$ y $\frac{h^3}6f'''$ cambian de signo y se duplican, así que $f(x+h)-f(x-h)=2hf'+\frac{h^3}3f'''+\cdots$, y dividiendo por $2h$ sale la fórmula. Con el mismo ejemplo: $(\sin1.1-\sin0.9)/0.2=(0.891207-0.783327)/0.2=0.5394$, con un error de solo $0.0009\approx\frac{h^2}6\cos1$.</p></div>
+    <div class="paso"><p><strong>Segunda derivada.</strong> Sumando los dos desarrollos, se cancelan los impares:
+      $$\frac{f(x+h)-2f(x)+f(x-h)}{h^2}=f''(x)+\frac{h^2}{12}f^{(4)}(x)+\order{h^4}.$$
+      Es el «laplaciano discreto» de la ecuación de difusión (<a href="1-5-2.html">1.5.2</a>).</p></div>
+    <div class="paso"><p><strong>Redondeo.</strong> Cada valor $f(x\pm h)$ lleva un error relativo $\sim\varepsilon$, es decir, absoluto $\sim\varepsilon|f|$. Al restar dos números parecidos ese error no disminuye, y al dividir por $h$ se amplifica: el error de redondeo de la derivada es $\sim\varepsilon|f|/h$, <strong>creciente</strong> al reducir $h$.</p></div>
+    <div class="paso"><p><strong>Paso óptimo.</strong> Para la diferencia centrada, el error total es aproximadamente
+      $$E(h)\approx\frac{h^2}{6}|f'''|+\frac{\varepsilon|f|}{h}.$$
+      Derivando respecto a $h$, $E'(h)=\frac h3|f'''|-\frac{\varepsilon|f|}{h^2}$, e igualando a cero, $h^3=3\varepsilon|f|/|f'''|$: $h^*=\left(3\varepsilon|f|/|f'''|\right)^{1/3}\sim\varepsilon^{1/3}\approx6\times10^{-6}$, con un error mínimo $\sim\varepsilon^{2/3}\approx4\times10^{-11}$. Para la diferencia hacia delante, $h^*\sim\sqrt\varepsilon\approx10^{-8}$ y el error mínimo $\sim\sqrt\varepsilon\approx10^{-8}$.</p>
+      <p class="por-que">En un gráfico log-log del error frente a $h$ se ve una «V»: a la derecha domina el truncamiento (pendiente $+p$), a la izquierda el redondeo (pendiente $-1$). Es el Lab 2.</p></div>
+  </div>
+
+  <h4>Extrapolación de Richardson</h4>
+  <p>Si sabemos que $D(h)=f'+ch^2+\order{h^4}$, podemos combinar dos pasos para cancelar el término $ch^2$: $D(h/2)=f'+ch^2/4+\cdots$, de modo que
+  $$\frac{4D(h/2)-D(h)}{3}=f'+\order{h^4}.$$
+  Desarrollado, da la fórmula de cinco puntos $f'\approx[8(f_{1}-f_{-1})-(f_{2}-f_{-2})]/(12h)$, con $f_k=f(x+kh)$. La misma idea, aplicada a la regla del trapecio, genera la de Simpson (recuerda <a href="1-2-2.html">1.2.2</a>) y el método de Romberg.</p>
+
+  <h3 id="edo">2.3 Integradores de ecuaciones diferenciales ordinarias</h3>
+  <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">EDO y sistema de primer orden</span></div>
+    <p>Una <strong>ecuación diferencial ordinaria</strong> (EDO) relaciona una función de una sola variable, aquí el tiempo, con sus derivadas (<a href="1-5-1.html">1.5.1</a>). Si aparece la derivada segunda, como en $\ddot x=a(x)$, se puede trocear en dos ecuaciones con derivadas primeras introduciendo la velocidad: $\dot x=v$ y $\dot v=a(x)$. Agrupando las incógnitas en una lista (un vector) $\mathbf y=(x,v)$, todo se escribe como $\dot{\mathbf y}=\mathbf f(t,\mathbf y)$, donde $\mathbf f$ da la «velocidad de cambio» de cada componente. Ejemplo, el muelle $\ddot x=-x$: $\mathbf f(x,v)=(v,-x)$; en el estado $(1,0)$ vale $(0,-1)$: la posición aún no cambia y la velocidad empieza a hacerse negativa. El subíndice $n$ en $\mathbf y_n$ numera los pasos: $t_n=t_0+nh$.</p>
+  </div>
+  <p>Toda EDO puede escribirse como un sistema de primer orden $\dot{\mathbf y}=\mathbf f(t,\mathbf y)$. Para la segunda ley de Newton, $\ddot x=a(x)$, basta tomar $\mathbf y=(x,v)$ y $\mathbf f=(v,a(x))$. Dado $\mathbf y_n\approx\mathbf y(t_n)$, un integrador calcula $\mathbf y_{n+1}\approx\mathbf y(t_n+h)$.</p>
+
+  <h4>Euler explícito</h4>
+  <p>La idea más simple: seguir la tangente durante un paso, $\mathbf y_{n+1}=\mathbf y_n+h\,\mathbf f(t_n,\mathbf y_n)$. Comparando con Taylor, $\mathbf y(t+h)=\mathbf y+h\dot{\mathbf y}+\tfrac{h^2}{2}\ddot{\mathbf y}+\cdots$, el <strong>error local</strong> (de un paso) es $\order{h^2}$. Para llegar a un tiempo fijo $t$ hacen falta $t/h$ pasos, y los errores locales se acumulan: el <strong>error global</strong> es $\order{h}$. Euler es un método de primer orden.</p>
+  <p>Ejemplo: $\dot y=-y$ con $y(0)=1$, cuya solución exacta es $\e^{-t}$. Con $h=0.1$, Euler da $y_1=1+0.1\cdot(-1)=0.9$, frente a $\e^{-0.1}=0.9048$ (error local $0.0048\approx h^2/2$). Al llegar a $t=1$ tras $10$ pasos, $y_{10}=0.9^{10}=0.349$ frente a $\e^{-1}=0.368$: un error global de $0.019$, que con $h=0.05$ baja a la mitad.</p>
+
+  <h4>Runge-Kutta</h4>
+  <p>Los métodos de Runge-Kutta evalúan la pendiente en varios puntos intermedios del paso y los combinan para cancelar términos de Taylor. El de punto medio (RK2) avanza medio paso con Euler y usa la pendiente allí: $\mathbf k_1=\mathbf f(t_n,\mathbf y_n)$, $\mathbf y_{n+1}=\mathbf y_n+h\,\mathbf f(t_n+\tfrac h2,\mathbf y_n+\tfrac h2\mathbf k_1)$; es de orden 2. El clásico de cuarto orden es el caballo de batalla de la física computacional:</p>
+  <div class="ec-clave"><span class="ec-nombre">Runge-Kutta de cuarto orden (RK4)</span>
+    $$\begin{aligned}\mathbf k_1&=\mathbf f(t_n,\mathbf y_n), & \mathbf k_2&=\mathbf f\!\left(t_n+\tfrac h2,\ \mathbf y_n+\tfrac h2\mathbf k_1\right),\\ \mathbf k_3&=\mathbf f\!\left(t_n+\tfrac h2,\ \mathbf y_n+\tfrac h2\mathbf k_2\right), & \mathbf k_4&=\mathbf f(t_n+h,\ \mathbf y_n+h\mathbf k_3),\end{aligned}\qquad \mathbf y_{n+1}=\mathbf y_n+\frac h6(\mathbf k_1+2\mathbf k_2+2\mathbf k_3+\mathbf k_4)$$
+  </div>
+  <p>Su error global es $\order{h^4}$: dividir el paso por 2 reduce el error 16 veces, con 4 evaluaciones de $\mathbf f$ por paso. (Para $\mathbf f$ independiente de $\mathbf y$, RK4 se reduce a la regla de Simpson.) Los integradores <em>adaptativos</em> (como el Dormand-Prince que ofrece <code>Num.rk45</code>) estiman el error en cada paso comparando dos fórmulas de órdenes distintos y ajustan $h$ automáticamente.</p>
+
+  <div class="tabla-scroll"><table>
+    <thead><tr><th>Método</th><th>Evaluaciones de $\mathbf f$ por paso</th><th>Error global</th><th>Al dividir $h$ por 10, el error…</th><th>¿Simpléctico?</th></tr></thead>
+    <tbody>
+      <tr><td>Euler explícito</td><td>1</td><td>$\order{h}$</td><td>÷10</td><td>no</td></tr>
+      <tr><td>Euler simpléctico</td><td>1</td><td>$\order{h}$</td><td>÷10</td><td>sí</td></tr>
+      <tr><td>Verlet (velocidad)</td><td>1 (reutilizando la aceleración)</td><td>$\order{h^2}$</td><td>÷100</td><td>sí</td></tr>
+      <tr><td>RK2 (punto medio)</td><td>2</td><td>$\order{h^2}$</td><td>÷100</td><td>no</td></tr>
+      <tr><td>RK4</td><td>4</td><td>$\order{h^4}$</td><td>÷10 000</td><td>no</td></tr>
+    </tbody>
+  </table></div>
+
+  <h3 id="estabilidad">2.4 Estabilidad numérica</h3>
+  <p>El orden describe qué ocurre cuando $h\to0$. Pero en la práctica $h$ es finito, y la pregunta es otra: ¿los errores se amortiguan o se amplifican de paso en paso? Para responderla se usa la <strong>ecuación de prueba</strong> $y'=\lambda y$, con $\lambda\in\C$ (localmente, cualquier sistema lineal se descompone en modos de este tipo con $\lambda$ los autovalores; $\operatorname{Re}\lambda\lt0$ describe una desintegración y $\lambda=\pm\ii\omega$ una oscilación).</p>
+  <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Ecuación de prueba con $\lambda$ complejo</span></div>
+    <p>La solución exacta de $y'=\lambda y$ es $y=y_0\e^{\lambda t}$. Si $\lambda=-2$, decae como $\e^{-2t}$ (una desintegración); si $\lambda=\ii\omega$ es imaginario puro, $\e^{\ii\omega t}=\cos\omega t+\ii\sin\omega t$ gira sin crecer ni decrecer (una oscilación; números complejos en <a href="1-1-3.html">1.1.3</a>). $\C$ es el conjunto de los números complejos, $\operatorname{Re}\lambda$ su parte real y $|R|$ el módulo, la distancia al origen en el plano complejo. Los <em>autovalores</em> de un sistema lineal son los ritmos $\lambda$ de sus modos independientes (<a href="1-3-3.html">1.3.3</a>): un sistema de muelles acoplados, por ejemplo, se descompone en oscilaciones independientes con sus propias $\lambda=\pm\ii\omega_k$. Por eso basta estudiar una sola de estas ecuaciones.</p>
+  </div>
+  <p>Aplicado a ella, cualquiera de nuestros métodos da $y_{n+1}=R(z)\,y_n$ con $z=h\lambda$; $R$ es el <strong>factor de amplificación</strong>. Por ejemplo, Euler: $y_{n+1}=y_n+h\lambda y_n$, luego $R(z)=1+z$. La solución numérica es $y_n=R(z)^ny_0$ y no explota si $|R(z)|\le1$. El conjunto de $z$ que cumplen esto es la <strong>región de estabilidad</strong>:</p>
+  <div class="ec-clave"><span class="ec-nombre">Factores de amplificación</span>
+    $$R_{\text{Euler}}=1+z,\qquad R_{\text{implícito}}=\frac{1}{1-z},\qquad R_{\text{RK2}}=1+z+\frac{z^2}{2},\qquad R_{\text{RK4}}=1+z+\frac{z^2}{2}+\frac{z^3}{6}+\frac{z^4}{24}$$
+  </div>
+  <p>Los de Runge-Kutta son los primeros términos de la serie de $\e^z$, la solución exacta tras un paso. La región de Euler es el disco de radio 1 centrado en $z=-1$. Para una desintegración ($\lambda=-k$ real), Euler es estable solo si $h\lt2/k$: entonces $R=1-hk$ está entre $-1$ y $1$. Ejemplo con $k=10$: si $h=0.1$, $R=0$ y la solución numérica cae a cero en un paso (tosco, pero acotado); si $h=0.3$, $R=-2$ y $y_n=(-2)^ny_0$ oscila y se duplica en cada paso, aunque la solución exacta decae. El <strong>Euler implícito</strong>, $y_{n+1}=y_n+h\lambda y_{n+1}$, es estable en todo el semiplano $\operatorname{Re}z\lt0$ (se dice que es <em>A-estable</em>).</p>
+  <div class="caja aplicacion">
+    <div class="caja-titulo">Problemas rígidos</div>
+    <p>Un sistema es <strong>rígido</strong> cuando tiene escalas de tiempo muy distintas: una reacción química con una especie que se equilibra en microsegundos y otra que evoluciona en horas, o un circuito con constantes $RC$ muy diferentes. La componente rápida (con $|\lambda|$ grande) obliga a un explícito a usar $h\lt2/|\lambda|$ durante toda la simulación, aunque esa componente se haya extinguido hace mucho. Los métodos implícitos permiten pasos adaptados a la escala lenta, a cambio de resolver una ecuación (a veces un sistema no lineal) en cada paso.</p>
+  </div>
+
+  <h4>Euler y el oscilador: siempre inestable</h4>
+  <div class="derivacion" data-revelar>
+    <div class="der-titulo">La energía de Euler crece en cada paso</div>
+    <div class="paso"><p>Oscilador $\ddot x=-\omega^2x$. Con $\mathbf y=(x,v)$, Euler explícito da
+      $$x_{n+1}=x_n+hv_n,\qquad v_{n+1}=v_n-h\omega^2x_n .$$</p></div>
+    <div class="paso"><p>Calculamos la energía (por unidad de masa) $E=\tfrac12v^2+\tfrac12\omega^2x^2$ tras el paso:
+      $$2E_{n+1}=(v_n-h\omega^2x_n)^2+\omega^2(x_n+hv_n)^2 .$$</p></div>
+    <div class="paso"><p>Al desarrollar, los productos cruzados $-2h\omega^2x_nv_n$ y $+2h\omega^2x_nv_n$ se cancelan, y queda
+      $$2E_{n+1}=v_n^2(1+h^2\omega^2)+\omega^2x_n^2(1+h^2\omega^2)\ \Longrightarrow\ E_{n+1}=(1+\omega^2h^2)\,E_n .$$</p>
+      <p class="por-que">Es $|R(\ii\omega h)|^2=|1+\ii\omega h|^2=1+\omega^2h^2\gt1$: el eje imaginario está fuera del disco de estabilidad de Euler, para cualquier $h$.</p></div>
+    <div class="paso"><p>Tras $n$ pasos, $E_n=(1+\omega^2h^2)^nE_0\approx\e^{n\omega^2h^2}E_0=\e^{\omega^2ht}E_0$: crecimiento exponencial con el tiempo físico. Reducir $h$ solo lo retrasa.</p></div>
+  </div>
+
+  <h3 id="simplecticos">2.5 Integradores simplécticos: Verlet</h3>
+  <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Espacio de fases, hamiltoniano y determinante</span></div>
+    <p>El <strong>espacio de fases</strong> es un plano cuyos ejes son la posición $q$ y el momento $p=mv$: cada punto es un estado completo del sistema. Un oscilador recorre en él una elipse, siempre la misma porque su energía se conserva. El <strong>hamiltoniano</strong> $H(q,p)$ es la energía escrita en función de esas variables (para el oscilador, $H=p^2/2m+\tfrac12m\omega^2q^2$), y de él salen las ecuaciones del movimiento (lo estudiarás en <a href="../fase2/2-2-4.html">2.2.4</a>). Un paso lineal de un integrador es una <strong>matriz</strong> $2\times2$ que transforma $(x,v)$ en el nuevo estado, y su <strong>determinante</strong> $\det\begin{pmatrix}a&b\\c&d\end{pmatrix}=ad-bc$ es el factor por el que multiplica las áreas (<a href="1-3-1.html">1.3.1</a>). Ejemplo: $\begin{pmatrix}2&0\\0&1\end{pmatrix}$ estira al doble en horizontal y tiene determinante $2$: un cuadrado de área $1$ pasa a tener área $2$.</p>
+  </div>
+  <p>En mecánica hamiltoniana (<a href="../fase2/2-2-4.html">2.2.4</a>) el flujo en el espacio de fases $(q,p)$ conserva las áreas (teorema de Liouville): un conjunto de condiciones iniciales se deforma pero no cambia de área. Las transformaciones con esta propiedad se llaman <strong>simplécticas</strong>. Euler no lo es: en el oscilador, su paso es la matriz $\begin{pmatrix}1&h\\-\omega^2h&1\end{pmatrix}$, de determinante $1+\omega^2h^2\gt1$, que agranda las áreas (y con ellas la energía).</p>
+  <p>El <strong>Euler simpléctico</strong> actualiza primero la velocidad y usa la nueva velocidad para la posición: $v_{n+1}=v_n+ha(x_n)$, $x_{n+1}=x_n+hv_{n+1}$. Para el oscilador su matriz es $\begin{pmatrix}1-\omega^2h^2&h\\-\omega^2h&1\end{pmatrix}$, de determinante exactamente $1$. No conserva la energía exacta, pero sí una cantidad muy próxima: $v^2+\omega^2x^2-h\omega^2xv$ es <em>exactamente</em> constante. Compruébalo: llama $Q=v^2+\omega^2x^2-h\omega^2xv$ y usa $x_{n+1}=x_n+hv_{n+1}$. Los dos últimos términos de $Q_{n+1}$ son $\omega^2x_{n+1}(x_{n+1}-hv_{n+1})=\omega^2x_{n+1}x_n=\omega^2x_n^2+h\omega^2x_nv_{n+1}$; sumando $v_{n+1}^2$ queda $Q_{n+1}=v_{n+1}(v_{n+1}+h\omega^2x_n)+\omega^2x_n^2=v_{n+1}v_n+\omega^2x_n^2$, y como $v_{n+1}=v_n-h\omega^2x_n$, eso es $v_n^2-h\omega^2x_nv_n+\omega^2x_n^2=Q_n$. Por eso el error en la energía oscila y nunca crece.</p>
+
+  <div class="derivacion" data-revelar>
+    <div class="der-titulo">El método de Verlet</div>
+    <div class="paso"><p>Sumamos los desarrollos de Taylor de $x(t+h)$ y $x(t-h)$; los términos impares se cancelan:
+      $$x(t+h)+x(t-h)=2x(t)+h^2\ddot x(t)+\order{h^4}.$$</p></div>
+    <div class="paso"><p>Con $\ddot x=a(x)$ obtenemos la forma original de Verlet (1967):
+      $$x_{n+1}=2x_n-x_{n-1}+h^2a(x_n),$$
+      con error local $\order{h^4}$ y global $\order{h^2}$. Es simétrica en el tiempo: si intercambias $n+1$ y $n-1$ la ecuación no cambia, así que el método es <strong>reversible</strong>, como las leyes de Newton.</p></div>
+    <div class="paso"><p>La forma equivalente con velocidades (<em>velocity Verlet</em>), más cómoda:
+      $$x_{n+1}=x_n+hv_n+\frac{h^2}{2}a_n,\qquad v_{n+1}=v_n+\frac h2\,(a_n+a_{n+1}),$$
+      con una sola evaluación nueva de la fuerza por paso ($a_{n+1}$ se reutiliza en el siguiente).</p></div>
+    <div class="paso"><p>Estabilidad en el oscilador: sustituyendo $x_n=r^n$ en $x_{n+1}-2x_n+x_{n-1}=-\omega^2h^2x_n$ se obtiene $r^2-(2-\omega^2h^2)r+1=0$. El producto de las raíces es 1; son complejas de módulo 1 (oscilación sin crecimiento) si $|2-\omega^2h^2|\le2$, es decir, si
+      $$\omega h\le2 .$$
+      Por encima, una raíz tiene módulo mayor que 1 y la solución explota.</p></div>
+  </div>
+
+  <p>¿Por qué conservan tan bien la energía los métodos simplécticos? Se puede demostrar (análisis de error regresivo) que un integrador simpléctico aplicado a $H$ sigue <em>exactamente</em> la evolución de un «hamiltoniano sombra» $\tilde H=H+\order{h^p}$. Como $\tilde H$ se conserva exactamente, la energía verdadera solo oscila alrededor de su valor inicial con amplitud $\order{h^p}$, sin deriva, durante tiempos exponencialmente largos. Un RK4 es mucho más preciso a corto plazo, pero no es simpléctico: su error de energía es diminuto y <strong>crece sin parar</strong> (secularmente). En una simulación de dinámica molecular con millones de pasos, o en la evolución del sistema solar durante millones de años, gana el simpléctico. Lo comprobarás en el Lab 1.</p>
+
+  <div class="caja cuidado">
+    <div class="caja-titulo">Conservar la energía no es ser exacto</div>
+    <p>Un integrador simpléctico conserva casi perfectamente la energía de una órbita, pero acumula un error de <em>fase</em>: el planeta va por la órbita correcta, pero adelantado o retrasado. En una órbita excéntrica integrada con Verlet verás además que la elipse precesa lentamente. Para predecir <em>dónde</em> estará un planeta dentro de cien años hace falta un paso pequeño (o un método de orden alto); para estudiar la estabilidad a largo plazo, un método simpléctico.</p>
+  </div>
+
+  <h3 id="montecarlo">2.6 El método de Monte Carlo</h3>
+  <p>Queremos calcular $I=\int_Vf(\mathbf x)\,\dd^d\mathbf x$ en una región de volumen $V$ en $d$ dimensiones. (La notación $\dd^d\mathbf x$ abrevia $\dd x_1\,\dd x_2\cdots\dd x_d$: en $d=2$ es una integral de área, en $d=3$ de volumen; <a href="1-2-4.html">1.2.4</a>.) Si $\mathbf X$ es un punto uniforme en $V$, con densidad $1/V$ (<a href="1-7-1.html">1.7.1</a>), entonces $\langle f(\mathbf X)\rangle=I/V$. La ley de los grandes números (<a href="1-7-2.html">1.7.2</a>) dice que la media de $f$ en $N$ puntos aleatorios converge a ese valor esperado:</p>
+  <div class="derivacion" data-revelar>
+    <div class="der-titulo">El error de Monte Carlo no depende de la dimensión</div>
+    <div class="paso"><p>Estimador: $\hat I_N=\dfrac VN\sum_{i=1}^Nf(\mathbf X_i)$, con $\mathbf X_i$ uniformes e independientes. Por linealidad, $\langle\hat I_N\rangle=V\langle f\rangle=I$: es insesgado.</p></div>
+    <div class="paso"><p>Su varianza, por independencia (1.7.2):
+      $$\operatorname{Var}\hat I_N=\frac{V^2}{N^2}\cdot N\operatorname{Var}f=\frac{V^2\sigma_f^2}{N},\qquad \sigma_{\hat I}=\frac{V\sigma_f}{\sqrt N}.$$</p></div>
+    <div class="paso"><p>El error disminuye como $N^{-1/2}$ <strong>para cualquier $d$</strong>. Además se estima con los mismos datos, usando la varianza muestral de los $f(\mathbf X_i)$, y por el TCL $\hat I_N$ es gaussiano: el resultado viene con su barra de error.</p></div>
+    <div class="paso"><p>Comparación con una cuadrícula: con $N$ puntos en $d$ dimensiones, hay $N^{1/d}$ por eje y la separación es $h\sim N^{-1/d}$. Una regla de orden $p$ tiene error $h^p\sim N^{-p/d}$. Simpson ($p=4$) gana a Monte Carlo solo si $4/d\gt1/2$, es decir, $d\lt8$. En la mecánica estadística de $10^{23}$ partículas, $d\sim10^{23}$: no hay alternativa.</p>
+      <p class="por-que">Es la «maldición de la dimensión»: una cuadrícula con solo 10 puntos por eje en 30 dimensiones tiene $10^{30}$ puntos.</p></div>
+  </div>
+  <div class="ec-clave"><span class="ec-nombre">Integración de Monte Carlo</span>
+    $$\int_Vf\,\dd^d\mathbf x\approx\frac VN\sum_{i=1}^Nf(\mathbf X_i)\ \pm\ \frac{V\sigma_f}{\sqrt N}$$
+  </div>
+  <p><strong>Ejemplo: $\pi$ con dardos.</strong> Lanza $N$ puntos uniformes en el cuadrado $[0,1]^2$ y cuenta cuántos caen en el cuarto de círculo $x^2+y^2\lt1$. Cada dardo es una indicadora con $p=\pi/4$, así que $\hat\pi=4\cdot\frac{\text{aciertos}}{N}$ tiene $\sigma=4\sqrt{p(1-p)/N}=1.64/\sqrt N$. Para tres decimales ($\sigma\approx5\times10^{-4}$) hacen falta unos $10^7$ dardos: Monte Carlo es poco eficiente en dimensión baja, pero imbatible en dimensión alta.</p>
+
+  <h4>Muestreo por importancia</h4>
+  <p>Si $f$ está concentrada en una región pequeña, la mayoría de los puntos uniformes se desperdician. Se pueden sortear los puntos con una densidad $g$ parecida a $|f|$ y promediar $f/g$: $\int f=\langle f/g\rangle_g$. Si $g\propto|f|$ la varianza sería nula. En física estadística, el integrando relevante está dominado por el factor de Boltzmann $\e^{-E/k_BT}$, que en un sistema grande es enormemente picudo: hay que muestrear directamente la distribución de Boltzmann.</p>
+
+  <h4>El algoritmo de Metropolis</h4>
+  <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Espín, factor de Boltzmann y cadena de Markov</span></div>
+    <p>Un <strong>espín</strong> es, a efectos de este modelo, una diminuta brújula atómica que solo puede apuntar arriba ($s=+1$) o abajo ($s=-1$); un imán es un material en el que la mayoría apuntan igual. En equilibrio a temperatura $T$, un estado de energía $E$ aparece con probabilidad proporcional al <strong>factor de Boltzmann</strong> $\e^{-E/k_BT}$ (lo deducirás en la Fase 4): los estados de energía baja son más probables, y tanto más cuanto más frío. Ejemplo: si un estado tiene una energía $k_BT$ mayor que otro, es $\e^{-1}=0.37$ veces menos probable. La constante que normaliza esas probabilidades es la <strong>función de partición</strong> $Z=\sum_a\e^{-\beta E_a}$, imposible de calcular sumando cuando hay $2^{100}$ configuraciones. Una <strong>cadena de Markov</strong> es una sucesión de estados en la que cada paso se sortea mirando solo el estado actual, como un caminante aleatorio de <a href="1-7-2.html">1.7.2</a>.</p>
+  </div>
+  <p>¿Cómo sortear configuraciones de un sistema con probabilidad $P(a)\propto\e^{-\beta E_a}$, $\beta=1/k_BT$, si ni siquiera conocemos la constante de normalización (la función de partición)? Metropolis, Rosenbluth, Rosenbluth, Teller y Teller (1953) propusieron una cadena de Markov: desde la configuración actual $a$, se propone un cambio pequeño a $b$ (por ejemplo, girar un espín) y se acepta con probabilidad</p>
+  $$W(a\to b)=\min\!\left(1,\ \e^{-\beta(E_b-E_a)}\right).$$
+  <p>Los cambios que bajan la energía se aceptan siempre; los que la suben, a veces: si $\beta(E_b-E_a)=2$, con probabilidad $\e^{-2}=0.14$ (en la práctica se sortea un número uniforme $u\in[0,1)$ y se acepta si $u\lt0.14$). Se cumple el <strong>balance detallado</strong>: si $E_b\gt E_a$, $P(a)W(a\to b)=\frac{\e^{-\beta E_a}}{Z}\e^{-\beta(E_b-E_a)}=\frac{\e^{-\beta E_b}}{Z}\cdot1=P(b)W(b\to a)$. Así, el flujo de probabilidad de $a$ a $b$ iguala al de $b$ a $a$ y la distribución de Boltzmann es estacionaria; bajo condiciones generales (que la cadena pueda llegar a cualquier configuración), la cadena converge a ella. Solo intervienen <em>diferencias</em> de energía: la función de partición nunca hace falta.</p>
+  <div class="caja aplicacion">
+    <div class="caja-titulo">El modelo de Ising</div>
+    <p>Espines $s_i=\pm1$ en una red cuadrada, con energía $E=-J\sum_{\langle ij\rangle}s_is_j$ (suma sobre vecinos próximos). A temperatura baja los espines se alinean (ferromagnetismo); a alta, el desorden térmico gana. En 2D, Onsager (1944) demostró que hay una transición de fase en $k_BT_c=2J/\ln(1+\sqrt2)\approx2.269\,J$. Con Metropolis lo puedes ver en el Lab 5: es el método con el que se estudian hoy los fenómenos críticos (<a href="../fase4/4-3-4.html">4.3.4</a>).</p>
+  </div>
+</section>
+
+<!-- ============================ 3. LABORATORIO ============================ -->
+<section class="etapa" id="laboratorio" data-corto="Laboratorio">
+  <h2>Laboratorio interactivo</h2>
+  <p>Cinco experimentos numéricos: cuatro integradores frente a frente en un oscilador y en una órbita, la «V» del error de la derivada numérica, Monte Carlo en varias dimensiones, el mapa de estabilidad de los integradores y una simulación de Metropolis del modelo de Ising.</p>
+
+  <div class="lab" id="lab174-integ">
+    <div class="lab-cabecera"><span class="lab-etq">Lab 1</span><span class="lab-titulo">Cuatro integradores: oscilador y órbita de Kepler</span></div>
+    <div class="lab-cuerpo">
+      <div class="lab-lienzo doble"><div id="lab174-integ-tray"></div><div id="lab174-integ-energia"></div></div>
+      <div class="lab-panel" id="lab174-integ-panel"></div>
+    </div>
+    <div class="lab-guia">
+      <p><strong>Qué observar:</strong> los cuatro métodos integran el mismo sistema con el mismo paso $h$. A la izquierda, la trayectoria (en el espacio de fases $(x,v)$ para el oscilador; en el plano de la órbita para Kepler, con la solución exacta discontinua). A la derecha, el error relativo de la energía, $\log_{10}|\Delta E/E_0|$, frente al tiempo medido en periodos.</p>
+      <ul>
+        <li><em>Oscilador, $h=0.1$</em>: Euler describe una espiral hacia fuera; su error crece como $(1+h^2)^n$, una recta en esta escala. Euler simpléctico y Verlet tienen un error que oscila y no crece. RK4 empieza con un error minúsculo, pero crece lentamente sin parar.</li>
+        <li>Divide $h$ por 2: el error de Verlet baja un factor 4 (orden 2) y el de RK4, un factor 16 en el mismo tiempo (orden 4).</li>
+        <li><em>Kepler</em> ($e=0.6$): Euler escapa en pocas vueltas; RK4 pierde energía poco a poco (la órbita se encoge); Verlet mantiene la energía pero la elipse precesa. Con $h=0.05$, el simpléctico de primer orden ya es cualitativamente mejor que Euler con un paso diez veces menor.</li>
+        <li>Con el oscilador y $h\gt2$ (fuera de la región $\omega h\le2$), Verlet explota: la estabilidad tiene un límite incluso para los simplécticos.</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="lab" id="lab174-deriv">
+    <div class="lab-cabecera"><span class="lab-etq">Lab 2</span><span class="lab-titulo">El error de la derivada numérica: truncamiento frente a redondeo</span></div>
+    <div class="lab-cuerpo">
+      <div class="lab-lienzo" id="lab174-deriv-lienzo"></div>
+      <div class="lab-panel" id="lab174-deriv-panel"></div>
+    </div>
+    <div class="lab-guia">
+      <p><strong>Qué observar:</strong> $\log_{10}$ del error absoluto de cuatro fórmulas de diferencias finitas frente a $\log_{10}h$, de $h=10^{-16}$ a $h=1$. Las rectas discontinuas son las estimaciones de truncamiento (pendiente $+p$) y de redondeo $\varepsilon|f|/h$ (pendiente $-1$).</p>
+      <ul>
+        <li>Diferencia hacia delante: el error baja con pendiente 1 hasta $h\approx10^{-8}$ y luego sube con pendiente $-1$. El mejor resultado tiene solo unas 8 cifras correctas.</li>
+        <li>Diferencia centrada: pendiente 2, mínimo en $h\approx10^{-5}$ con un error de $\sim10^{-11}$. Richardson (cinco puntos): pendiente 4, mínimo en $h\approx10^{-3}$, error $\sim10^{-13}$.</li>
+        <li>Segunda derivada: el redondeo crece como $\varepsilon/h^2$; el mejor $h$ es $\sim10^{-4}$ y no se consiguen más de 8 cifras.</li>
+        <li>Activa la <strong>precisión simple</strong> (32 bits, $\varepsilon=1.2\times10^{-7}$): toda la «V» se desplaza y la derivada hacia delante no pasa de 3 o 4 cifras. Por eso la física numérica usa doble precisión.</li>
+        <li>Pulsa «Barrer $h$» y mira cómo la aproximación $D(h)$ se acerca al valor exacto y luego se degrada en ruido.</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="lab" id="lab174-mc">
+    <div class="lab-cabecera"><span class="lab-etq">Lab 3</span><span class="lab-titulo">Monte Carlo: π y el volumen de la esfera en d dimensiones</span></div>
+    <div class="lab-cuerpo">
+      <div class="lab-lienzo doble"><div id="lab174-mc-dardos"></div><div id="lab174-mc-error"></div></div>
+      <div class="lab-panel" id="lab174-mc-panel"></div>
+    </div>
+    <div class="lab-guia">
+      <p><strong>Qué observar:</strong> se lanzan puntos uniformes en el cubo $[-1,1]^d$ y se cuenta la fracción que cae en la bola unidad; el volumen estimado es $2^d\times$ fracción (para $d=2$, el área $\pi$). A la izquierda, los primeros 3000 puntos proyectados en las dos primeras coordenadas (verde: dentro; rojo: fuera). A la derecha, el error relativo frente a $N$ en escala log-log: la trayectoria de la estimación (azul), la predicción $\sqrt{(1-p)/(pN)}$ (discontinua) y el error de una cuadrícula regular con el mismo número de puntos (rojo).</p>
+      <ul>
+        <li>Con $d=2$, el error de Monte Carlo sigue la recta de pendiente $-1/2$, con fluctuaciones. La cuadrícula es mejor (pendiente $\approx-3/4$ para una frontera curva en 2D).</li>
+        <li>Sube a $d=6$ u $8$: la pendiente de Monte Carlo sigue siendo $-1/2$, pero la cuadrícula se vuelve inútil: con $10^6$ puntos solo hay $10^{6/d}$ por eje.</li>
+        <li>En $d$ alto casi todos los puntos caen fuera: la bola ocupa una fracción ínfima del cubo ($V_{10}/2^{10}=0.0025$). El error relativo aumenta con $1/p$, pero sigue bajando como $1/\sqrt N$. Es un motivo para el muestreo por importancia.</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="lab" id="lab174-estab">
+    <div class="lab-cabecera"><span class="lab-etq">Lab 4</span><span class="lab-titulo">Regiones de estabilidad en el plano complejo</span></div>
+    <div class="lab-cuerpo">
+      <div class="lab-lienzo doble"><div id="lab174-estab-plano"></div><div id="lab174-estab-sol"></div></div>
+      <div class="lab-panel" id="lab174-estab-panel"></div>
+    </div>
+    <div class="lab-guia">
+      <p><strong>Qué observar:</strong> a la izquierda, $\log_{10}|R(z)|$ en el plano $z=h\lambda$: azul donde $|R|\lt1$ (estable), rojo donde $|R|\gt1$; la curva gruesa es la frontera $|R|=1$. Arrastra el punto $z$. A la derecha, la parte real de la solución numérica $y_n=R(z)^n$ (puntos) frente a la exacta $\e^{\lambda t}$ con $t=nh$ (curva).</p>
+      <ul>
+        <li>Euler: con $z=-1.5$ (desintegración con $h=1.5/k$) la solución numérica oscila pero decae; con $z=-2.5$, oscila y crece aunque la exacta decae. Es la condición $h\lt2/k$.</li>
+        <li>Pon $z$ sobre el eje imaginario (oscilador, $z=\ii\omega h$): con Euler siempre crece; con RK4 es estable hasta $|z|\approx2.83$ (aunque con un leve amortiguamiento numérico); el implícito amortigua artificialmente.</li>
+        <li>El Euler implícito es estable en todo el semiplano izquierdo, y también en parte del derecho: allí amortigua soluciones que en realidad crecen.</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="lab" id="lab174-ising">
+    <div class="lab-cabecera"><span class="lab-etq">Lab 5</span><span class="lab-titulo">Algoritmo de Metropolis: el modelo de Ising en 2D</span></div>
+    <div class="lab-cuerpo">
+      <div class="lab-lienzo doble"><div id="lab174-ising-red"></div><div id="lab174-ising-serie"></div></div>
+      <div class="lab-panel" id="lab174-ising-panel"></div>
+    </div>
+    <div class="lab-guia">
+      <p><strong>Qué observar:</strong> red de $48\times48$ espines con condiciones periódicas (azul: $+1$; gris: $-1$). En cada barrido se proponen $2304$ giros de espín al azar, aceptados con la regla de Metropolis. A la derecha, la magnetización $|m|$ y la energía por espín $-e/2$ (normalizada a 1 en el estado fundamental) frente al número de barridos.</p>
+      <ul>
+        <li>A $T=1.5\,J/k_B$, partiendo de espines al azar, se forman dominios que crecen lentamente; al final la red se ordena ($|m|\approx0.99$, el valor de Onsager-Yang).</li>
+        <li>A $T=3.5$, la red permanece desordenada: $|m|$ fluctúa cerca de 0 (con fluctuaciones del orden de $1/\sqrt N$, 1.7.2).</li>
+        <li>Cerca de $T_c=2.269$ aparecen dominios de todos los tamaños y las fluctuaciones de $m$ son enormes: es el punto crítico, donde la ley $1/\sqrt N$ deja de valer porque las correlaciones abarcan todo el sistema.</li>
+        <li>Mira la tasa de aceptación: a baja temperatura casi ningún giro se acepta ($\e^{-8J/k_BT}$ es diminuto).</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<!-- ============================ 4. EJEMPLOS ============================ -->
+<section class="etapa" id="ejemplos" data-corto="Ejemplos">
+  <h2>Ejemplos resueltos</h2>
+
+  <div class="ejemplo">
+    <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 1 <span class="nombre">El paso óptimo de una derivada numérica</span></span></div>
+    <div class="enunciado"><p>Calculas $f'(1)$ para $f(x)=\e^x$ con la diferencia centrada en doble precisión. ¿Qué paso $h$ minimiza el error y cuántas cifras correctas puedes esperar? ¿Y con la diferencia hacia delante?</p></div>
+    <div class="solucion" data-pasos>
+      <div class="paso"><p><strong>Modelo de error.</strong> $E(h)\approx\frac{h^2}{6}|f'''|+\frac{\varepsilon|f|}{h}$, y aquí $f=f'''=\e$. Derivando: $\frac{h}{3}\e-\frac{\varepsilon\e}{h^2}=0\Rightarrow h^*=(3\varepsilon)^{1/3}=(6.66\times10^{-16})^{1/3}=8.7\times10^{-6}$.</p></div>
+      <div class="paso"><p><strong>Error mínimo.</strong> $E(h^*)=\e\left[\frac{(h^*)^2}{6}+\frac{\varepsilon}{h^*}\right]=\e\,[1.27\times10^{-11}+2.5\times10^{-11}]\approx1\times10^{-10}$. Un barrido numérico da el mínimo real en $h\approx8\times10^{-6}$ con error $2.5\times10^{-11}$ (el redondeo real suele ser algo menor que la cota): unas 11 cifras correctas de las 16 disponibles.</p></div>
+      <div class="paso"><p><strong>Hacia delante.</strong> $E\approx\frac h2\e+\frac{\varepsilon\e}{h}$, mínimo en $h^*=\sqrt{2\varepsilon}=2.1\times10^{-8}$ con $E\approx\e\sqrt{2\varepsilon}\approx6\times10^{-8}$: solo 7 u 8 cifras.</p>
+        <p class="por-que">Reducir $h$ por debajo del óptimo empeora el resultado. «Más pequeño» no es «más exacto» cuando hay redondeo.</p></div>
+      <div class="paso"><span class="resultado">Centrada: $h^*\approx10^{-5}$, error $\sim10^{-11}$; hacia delante: $h^*\approx10^{-8}$, error $\sim10^{-8}$</span></div>
+    </div>
+  </div>
+
+  <div class="ejemplo">
+    <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 2 <span class="nombre">Diez oscilaciones con Euler</span></span></div>
+    <div class="enunciado"><p>Integras un oscilador con $\omega=1$ rad/s durante 10 periodos con Euler explícito y $h=0.01$ s. ¿En qué factor ha crecido la energía? ¿Y con $h=0.001$? ¿Qué ocurre con el Euler simpléctico?</p></div>
+    <div class="solucion" data-pasos>
+      <div class="paso"><p><strong>Número de pasos.</strong> $t=10\times2\pi=62.83$ s, luego $n=6283$ pasos.</p></div>
+      <div class="paso"><p><strong>Crecimiento.</strong> $E_n/E_0=(1+\omega^2h^2)^n=(1.0001)^{6283}=1.874$: la energía casi se ha duplicado y la amplitud ha crecido un 37 %. Con $h=0.001$: $(1+10^{-6})^{62832}=\e^{0.0628}=1.065$, todavía un 6.5 %.</p>
+        <p class="por-que">$E_n/E_0\approx\e^{\omega^2ht}$: el error es de primer orden en $h$ y crece exponencialmente en $t$.</p></div>
+      <div class="paso"><p><strong>Euler simpléctico.</strong> Conserva exactamente $v^2+\omega^2x^2-h\omega^2xv$, así que la energía oscila con amplitud relativa $\sim h\omega/2=0.5\,\%$ alrededor de su valor inicial, durante 10 periodos o 10 millones, con el mismo coste por paso.</p>
+        <span class="resultado">Euler: $\times1.87$ ($h=0.01$), $\times1.065$ ($h=0.001$); simpléctico: oscilación del $\sim0.5\,\%$ sin deriva</span></div>
+    </div>
+  </div>
+
+  <div class="ejemplo">
+    <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 3 <span class="nombre">Un problema rígido</span></span></div>
+    <div class="enunciado"><p>Una especie química se desintegra según $y'=-50y$ (en $\mathrm{s^{-1}}$). ¿Cuál es el mayor paso estable para Euler explícito? ¿Qué pasa con $h=0.05$ s? ¿Y con Euler implícito?</p></div>
+    <div class="solucion" data-pasos>
+      <div class="paso"><p><strong>Límite.</strong> $z=h\lambda=-50h$ debe cumplir $|1+z|\le1$, es decir $h\le2/50=0.04$ s.</p></div>
+      <div class="paso"><p><strong>Con $h=0.05$ s.</strong> $R=1-2.5=-1.5$: cada paso cambia el signo y multiplica por 1.5. Tras 20 pasos (1 s), $|y_{20}|=1.5^{20}y_0\approx3300\,y_0$, mientras que la solución exacta vale $\e^{-50}y_0\approx2\times10^{-22}y_0$.</p></div>
+      <div class="paso"><p><strong>Implícito.</strong> $R=1/(1-z)=1/3.5=0.286$: decae monótonamente para cualquier $h$. Con $h=0.05$ s no es preciso (la solución exacta decae un factor $\e^{2.5}=12$ por paso, no 3.5), pero es estable y cualitativamente correcto.</p>
+        <p class="por-que">Si este decaimiento rápido forma parte de un sistema que también tiene procesos lentos (horas), un método explícito estaría condenado a pasos de 0.04 s durante horas de simulación. Esa es la rigidez.</p>
+        <span class="resultado">$h_{\max}=0.04$ s; con $0.05$ s, Euler explota ($R=-1.5$); el implícito da $R=0.29$, estable</span></div>
+    </div>
+  </div>
+
+  <div class="ejemplo">
+    <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 4 <span class="nombre">Coste de Monte Carlo y probabilidad de Metropolis</span></span></div>
+    <div class="enunciado"><p>(a) ¿Cuántos dardos hacen falta para obtener $\pi$ con una incertidumbre típica de $5\times10^{-4}$? (b) En el modelo de Ising a $k_BT=2J$, ¿con qué probabilidad acepta Metropolis girar un espín cuyos cuatro vecinos están alineados con él?</p></div>
+    <div class="solucion" data-pasos>
+      <div class="paso"><p><strong>(a)</strong> $\sigma_{\hat\pi}=4\sqrt{p(1-p)/N}$ con $p=\pi/4=0.785$: $4\sqrt{0.785\times0.215}=1.642$. Imponer $1.642/\sqrt N=5\times10^{-4}$ da $N=(3284)^2\approx1.08\times10^7$.</p>
+        <p class="por-que">Cada cifra decimal adicional cuesta 100 veces más dardos. Con la regla del punto medio en una cuadrícula de $3000\times3000$ ($9\times10^6$ puntos) el error sería mucho menor: en 2D, Monte Carlo no compensa.</p></div>
+      <div class="paso"><p><strong>(b)</strong> Antes del giro, el espín contribuye $-J\sum s_is_j=-4J$; después, $+4J$. $\Delta E=8J$ y la probabilidad de aceptación es $\e^{-\beta\Delta E}=\e^{-8J/2J}=\e^{-4}=0.018$.</p>
+        <p class="por-que">Si el espín tiene dos vecinos a favor y dos en contra, $\Delta E=0$ y el giro se acepta siempre. Los espines de las paredes entre dominios son los que se mueven.</p></div>
+      <div class="paso"><span class="resultado">(a) $N\approx1.1\times10^7$ dardos; (b) $P=\e^{-4}\approx1.8\,\%$</span></div>
+    </div>
+  </div>
+</section>
+
+<!-- ============================ 5. EJERCICIOS ============================ -->
+<section class="etapa" id="ejercicios" data-corto="Ejercicios">
+  <h2>Ejercicios guiados</h2>
+  <p>Intenta cada ejercicio antes de abrir las pistas. Las casillas admiten expresiones como <code>exp(0.1)</code> o <code>2/50</code>.</p>
+
+  <div class="ejercicio">
+    <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 1</span><span class="nivel nivel-1">básico</span></div>
+    <p>Aproxima la derivada de $\e^x$ en $x=0$ con la diferencia hacia delante y $h=0.1$. ¿Cuánto vale el error? Compáralo con la estimación $\tfrac h2|f''|$.</p>
+    <details class="pista"><summary>Pista</summary><div><p>$D_+=(\e^{0.1}-1)/0.1$; el valor exacto es 1.</p></div></details>
+    <div class="comprobar" data-tipo="num" data-respuesta="1.051709" data-tol="0.0005" data-etiqueta="$D_+=$"></div>
+    <details class="solucion"><summary>Solución</summary><div><p>$D_+=1.05171$, error $0.0517$. La estimación de primer orden da $0.05$; la diferencia es el término siguiente, $\tfrac{h^2}{6}=0.0017$.</p></div></details>
+  </div>
+
+  <div class="ejercicio">
+    <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 2</span><span class="nivel nivel-1">básico</span></div>
+    <p>Un circuito $RC$ con $\tau=RC=20$ ms se descarga según $\dot V=-V/\tau$. ¿Cuál es el máximo paso de tiempo estable para Euler explícito?</p>
+    <details class="pista"><summary>Pista</summary><div><p>$\lambda=-1/\tau$; condición $|1+h\lambda|\le1$.</p></div></details>
+    <div class="comprobar" data-tipo="num" data-respuesta="0.04" data-tol="0.001" data-etiqueta="$h_{\max}=$" data-unidad="s"></div>
+    <details class="solucion"><summary>Solución</summary><div><p>$h\le2\tau=40$ ms. Para que la solución además sea monótona (sin oscilaciones espurias) hace falta $R\ge0$, es decir $h\le\tau$; y para que sea precisa, $h\ll\tau$.</p></div></details>
+  </div>
+
+  <div class="ejercicio">
+    <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 3</span><span class="nivel nivel-2">intermedio</span></div>
+    <p>Calcula la diferencia centrada de $\sin x$ en $x=1$ con $h=0.1$. Demuestra que el cociente entre la aproximación y el valor exacto es $\sin h/h$ y estima el error relativo.</p>
+    <details class="pista"><summary>Pista</summary><div><p>$\sin(1+h)-\sin(1-h)=2\cos1\,\sin h$.</p></div></details>
+    <div class="comprobar" data-tipo="num" data-respuesta="0.5394023" data-tol="0.00002" data-etiqueta="$D_0=$"></div>
+    <details class="solucion"><summary>Solución</summary><div><p>$D_0=\cos1\,\frac{\sin h}{h}=0.540302\times0.998334=0.539402$. El error relativo es $1-\frac{\sin h}{h}\approx\frac{h^2}{6}=1.67\times10^{-3}$, en acuerdo con el término $\frac{h^2}{6}f'''$ con $f'''=-\cos x$.</p></div></details>
+  </div>
+
+  <div class="ejercicio">
+    <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 4</span><span class="nivel nivel-2">intermedio</span></div>
+    <p>Para $f=\e^x$ en $x=0$, la diferencia centrada da $D(h)=\sinh h/h$. Calcula $D(0.1)$, $D(0.05)$ y la extrapolación de Richardson $[4D(0.05)-D(0.1)]/3$. ¿Cuánto vale el error de esta última?</p>
+    <details class="pista"><summary>Pista</summary><div><p>$D(0.1)=1.0016675$; $D(0.05)=1.0004167$.</p></div></details>
+    <div class="comprobar" data-tipo="num" data-respuesta="0.99999979" data-tol="0.00000005" data-etiqueta="Richardson $=$"></div>
+    <details class="solucion"><summary>Solución</summary><div><p>$[4\times1.00041672-1.00166750]/3=0.99999979$: error $2.1\times10^{-7}$, frente a $4.2\times10^{-4}$ de $D(0.05)$. De la serie $\sinh h/h=1+h^2/6+h^4/120+\cdots$ se obtiene $D(h/2)=1+h^2/24+h^4/1920+\cdots$, y la combinación vale $[4D(h/2)-D(h)]/3=1+\tfrac13\left(\tfrac{4}{1920}-\tfrac{1}{120}\right)h^4=1-\tfrac{h^4}{480}$. Con $h=0.1$ da $-2.08\times10^{-7}$, exactamente lo observado: el término en $h^2$ ha desaparecido.</p></div></details>
+  </div>
+
+  <div class="ejercicio">
+    <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 5</span><span class="nivel nivel-2">intermedio</span></div>
+    <p>Demuestra que para el oscilador ($z=\ii\omega h$) el método RK2 tiene $|R|^2=1+(\omega h)^4/4$. ¿En qué factor crece la energía tras 1000 pasos con $\omega h=0.1$?</p>
+    <details class="pista"><summary>Pista</summary><div><p>$R=1+\ii x-x^2/2$ con $x=\omega h$: parte real $1-x^2/2$, imaginaria $x$.</p></div></details>
+    <div class="comprobar" data-tipo="num" data-respuesta="1.025315" data-tol="0.0005" data-etiqueta="$E_{1000}/E_0=$"></div>
+    <details class="solucion"><summary>Solución</summary><div><p>$|R|^2=(1-x^2/2)^2+x^2=1+x^4/4$. Con $x=0.1$: $|R|^2=1.000025$ y $(1.000025)^{1000}=1.0253$: un 2.5 % en unos 16 periodos. Mucho mejor que Euler ($1.01^{1000}\approx2\times10^4$), pero sigue habiendo deriva; con Verlet la energía no deriva.</p></div></details>
+  </div>
+
+  <div class="ejercicio">
+    <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 6</span><span class="nivel nivel-3">avanzado</span></div>
+    <p>¿Cuántos dardos necesitas para estimar $\pi$ por el método de los dardos con una incertidumbre típica de $0.001$?</p>
+    <details class="pista"><summary>Pista</summary><div><p>$\sigma=4\sqrt{p(1-p)/N}$ con $p=\pi/4$.</p></div></details>
+    <div class="comprobar" data-tipo="num" data-respuesta="2696766" data-tol="0.01" data-etiqueta="$N=$"></div>
+    <details class="solucion"><summary>Solución</summary><div><p>$4\sqrt{p(1-p)}=1.6422$, luego $N=(1.6422/0.001)^2=2.70\times10^6$. Para $10^{-4}$ harían falta $2.7\times10^8$.</p></div></details>
+  </div>
+
+  <div class="ejercicio">
+    <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 7</span><span class="nivel nivel-3">avanzado</span></div>
+    <p>Un péndulo de periodo $T=1.0$ s (oscilaciones pequeñas) se integra con Verlet. ¿Cuál es el máximo paso estable? Dedúcelo de la ecuación característica $r^2-(2-\omega^2h^2)r+1=0$.</p>
+    <details class="pista"><summary>Pista</summary><div><p>Las raíces tienen módulo 1 si $|2-\omega^2h^2|\le2$, es decir $\omega h\le2$, con $\omega=2\pi/T$.</p></div></details>
+    <div class="comprobar" data-tipo="num" data-respuesta="1/pi" data-tol="0.003" data-etiqueta="$h_{\max}=$" data-unidad="s"></div>
+    <details class="solucion"><summary>Solución</summary><div><p>$h_{\max}=2/\omega=2T/(2\pi)=T/\pi=0.318$ s: apenas tres pasos por periodo. Es solo el límite de estabilidad; para una trayectoria precisa se usan del orden de 50-100 pasos por periodo, y en dinámica molecular el paso se elige como una fracción pequeña del periodo de la vibración más rápida (los enlaces C-H, unos 10 fs, imponen pasos de ~1 fs).</p></div></details>
+  </div>
+</section>
+
+<!-- ============================ 6. EVALUACIÓN ============================ -->
+<section class="etapa" id="evaluacion" data-corto="Evaluación">
+  <h2>Evaluación</h2>
+  <p>Responde y comprueba cada pregunta: verás la explicación al instante. Cada intento cambia el orden de las opciones y algunos datos numéricos. La clase se considera superada con un 70 %.</p>
+  <div class="quiz" data-quiz="1.7.4"></div>
+</section>
+
+<!-- ============================ RESUMEN ============================ -->
+<section id="resumen">
+  <h2>Resumen</h2>
+  <div class="resumen-lista">
+    <div class="formula-resumen">Doble precisión: $\varepsilon=2^{-52}\approx2.2\times10^{-16}$; $\ $ evita restar números casi iguales</div>
+    <div class="formula-resumen">$D_+f=f'+\tfrac h2f''$; $\ D_0f=f'+\tfrac{h^2}{6}f'''$; $\ \frac{f_{+}-2f+f_{-}}{h^2}=f''+\tfrac{h^2}{12}f^{(4)}$; $\ $ redondeo $\sim\varepsilon|f|/h$; $\ h^*_{\text{centrada}}\sim\varepsilon^{1/3}$</div>
+    <div class="formula-resumen">Euler $\order{h}$, Verlet y RK2 $\order{h^2}$, RK4 $\order{h^4}$; $\ $ Verlet: $x_{n+1}=2x_n-x_{n-1}+h^2a_n$ (simpléctico, reversible)</div>
+    <div class="formula-resumen">$y'=\lambda y$: $y_{n+1}=R(z)y_n$, $z=h\lambda$; $\ $ Euler $|1+z|\le1$ ($h\lt2/k$); $\ $ oscilador: Euler $|R|^2=1+\omega^2h^2$; $\ $ Verlet estable si $\omega h\le2$</div>
+    <div class="formula-resumen">Monte Carlo: $\hat I=\frac VN\sum f(\mathbf X_i)$, $\ \sigma=V\sigma_f/\sqrt N$ (cualquier $d$); $\ $ Metropolis: $W=\min(1,\e^{-\beta\Delta E})$</div>
+  </div>
+  <ul>
+    <li>El error total de un cálculo numérico combina truncamiento (baja con $h$) y redondeo (sube al bajar $h$): existe un paso óptimo.</li>
+    <li>Orden y estabilidad son cosas distintas: un método preciso puede ser inestable, y uno estable puede ser poco preciso.</li>
+    <li>Para sistemas hamiltonianos a largo plazo, los integradores simplécticos (Verlet) no tienen deriva de energía; los demás sí.</li>
+    <li>Monte Carlo cambia precisión por generalidad: error $1/\sqrt N$ independiente de la dimensión; Metropolis muestrea la distribución de Boltzmann sin conocer la función de partición.</li>
+  </ul>
+</section>
+
+<section id="referencias">
+  <h2>Referencias y lecturas</h2>
+  <ul class="referencias">
+    <li>W. H. Press, S. A. Teukolsky, W. T. Vetterling y B. P. Flannery, <em>Numerical Recipes: The Art of Scientific Computing</em>, 3.ª ed., Cambridge University Press, 2007 (derivación numérica, Runge-Kutta, Monte Carlo).</li>
+    <li>M. Newman, <em>Computational Physics</em>, CreateSpace, 2013 (diferencias finitas, Verlet, Monte Carlo y Metropolis con ejemplos físicos).</li>
+    <li>E. Hairer, C. Lubich y G. Wanner, <em>Geometric Numerical Integration</em>, 2.ª ed., Springer, 2006 (integradores simplécticos y hamiltoniano modificado).</li>
+    <li>L. Verlet, «Computer "experiments" on classical fluids. I», <em>Physical Review</em> 159, 98–103 (1967).</li>
+    <li>N. Metropolis, A. W. Rosenbluth, M. N. Rosenbluth, A. H. Teller y E. Teller, «Equation of state calculations by fast computing machines», <em>Journal of Chemical Physics</em> 21, 1087–1092 (1953).</li>
+    <li>L. Onsager, «Crystal statistics. I. A two-dimensional model with an order-disorder transition», <em>Physical Review</em> 65, 117–149 (1944).</li>
+    <li>D. Goldberg, «What every computer scientist should know about floating-point arithmetic», <em>ACM Computing Surveys</em> 23, 5–48 (1991); norma IEEE 754-2019.</li>
+  </ul>
+</section>
+
+</article>
+</main>
+
+<script>
+Curso.alCargar(function () {
+  'use strict';
+  const fmt = Curso.fmt;
+
+  /* ---------- Figuras de la introducción ---------- */
+  (function () {
+    function orbita(simp) {
+      const e = 0.5, h = 0.01, pts = [];
+      let x = 1 - e, y = 0, vx = 0, vy = Math.sqrt((1 + e) / (1 - e));
+      for (let i = 0; i < 3 * 2 * Math.PI / h; i++) {
+        const r3 = Math.pow(x * x + y * y, 1.5), ax = -x / r3, ay = -y / r3;
+        if (simp) { vx += h * ax; vy += h * ay; x += h * vx; y += h * vy; }
+        else { x += h * vx; y += h * vy; vx += h * ax; vy += h * ay; }
+        if (i % 3 === 0) pts.push([x, y]);
+      }
+      return pts;
+    }
+    const pe = orbita(false), ps = orbita(true);
+    [['#fig174-euler', pe, 1], ['#fig174-simp', ps, 2]].forEach(function (c) {
+      new Viz.Plot2D(c[0], { xmin: -2.8, xmax: 1.2, ymin: -1.6, ymax: 1.6, height: 190, equal: true, axes: false, grid: false,
+        draw: function (p) {
+          p.param(function (u) { const r = 0.75 / (1 + 0.5 * Math.cos(u)); return [r * Math.cos(u), r * Math.sin(u)]; }, 0, 2 * Math.PI, { color: 'tenue', width: 1, dash: [4, 4] });
+          p.path(c[1], { color: c[2], width: 1.4 });
+          p.point(0, 0, { r: 5, color: 3 });
+        } });
+    });
+    const r = Num.rng(3), dentro = [], fuera = [];
+    for (let i = 0; i < 2000; i++) { const x = r(), y = r(); (x * x + y * y < 1 ? dentro : fuera).push([x, y]); }
+    new Viz.Plot2D('#fig174-mc', { xmin: 0, xmax: 1, ymin: 0, ymax: 1, height: 190, equal: true, axes: 'box', grid: false,
+      draw: function (p) {
+        dentro.forEach(function (q) { p.point(q[0], q[1], { r: 1.3, color: 2, borde: false }); });
+        fuera.forEach(function (q) { p.point(q[0], q[1], { r: 1.3, color: 1, borde: false }); });
+        p.param(function (u) { return [Math.cos(u), Math.sin(u)]; }, 0, Math.PI / 2, { color: 'texto', width: 1.6 });
+        p.text('π ≈ ' + (4 * dentro.length / 2000).toFixed(3), 0.3, 0.12, { size: 13, bold: true, bg: true });
+      } });
+  })();
+
+  /* ---------- Lab 1: cuatro integradores ---------- */
+  (function () {
+    const MET = [['euler', 'Euler', 1], ['simp', 'Euler simpléctico', 3], ['verlet', 'Verlet', 2], ['rk4', 'RK4', 0]];
+    const S = { sis: 'osc', h: 0.1, vel: 1 };
+    const E_K = 0.6;
+    let st, t, T, tmax, E0;
+    function acc(x) { if (S.sis === 'osc') return [-x[0]]; const r3 = Math.pow(x[0] * x[0] + x[1] * x[1], 1.5); return [-x[0] / r3, -x[1] / r3]; }
+    function energia(x, v) { if (S.sis === 'osc') return 0.5 * v[0] * v[0] + 0.5 * x[0] * x[0]; return 0.5 * (v[0] * v[0] + v[1] * v[1]) - 1 / Math.hypot(x[0], x[1]); }
+    function reiniciar() {
+      T = 2 * Math.PI; tmax = S.sis === 'osc' ? 50 * T : 20 * T; t = 0;
+      const x0 = S.sis === 'osc' ? [1] : [1 - E_K, 0], v0 = S.sis === 'osc' ? [0] : [0, Math.sqrt((1 + E_K) / (1 - E_K))];
+      E0 = energia(x0, v0);
+      st = {}; MET.forEach(function (m) { st[m[0]] = { x: x0.slice(), v: v0.slice(), tray: [[x0[0], S.sis === 'osc' ? v0[0] : x0[1]]], err: [], vivo: true, ultimo: NaN }; });
+    }
+    function fRK(tt, y) { const n = y.length / 2, x = y.slice(0, n), v = y.slice(n), a = acc(x); return v.concat(a); }
+    function paso(m, s) {
+      const h = S.h, n = s.x.length;
+      if (m === 'euler') { const a = acc(s.x); for (let i = 0; i < n; i++) { s.x[i] += h * s.v[i]; s.v[i] += h * a[i]; } }
+      else if (m === 'simp') { const a = acc(s.x); for (let i = 0; i < n; i++) { s.v[i] += h * a[i]; s.x[i] += h * s.v[i]; } }
+      else if (m === 'verlet') { const r = Num.verletStep(function (x) { return acc(x); }, s.x, s.v, t, h); s.x = r.x; s.v = r.v; }
+      else { const y = Num.rk4Step(fRK, t, s.x.concat(s.v), h); s.x = y.slice(0, n); s.v = y.slice(n); }
+    }
+    let contador = 0;
+    function avanzar(npasos) {
+      for (let k = 0; k < npasos && t < tmax; k++) {
+        MET.forEach(function (m) {
+          const s = st[m[0]]; if (!s.vivo) return;
+          paso(m[0], s);
+          const r = S.sis === 'osc' ? Math.abs(s.x[0]) : Math.hypot(s.x[0], s.x[1]);
+          if (!isFinite(r) || r > 40 || (S.sis !== 'osc' && r < 1e-3)) { s.vivo = false; return; }
+        });
+        t += S.h; contador++;
+        const cada = Math.max(1, Math.round(T / 60 / S.h));
+        if (contador % cada === 0) MET.forEach(function (m) {
+          const s = st[m[0]]; if (!s.vivo) return;
+          const e = Math.abs((energia(s.x, s.v) - E0) / E0); s.ultimo = e;
+          s.err.push([t / T, Math.log10(Math.max(e, 1e-16))]);
+        });
+        const cadaT = Math.max(1, Math.round(T / 200 / S.h));
+        if (contador % cadaT === 0) MET.forEach(function (m) { const s = st[m[0]]; if (s.vivo) { s.tray.push([s.x[0], S.sis === 'osc' ? s.v[0] : s.x[1]]); if (s.tray.length > 1500) s.tray.shift(); } });
+      }
+    }
+    const pt = new Viz.Plot2D('#lab174-integ-tray', { xmin: -2.5, xmax: 2.5, ymin: -2.5, ymax: 2.5, height: 320, equal: true, xlabel: 'x', ylabel: 'v' });
+    pt.draw = function (q) {
+      if (S.sis === 'osc') q.circle(0, 0, 1, { color: 'texto', width: 1.2, dash: [5, 4] });
+      else { q.param(function (u) { const r = (1 - E_K * E_K) / (1 + E_K * Math.cos(u)); return [r * Math.cos(u), r * Math.sin(u)]; }, 0, 2 * Math.PI, { color: 'texto', width: 1.2, dash: [5, 4] }); q.point(0, 0, { r: 5, color: 3 }); }
+      MET.forEach(function (m) { const s = st[m[0]]; q.path(s.tray, { color: m[2], width: 1.3, alpha: 0.85 }); const u = s.tray[s.tray.length - 1]; if (u) q.point(u[0], u[1], { r: 4, color: m[2] }); });
+    };
+    pt.legend(MET.map(function (m) { return { label: m[1], color: m[2] }; }));
+    const pe = new Viz.Plot2D('#lab174-integ-energia', { xmin: 0, xmax: 50, ymin: -14, ymax: 1, height: 320, xlabel: 't / T (periodos)', ylabel: 'log₁₀ |ΔE / E₀|' });
+    pe.draw = function (q) { MET.forEach(function (m) { q.path(st[m[0]].err, { color: m[2], width: 1.6 }); }); };
+    function vistas() {
+      if (S.sis === 'osc') { pt.o.xlabel = 'x'; pt.o.ylabel = 'v'; pt.setView(-2.5, 2.5, -2.5, 2.5); pe.setView(0, 50, -14, 1); }
+      else { pt.o.xlabel = 'x'; pt.o.ylabel = 'y'; pt.setView(-2.4, 1.2, -1.4, 1.4); pe.setView(0, 20, -14, 1); }
+    }
+    const ui = Viz.panel('#lab174-integ-panel');
+    function cambio() { reiniciar(); vistas(); act(); }
+    ui.radio({ label: 'Sistema', options: [['osc', 'Oscilador (ω = 1)'], ['kep', 'Kepler (e = 0.6)']], value: S.sis, onChange: function (v) { S.sis = v; cambio(); } });
+    ui.slider({ label: 'Paso $h$', min: 0.002, max: 2.5, log: true, value: S.h, onInput: function (v) { S.h = v; cambio(); } });
+    ui.slider({ label: 'Velocidad', min: 0.2, max: 10, step: 0.1, value: S.vel, unit: 'periodos/s', onInput: function (v) { S.vel = v; } });
+    const L = ui.readouts([['t', 'Tiempo $t/T$']].concat(MET.map(function (m) { return [m[0], '$|\\Delta E/E_0|$ ' + m[1]]; })));
+    function act() {
+      L.set('t', fmt(t / T, 3));
+      MET.forEach(function (m) { const s = st[m[0]]; L.set(m[0], s.vivo ? (isFinite(s.ultimo) ? fmt(s.ultimo, 2) : '—') : 'diverge'); });
+      pt.redraw(); pe.redraw();
+    }
+    const anim = Viz.anim(function (tt, dt) {
+      if (t >= tmax) { anim.pause(); bI.textContent = '▶ Integrar'; return; }
+      avanzar(Math.min(4000, Math.max(1, Math.round(S.vel * T * dt / S.h))));
+      act();
+    }, { el: '#lab174-integ', autoplay: true });
+    const bI = ui.buttons([
+      { label: '❚❚ Pausa', primary: true, onClick: function (e, b) { if (t >= tmax) cambio(); anim.toggle(); b.textContent = anim.isPlaying() ? '❚❚ Pausa' : '▶ Integrar'; } },
+      { label: 'Reiniciar', onClick: function () { cambio(); } }
+    ])[0];
+    reiniciar(); vistas(); avanzar(Math.round(2 * T / S.h)); act();
+  })();
+
+  /* ---------- Lab 2: error de la derivada numérica ---------- */
+  (function () {
+    const FUN = {
+      exp: { f: Math.exp, d1: Math.exp, d2: Math.exp, d3: Math.exp, d5: Math.exp, x: 1, nombre: 'eˣ en x = 1' },
+      sin: { f: Math.sin, d1: Math.cos, d2: function (x) { return -Math.sin(x); }, d3: function (x) { return -Math.cos(x); }, d5: Math.cos, x: 1, nombre: 'sen x en x = 1' },
+      raiz: { f: Math.sqrt, d1: function (x) { return 0.5 / Math.sqrt(x); }, d2: function (x) { return -0.25 * Math.pow(x, -1.5); }, d3: function (x) { return 0.375 * Math.pow(x, -2.5); }, d5: function (x) { return 6.5625 * Math.pow(x, -4.5); }, x: 2, nombre: '√x en x = 2' }
+    };
+    const MET = [['del', 'Hacia delante', 1], ['cen', 'Centrada', 0], ['rich', 'Richardson (5 puntos)', 2], ['seg', 'Segunda derivada', 4]];
+    const S = { fun: 'exp', f32: false, lh: -3 };
+    function D(m, h) {
+      const F = FUN[S.fun], x = F.x;
+      const r = S.f32 ? Math.fround : function (v) { return v; };
+      const f = function (k) { return r(F.f(r(x + k * h))); };
+      const hh = S.f32 ? r(r(x + h) - x) : h;
+      if (m === 'del') return r(r(f(1) - f(0)) / hh);
+      if (m === 'cen') return r(r(f(1) - f(-1)) / (2 * hh));
+      if (m === 'rich') return r(r(8 * r(f(1) - f(-1)) - r(f(2) - f(-2))) / (12 * hh));
+      return r(r(f(1) - 2 * f(0) + f(-1)) / (hh * hh));
+    }
+    function exacto(m) { const F = FUN[S.fun]; return m === 'seg' ? F.d2(F.x) : F.d1(F.x); }
+    function curva(m) { const pts = []; for (let k = 0; k <= 320; k++) { const lh = -16 + k / 20, e = Math.abs(D(m, Math.pow(10, lh)) - exacto(m)); pts.push([lh, Math.log10(Math.max(e, 1e-17))]); } return pts; }
+    let curvas = {};
+    function recalcular() { MET.forEach(function (m) { curvas[m[0]] = curva(m[0]); }); }
+    const p = new Viz.Plot2D('#lab174-deriv-lienzo', { xmin: -16, xmax: 0, ymin: -17, ymax: 2, height: 360, xlabel: 'log₁₀ h', ylabel: 'log₁₀ |error|' });
+    p.draw = function (q) {
+      const F = FUN[S.fun], x = F.x, eps = S.f32 ? Math.pow(2, -23) : Math.pow(2, -52), fx = Math.abs(F.f(x));
+      q.fn(function (l) { return Math.log10(eps * fx / Math.pow(10, l)); }, { color: 'tenue', width: 1.2, dash: [5, 4] });
+      q.fn(function (l) { return Math.log10(0.5 * Math.pow(10, l) * Math.abs(F.d2(x))); }, { color: 1, width: 1, dash: [3, 4] });
+      q.fn(function (l) { return Math.log10(Math.pow(10, 2 * l) / 6 * Math.abs(F.d3(x))); }, { color: 0, width: 1, dash: [3, 4] });
+      MET.forEach(function (m) { q.path(curvas[m[0]], { color: m[2], width: 1.8 }); });
+      q.vline(S.lh, { color: 'texto', width: 1.2 });
+      MET.forEach(function (m) { const e = Math.abs(D(m[0], Math.pow(10, S.lh)) - exacto(m[0])); q.point(S.lh, Math.log10(Math.max(e, 1e-17)), { r: 4.5, color: m[2] }); });
+    };
+    p.legend(MET.map(function (m) { return { label: m[1], color: m[2] }; }).concat([{ label: 'estimaciones $\\tfrac h2|f\'\'|$, $\\tfrac{h^2}6|f\'\'\'|$, $\\varepsilon|f|/h$', color: 'tenue', dash: true }]));
+    const ui = Viz.panel('#lab174-deriv-panel');
+    ui.select({ label: 'Función', options: Object.keys(FUN).map(function (k) { return [k, FUN[k].nombre]; }), value: S.fun, onChange: function (v) { S.fun = v; recalcular(); act(); } });
+    ui.checkbox({ label: 'Precisión simple (32 bits)', value: false, onChange: function (v) { S.f32 = v; recalcular(); act(); } });
+    const sh = ui.slider({ label: '$\\log_{10}h$', min: -16, max: 0, step: 0.05, value: S.lh, onInput: function (v) { S.lh = v; act(); } });
+    const L = ui.readouts([['h', 'Paso $h$'], ['ex', "Exacto $f'$ · $f''$"]].concat(MET.map(function (m) { return [m[0], m[1]]; })));
+    function act() {
+      const h = Math.pow(10, S.lh);
+      L.set('h', fmt(h, 3)); L.set('ex', fmt(exacto('cen'), 10) + ' · ' + fmt(exacto('seg'), 6));
+      MET.forEach(function (m) { const d = D(m[0], h); L.set(m[0], (isFinite(d) ? d.toPrecision(12) : '—') + '<br><small>error ' + fmt(Math.abs(d - exacto(m[0])), 2) + '</small>'); });
+      p.redraw();
+    }
+    const anim = Viz.anim(function (t, dt) {
+      S.lh -= 1.2 * dt; if (S.lh <= -16) { S.lh = -16; anim.pause(); bB.textContent = '▶ Barrer h'; }
+      sh.set(S.lh, true); act();
+    }, { el: '#lab174-deriv' });
+    const bB = ui.buttons([{ label: '▶ Barrer h', primary: true, onClick: function (e, b) { if (!anim.isPlaying() && S.lh <= -15.9) S.lh = 0; anim.toggle(); b.textContent = anim.isPlaying() ? '❚❚ Pausa' : '▶ Barrer h'; } }])[0];
+    recalcular(); act();
+  })();
+
+  /* ---------- Lab 3: Monte Carlo en d dimensiones ---------- */
+  (function () {
+    const S = { d: 2, ritmo: 2000 }, NMAX = 2e6;
+    let rng = Num.rng(31), N, dentro, muestra, traza, grid, proxLog;
+    function Vd(d) { return Math.exp(0.5 * d * Math.log(Math.PI) - Num.lgamma(0.5 * d + 1)); }
+    function reiniciar() { N = 0; dentro = 0; muestra = []; traza = []; proxLog = 1; calcGrid(); }
+    function calcGrid() {
+      grid = []; const d = S.d, V = Vd(d);
+      for (let m = 2; Math.pow(m, d) <= 1.1e6; m = Math.max(m + 1, Math.round(m * 1.4))) {
+        const c = []; for (let i = 0; i < m; i++) { const x = -1 + (i + 0.5) * 2 / m; c.push(x * x); }
+        let cnt = 0;
+        const rec = function (k, s) { if (s >= 1) return; if (k === d) { cnt++; return; } for (let i = 0; i < m; i++) rec(k + 1, s + c[i]); };
+        rec(0, 0);
+        const est = Math.pow(2, d) * cnt / Math.pow(m, d), e = Math.abs(est - V) / V;
+        grid.push([d * Math.log10(m), Math.log10(Math.max(e, 1e-7))]);
+      }
+    }
+    function lanzar(n) {
+      const d = S.d;
+      for (let k = 0; k < n && N < NMAX; k++) {
+        let s = 0, x0 = 0, x1 = 0;
+        for (let i = 0; i < d; i++) { const x = 2 * rng() - 1; if (i === 0) x0 = x; if (i === 1) x1 = x; s += x * x; }
+        const hit = s < 1; if (hit) dentro++; N++;
+        if (muestra.length < 3000) muestra.push([x0, x1, hit]);
+        if (N >= proxLog) { const V = Vd(d), est = Math.pow(2, d) * dentro / N; traza.push([Math.log10(N), Math.log10(Math.max(Math.abs(est - V) / V, 1e-7))]); proxLog = Math.ceil(proxLog * 1.05); }
+      }
+    }
+    const pd = new Viz.Plot2D('#lab174-mc-dardos', { xmin: -1, xmax: 1, ymin: -1, ymax: 1, height: 300, equal: true, xlabel: 'x₁', ylabel: 'x₂' });
+    pd.draw = function (q) {
+      muestra.forEach(function (m) { q.point(m[0], m[1], { r: 1.6, color: m[2] ? 2 : 1, borde: false, alpha: 0.8 }); });
+      q.circle(0, 0, 1, { color: 'texto', width: 1.4 });
+    };
+    const pe = new Viz.Plot2D('#lab174-mc-error', { xmin: 0, xmax: 6.4, ymin: -6, ymax: 0.5, height: 300, xlabel: 'log₁₀ N', ylabel: 'log₁₀ error relativo' });
+    pe.draw = function (q) {
+      const p = Vd(S.d) / Math.pow(2, S.d);
+      q.fn(function (l) { return Math.log10(Math.sqrt((1 - p) / (p * Math.pow(10, l)))); }, { color: 'texto', width: 1.4, dash: [5, 4] });
+      q.path(traza, { color: 0, width: 1.6 });
+      q.path(grid, { color: 1, width: 2 }); grid.forEach(function (g) { q.point(g[0], g[1], { r: 3.5, color: 1 }); });
+    };
+    pe.legend([{ label: 'Monte Carlo', color: 0 }, { label: '$\\sqrt{(1-p)/(pN)}$', color: 'texto', dash: true }, { label: 'cuadrícula regular', color: 1, punto: true }]);
+    const ui = Viz.panel('#lab174-mc-panel');
+    ui.slider({ label: 'Dimensión $d$', min: 2, max: 10, step: 1, value: S.d, onInput: function (v) { S.d = Math.round(v); rng = Num.rng(); reiniciar(); act(); } });
+    ui.slider({ label: 'Ritmo', min: 100, max: 50000, log: true, value: S.ritmo, unit: 'puntos/fotograma', onInput: function (v) { S.ritmo = v; } });
+    const L = ui.readouts([['N', 'Puntos $N$'], ['est', 'Estimación $2^d\\times$ fracción'], ['ex', 'Exacto $\\pi^{d/2}/\\Gamma(d/2+1)$'], ['er', 'Error relativo'], ['st', 'Error típico teórico'], ['p', 'Fracción en la bola $p$']]);
+    function act() {
+      const V = Vd(S.d), p = V / Math.pow(2, S.d), est = N ? Math.pow(2, S.d) * dentro / N : NaN;
+      L.set('N', String(N)); L.set('est', N ? fmt(est, 6) : '—'); L.set('ex', fmt(V, 6));
+      L.set('er', N ? fmt(Math.abs(est - V) / V, 3) : '—'); L.set('st', N ? fmt(Math.sqrt((1 - p) / (p * N)), 3) : '—'); L.set('p', fmt(p, 4));
+      pd.redraw(); pe.redraw();
+    }
+    const anim = Viz.anim(function () { if (N >= NMAX) { anim.pause(); bL.textContent = '▶ Lanzar'; return; } lanzar(Math.round(S.ritmo)); act(); }, { el: '#lab174-mc', autoplay: true });
+    const bL = ui.buttons([
+      { label: '❚❚ Pausa', primary: true, onClick: function (e, b) { if (N >= NMAX) reiniciar(); anim.toggle(); b.textContent = anim.isPlaying() ? '❚❚ Pausa' : '▶ Lanzar'; } },
+      { label: 'Reiniciar', onClick: function () { rng = Num.rng(); reiniciar(); act(); } }
+    ])[0];
+    reiniciar(); lanzar(3000); act();
+  })();
+
+  /* ---------- Lab 4: regiones de estabilidad ---------- */
+  (function () {
+    const MET = { euler: [1, 1], rk2: [1, 1, 0.5], rk4: [1, 1, 0.5, 1 / 6, 1 / 24], impl: null };
+    const S = { met: 'euler', zr: -1.5, zi: 0 };
+    function R(m, x, y) {
+      if (m === 'impl') { const a = 1 - x, b = -y, d = a * a + b * b; return [a / d, -b / d]; }
+      const c = MET[m]; let re = 0, im = 0;
+      for (let k = c.length - 1; k >= 0; k--) { const r2 = re * x - im * y + c[k], i2 = re * y + im * x; re = r2; im = i2; }
+      return [re, im];
+    }
+    function modR(x, y) { const r = R(S.met, x, y); return Math.hypot(r[0], r[1]); }
+    const pz = new Viz.Plot2D('#lab174-estab-plano', { xmin: -3.6, xmax: 1.4, ymin: -3.2, ymax: 3.2, height: 320, equal: true, xlabel: 'Re z', ylabel: 'Im z' });
+    pz.draw = function (q) {
+      q.heatmap(function (x, y) { return Math.log10(modR(x, y)); }, { colormap: 'coolwarm', min: -1, max: 1, res: 4 });
+      q.contour(function (x, y) { return Math.log10(modR(x, y)); }, [0], { color: 'texto', width: 3, n: 140 });
+      q.hline(0, { color: 'texto', width: 1, dash: false, alpha: 0.5 }); q.vline(0, { color: 'texto', width: 1, dash: false, alpha: 0.5 });
+    };
+    pz.handle({ x: S.zr, y: S.zi, color: 'texto', label: 'z', constrain: function (x, y) { S.zr = Math.max(-3.5, Math.min(1.3, x)); S.zi = Math.max(-3.1, Math.min(3.1, y)); if (Math.abs(S.zi) < 0.06) S.zi = 0; act(); return [S.zr, S.zi]; } });
+    const ps = new Viz.Plot2D('#lab174-estab-sol', { xmin: 0, xmax: 20, ymin: -3, ymax: 3, height: 320, xlabel: 'paso n (t = nh)', ylabel: 'Re y' });
+    ps.draw = function (q) {
+      q.fn(function (n) { return Math.exp(S.zr * n) * Math.cos(S.zi * n); }, { color: 'texto', width: 1.8, samples: 600 });
+      const r = R(S.met, S.zr, S.zi); let yr = 1, yi = 0; const pts = [];
+      for (let n = 0; n <= 20; n++) { pts.push([n, yr]); const a = yr * r[0] - yi * r[1], b = yr * r[1] + yi * r[0]; yr = a; yi = b; }
+      q.path(pts, { color: 0, width: 1, alpha: 0.5 }); pts.forEach(function (p) { q.point(p[0], p[1], { r: 3.5, color: 0 }); });
+    };
+    ps.legend([{ label: 'exacta $\\operatorname{Re}\\,\\e^{zn}$', color: 'texto' }, { label: 'numérica $\\operatorname{Re}\\,R(z)^n$', color: 0, punto: true }]);
+    const ui = Viz.panel('#lab174-estab-panel');
+    ui.radio({ label: 'Método', options: [['euler', 'Euler'], ['impl', 'Euler implícito'], ['rk2', 'RK2'], ['rk4', 'RK4']], value: S.met, onChange: function (v) { S.met = v; pz.redraw(); act(); } });
+    const L = ui.readouts([['z', '$z=h\\lambda$'], ['R', '$|R(z)|$ numérico'], ['E', '$|\\e^{z}|$ exacto'], ['est', '¿Estable?']]);
+    function act() {
+      const m = modR(S.zr, S.zi);
+      L.set('z', fmt(S.zr, 3) + (S.zi >= 0 ? ' + ' : ' − ') + fmt(Math.abs(S.zi), 3) + 'i');
+      L.set('R', fmt(m, 4)); L.set('E', fmt(Math.exp(S.zr), 4));
+      L.set('est', m <= 1 + 1e-12 ? 'sí' : 'no: crece ×' + fmt(m, 3) + ' por paso');
+      ps.redraw(); pz.redraw();
+    }
+    const hz = pz.handles[0];
+    function poner(x, y) { S.zr = x; S.zi = y; hz.x = x; hz.y = y; act(); }
+    ui.buttons([
+      { label: 'Desintegración z = −1.5', onClick: function () { poner(-1.5, 0); } },
+      { label: 'z = −2.5', onClick: function () { poner(-2.5, 0); } },
+      { label: 'Oscilador z = 0.5i', onClick: function () { poner(0, 0.5); } },
+      { label: 'z = 2.5i', onClick: function () { poner(0, 2.5); } }
+    ]);
+    act();
+  })();
+
+  /* ---------- Lab 5: Metropolis e Ising ---------- */
+  (function () {
+    const Lr = 48, N = Lr * Lr, TC = 2 / Math.log(1 + Math.SQRT2);
+    const S = { T: 1.5, barridos: 1 };
+    let rng = Num.rng(1953), s = new Int8Array(N), hist = [], nb = 0, acept = 0, intentos = 0, w4, w8;
+    function pesos() { w4 = Math.exp(-4 / S.T); w8 = Math.exp(-8 / S.T); }
+    function aleatorio() { for (let i = 0; i < N; i++) s[i] = rng() < 0.5 ? 1 : -1; hist = []; nb = 0; }
+    function ordenado() { s.fill(1); hist = []; nb = 0; }
+    aleatorio(); pesos();
+    function barrido() {
+      for (let k = 0; k < N; k++) {
+        const i = Math.floor(rng() * N), x = i % Lr, y = (i - x) / Lr;
+        const sum = s[y * Lr + (x + 1) % Lr] + s[y * Lr + (x + Lr - 1) % Lr] + s[((y + 1) % Lr) * Lr + x] + s[((y + Lr - 1) % Lr) * Lr + x];
+        const dE = 2 * s[i] * sum;
+        intentos++;
+        if (dE <= 0 || rng() < (dE === 4 ? w4 : w8)) { s[i] = -s[i]; acept++; }
+      }
+      nb++;
+      let M = 0, E = 0;
+      for (let y = 0; y < Lr; y++) for (let x = 0; x < Lr; x++) { const v = s[y * Lr + x]; M += v; E -= v * (s[y * Lr + (x + 1) % Lr] + s[((y + 1) % Lr) * Lr + x]); }
+      hist.push([nb, Math.abs(M) / N, E / N]); if (hist.length > 400) hist.shift();
+    }
+    const pr = new Viz.Plot2D('#lab174-ising-red', { xmin: 0, xmax: Lr, ymin: 0, ymax: Lr, aspect: 1, maxHeight: 320, equal: true, axes: false, grid: false });
+    pr.draw = function (q) {
+      const ctx = q.ctx, cu = Viz.color(0), cd = Viz.alpha('tenue', 0.25), w = Math.abs(q.X(1) - q.X(0)) + 0.6, hpx = Math.abs(q.Y(0) - q.Y(1)) + 0.6;
+      for (let y = 0; y < Lr; y++) for (let x = 0; x < Lr; x++) { ctx.fillStyle = s[y * Lr + x] > 0 ? cu : cd; ctx.fillRect(q.X(x), q.Y(y + 1), w, hpx); }
+    };
+    const pm = new Viz.Plot2D('#lab174-ising-serie', { xmin: 0, xmax: 400, ymin: 0, ymax: 1.05, height: 300, xlabel: 'barridos de Monte Carlo', ylabel: '|m|,  −e/2' });
+    pm.draw = function (q) {
+      if (!hist.length) return;
+      const x0 = hist[0][0];
+      q.path(hist.map(function (h) { return [h[0] - x0, h[1]]; }), { color: 0, width: 1.8 });
+      q.path(hist.map(function (h) { return [h[0] - x0, -h[2] / 2]; }), { color: 1, width: 1.8 });
+      const mo = onsager(); if (mo > 0) q.hline(mo, { color: 0, width: 1, dash: [4, 4] });
+    };
+    pm.legend([{ label: 'magnetización $|m|$', color: 0 }, { label: 'energía $-e/2$', color: 1 }, { label: 'Onsager-Yang (red infinita)', color: 0, dash: true }]);
+    function onsager() { if (S.T >= TC) return 0; const sh = Math.sinh(2 / S.T); return Math.pow(1 - Math.pow(sh, -4), 1 / 8); }
+    const ui = Viz.panel('#lab174-ising-panel');
+    ui.slider({ label: 'Temperatura $k_BT/J$', min: 0.5, max: 5, step: 0.01, value: S.T, onInput: function (v) { S.T = v; pesos(); acept = 0; intentos = 0; act(); } });
+    ui.slider({ label: 'Barridos por fotograma', min: 1, max: 10, step: 1, value: S.barridos, onInput: function (v) { S.barridos = Math.round(v); } });
+    const L = ui.readouts([['T', '$T/T_c$ ($k_BT_c=2.269\\,J$)'], ['m', '$|m|$ actual'], ['mo', '$|m|$ de Onsager-Yang'], ['e', 'Energía por espín $e/J$'], ['a', 'Tasa de aceptación'], ['n', 'Barridos']]);
+    function act() {
+      const u = hist[hist.length - 1];
+      L.set('T', fmt(S.T / TC, 3)); L.set('m', u ? fmt(u[1], 3) : '—'); L.set('mo', fmt(onsager(), 3)); L.set('e', u ? fmt(u[2], 3) : '—');
+      L.set('a', intentos ? fmt(100 * acept / intentos, 3) + ' %' : '—'); L.set('n', String(nb));
+      pr.redraw(); pm.redraw();
+    }
+    const anim = Viz.anim(function () { for (let k = 0; k < S.barridos; k++) barrido(); act(); }, { el: '#lab174-ising', autoplay: true });
+    ui.buttons([
+      { label: '❚❚ / ▶', primary: true, onClick: function () { anim.toggle(); } },
+      { label: 'Espines al azar', onClick: function () { aleatorio(); acept = 0; intentos = 0; act(); } },
+      { label: 'Todos arriba', onClick: function () { ordenado(); acept = 0; intentos = 0; act(); } }
+    ]);
+    for (let k = 0; k < 5; k++) barrido();
+    act();
+  })();
+});
+</script>
+</body>
+</html>

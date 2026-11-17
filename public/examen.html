@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Exámenes · Curso de Física</title>
+<link rel="stylesheet" href="assets/css/curso.css">
+<script src="assets/js/curso-data.js"></script>
+<script src="assets/js/core.js"></script>
+<script src="assets/js/num.js"></script>
+<script src="assets/js/viz.js"></script>
+<script src="assets/js/quiz.js"></script>
+</head>
+<body data-root=".">
+<main class="contenido">
+  <div class="ancho">
+    <div class="migas"><a href="index.html">Inicio</a><span class="sep">›</span><span>Exámenes</span></div>
+    <h1 id="titulo">Exámenes</h1>
+    <p id="intro" class="subtitulo"></p>
+    <div id="zona"></div>
+  </div>
+</main>
+<script>
+Curso.alCargar(function () {
+  const q = new URLSearchParams(location.search);
+  const modulo = q.get('modulo'), fase = q.get('fase');
+  const zona = document.getElementById('zona');
+  const titulo = document.getElementById('titulo'), intro = document.getElementById('intro');
+
+  if (!modulo && !fase) { selector(); return; }
+
+  let subs, clave, porSub, maximo, nombre;
+  if (modulo) {
+    const info = Curso.porId[modulo];
+    if (!info || info.tipo !== 'modulo') { zona.innerHTML = '<div class="caja cuidado"><p>Módulo desconocido: ' + Curso.esc(modulo) + '</p></div>'; return; }
+    subs = info.obj.submodulos.map(function (s) { return s.id; });
+    clave = 'M' + modulo; porSub = 4; maximo = 16;
+    nombre = 'Examen del módulo ' + modulo;
+    titulo.textContent = nombre;
+    intro.innerHTML = Curso.esc(info.obj.titulo) + ' · preguntas aleatorias de todas las clases del módulo. Responde todas y pulsa «Entregar»; verás la corrección y la explicación de cada una.';
+    document.documentElement.style.setProperty('--fase-color', info.fase.color);
+  } else {
+    const f = Curso.data.fases.find(function (x) { return String(x.n) === String(fase); });
+    if (!f) { zona.innerHTML = '<div class="caja cuidado"><p>Fase desconocida.</p></div>'; return; }
+    subs = []; f.modulos.forEach(function (m) { m.submodulos.forEach(function (s) { subs.push(s.id); }); });
+    clave = 'F' + fase; porSub = 1; maximo = 30;
+    nombre = 'Examen final de la fase ' + fase;
+    titulo.textContent = nombre;
+    intro.innerHTML = Curso.esc(f.titulo) + ' · una selección de preguntas de todos los módulos de la fase.';
+    document.documentElement.style.setProperty('--fase-color', f.color);
+  }
+  const disponibles = subs.filter(function (id) { return Curso.listos.has(id); });
+  if (!disponibles.length) { zona.innerHTML = '<div class="caja nota"><p>Las clases de esta parte aún están en preparación.</p></div>'; return; }
+  zona.innerHTML = '<p>Cargando preguntas…</p>';
+  let pendientes = disponibles.length;
+  disponibles.forEach(function (id) {
+    if (Quiz.bancos[id]) { if (--pendientes === 0) listo(); return; }
+    const s = document.createElement('script');
+    s.src = Curso.rutaQuiz(id);
+    s.onload = s.onerror = function () { if (--pendientes === 0) listo(); };
+    document.head.appendChild(s);
+  });
+  function listo() {
+    const rng = Num.rng();
+    let preguntas = [];
+    disponibles.forEach(function (id) {
+      const b = Quiz.bancos[id]; if (!b) return;
+      const elegidas = rng.shuffle(b.preguntas).slice(0, porSub).map(function (p) {
+        const c = Object.assign({}, p); c._sub = id; c.enunciado ='<span class="chip" style="margin-bottom:.4rem">' + id + '</span><br>' + (p.enunciado || '');
+        if (typeof p.generar === 'function') { const g = p.generar; c.generar = function (r) { const o = g(r); if (o && o.enunciado) o.enunciado = '<span class="chip" style="margin-bottom:.4rem">' + id + '</span><br>' + o.enunciado; return o; }; }
+        return c;
+      });
+      preguntas = preguntas.concat(elegidas);
+    });
+    if (preguntas.length > maximo) preguntas = rng.shuffle(preguntas).slice(0, maximo);
+    const faltan = subs.length - disponibles.length;
+    zona.innerHTML = (faltan ? '<div class="caja nota"><p>Este examen incluye las ' + disponibles.length + ' clases ya publicadas de esta parte (faltan ' + faltan + ' en preparación).</p></div>' : '') + '<div id="examen"></div>';
+    Quiz.montar('#examen', preguntas, { claveExamen: clave, titulo: nombre, retroInmediata: false, mezclarPreguntas: true });
+  }
+
+  function selector() {
+    titulo.textContent = 'Exámenes';
+    intro.textContent = 'Elige un módulo o una fase completa. Las preguntas se toman al azar de los bancos de cada clase, así que cada intento es distinto.';
+    const ex = Curso.progreso.todo().examenes;
+    let h = '';
+    Curso.data.fases.forEach(function (f) {
+      const algun = f.modulos.some(function (m) { return m.submodulos.some(function (s) { return Curso.listos.has(s.id); }); });
+      h += '<section class="fase-card" style="--fase-color:' + f.color + '"><div class="fc-cab"><div class="fc-num">' + f.n + '</div><div><h3 class="fc-tit">' + Curso.esc(f.titulo) + '</h3>' +
+        (algun ? '<p class="fc-desc"><a href="examen.html?fase=' + f.n + '">Examen final de la fase ' + f.n + '</a>' + (ex['F' + f.n] ? ' · mejor: ' + Math.round(100 * ex['F' + f.n].mejor) + ' %' : '') + '</p>' : '<p class="fc-desc">En preparación</p>') + '</div></div><div class="modulos-grid">';
+      f.modulos.forEach(function (m) {
+        const n = m.submodulos.filter(function (s) { return Curso.listos.has(s.id); }).length;
+        h += '<div class="modulo-card"><h4><span class="mid">' + m.id + '</span><span>' + Curso.esc(m.titulo) + '</span></h4>' +
+          (n ? '<a class="btn btn-peq" href="examen.html?modulo=' + m.id + '">Hacer el examen</a>' + (ex['M' + m.id] ? ' <span class="etq-prep">mejor: ' + Math.round(100 * ex['M' + m.id].mejor) + ' %</span>' : '') : '<span class="etq-prep">en preparación</span>') + '</div>';
+      });
+      h += '</div></section>';
+    });
+    zona.innerHTML = h;
+  }
+});
+</script>
+</body>
+</html>
