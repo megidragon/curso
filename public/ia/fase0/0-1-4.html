@@ -1,0 +1,598 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ia-0.1.4 Ver los datos: tablas con pandas y gráficas con Matplotlib · Redes neuronales e IA</title>
+<link rel="stylesheet" href="../../assets/css/curso.css">
+<script src="../../assets/js/cursos/ia-data.js"></script>
+<script src="../../assets/js/core.js"></script>
+<script src="../../assets/js/num.js"></script>
+<script src="../../assets/js/viz.js"></script>
+<script src="../../assets/js/quiz.js"></script>
+<script src="../../assets/quiz/ia/0-1-4.js"></script>
+</head>
+<body data-id="ia-0.1.4" data-root="../..">
+<main class="contenido">
+<article class="ancho leccion">
+  <header class="leccion-cabecera">
+    <h1>Ver los datos: tablas con pandas y gráficas con Matplotlib</h1>
+    <p class="subtitulo">En una frase: antes de entrenar nada, hay que cargar los datos, resumirlos con unos pocos números y, sobre todo, mirarlos en una gráfica.</p>
+    <div class="chips"><span class="chip">⏱ 3 h</span><span class="chip">Nivel: inicial</span><span class="chip">Necesitas: <a href="0-1-2.html">ia-0.1.2</a> (listas, <code>for</code>, diccionarios, <code>import</code>) y <a href="0-1-3.html">ia-0.1.3</a> (arrays, forma, filtrar)</span></div>
+  </header>
+  <section class="objetivos"><h2>Al terminar sabrás</h2><ul>
+    <li>Explicar qué es un archivo CSV y cargarlo como tabla con <code>pd.read_csv</code>.</li>
+    <li>Resumir una tabla con <code>describe</code> (mínimo, máximo, media…) y sacar columnas, filas filtradas y medias por grupos.</li>
+    <li>Dibujar los tres gráficos básicos (histograma, dispersión y línea) con título y ejes, y decir qué pregunta responde cada uno.</li>
+    <li>Averiguar con gráficas qué medida separa mejor las tres especies de flores Iris.</li>
+    <li>Descubrir y quitar un dato erróneo de una tabla gracias a una gráfica.</li>
+  </ul></section>
+
+  <section class="etapa" id="para-que" data-corto="¿Para qué?"><h2>¿Para qué sirve?</h2>
+    <p>Te dan una tabla con 150 flores. De cada una se midieron cuatro cosas (largo y ancho de dos partes de la flor) y se anotó a qué especie pertenece, de tres posibles. Más adelante en el curso construirás un modelo que, a partir de las cuatro medidas de una flor nueva, adivine su especie. Pero antes hay una pregunta más sencilla y muy importante: <strong>¿qué medida separa mejor las especies?</strong> Si alguna lo hace casi sola, el problema será fácil; si ninguna lo hace, será difícil.</p>
+    <p>Segundo problema: una inmobiliaria te pasa una tabla de 40 pisos con su superficie y su precio, y te pide la superficie media. Calculas y sale 113 m², aunque la mayoría de los pisos de la lista tienen entre 70 y 110. Algo no cuadra. ¿Hay algún dato erróneo?</p>
+    <p>Las dos preguntas se responden igual: <strong>mirando los datos</strong>. Ningún modelo arregla unos datos que no has mirado. En esta clase aprenderás a cargar una tabla, a resumirla y a dibujarla, y al final responderás las dos preguntas.</p>
+  </section>
+
+  <section class="etapa" id="idea" data-corto="La idea"><h2>La idea, sin fórmulas</h2>
+    <p>Imagina que te dan una lista de 150 números en un papel y te preguntan si hay algo raro. Leerlos uno a uno es lento y es fácil que se te escape algo. En cambio, si los colocas como puntos en un dibujo, un dato extraño salta a la vista en un segundo, igual que una oveja negra en un rebaño blanco. Una gráfica es una forma de leer muchos números de un vistazo.</p>
+    <figure class="figura"><div id="fig-pisos"></div><figcaption>Los 40 pisos de la clase (datos inventados): superficie en el eje horizontal y precio en el vertical. Un punto está muy lejos de todos los demás. ¿Qué piso de 1200 m² cuesta lo mismo que uno de 120?</figcaption></figure>
+    <p><strong>Un ejemplo diminuto, a mano.</strong> Cuatro pisos de 60, 80, 90 y 900 m². La media es $(60 + 80 + 90 + 900)/4 = 1130/4 = 282.5$ m², un valor que no se parece a ninguno de los pisos. Si miras los cuatro números ordenados, ves que el 900 es diez veces el 90: lo más probable es que alguien escribiera un cero de más. Sin ese dato, la media es $(60 + 80 + 90)/3 = 230/3 \approx 76.7$ m². Un solo dato erróneo arrastró la media a más del triple. Con 4 números lo ves leyendo; con 40 o con 40 000, necesitas una gráfica.</p>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">CSV</span></div>
+      <p><strong>Qué es:</strong> un archivo de texto que guarda una tabla: cada fila en una línea y las columnas separadas por comas (CSV son las siglas en inglés de «valores separados por comas»). La primera línea suele llevar los nombres de las columnas. <strong>Ejemplo:</strong> <code>metros,habitaciones,precio_miles</code> en la primera línea y <code>98,4,189</code> en la segunda. <strong>Por qué importa aquí:</strong> es la forma más común de compartir datos; casi todos los conjuntos de datos del curso se pueden guardar así. Ojo: en países que usan la coma para los decimales, a veces se separan las columnas con punto y coma.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">pandas y DataFrame</span></div>
+      <p><strong>Qué es:</strong> pandas es la biblioteca de Python para trabajar con tablas, y un DataFrame es su tabla: filas numeradas y columnas con nombre, cada columna con su tipo. <strong>Ejemplo:</strong> <code>pd.read_csv('pisos.csv')</code> devuelve un DataFrame de 40 filas y 3 columnas. <strong>Por qué importa aquí:</strong> es como una hoja de cálculo dentro de Python, construida sobre los arrays de NumPy de la <a href="0-1-3.html">clase anterior</a>.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Matplotlib</span></div>
+      <p><strong>Qué es:</strong> la biblioteca de gráficas de Python. Se importa con <code>import matplotlib.pyplot as plt</code>. <strong>Ejemplo:</strong> <code>plt.scatter(x, y)</code> dibuja un punto por cada pareja de valores y <code>plt.show()</code> muestra el dibujo. <strong>Por qué importa aquí:</strong> la usarás en todo el curso para mirar datos y para ver cómo aprende un modelo. Ya la usaste un momento en la <a href="0-1-3.html">clase ia-0.1.3</a> para ver una imagen.</p></div>
+  </section>
+
+  <section class="etapa" id="paso-a-paso" data-corto="Paso a paso"><h2>Paso a paso</h2>
+    <h3 id="s31">3.1 El conjunto de flores Iris</h3>
+    <p><strong>La pregunta:</strong> ¿qué datos vamos a explorar? El conjunto <strong>Iris</strong>, uno de los más usados para aprender. Lo presentó el estadístico Ronald Fisher en un artículo de 1936, y las medidas las tomó el botánico Edgar Anderson. Tiene <strong>150 flores</strong>, <strong>50 de cada una de tres especies</strong> (<em>Iris setosa</em>, <em>Iris versicolor</em> e <em>Iris virginica</em>), y de cada flor <strong>cuatro medidas en centímetros</strong>: largo y ancho del <strong>sépalo</strong> y largo y ancho del <strong>pétalo</strong>.</p>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Pétalo y sépalo</span></div>
+      <p><strong>Qué son:</strong> dos partes de una flor. Los pétalos son las hojas de colores que todos reconocemos; los sépalos son las hojas que envuelven la flor cuando aún es un capullo y que quedan debajo de los pétalos (en los lirios, los sépalos también son grandes y de colores). <strong>Por qué importan aquí:</strong> son las cuatro columnas numéricas de la tabla.</p></div>
+    <p>La biblioteca scikit-learn trae este conjunto incorporado (<code>load_iris</code>). Para esta clase lo hemos guardado como CSV con los nombres de columna en español: <a href="../datos/iris.csv" download>iris.csv</a>. También puedes descargar el de los pisos: <a href="../datos/pisos.csv" download>pisos.csv</a>. Guárdalos en la misma carpeta que tu programa.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿qué forma tendrá la tabla de Iris, contando la columna de la especie?</summary><div><p>150 filas (una por flor) y 5 columnas (4 medidas y la especie): <code>(150, 5)</code>.</p></div></details>
+
+    <h3 id="s32">3.2 Cargar una tabla</h3>
+    <p><strong>La pregunta:</strong> ¿cómo meto el CSV en Python? Con una línea: <code>iris = pd.read_csv('iris.csv')</code>. Por defecto, <code>read_csv</code> separa las columnas por comas, usa la primera línea como nombres de columna y el punto como separador decimal. El resultado es un DataFrame. Tres cosas para echar el primer vistazo:</p>
+    <ul>
+      <li><code>iris.shape</code>: la forma, <code>(filas, columnas)</code>, como en NumPy.</li>
+      <li><code>iris.head()</code>: las primeras filas (5 si no dices otra cosa). Es un método, así que lleva paréntesis.</li>
+      <li>La columna de la izquierda sin nombre (0, 1, 2…) es el <strong>índice</strong>: el número de fila que pone pandas.</li>
+    </ul>
+    <p><strong>Cálculo a mano.</strong> Abre <code>iris.csv</code> con un editor de texto: la primera línea es <code>largo_sepalo,ancho_sepalo,largo_petalo,ancho_petalo,especie</code> y la segunda <code>5.1,3.5,1.4,0.2,setosa</code>. Hay 4 comas por línea, así que 5 columnas; y hay 151 líneas, una de nombres y 150 de flores.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿qué pasa si <code>pisos.csv</code> no está en la carpeta desde la que ejecutas el programa?</summary><div><p>Python no lo encuentra y se detiene con <code>FileNotFoundError</code>. Hay que guardar el archivo junto al programa, o escribir la ruta completa.</p></div></details>
+
+    <h3 id="s33">3.3 Resumir con <code>describe</code></h3>
+    <p><strong>La pregunta:</strong> ¿cómo me hago una idea de 600 números sin leerlos? <code>iris.describe()</code> calcula, para cada columna numérica, ocho resúmenes:</p>
+    <div class="tabla-scroll"><table class="tabla-datos"><thead><tr><th>Fila</th><th>Qué es</th></tr></thead><tbody>
+      <tr><td><code>count</code></td><td>cuántos valores hay (sin contar los que faltan)</td></tr>
+      <tr><td><code>mean</code></td><td>la media</td></tr>
+      <tr><td><code>std</code></td><td>la desviación típica: cuánto se separan los valores de la media, en promedio (la verás a fondo en la <a href="0-2-5.html">clase ia-0.2.5</a>)</td></tr>
+      <tr><td><code>min</code>, <code>max</code></td><td>el valor más pequeño y el más grande</td></tr>
+      <tr><td><code>25%</code>, <code>50%</code>, <code>75%</code></td><td>los <strong>cuartiles</strong>: el valor que deja por debajo la cuarta parte, la mitad y las tres cuartas partes de los datos. El 50 % es la <strong>mediana</strong>, el valor del centro</td></tr>
+    </tbody></table></div>
+    <p>Un truco para detectar problemas: compara la media con la mediana, y el máximo con el 75 %. Si la media está muy lejos de la mediana o el máximo está muy lejos del resto, sospecha.</p>
+    <p><strong>Cálculo a mano.</strong> Con los cuatro pisos de la sección 2 (60, 80, 90, 900): mínimo 60, máximo 900, media 282.5. La mediana, con un número par de datos, es la media de los dos del centro: $(80 + 90)/2 = 85$. Media 282.5 y mediana 85: muy distintas. Esa diferencia es la pista.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: con los datos 2, 3, 4, 5 y 100, ¿qué valen la media y la mediana?</summary><div><p>Media: $114/5 = 22.8$. Mediana: el del centro, 4. El 100 arrastra la media, pero no la mediana.</p></div></details>
+
+    <h3 id="s34">3.4 Seleccionar columnas, filtrar filas y agrupar</h3>
+    <p><strong>La pregunta:</strong> ¿cómo saco solo la parte de la tabla que me interesa?</p>
+    <ul>
+      <li><code>iris['largo_petalo']</code>: una columna. Devuelve una <strong>Series</strong>, que es una columna de pandas (como un array de una dimensión, con su índice). Admite <code>.mean()</code>, <code>.min()</code>, <code>.max()</code>…</li>
+      <li><code>iris[['largo_petalo', 'especie']]</code>: varias columnas, con una <em>lista</em> de nombres dentro de los corchetes (por eso hay dos pares). Devuelve un DataFrame.</li>
+      <li><code>iris[iris['especie'] == 'setosa']</code>: filtrar filas. La parte de dentro, <code>iris['especie'] == 'setosa'</code>, da una columna de <code>True</code>/<code>False</code>, como las comparaciones de NumPy; al ponerla entre corchetes, pandas se queda solo con las filas <code>True</code>.</li>
+      <li><code>iris['especie'].value_counts()</code>: cuántas filas hay de cada valor.</li>
+      <li><code>iris.groupby('especie').mean()</code>: separa la tabla en grupos (uno por especie) y calcula la media de cada columna en cada grupo.</li>
+    </ul>
+    <p><strong>Cálculo a mano.</strong> Una mini-tabla con tres flores: (1.4, setosa), (4.7, versicolor), (1.3, setosa) en las columnas largo_petalo y especie. El filtro <code>especie == 'setosa'</code> da <code>[True, False, True]</code> y se queda con la primera y la tercera. La media del largo del pétalo de las setosas es $(1.4 + 1.3)/2 = 1.35$. Eso es lo que <code>groupby</code> hace para cada especie de una vez.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿qué forma tendrá <code>iris[iris['especie'] == 'virginica']</code>?</summary><div><p>Hay 50 virginicas y se conservan las 5 columnas: <code>(50, 5)</code>.</p></div></details>
+
+    <h3 id="s35">3.5 Los tres gráficos básicos y la pregunta de cada uno</h3>
+    <p><strong>La pregunta:</strong> ¿qué gráfico dibujo? Depende de la pregunta que quieras responder:</p>
+    <div class="tabla-scroll"><table class="tabla-datos"><thead><tr><th>Gráfico</th><th>En Matplotlib</th><th>Pregunta que responde</th><th>Ejemplo de la clase</th></tr></thead><tbody>
+      <tr><td><strong>Histograma</strong></td><td><code>plt.hist(valores, bins=10)</code></td><td>¿Cómo se reparten los valores de <em>una</em> medida? ¿Dónde se concentran? ¿Hay valores raros?</td><td>El largo del pétalo de cada especie</td></tr>
+      <tr><td><strong>Dispersión</strong></td><td><code>plt.scatter(x, y)</code></td><td>¿Qué relación hay entre <em>dos</em> medidas? ¿Hay grupos? ¿Hay puntos sueltos?</td><td>Superficie frente a precio de los pisos</td></tr>
+      <tr><td><strong>Línea</strong></td><td><code>plt.plot(x, y)</code></td><td>¿Cómo cambia una cantidad a medida que avanza otra <em>ordenada</em> (el tiempo, un número de habitaciones)?</td><td>Precio medio según las habitaciones</td></tr>
+    </tbody></table></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Histograma</span></div>
+      <p><strong>Qué es:</strong> un gráfico de barras que cuenta cuántos valores caen en cada intervalo. El eje horizontal se parte en tramos iguales (en inglés, <em>bins</em>, «cajones») y la altura de cada barra es cuántos datos caen en ese tramo. Matplotlib usa 10 cajones si no le dices otra cosa. <strong>Ejemplo:</strong> con los valores 1.2, 1.4, 1.5 y 4.0 y cajones de 1 cm, hay 3 valores en el tramo de 1 a 2 y 1 en el de 4 a 5. <strong>Por qué importa aquí:</strong> si los histogramas de dos especies no se tocan, esa medida las separa.</p></div>
+    <p>Toda gráfica necesita, como mínimo, nombre en los ejes (con unidades) y un título: <code>plt.xlabel('…')</code>, <code>plt.ylabel('…')</code> y <code>plt.title('…')</code>. Si dibujas varias series, dale a cada una un <code>label='…'</code> y llama a <code>plt.legend()</code> para que aparezca la leyenda. Al final, <code>plt.show()</code> muestra la figura (en un cuaderno Jupyter se muestra sola).</p>
+    <p><strong>Cálculo a mano.</strong> Haz el histograma de 4.4, 4.6, 5.1, 5.2, 5.3 y 6.8 con cajones de 1 cm empezando en 4: tramo de 4 a 5, dos valores (4.4 y 4.6); de 5 a 6, tres valores; de 6 a 7, uno. Las barras miden 2, 3 y 1.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: quieres saber si los pisos grandes son más caros. ¿Qué gráfico usas?</summary><div><p>Una dispersión: superficie en un eje y precio en el otro. Es una pregunta sobre la relación entre dos medidas.</p></div></details>
+  </section>
+
+  <section class="etapa" id="python" data-corto="Python"><h2>Hazlo en Python</h2>
+    <p>El código completo de la clase está en <a href="../codigo/0-1-4.py" download>0-1-4.py</a>. Sus dos primeros bloques, que no se muestran aquí, fabrican los archivos <a href="../datos/iris.csv" download>iris.csv</a> (a partir de <code>sklearn.datasets.load_iris</code>) y <a href="../datos/pisos.csv" download>pisos.csv</a> (40 pisos inventados con semilla fija, en los que hemos metido un error a propósito). Si ejecutas el archivo entero, los crea en tu carpeta; si prefieres, descárgalos con los enlaces.</p>
+
+    <div class="bloque-py" data-bloque="3" data-titulo="Cargar una tabla desde un CSV">
+      <p>Leemos el CSV y miramos su forma y sus cinco primeras filas. Esperamos <code>(150, 5)</code>.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import pandas as pd                    # el apodo «pd» es la costumbre
+
+iris = pd.read_csv('iris.csv')         # lee el archivo y crea un DataFrame
+print(iris.shape)                      # (filas, columnas)
+print(iris.head())                     # las 5 primeras filas</code></pre>
+<pre class="salida">(150, 5)
+   largo_sepalo  ancho_sepalo  largo_petalo  ancho_petalo especie
+0           5.1           3.5           1.4           0.2  setosa
+1           4.9           3.0           1.4           0.2  setosa
+2           4.7           3.2           1.3           0.2  setosa
+3           4.6           3.1           1.5           0.2  setosa
+4           5.0           3.6           1.4           0.2  setosa</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> 150 filas y 5 columnas, como decía la documentación. Las cinco primeras flores son setosas, con pétalos de entre 1.3 y 1.5 cm de largo. A la izquierda está el índice, de 0 a 4.</p>
+    </div>
+
+    <div class="bloque-py" data-bloque="4" data-titulo="Resumir la tabla">
+      <p>El resumen de las cuatro columnas numéricas. <code>round(2)</code> redondea a dos decimales para que se lea mejor; la columna <code>especie</code> no aparece porque es texto.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>pd.set_option('display.width', 100)    # que las tablas anchas quepan en una línea
+print(iris.describe().round(2))        # recuento, media, desviación, mínimo, cuartiles y máximo</code></pre>
+<pre class="salida">       largo_sepalo  ancho_sepalo  largo_petalo  ancho_petalo
+count        150.00        150.00        150.00        150.00
+mean           5.84          3.06          3.76          1.20
+std            0.83          0.44          1.77          0.76
+min            4.30          2.00          1.00          0.10
+25%            5.10          2.80          1.60          0.30
+50%            5.80          3.00          4.35          1.30
+75%            6.40          3.30          5.10          1.80
+max            7.90          4.40          6.90          2.50</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> no falta ningún dato (las cuatro columnas tienen 150 valores). El largo del pétalo va de 1.0 a 6.9 cm y es la medida con más desviación típica (1.77): sus valores están muy repartidos. Fíjate también en que su media (3.76) y su mediana (4.35) están bastante separadas. Aquí no es un error: es la primera pista de que hay grupos muy distintos mezclados en la columna.</p>
+    </div>
+
+    <div class="bloque-py" data-bloque="5" data-titulo="Seleccionar columnas y filtrar filas">
+      <p>Una columna con sus resúmenes, dos columnas a la vez, el filtro de las setosas y el recuento por especie.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>petalo = iris['largo_petalo']          # una columna: una Series; forma: (150,)
+print(petalo.mean(), petalo.min(), petalo.max())
+print(iris[['largo_petalo', 'especie']].head(3))    # dos columnas: un DataFrame
+setosas = iris[iris['especie'] == 'setosa']          # solo las filas de setosa
+print(setosas.shape)
+print(iris['especie'].value_counts())               # cuántas flores de cada especie</code></pre>
+<pre class="salida">3.7580000000000005 1.0 6.9
+   largo_petalo especie
+0           1.4  setosa
+1           1.4  setosa
+2           1.3  setosa
+(50, 5)
+especie
+setosa        50
+versicolor    50
+virginica     50
+Name: count, dtype: int64</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la media del largo del pétalo es 3.758 (sale <code>3.7580000000000005</code> por el redondeo binario que viste en la <a href="0-1-1.html">clase ia-0.1.1</a>). El filtro deja 50 filas, todas las setosas. Y <code>value_counts</code> confirma 50 flores de cada especie.</p>
+    </div>
+
+    <div class="bloque-py" data-bloque="6" data-titulo="Una media por especie">
+      <p>Agrupamos por especie y calculamos la media de cada medida en cada grupo.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>print(iris.groupby('especie').mean().round(2))</code></pre>
+<pre class="salida">            largo_sepalo  ancho_sepalo  largo_petalo  ancho_petalo
+especie                                                           
+setosa              5.01          3.43          1.46          0.25
+versicolor          5.94          2.77          4.26          1.33
+virginica           6.59          2.97          5.55          2.03</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> el largo del pétalo cambia muchísimo de una especie a otra (1.46, 4.26 y 5.55 cm); el ancho del sépalo apenas cambia (3.43, 2.77, 2.97). Las medias sugieren que el pétalo separa mejor. Pero una media es un solo número: no dice si los grupos se mezclan. Para eso hay que mirar todos los valores.</p>
+    </div>
+
+    <div class="bloque-py" data-bloque="7" data-titulo="Histograma: ¿cómo se reparten los valores?">
+      <p>Un histograma del largo del pétalo para cada especie, superpuestos. <code>alpha=0.6</code> los hace semitransparentes para que se vean las partes que se solapan.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import matplotlib.pyplot as plt
+
+for especie in ['setosa', 'versicolor', 'virginica']:
+    valores = iris[iris['especie'] == especie]['largo_petalo']
+    plt.hist(valores, bins=10, alpha=0.6, label=especie)   # alpha: transparencia
+plt.xlabel('largo del pétalo (cm)')
+plt.ylabel('número de flores')
+plt.title('Largo del pétalo por especie')
+plt.legend()
+plt.show()</code></pre>
+<figure class="salida-fig"><img src="../img/0-1-4-b7-1.png" alt="Gráfica que produce el bloque 7: Histograma: ¿cómo se reparten los valores?" width="704" height="528" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> las setosas (todas por debajo de 2 cm) están completamente separadas de las otras dos. Versicolor y virginica se solapan un poco, más o menos entre 4.5 y 5.1 cm. Con esta sola medida ya distingues una especie sin error.</p>
+    </div>
+
+    <div class="bloque-py" data-bloque="8" data-titulo="El mismo histograma con el largo del sépalo">
+      <p>Repetimos con otra medida para comparar.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>for especie in ['setosa', 'versicolor', 'virginica']:
+    valores = iris[iris['especie'] == especie]['largo_sepalo']
+    plt.hist(valores, bins=10, alpha=0.6, label=especie)
+plt.xlabel('largo del sépalo (cm)')
+plt.ylabel('número de flores')
+plt.title('Largo del sépalo por especie')
+plt.legend()
+plt.show()</code></pre>
+<figure class="salida-fig"><img src="../img/0-1-4-b8-1.png" alt="Gráfica que produce el bloque 8: El mismo histograma con el largo del sépalo" width="704" height="528" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> aquí las tres especies se solapan mucho: con un sépalo de 5.5 cm puedes tener cualquiera de las tres. El largo del sépalo separa bastante peor que el del pétalo, aunque sus medias por especie (5.01, 5.94, 6.59) también eran distintas. Por eso hay que mirar las distribuciones y no solo las medias.</p>
+    </div>
+
+    <div class="bloque-py" data-bloque="9" data-titulo="Dispersión: dos medidas a la vez">
+      <p>Cada flor es un punto: el largo del pétalo en horizontal y el ancho en vertical. Dibujamos cada especie por separado para que tenga su propio color y su entrada en la leyenda.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>for especie in ['setosa', 'versicolor', 'virginica']:
+    parte = iris[iris['especie'] == especie]
+    plt.scatter(parte['largo_petalo'], parte['ancho_petalo'], label=especie, alpha=0.7)
+plt.xlabel('largo del pétalo (cm)')
+plt.ylabel('ancho del pétalo (cm)')
+plt.title('Iris: pétalos')
+plt.legend()
+plt.show()</code></pre>
+<figure class="salida-fig"><img src="../img/0-1-4-b9-1.png" alt="Gráfica que produce el bloque 9: Dispersión: dos medidas a la vez" width="704" height="528" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> aparecen tres nubes. Las setosas forman un grupo aparte abajo a la izquierda; versicolor y virginica están en una franja diagonal y se tocan en el centro. También se ve que los pétalos largos suelen ser anchos: las dos medidas crecen juntas. Esta gráfica es el punto de partida del clasificador que programarás en la <a href="0-3-3.html">clase ia-0.3.3</a>.</p>
+    </div>
+
+    <div class="bloque-py" data-bloque="10" data-titulo="Los pisos: el resumen numérico">
+      <p>Cargamos los pisos (datos inventados para la clase) y los resumimos. El precio está en miles de euros.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>pisos = pd.read_csv('pisos.csv')       # datos inventados para la clase
+print(pisos.shape)
+print(pisos.describe().round(1))</code></pre>
+<pre class="salida">(40, 3)
+       metros  habitaciones  precio_miles
+count    40.0          40.0          40.0
+mean    113.0           2.8         161.5
+std     177.9           1.1          47.3
+min      41.0           1.0          69.0
+25%      69.5           2.0         127.5
+50%      91.0           3.0         165.5
+75%     107.2           4.0         195.0
+max    1200.0           4.0         240.0</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> en la columna <code>metros</code>, el 75 % de los pisos mide 107.2 m² o menos, pero el máximo es 1200. La media (113.0) está por encima del 75 % y la desviación típica (177.9) es mayor que la propia media. Todo apunta a un valor anómalo. El resumen da la pista; la gráfica lo confirmará.</p>
+    </div>
+
+    <div class="bloque-py" data-bloque="11" data-titulo="Los pisos: la gráfica delata el error">
+      <p>Una dispersión de superficie frente a precio.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>plt.scatter(pisos['metros'], pisos['precio_miles'])
+plt.xlabel('superficie (m²)')
+plt.ylabel('precio (miles de euros)')
+plt.title('Pisos: precio frente a superficie')
+plt.show()</code></pre>
+<figure class="salida-fig"><img src="../img/0-1-4-b11-1.png" alt="Gráfica que produce el bloque 11: Los pisos: la gráfica delata el error" width="704" height="528" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> 39 pisos forman una nube apretada a la izquierda y uno está solo, a 1200 m², con un precio normal. Un piso de 1200 m² costaría muchísimo más. Además, el resto de puntos queda aplastado en una franja estrecha: el dato erróneo estropea incluso la gráfica.</p>
+    </div>
+
+    <div class="bloque-py" data-bloque="12" data-titulo="Encontrar el dato y quitarlo">
+      <p>Un filtro para ver la fila sospechosa, otro para quedarnos con las demás, y la gráfica de nuevo.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>print(pisos[pisos['metros'] &gt; 300])             # la fila sospechosa
+limpios = pisos[pisos['metros'] &lt; 300]          # nos quedamos con el resto
+print(limpios.shape)
+print(limpios['metros'].mean().round(1), limpios['metros'].max())
+
+plt.scatter(limpios['metros'], limpios['precio_miles'])
+plt.xlabel('superficie (m²)')
+plt.ylabel('precio (miles de euros)')
+plt.title('Pisos sin el dato erróneo')
+plt.show()</code></pre>
+<pre class="salida">    metros  habitaciones  precio_miles
+17    1200             4           222
+(39, 3)
+85.1 120</pre>
+<figure class="salida-fig"><img src="../img/0-1-4-b12-1.png" alt="Gráfica que produce el bloque 12: Encontrar el dato y quitarlo" width="704" height="528" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> es la fila 17: 1200 m², 4 habitaciones y 222 mil euros. Por las habitaciones y el precio, lo razonable es que sean 120 m² y que alguien tecleara un cero de más. Sin esa fila quedan 39 pisos con una superficie media de 85.1 m² (no 113) y un máximo de 120. En la nueva gráfica se ve la relación real: a más metros, más precio.</p>
+    </div>
+
+    <div class="bloque-py" data-bloque="13" data-titulo="Línea: el precio medio según las habitaciones">
+      <p>Agrupamos los pisos limpios por número de habitaciones, calculamos el precio medio de cada grupo y unimos los puntos con una línea. <code>medias.index</code> son los números de habitaciones y <code>medias.values</code>, las medias; <code>marker='o'</code> dibuja un círculo en cada punto y <code>plt.xticks</code> elige qué marcas aparecen en el eje horizontal.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>medias = limpios.groupby('habitaciones')['precio_miles'].mean()   # una media por grupo
+print(medias.round(1))
+plt.plot(medias.index, medias.values, marker='o')   # puntos unidos por una línea
+plt.xlabel('habitaciones')
+plt.ylabel('precio medio (miles de euros)')
+plt.title('Precio medio según el número de habitaciones')
+plt.xticks([1, 2, 3, 4])
+plt.show()</code></pre>
+<pre class="salida">habitaciones
+1     80.8
+2    128.9
+3    174.6
+4    205.5
+Name: precio_miles, dtype: float64</pre>
+<figure class="salida-fig"><img src="../img/0-1-4-b13-1.png" alt="Gráfica que produce el bloque 13: Línea: el precio medio según las habitaciones" width="704" height="528" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> el precio medio sube con cada habitación: de 80.8 mil euros con una a 205.5 mil con cuatro. La línea tiene sentido aquí porque el número de habitaciones está ordenado (1, 2, 3, 4). Unir con una línea las especies de flores, que no tienen orden, no tendría sentido.</p>
+    </div>
+
+    <div class="caja aplicacion"><div class="caja-titulo">Cambia esto y observa</div><ul>
+      <li>En el bloque 7, cambia <code>bins=10</code> por <code>bins=3</code>: las barras son tan anchas que ya no se ve bien dónde se solapan versicolor y virginica. Con <code>bins=30</code>, las barras son finas y aparecen huecos sin flores. El número de cajones cambia lo que se ve.</li>
+      <li>En el bloque 9, cambia <code>largo_petalo</code> y <code>ancho_petalo</code> por <code>largo_sepalo</code> y <code>ancho_sepalo</code>: las setosas siguen aparte, pero versicolor y virginica se mezclan mucho más.</li>
+      <li>En el bloque 13, usa <code>pisos</code> en lugar de <code>limpios</code>: el piso erróneo tiene 4 habitaciones y un precio normal, así que el precio medio con 4 habitaciones apenas cambia. Un dato erróneo puede estropear una media (la de los metros) y no notarse en otra.</li>
+    </ul></div>
+  </section>
+
+  <section class="etapa" id="laboratorio" data-corto="Laboratorio"><h2>Laboratorio interactivo</h2>
+    <div class="lab" id="lab-iris">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 1</span><span class="lab-titulo">Explorador de Iris: ¿qué medida separa mejor?</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo doble"><div id="lab-iris-disp"></div><div id="lab-iris-hist"></div></div><div class="lab-panel" id="lab-iris-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> a la izquierda, la dispersión de las dos medidas que elijas; a la derecha, el histograma por especie de la medida del eje horizontal. Son las 150 flores de <code>iris.csv</code>.</p><ul>
+        <li>Pon el largo del pétalo en el eje horizontal: en el histograma, las setosas no se tocan con nadie. La lectura «Setosa máx.» es 1.9 cm y «Versicolor mín.», 3.0 cm.</li>
+        <li>Cambia al ancho del sépalo: los tres histogramas se pisan. Es la peor medida para separar.</li>
+        <li>Mueve los cajones entre 3 y 30 y mira cómo cambia el dibujo con los mismos datos.</li>
+      </ul></div>
+    </div>
+    <div class="lab" id="lab-pisos">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 2</span><span class="lab-titulo">El dato erróneo y la media</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-pisos-lienzo"></div><div class="lab-panel" id="lab-pisos-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> los 40 pisos de <code>pisos.csv</code>.</p><ul>
+        <li>Con el dato erróneo, la media de metros es 113.0 y la mediana 91. Quítalo: la media baja a 85.1 y la mediana apenas se mueve (90). La mediana resiste los datos extremos; la media, no.</li>
+        <li>Con «Corregir en lugar de quitar» el piso pasa a 120 m²: el punto vuelve a la nube.</li>
+      </ul></div>
+    </div>
+  </section>
+
+  <section class="etapa" id="ejemplos" data-corto="Ejemplos"><h2>Ejemplos resueltos</h2>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 1 <span class="nombre">Directo: elegir el gráfico</span></span></div>
+      <div class="enunciado"><p>Tienes la temperatura media de cada mes del año en tu ciudad. ¿Qué gráfico usas para ver cómo cambia a lo largo del año, y qué líneas de Matplotlib lo dibujan?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> Los meses están ordenados y queremos ver la evolución: un gráfico de línea.</p></div>
+        <div class="paso"><pre class="codigo" data-lenguaje="texto"><code>plt.plot(meses, temperaturas, marker='o')
+plt.xlabel('mes')
+plt.ylabel('temperatura media (°C)')
+plt.title('Temperatura a lo largo del año')
+plt.show()</code></pre></div>
+        <div class="paso"><p><strong>Comentario.</strong> Si en cambio quisieras saber cuántos días del año superaron los 30 °C, usarías un histograma de las 365 temperaturas diarias. <span class="resultado">Línea, con <code>plt.plot</code></span></p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 2 <span class="nombre">Aplicado: una regla para separar especies</span></span></div>
+      <div class="enunciado"><p>Con lo que has visto en los histogramas, propón una regla sencilla que reconozca las setosas a partir del largo del pétalo, y compruébala con pandas.</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> Las setosas tienen pétalos de 1.0 a 1.9 cm y las demás especies, de 3.0 cm en adelante. Cualquier umbral entre 1.9 y 3.0 sirve; tomamos 2.5.</p></div>
+        <div class="paso"><pre class="codigo" data-lenguaje="texto"><code>cortas = iris[iris['largo_petalo'] &lt; 2.5]
+print(cortas.shape)
+print(cortas['especie'].value_counts())</code></pre></div>
+        <div class="paso"><p>Quedan 50 flores y las 50 son setosas: la regla «si el pétalo mide menos de 2.5 cm, es setosa» acierta con las 150 flores. Es la misma idea que la función <code>clasificar</code> con umbral de la <a href="0-1-2.html">clase ia-0.1.2</a>. <span class="resultado">50 de 50: todas setosas</span></p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 3 <span class="nombre">Al límite: cuando un umbral ya no basta</span></span></div>
+      <div class="enunciado"><p>¿Funciona una regla parecida para separar versicolor de virginica con el largo del pétalo?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> Los pétalos de versicolor van de 3.0 a 5.1 cm y los de virginica de 4.5 a 6.9 cm: los intervalos se solapan entre 4.5 y 5.1. Ningún umbral los separa del todo.</p></div>
+        <div class="paso"><p>Probamos con la regla «si mide 4.8 cm o más, es virginica» sobre las 100 flores de esas dos especies: acierta con 93 de 100 (comprobado en Python con un filtro y una comparación). Las 7 restantes están en la zona de solape.</p></div>
+        <div class="paso"><p><strong>Comentario.</strong> Aquí la gráfica nos dice algo importante <em>antes</em> de programar ningún modelo: con una sola medida habrá errores. Para hacerlo mejor hay que combinar varias medidas, como en la dispersión del bloque 9. Eso es justo lo que hará el clasificador de la Fase 0. <span class="resultado">93 de 100 aciertos</span></p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="etapa" id="errores" data-corto="Errores"><h2>Errores frecuentes y cómo depurarlos</h2>
+    <div class="bloque-py" data-bloque="14" data-titulo="Un nombre de columna mal escrito">
+      <p>Pedimos la columna <code>Largo_petalo</code>, con mayúscula. La columna se llama <code>largo_petalo</code>.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>print(iris['Largo_petalo'])</code></pre>
+<pre class="salida error">Traceback (most recent call last):
+  File "C:\Users\Agustin\anaconda3\Lib\site-packages\pandas\core\indexes\base.py", line 3812, in get_loc
+    return self._engine.get_loc(casted_key)
+           ~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^
+  File "pandas/_libs/index.pyx", line 167, in pandas._libs.index.IndexEngine.get_loc
+  File "pandas/_libs/index.pyx", line 196, in pandas._libs.index.IndexEngine.get_loc
+  File "pandas/_libs/hashtable_class_helper.pxi", line 7088, in pandas._libs.hashtable.PyObjectHashTable.get_item
+  File "pandas/_libs/hashtable_class_helper.pxi", line 7096, in pandas._libs.hashtable.PyObjectHashTable.get_item
+KeyError: 'Largo_petalo'
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "0-1-4.py", line 116, in &lt;module&gt;
+    print(iris['Largo_petalo'])
+          ~~~~^^^^^^^^^^^^^^^^
+  File "C:\Users\Agustin\anaconda3\Lib\site-packages\pandas\core\frame.py", line 4113, in __getitem__
+    indexer = self.columns.get_loc(key)
+  File "C:\Users\Agustin\anaconda3\Lib\site-packages\pandas\core\indexes\base.py", line 3819, in get_loc
+    raise KeyError(key) from err
+KeyError: 'Largo_petalo'</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> el traceback es largo porque el error ocurre dentro de pandas, en varias funciones encadenadas. No te asustes: lee la última línea, <code>KeyError: 'Largo_petalo'</code>. Es el mismo error que con un diccionario en la <a href="0-1-2.html">clase ia-0.1.2</a>: esa clave (ese nombre de columna) no existe. Arreglo: <code>print(iris.columns)</code> muestra los nombres exactos.</p>
+    </div>
+    <div class="tabla-scroll"><table class="tabla-datos tabla-errores"><thead><tr><th>Síntoma</th><th>Causa probable</th><th>Cómo comprobarlo</th><th>Arreglo</th></tr></thead><tbody>
+      <tr><td><code>FileNotFoundError: … No such file or directory: 'iris.csv'</code></td><td>El CSV no está en la carpeta desde la que ejecutas</td><td>Mira en qué carpeta abriste la terminal y qué archivos hay en ella</td><td>Mover el archivo junto al programa o escribir su ruta</td></tr>
+      <tr><td><code>KeyError: 'Largo_petalo'</code></td><td>Nombre de columna mal escrito (mayúsculas, tildes, espacios)</td><td><code>print(iris.columns)</code></td><td>Copiar el nombre exacto</td></tr>
+      <tr><td>La tabla sale con una sola columna con todo dentro</td><td>El CSV usa punto y coma como separador</td><td>Abre el archivo con un editor de texto</td><td><code>pd.read_csv('a.csv', sep=';', decimal=',')</code></td></tr>
+      <tr><td>La gráfica no aparece al ejecutar un <code>.py</code></td><td>Falta <code>plt.show()</code></td><td>Busca <code>plt.show()</code> al final del bloque</td><td>Añadirlo</td></tr>
+      <tr><td>Dos gráficas salen mezcladas en una</td><td>Se dibujó la segunda antes de cerrar la primera con <code>plt.show()</code></td><td>Mira dónde está cada <code>plt.show()</code></td><td>Un <code>plt.show()</code> al final de cada figura</td></tr>
+      <tr><td>La gráfica no tiene leyenda aunque pusiste <code>label</code></td><td>Falta <code>plt.legend()</code></td><td>Búscalo antes de <code>plt.show()</code></td><td>Añadir <code>plt.legend()</code></td></tr>
+      <tr><td>La media no se parece a ningún dato</td><td>Un dato erróneo o extremo</td><td>Compara media y mediana en <code>describe()</code>; dibuja la columna</td><td>Encontrar la fila con un filtro y corregirla o quitarla, explicando por qué</td></tr>
+    </tbody></table></div>
+  </section>
+
+  <section class="etapa" id="ejercicios" data-corto="Ejercicios"><h2>Ejercicios</h2>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 1</span><span class="nivel nivel-1">básico</span></div>
+      <p>Un CSV tiene una línea de nombres de columna y 80 líneas de datos, cada una con 6 valores separados por comas. ¿Cuántas filas tendrá el DataFrame que crea <code>pd.read_csv</code>?</p>
+      <details class="pista"><summary>Pista</summary><div><p>La primera línea son los nombres de columna, no una fila de datos.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="80" data-tol="0.001" data-etiqueta="filas $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>80 filas y 6 columnas: forma <code>(80, 6)</code>.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 2</span><span class="nivel nivel-1">básico</span></div>
+      <p>Calcula la mediana de 3, 9, 4, 12 y 5.</p>
+      <details class="pista"><summary>Pista</summary><div><p>Ordénalos primero.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="5" data-tol="0.001" data-etiqueta="mediana $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>Ordenados: 3, 4, <strong>5</strong>, 9, 12. El del centro es 5.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 3</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Mirando la salida del bloque 6, ¿cuál es la media del ancho del pétalo de las virginicas?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Fila <code>virginica</code>, columna <code>ancho_petalo</code>.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="2.03" data-tol="0.001" data-etiqueta="media $=$" data-unidad="cm"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>2.03 cm.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 4</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Completa la línea para quedarte con los pisos de más de 100 m²: <code>grandes = pisos[__________]</code>. Escribe lo que va entre los corchetes.</p>
+      <details class="pista"><summary>Pista</summary><div><p>Es una comparación con la columna <code>metros</code>, como en el filtro de las setosas.</p></div></details>
+      <div class="comprobar" data-tipo="texto" data-respuesta="pisos['metros'] &gt; 100" data-aceptar="pisos['metros'] &gt; 100|pisos['metros']&gt;100|pisos[&quot;metros&quot;] &gt; 100|pisos[&quot;metros&quot;]&gt;100|pisos.metros &gt; 100|pisos.metros&gt;100" data-etiqueta="filtro:"></div>
+      <details class="solucion"><summary>Solución</summary><div><p><code>grandes = pisos[pisos['metros'] &gt; 100]</code>.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 5</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Cinco pisos miden 70, 80, 90, 100 y 1100 m² (el último debería ser 110). ¿Cuánto vale la media con el error? ¿Y cuánto debería valer?  Escribe la media <em>con</em> el error.</p>
+      <details class="pista"><summary>Pista</summary><div><p>Suma los cinco y divide entre 5.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="288" data-tol="0.001" data-etiqueta="media $=$" data-unidad="m²"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>Con el error: $1440/5 = 288$ m². Corregido: $(70 + 80 + 90 + 100 + 110)/5 = 450/5 = 90$ m². La mediana es 90 en los dos casos.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 6</span><span class="nivel nivel-3">avanzado</span></div>
+      <p>Quieres saber si en Iris el largo y el ancho del <em>sépalo</em> crecen juntos. ¿Qué función de Matplotlib usas? Escribe solo su nombre, con el prefijo <code>plt.</code>.</p>
+      <details class="pista"><summary>Pista</summary><div><p>Es una pregunta sobre la relación entre dos medidas.</p></div></details>
+      <div class="comprobar" data-tipo="texto" data-respuesta="plt.scatter" data-aceptar="plt.scatter|plt.scatter()|scatter" data-etiqueta="función:"></div>
+      <details class="solucion"><summary>Solución</summary><div><p><code>plt.scatter(iris['largo_sepalo'], iris['ancho_sepalo'])</code>, con sus etiquetas de ejes y título. Pruébalo: verás que, mezclando las tres especies, la relación no es tan clara como en los pétalos.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 7</span><span class="nivel nivel-3">abierto</span></div>
+      <p>Dibuja los histogramas por especie de las cuatro medidas de Iris (cambia el nombre de la columna en el bloque 7) y ordénalas de la que mejor separa a la que peor. ¿Coincide tu orden con lo que sugerían las medias del bloque 6?</p>
+      <details class="solucion"><summary>Qué deberías ver</summary><div><p>Las dos medidas del pétalo separan mucho mejor que las del sépalo; el ancho del sépalo es la peor, con las tres especies muy mezcladas. Las medias ya lo apuntaban, pero solo los histogramas muestran cuánto se solapan.</p></div></details>
+    </div>
+  </section>
+
+  <section class="etapa" id="evaluacion" data-corto="Cuestionario"><h2>Cuestionario</h2>
+    <p>Con un 70 % la clase queda aprobada.</p>
+    <div class="quiz" data-quiz="ia-0.1.4"></div>
+  </section>
+
+  <section id="resumen"><h2>Resumen y siguiente paso</h2>
+    <ul>
+      <li>Un CSV es una tabla en texto: una fila por línea y columnas separadas por comas. <code>pd.read_csv</code> la convierte en un DataFrame.</li>
+      <li><code>describe()</code> resume cada columna; si la media se aleja mucho de la mediana, sospecha de datos extremos.</li>
+      <li>Se selecciona con <code>df['col']</code>, <code>df[['a', 'b']]</code> y <code>df[condición]</code>, y se agrupa con <code>groupby</code>.</li>
+      <li>Histograma: cómo se reparte una medida. Dispersión: relación entre dos. Línea: evolución a lo largo de algo ordenado.</li>
+      <li>Toda gráfica lleva ejes con nombre y unidades y un título; y siempre se mira antes de entrenar un modelo.</li>
+    </ul>
+    <div class="caja definicion"><div class="caja-titulo">Chuleta</div>
+      <p><code>import pandas as pd</code> · <code>df = pd.read_csv('datos.csv')</code> · <code>df.shape</code> · <code>df.head()</code> · <code>df.describe()</code> · <code>df.columns</code></p>
+      <p><code>df['col'].mean()</code> · <code>df[df['col'] &gt; 5]</code> · <code>df['col'].value_counts()</code> · <code>df.groupby('grupo').mean()</code></p>
+      <p><code>import matplotlib.pyplot as plt</code> · <code>plt.hist(x, bins=10)</code> · <code>plt.scatter(x, y)</code> · <code>plt.plot(x, y)</code></p>
+      <p><code>plt.xlabel('…')</code> · <code>plt.ylabel('…')</code> · <code>plt.title('…')</code> · <code>plt.legend()</code> · <code>plt.show()</code></p>
+    </div>
+    <p><strong>Volvemos a los problemas iniciales:</strong> la medida que mejor separa las especies de Iris es el largo del pétalo (o su ancho): aparta por completo a las setosas y solo mezcla un poco versicolor con virginica. Y en los pisos había un error: un piso de 120 m² apuntado como 1200. Sin él, la superficie media es 85.1 m², no 113.</p>
+    <p><strong>Qué viene después:</strong> con esto termina el módulo de Python. En el <a href="0-2-1.html">módulo ia-0.2</a> repasarás las matemáticas mínimas del curso (vectores, funciones, derivadas y probabilidad), siempre con NumPy al lado, y en el módulo ia-0.3 volverás a Iris para construir tu primer clasificador.</p>
+  </section>
+
+  <section id="fuentes"><h2>Fuentes</h2>
+    <ul class="referencias">
+      <li><a href="https://es.wikipedia.org/wiki/Conjunto_de_datos_flor_iris" target="_blank" rel="noopener">Wikipedia: Conjunto de datos flor iris</a> — Fisher (1936), Edgar Anderson, 50 muestras de cada una de las tres especies y cuatro medidas en centímetros.</li>
+      <li><a href="https://en.wikipedia.org/wiki/Iris_flower_data_set" target="_blank" rel="noopener">Wikipedia: Iris flower data set</a> (en inglés) — título del artículo de Fisher y que <em>Iris setosa</em> forma un grupo aparte.</li>
+      <li><a href="https://scikit-learn.org/stable/modules/generated/sklearn.datasets.load_iris.html" target="_blank" rel="noopener">scikit-learn: load_iris</a> (en inglés) — qué devuelve <code>load_iris</code> (<code>data</code> de forma (150, 4), <code>target</code>, nombres de las especies).</li>
+      <li><a href="https://es.wikipedia.org/wiki/Valores_separados_por_comas" target="_blank" rel="noopener">Wikipedia: Valores separados por comas</a> — qué es un CSV y el uso del punto y coma donde la coma es separador decimal.</li>
+      <li><a href="https://pandas.pydata.org/docs/getting_started/intro_tutorials/02_read_write.html" target="_blank" rel="noopener">pandas: How do I read and write tabular data?</a> (en inglés) — <code>read_csv</code> y <code>head</code>.</li>
+      <li><a href="https://pandas.pydata.org/docs/reference/api/pandas.read_csv.html" target="_blank" rel="noopener">pandas: read_csv</a> (en inglés) — valores por defecto de <code>sep</code>, <code>header</code> y <code>decimal</code>.</li>
+      <li><a href="https://pandas.pydata.org/docs/getting_started/intro_tutorials/03_subset_data.html" target="_blank" rel="noopener">pandas: How do I select a subset of a DataFrame?</a> (en inglés) — una columna es una Series, varias columnas con una lista, filtrado con condiciones y <code>shape</code>.</li>
+      <li><a href="https://pandas.pydata.org/docs/reference/api/pandas.DataFrame.describe.html" target="_blank" rel="noopener">pandas: DataFrame.describe</a> (en inglés) — las ocho estadísticas y que el 50 % es la mediana.</li>
+      <li><a href="https://pandas.pydata.org/docs/getting_started/intro_tutorials/06_calculate_statistics.html" target="_blank" rel="noopener">pandas: How to calculate summary statistics</a> (en inglés) — <code>mean</code>, <code>groupby</code> y <code>value_counts</code>.</li>
+      <li><a href="https://matplotlib.org/stable/users/explain/quick_start.html" target="_blank" rel="noopener">Matplotlib: Quick start guide</a> (en inglés) — <code>import matplotlib.pyplot as plt</code>, <code>plot</code>, <code>xlabel</code>, <code>ylabel</code>, <code>title</code>, <code>legend</code> y <code>show</code> (que en Jupyter no hace falta).</li>
+      <li><a href="https://matplotlib.org/stable/api/_as_gen/matplotlib.pyplot.hist.html" target="_blank" rel="noopener">Matplotlib: pyplot.hist</a> (en inglés) — el histograma y su parámetro <code>bins</code>.</li>
+      <li><a href="https://matplotlib.org/stable/api/_as_gen/matplotlib.pyplot.scatter.html" target="_blank" rel="noopener">Matplotlib: pyplot.scatter</a> (en inglés) — el gráfico de dispersión.</li>
+    </ul>
+  </section>
+</article>
+</main>
+<script>
+Curso.alCargar(function () {
+  'use strict';
+  // Los mismos datos que iris.csv y pisos.csv (generados por el código de la clase).
+  const IRIS = [[5.1,3.5,1.4,0.2,0],[4.9,3.0,1.4,0.2,0],[4.7,3.2,1.3,0.2,0],[4.6,3.1,1.5,0.2,0],[5.0,3.6,1.4,0.2,0],[5.4,3.9,1.7,0.4,0],[4.6,3.4,1.4,0.3,0],[5.0,3.4,1.5,0.2,0],[4.4,2.9,1.4,0.2,0],[4.9,3.1,1.5,0.1,0],[5.4,3.7,1.5,0.2,0],[4.8,3.4,1.6,0.2,0],[4.8,3.0,1.4,0.1,0],[4.3,3.0,1.1,0.1,0],[5.8,4.0,1.2,0.2,0],[5.7,4.4,1.5,0.4,0],[5.4,3.9,1.3,0.4,0],[5.1,3.5,1.4,0.3,0],[5.7,3.8,1.7,0.3,0],[5.1,3.8,1.5,0.3,0],[5.4,3.4,1.7,0.2,0],[5.1,3.7,1.5,0.4,0],[4.6,3.6,1.0,0.2,0],[5.1,3.3,1.7,0.5,0],[4.8,3.4,1.9,0.2,0],[5.0,3.0,1.6,0.2,0],[5.0,3.4,1.6,0.4,0],[5.2,3.5,1.5,0.2,0],[5.2,3.4,1.4,0.2,0],[4.7,3.2,1.6,0.2,0],[4.8,3.1,1.6,0.2,0],[5.4,3.4,1.5,0.4,0],[5.2,4.1,1.5,0.1,0],[5.5,4.2,1.4,0.2,0],[4.9,3.1,1.5,0.2,0],[5.0,3.2,1.2,0.2,0],[5.5,3.5,1.3,0.2,0],[4.9,3.6,1.4,0.1,0],[4.4,3.0,1.3,0.2,0],[5.1,3.4,1.5,0.2,0],[5.0,3.5,1.3,0.3,0],[4.5,2.3,1.3,0.3,0],[4.4,3.2,1.3,0.2,0],[5.0,3.5,1.6,0.6,0],[5.1,3.8,1.9,0.4,0],[4.8,3.0,1.4,0.3,0],[5.1,3.8,1.6,0.2,0],[4.6,3.2,1.4,0.2,0],[5.3,3.7,1.5,0.2,0],[5.0,3.3,1.4,0.2,0],[7.0,3.2,4.7,1.4,1],[6.4,3.2,4.5,1.5,1],[6.9,3.1,4.9,1.5,1],[5.5,2.3,4.0,1.3,1],[6.5,2.8,4.6,1.5,1],[5.7,2.8,4.5,1.3,1],[6.3,3.3,4.7,1.6,1],[4.9,2.4,3.3,1.0,1],[6.6,2.9,4.6,1.3,1],[5.2,2.7,3.9,1.4,1],[5.0,2.0,3.5,1.0,1],[5.9,3.0,4.2,1.5,1],[6.0,2.2,4.0,1.0,1],[6.1,2.9,4.7,1.4,1],[5.6,2.9,3.6,1.3,1],[6.7,3.1,4.4,1.4,1],[5.6,3.0,4.5,1.5,1],[5.8,2.7,4.1,1.0,1],[6.2,2.2,4.5,1.5,1],[5.6,2.5,3.9,1.1,1],[5.9,3.2,4.8,1.8,1],[6.1,2.8,4.0,1.3,1],[6.3,2.5,4.9,1.5,1],[6.1,2.8,4.7,1.2,1],[6.4,2.9,4.3,1.3,1],[6.6,3.0,4.4,1.4,1],[6.8,2.8,4.8,1.4,1],[6.7,3.0,5.0,1.7,1],[6.0,2.9,4.5,1.5,1],[5.7,2.6,3.5,1.0,1],[5.5,2.4,3.8,1.1,1],[5.5,2.4,3.7,1.0,1],[5.8,2.7,3.9,1.2,1],[6.0,2.7,5.1,1.6,1],[5.4,3.0,4.5,1.5,1],[6.0,3.4,4.5,1.6,1],[6.7,3.1,4.7,1.5,1],[6.3,2.3,4.4,1.3,1],[5.6,3.0,4.1,1.3,1],[5.5,2.5,4.0,1.3,1],[5.5,2.6,4.4,1.2,1],[6.1,3.0,4.6,1.4,1],[5.8,2.6,4.0,1.2,1],[5.0,2.3,3.3,1.0,1],[5.6,2.7,4.2,1.3,1],[5.7,3.0,4.2,1.2,1],[5.7,2.9,4.2,1.3,1],[6.2,2.9,4.3,1.3,1],[5.1,2.5,3.0,1.1,1],[5.7,2.8,4.1,1.3,1],[6.3,3.3,6.0,2.5,2],[5.8,2.7,5.1,1.9,2],[7.1,3.0,5.9,2.1,2],[6.3,2.9,5.6,1.8,2],[6.5,3.0,5.8,2.2,2],[7.6,3.0,6.6,2.1,2],[4.9,2.5,4.5,1.7,2],[7.3,2.9,6.3,1.8,2],[6.7,2.5,5.8,1.8,2],[7.2,3.6,6.1,2.5,2],[6.5,3.2,5.1,2.0,2],[6.4,2.7,5.3,1.9,2],[6.8,3.0,5.5,2.1,2],[5.7,2.5,5.0,2.0,2],[5.8,2.8,5.1,2.4,2],[6.4,3.2,5.3,2.3,2],[6.5,3.0,5.5,1.8,2],[7.7,3.8,6.7,2.2,2],[7.7,2.6,6.9,2.3,2],[6.0,2.2,5.0,1.5,2],[6.9,3.2,5.7,2.3,2],[5.6,2.8,4.9,2.0,2],[7.7,2.8,6.7,2.0,2],[6.3,2.7,4.9,1.8,2],[6.7,3.3,5.7,2.1,2],[7.2,3.2,6.0,1.8,2],[6.2,2.8,4.8,1.8,2],[6.1,3.0,4.9,1.8,2],[6.4,2.8,5.6,2.1,2],[7.2,3.0,5.8,1.6,2],[7.4,2.8,6.1,1.9,2],[7.9,3.8,6.4,2.0,2],[6.4,2.8,5.6,2.2,2],[6.3,2.8,5.1,1.5,2],[6.1,2.6,5.6,1.4,2],[7.7,3.0,6.1,2.3,2],[6.3,3.4,5.6,2.4,2],[6.4,3.1,5.5,1.8,2],[6.0,3.0,4.8,1.8,2],[6.9,3.1,5.4,2.1,2],[6.7,3.1,5.6,2.4,2],[6.9,3.1,5.1,2.3,2],[5.8,2.7,5.1,1.9,2],[6.8,3.2,5.9,2.3,2],[6.7,3.3,5.7,2.5,2],[6.7,3.0,5.2,2.3,2],[6.3,2.5,5.0,1.9,2],[6.5,3.0,5.2,2.0,2],[6.2,3.4,5.4,2.3,2],[5.9,3.0,5.1,1.8,2]];
+  const PISOS = [[98,4,189],[89,3,162],[81,3,156],[115,4,201],[92,3,166],[112,4,210],[93,4,190],[43,1,99],[47,1,69],[70,2,121],[57,2,118],[109,4,177],[105,4,193],[41,1,76],[77,2,165],[107,4,214],[47,1,84],[1200,4,222],[42,1,76],[68,2,152],[114,4,210],[70,2,128],[59,2,117],[70,2,131],[102,3,191],[57,2,92],[120,4,228],[70,2,126],[64,2,139],[107,3,213],[97,3,184],[81,3,164],[92,3,170],[118,4,240],[111,4,211],[118,4,233],[90,3,152],[96,3,188],[81,2,129],[108,4,175]];
+  const ESPECIES = ['setosa', 'versicolor', 'virginica'];
+  const MEDIDAS = [['0', 'largo del sépalo (cm)'], ['1', 'ancho del sépalo (cm)'], ['2', 'largo del pétalo (cm)'], ['3', 'ancho del pétalo (cm)']];
+  function mediana(v) { const s = v.slice().sort(function (a, b) { return a - b; }); const n = s.length; return n % 2 ? s[(n - 1) / 2] : (s[n / 2 - 1] + s[n / 2]) / 2; }
+
+  (function () { // figura de la sección 2
+    const p = new Viz.Plot2D('#fig-pisos', { xmin: 0, xmax: 1300, ymin: 0, ymax: 280, height: 260, xlabel: 'superficie (m²)', ylabel: 'precio (miles de €)' });
+    p.draw = function (q) {
+      PISOS.forEach(function (f) { q.point(f[0], f[2], { r: 4, color: f[0] > 300 ? 'rojo' : 0 }); });
+    };
+  })();
+
+  (function () { // Lab 1: explorador de Iris
+    let ex = 2, ey = 3, bins = 10;
+    const panel = Viz.panel('#lab-iris-panel');
+    panel.select({ label: 'Eje horizontal', options: MEDIDAS, value: String(ex), onChange: function (v) { ex = +v; pintar(); } });
+    panel.select({ label: 'Eje vertical', options: MEDIDAS, value: String(ey), onChange: function (v) { ey = +v; pintar(); } });
+    panel.slider({ label: 'Cajones del histograma (bins)', min: 3, max: 30, step: 1, value: bins, onInput: function (v) { bins = v; pintar(); } });
+    const lec = panel.readouts([['m0', 'Setosa: mín. y máx.'], ['m1', 'Versicolor: mín. y máx.'], ['m2', 'Virginica: mín. y máx.']]);
+    const disp = new Viz.Plot2D('#lab-iris-disp', { xmin: 0, xmax: 8, ymin: 0, ymax: 8, height: 280, xlabel: 'x', ylabel: 'y' });
+    const hist = new Viz.Plot2D('#lab-iris-hist', { xmin: 0, xmax: 8, ymin: 0, ymax: 30, height: 280, xlabel: 'x', ylabel: 'número de flores' });
+    function rango(k) { const v = IRIS.map(function (f) { return f[k]; }); return [Math.min.apply(null, v), Math.max.apply(null, v)]; }
+    function pintar() {
+      const rx = rango(ex), ry = rango(ey);
+      disp.o.xlabel = MEDIDAS[ex][1]; disp.o.ylabel = MEDIDAS[ey][1];
+      hist.o.xlabel = MEDIDAS[ex][1];
+      disp.setView(rx[0] - 0.3, rx[1] + 0.3, ry[0] - 0.3, ry[1] + 0.3);
+      ESPECIES.forEach(function (_, s) {
+        const v = IRIS.filter(function (f) { return f[4] === s; }).map(function (f) { return f[ex]; });
+        lec.set('m' + s, Math.min.apply(null, v).toFixed(1) + ' – ' + Math.max.apply(null, v).toFixed(1) + ' cm');
+      });
+      // histograma: los mismos cajones para las tres especies, repartidos sobre el rango de las 150 flores
+      const ancho = (rx[1] - rx[0]) / bins;
+      let maxc = 1;
+      cuentas = ESPECIES.map(function (_, s) {
+        const c = new Array(bins).fill(0);
+        IRIS.forEach(function (f) { if (f[4] !== s) return; let k = Math.floor((f[ex] - rx[0]) / ancho); if (k >= bins) k = bins - 1; c[k]++; });
+        c.forEach(function (x) { if (x > maxc) maxc = x; });
+        return c;
+      });
+      bordes = { ini: rx[0], ancho: ancho };
+      hist.setView(rx[0] - 0.3, rx[1] + 0.3, 0, maxc + 2);
+      disp.redraw(); hist.redraw();
+    }
+    let cuentas = [], bordes = { ini: 0, ancho: 1 };
+    disp.draw = function (q) {
+      IRIS.forEach(function (f) { q.point(f[ex], f[ey], { r: 3.5, color: f[4], alpha: 0.75 }); });
+      q.legend(ESPECIES.map(function (e, s) { return { label: e, color: s, punto: true }; }));
+    };
+    hist.draw = function (q) {
+      cuentas.forEach(function (c, s) {
+        c.forEach(function (n, k) {
+          if (!n) return;
+          const x0 = bordes.ini + k * bordes.ancho;
+          q.rect(x0, 0, bordes.ancho, n, { fill: s, fillAlpha: 0.45, color: s, width: 1 });
+        });
+      });
+      q.legend(ESPECIES.map(function (e, s) { return { label: e, color: s }; }));
+    };
+    pintar();
+  })();
+
+  (function () { // Lab 2: pisos
+    let modo = 'con';
+    const p = new Viz.Plot2D('#lab-pisos-lienzo', { xmin: 0, xmax: 1300, ymin: 0, ymax: 280, height: 280, xlabel: 'superficie (m²)', ylabel: 'precio (miles de €)' });
+    const panel = Viz.panel('#lab-pisos-panel');
+    panel.radio({ label: 'El piso de 1200 m²', options: [['con', 'Dejarlo tal cual'], ['sin', 'Quitarlo'], ['corr', 'Corregir en lugar de quitar (120 m²)']], value: modo, onChange: function (v) { modo = v; pintar(); } });
+    const lec = panel.readouts([['n', 'Pisos'], ['media', 'Media de metros'], ['med', 'Mediana de metros'], ['max', 'Máximo de metros']]);
+    function datos() {
+      if (modo === 'sin') return PISOS.filter(function (f) { return f[0] < 300; });
+      if (modo === 'corr') return PISOS.map(function (f) { return f[0] > 300 ? [f[0] / 10, f[1], f[2]] : f; });
+      return PISOS;
+    }
+    function pintar() {
+      const d = datos(), m = d.map(function (f) { return f[0]; });
+      lec.set('n', String(d.length));
+      lec.set('media', (Math.round(Num.mean(m) * 10) / 10).toFixed(1) + ' m²');
+      lec.set('med', String(mediana(m)) + ' m²');
+      lec.set('max', String(Math.max.apply(null, m)) + ' m²');
+      const xmax = Math.max.apply(null, m) > 300 ? 1300 : 140;
+      p.setView(xmax > 300 ? 0 : 30, xmax, 0, 280);
+      p.redraw();
+    }
+    p.draw = function (q) { datos().forEach(function (f) { q.point(f[0], f[2], { r: 4.5, color: f[0] > 300 ? 'rojo' : 0 }); }); };
+    pintar();
+  })();
+});
+</script>
+</body>
+</html>

@@ -1,0 +1,610 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ia-0.3.4 ¿Funciona? Cómo se mide un modelo · Redes neuronales e IA</title>
+<link rel="stylesheet" href="../../assets/css/curso.css">
+<script src="../../assets/js/cursos/ia-data.js"></script>
+<script src="../../assets/js/core.js"></script>
+<script src="../../assets/js/num.js"></script>
+<script src="../../assets/js/viz.js"></script>
+<script src="../../assets/js/quiz.js"></script>
+<script src="../../assets/quiz/ia/0-3-4.js"></script>
+</head>
+<body data-id="ia-0.3.4" data-root="../..">
+<main class="contenido">
+<article class="ancho leccion">
+  <header class="leccion-cabecera">
+    <h1>¿Funciona? Cómo se mide un modelo</h1>
+    <p class="subtitulo">En una frase: acertar el 95 % puede ser un resultado pésimo; hay que mirar qué errores comete el modelo y compararlo con la respuesta más tonta posible.</p>
+    <div class="chips"><span class="chip">⏱ 2–3 h</span><span class="chip">Nivel: inicial</span><span class="chip">Necesitas: <a href="0-3-3.html">ia-0.3.3</a> (el clasificador k-NN), <a href="0-3-2.html">ia-0.3.2</a> (entrenamiento, validación y prueba)</span></div>
+  </header>
+  <section class="objetivos"><h2>Al terminar sabrás</h2><ul>
+    <li>Calcular la exactitud y explicar por qué engaña cuando las clases están desequilibradas.</li>
+    <li>Construir una matriz de confusión a mano y leer en ella los cuatro tipos de resultado.</li>
+    <li>Calcular precisión, exhaustividad y F1, a mano y con <code>sklearn.metrics</code>, y elegir la que importa según qué error cuesta más.</li>
+    <li>Compararte siempre con una línea base tonta.</li>
+    <li>Reconocer el sobreajuste y el subajuste en las curvas de entrenamiento y validación, y elegir k con ellas.</li>
+  </ul></section>
+
+  <section class="etapa" id="para-que" data-corto="¿Para qué?"><h2>¿Para qué sirve?</h2>
+    <p>Una empresa te vende un detector de una enfermedad rara y presume: «acierta el 99 % de las veces». Parece excelente. Pero la enfermedad la tiene 1 de cada 100 personas. Un «detector» que no mira nada y dice siempre «sano» también acierta el 99 %… y no detecta ni a un solo enfermo.</p>
+    <p>Segundo caso: tienes que elegir entre dos filtros de spam. Uno deja pasar menos basura; el otro manda menos correos buenos a la papelera. ¿Cuál es mejor? Depende de qué error te cuesta más.</p>
+    <p>Esta clase te da las herramientas para responder a las dos preguntas con números. Y al final usarás esas herramientas para elegir bien el valor de k del modelo de <a href="0-3-3.html">ia-0.3.3</a>, sin hacer trampa con la prueba.</p>
+  </section>
+
+  <section class="etapa" id="idea" data-corto="La idea"><h2>La idea, sin fórmulas</h2>
+    <p>Piensa en un detector de humo. Puede fallar de dos maneras muy distintas: pitar cuando no hay fuego (una molestia) o quedarse callado cuando sí lo hay (una catástrofe). Decir «acierta el 99 % de las veces» mezcla los dos fallos en un solo número y esconde lo que importa.</p>
+    <p>Medir bien un modelo es separar sus resultados en cuatro casillas: los aciertos de cada tipo y los fallos de cada tipo. A partir de ahí se calculan varios números, cada uno de los cuales responde a una pregunta distinta.</p>
+    <figure class="figura"><div id="fig-casillas"></div><figcaption>Las cuatro casillas de un detector de sí/no. Las filas son lo que de verdad pasa; las columnas, lo que dice el detector. La diagonal (verde) son aciertos; fuera de ella, los dos tipos de error.</figcaption></figure>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Positivo y negativo</span></div>
+      <p><strong>Qué es:</strong> en un problema de sí/no, «positivo» es la clase que buscamos y «negativo», la otra. No significa bueno o malo. <strong>Ejemplo:</strong> en el detector, positivo = «enfermo»; en un filtro, positivo = «spam». <strong>Por qué importa aquí:</strong> todas las métricas de la clase se definen respecto a la clase positiva, así que hay que decir siempre cuál es.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Falso positivo y falso negativo</span></div>
+      <p><strong>Qué es:</strong> los dos tipos de error. Un <em>falso positivo</em> es decir «sí» cuando era «no» (la alarma que pita sin fuego). Un <em>falso negativo</em> es decir «no» cuando era «sí» (la alarma callada con fuego). <strong>Ejemplo:</strong> un correo normal enviado a spam es un falso positivo del filtro. <strong>Por qué importa aquí:</strong> casi nunca cuestan lo mismo, y eso decide qué métrica mirar.</p></div>
+    <h3>Un ejemplo diminuto, a mano</h3>
+    <p>Diez pacientes inventados; 2 están enfermos. El detector dice «enfermo» a 3 personas: acierta con 1 enfermo y se equivoca con 2 sanos. Del otro enfermo no se entera. Las cuatro casillas: 1 enfermo bien detectado, 2 sanos mal señalados, 1 enfermo no detectado y $10 - 1 - 2 - 1 = 6$ sanos bien descartados. Ha acertado $1 + 6 = 7$ de 10, pero solo ha encontrado a la mitad de los enfermos, y de cada 3 alarmas, 2 eran falsas.</p>
+    <details class="pista"><summary>Prueba tú: y si el detector dijera siempre «sano», ¿cuántos de los 10 acertaría?</summary><div><p>Los 8 sanos: 8 de 10. Acertaría más que el detector anterior (7 de 10) sin encontrar a ningún enfermo.</p></div></details>
+  </section>
+
+  <section class="etapa" id="paso-a-paso" data-corto="Paso a paso"><h2>Paso a paso</h2>
+    <h3 id="s31">3.1 La exactitud y cuándo engaña</h3>
+    <p><strong>La pregunta:</strong> ¿qué fracción de las veces acierta el modelo?</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Exactitud</span></div>
+      <div class="ff-formula">$$\text{exactitud} = \frac{\text{número de aciertos}}{\text{número total de predicciones}}$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>La fracción de predicciones correctas. Es lo que hasta ahora llamábamos «acierto».</dd>
+        <dt>Cada símbolo</dt><dd>El numerador cuenta los ejemplos en los que la predicción coincide con la etiqueta real; el denominador, todos los ejemplos evaluados. El resultado va de 0 (ninguno bien) a 1 (todos bien); multiplicado por 100 es un porcentaje.</dd>
+        <dt>Cómo trabaja</dt><dd>En el bloque 2, el modelo acierta 26 de 38 flores: $26/38 \approx 0.684$. El detector que siempre dice «sano» con 990 sanos y 10 enfermos: $990/1000 = 0.99$. Una exactitud alta no dice nada si una clase domina.</dd>
+        <dt>En Python</dt><dd><code>np.mean(pred == y)</code>, o <code>accuracy_score(y, pred)</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Como primera medida, y para ver por qué no basta.</dd>
+        <dt>Saber más</dt><dd><a href="https://en.wikipedia.org/wiki/Accuracy_and_precision" target="_blank" rel="noopener">Accuracy and precision en Wikipedia (en inglés)</a>, apartado sobre clasificación</dd>
+      </dl>
+    </div>
+    <p><strong>Cálculo a mano.</strong> Un modelo acierta 45 de 50 ejemplos: exactitud $45/50 = 0.9$.</p>
+    <details class="pista"><summary>Comprueba: si el 95 % de los correos son normales, ¿qué exactitud tiene un filtro que nunca marca nada como spam?</summary><div><p>0.95: acierta todos los normales. Y no sirve para nada.</p></div></details>
+
+    <h3 id="s32">3.2 Compararse con una línea base tonta</h3>
+    <p><strong>La pregunta:</strong> ¿una exactitud de 0.684 es buena o mala?</p>
+    <p>Un número solo no dice nada; hay que compararlo. La comparación mínima es una <strong>línea base</strong>: el resultado de una estrategia que no aprende nada, como predecir siempre la clase más frecuente del entrenamiento. Si tu modelo no la supera con claridad, no ha aprendido nada útil. La documentación de scikit-learn presenta su <code>DummyClassifier</code> justo así: un clasificador simple con el que comparar otros más complejos.</p>
+    <p><strong>Cálculo a mano.</strong> En la prueba de Iris hay 13 setosas, 13 versicolor y 12 virginicas (38 flores). Si la línea base dice siempre virginica, acierta $12/38 \approx 0.316$. Nuestro modelo, con 0.684, la supera de largo.</p>
+    <details class="pista"><summary>Comprueba: en el detector de la enfermedad rara, ¿qué exactitud tiene la línea base?</summary><div><p>0.99: dice siempre «sano», la clase más frecuente. Un detector real tiene que superar ese 0.99… y aun así eso no basta, como verás ahora.</p></div></details>
+
+    <h3 id="s33">3.3 La matriz de confusión</h3>
+    <p><strong>La pregunta:</strong> ¿en qué se equivoca exactamente el modelo?</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Matriz de confusión</span></div>
+      <div class="ff-formula">$$\begin{array}{c|cc} & \text{predicho no} & \text{predicho sí} \\ \hline \text{real no} & VN & FP \\ \text{real sí} & FN & VP \end{array}$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>Una tabla que cuenta, para cada clase real, cuántas veces el modelo predijo cada clase. Los aciertos quedan en la diagonal y los errores fuera.</dd>
+        <dt>Cada símbolo</dt><dd>$VP$ (verdaderos positivos): era «sí» y dijo «sí». $VN$ (verdaderos negativos): era «no» y dijo «no». $FP$ (falsos positivos): era «no» y dijo «sí». $FN$ (falsos negativos): era «sí» y dijo «no». Son recuentos (números enteros) y suman el total de ejemplos. Filas = clase real; columnas = clase predicha, el mismo orden que usa scikit-learn.</dd>
+        <dt>Cómo trabaja</dt><dd>En el ejemplo de los 10 pacientes: $VP = 1$, $FP = 2$, $FN = 1$, $VN = 6$, que suman 10. Con más de dos clases es una tabla de $3 \times 3$ o mayor: la casilla (fila $i$, columna $j$) cuenta los ejemplos de la clase $i$ que el modelo llamó $j$. Un modelo perfecto tiene ceros fuera de la diagonal.</dd>
+        <dt>En Python</dt><dd><code>confusion_matrix(y_real, y_pred)</code>; a mano, <code>np.sum(pred_pos &amp; real_pos)</code> para $VP$, y así con las otras.</dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para ver qué especies confunde el modelo y para calcular las métricas siguientes.</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Matriz_de_confusi%C3%B3n" target="_blank" rel="noopener">Matriz de confusión en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <p>Con la matriz, la exactitud se escribe $(VP + VN)/(VP + VN + FP + FN)$: los aciertos de la diagonal entre el total.</p>
+    <p><strong>Cálculo a mano.</strong> Un detector con $VP = 8$, $FP = 2$, $FN = 4$ y $VN = 86$: total 100, exactitud $(8 + 86)/100 = 0.94$.</p>
+    <details class="pista"><summary>Comprueba: el detector que siempre dice «sano» con 10 enfermos y 990 sanos, ¿qué cuatro números tiene?</summary><div><p>$VP = 0$, $FP = 0$ (nunca dice «sí»), $FN = 10$ y $VN = 990$.</p></div></details>
+
+    <h3 id="s34">3.4 Precisión y exhaustividad</h3>
+    <p><strong>La pregunta:</strong> ¿cuánto me puedo fiar de un «sí» del modelo? ¿Y cuántos de los «sí» reales encuentra?</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Precisión</span></div>
+      <div class="ff-formula">$$\text{precisión} = \frac{VP}{VP + FP}$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>De todas las veces que el modelo dice «sí», qué fracción acierta. Responde a «¿me fío de una alarma?».</dd>
+        <dt>Cada símbolo</dt><dd>$VP$ y $FP$ son los verdaderos y falsos positivos de la matriz de confusión; $VP + FP$ es el número total de «sí» que dio el modelo. El resultado va de 0 a 1.</dd>
+        <dt>Cómo trabaja</dt><dd>Con $VP = 8$ y $FP = 2$: $8/10 = 0.8$; de cada 10 alarmas, 8 son reales. Si el modelo nunca dice «sí», $VP + FP = 0$ y la división no está definida (scikit-learn avisa y devuelve 0 por defecto).</dd>
+        <dt>En Python</dt><dd><code>VP / (VP + FP)</code>, o <code>precision_score(y_real, y_pred)</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Importa cuando un falso positivo es caro, como mandar un correo bueno a la papelera.</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Precisi%C3%B3n_y_exhaustividad" target="_blank" rel="noopener">Precisión y exhaustividad en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Exhaustividad</span></div>
+      <div class="ff-formula">$$\text{exhaustividad} = \frac{VP}{VP + FN}$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>De todos los «sí» reales, qué fracción encuentra el modelo. Responde a «¿se le escapa alguno?». En inglés se llama <em>recall</em>; a veces se traduce como «sensibilidad».</dd>
+        <dt>Cada símbolo</dt><dd>$VP$ son los positivos detectados y $FN$ los positivos que se le escaparon; $VP + FN$ es el número total de positivos reales. El resultado va de 0 a 1.</dd>
+        <dt>Cómo trabaja</dt><dd>Con $VP = 8$ y $FN = 4$: $8/12 \approx 0.667$; encuentra dos de cada tres casos. El detector que siempre dice «sano»: $0/(0 + 10) = 0$, aunque su exactitud sea 0.99. Un detector que dice siempre «enfermo» tiene exhaustividad 1, pero una precisión bajísima.</dd>
+        <dt>En Python</dt><dd><code>VP / (VP + FN)</code>, o <code>recall_score(y_real, y_pred)</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Importa cuando un falso negativo es caro, como no detectar a un enfermo.</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Precisi%C3%B3n_y_exhaustividad" target="_blank" rel="noopener">Precisión y exhaustividad en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <p>Las dos tiran en sentidos opuestos: si el modelo dice «sí» más a menudo, suele encontrar más positivos (sube la exhaustividad) pero da más falsas alarmas (baja la precisión).</p>
+    <p><strong>Cálculo a mano.</strong> Ejemplo de los 10 pacientes ($VP = 1$, $FP = 2$, $FN = 1$): precisión $1/3 \approx 0.333$ y exhaustividad $1/2 = 0.5$.</p>
+    <details class="pista"><summary>Comprueba: ¿qué métrica importa más en un detector de incendios?</summary><div><p>La exhaustividad: que no se le escape ningún fuego. Unas cuantas falsas alarmas son un precio aceptable.</p></div></details>
+
+    <h3 id="s35">3.5 El valor F1</h3>
+    <p><strong>La pregunta:</strong> ¿hay un solo número que resuma precisión y exhaustividad?</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Valor F1</span></div>
+      <div class="ff-formula">$$F_1 = \frac{2 \cdot \text{precisión} \cdot \text{exhaustividad}}{\text{precisión} + \text{exhaustividad}}$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>Un resumen de precisión y exhaustividad en un solo número, llamado su <em>media armónica</em>. Es alto solo si las dos son altas.</dd>
+        <dt>Cada símbolo</dt><dd>«precisión» y «exhaustividad» son las de las fichas anteriores, entre 0 y 1; $F_1$ también va de 0 a 1. El 2 del numerador hace que, si las dos valen lo mismo, $F_1$ valga eso mismo.</dd>
+        <dt>Cómo trabaja</dt><dd>Con precisión 0.8 y exhaustividad 0.667: $2 \cdot 0.8 \cdot 0.667 / (0.8 + 0.667) \approx 0.727$. Si las dos valen 0.5, $F_1 = 0.5$. Con precisión 0.9 y exhaustividad 0.1, la media normal sería 0.5, pero $F_1 = 0.18 / 1.0 = 0.18$: castiga que una de las dos sea mala. Si las dos son 0, la fórmula no está definida.</dd>
+        <dt>En Python</dt><dd><code>2 * p * r / (p + r)</code>, o <code>f1_score(y_real, y_pred)</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para comparar modelos con un solo número cuando los dos tipos de error importan parecido.</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Valor-F" target="_blank" rel="noopener">Valor-F en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <p><strong>Cálculo a mano.</strong> Ejemplo de los 10 pacientes: $F_1 = 2 \cdot 0.333 \cdot 0.5 / (0.333 + 0.5) = 0.333/0.833 = 0.4$.</p>
+    <details class="pista"><summary>Comprueba: ¿cuánto vale $F_1$ del detector que siempre dice «sano»?</summary><div><p>Su exhaustividad es 0 y su precisión no está definida (nunca dice «sí»). scikit-learn da $F_1 = 0$ (con un aviso): no sirve.</p></div></details>
+
+    <h3 id="s36">3.6 Sobreajuste y subajuste</h3>
+    <p><strong>La pregunta:</strong> ¿cómo sé si el modelo es demasiado complicado o demasiado simple?</p>
+    <p>Comparando su exactitud en entrenamiento y en validación (<a href="0-3-2.html#s32">ia-0.3.2</a>) mientras cambias algo que controle su complejidad. En el k-NN, ese algo es k: con k pequeño el modelo es muy «flexible» (se adapta a cada punto), con k grande es muy rígido.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Sobreajuste (brecha de generalización)</span></div>
+      <div class="ff-formula">$$\text{brecha} = \text{exactitud}_{\text{entrenamiento}} - \text{exactitud}_{\text{validación}}$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>Una forma sencilla de detectar el <em>sobreajuste</em>: el modelo se ha adaptado a rasgos particulares de sus datos de entrenamiento, recuerda ejemplos en vez de aprender, y funciona mucho mejor con ellos que con datos nuevos. Una brecha grande es la señal.</dd>
+        <dt>Cada símbolo</dt><dd>$\text{exactitud}_{\text{entrenamiento}}$ es la exactitud medida con los mismos datos con los que aprendió; $\text{exactitud}_{\text{validación}}$, la medida con datos de validación que no vio. La brecha suele estar entre 0 y 1; si es negativa, la validación ha salido mejor por suerte.</dd>
+        <dt>Cómo trabaja</dt><dd>En el bloque 9, con $k = 1$: entrenamiento 0.952 y validación 0.821, brecha $0.952 - 0.821 = 0.131$. El caso contrario es el <em>subajuste</em>: un modelo demasiado simple que falla incluso en el entrenamiento, con las dos exactitudes bajas y parecidas (brecha pequeña, pero todo mal).</dd>
+        <dt>En Python</dt><dd><code>np.mean(pred_ent == y_ent) - np.mean(pred_val == y_val)</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para elegir k: ni tan pequeño que memorice, ni tan grande que no distinga.</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Sobreajuste" target="_blank" rel="noopener">Sobreajuste en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <ul>
+      <li><strong>Sobreajuste</strong> (k muy pequeño): exactitud de entrenamiento alta, validación más baja. Memoriza el ruido.</li>
+      <li><strong>Subajuste</strong> (k muy grande): las dos bajas. El modelo es tan rígido que no captura la estructura de los datos.</li>
+      <li><strong>Buen punto:</strong> donde la validación es más alta. Ese es el k que se elige. Y solo entonces, una vez, se mide la prueba.</li>
+    </ul>
+    <p><strong>Cálculo a mano.</strong> Un modelo con exactitud 0.99 en entrenamiento y 0.70 en validación tiene una brecha de $0.29$: sobreajuste claro.</p>
+    <details class="pista"><summary>Comprueba: entrenamiento 0.55 y validación 0.53. ¿Sobreajuste o subajuste?</summary><div><p>Subajuste: la brecha es pequeña (0.02), pero las dos exactitudes son bajas. El modelo no ha aprendido lo suficiente ni siquiera de sus propios datos.</p></div></details>
+  </section>
+
+  <section class="etapa" id="python" data-corto="Python"><h2>Hazlo en Python</h2>
+    <p>El código completo de la clase está en <a href="../codigo/0-3-4.py" download>0-3-4.py</a>. Reutilizamos la función <code>predecir_knn</code> de <a href="0-3-3.html">ia-0.3.3</a>. Con las medidas del pétalo ese modelo acertaba todas las flores de prueba, y no habría errores que estudiar; por eso aquí usamos las medidas del <em>sépalo</em>, con las que versicolor y virginica se confunden mucho más.</p>
+
+    <div class="bloque-py" data-bloque="1" data-titulo="El modelo de la clase anterior">
+      <p>Repetimos la partición de la clase anterior (mismo 25 % de prueba, estratificado, semilla 0) con las columnas 0 y 1 (largo y ancho del sépalo) y clasificamos las 38 flores de prueba con $k = 5$.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import numpy as np
+from sklearn.datasets import load_iris
+from sklearn.model_selection import train_test_split
+
+def predecir_knn(X_ent, y_ent, X_nuevos, k):
+    predicciones = []
+    for x in X_nuevos:
+        dist = np.sqrt(np.sum((X_ent - x) ** 2, axis=1))
+        vecinos = np.argsort(dist, kind="stable")[:k]
+        predicciones.append(np.argmax(np.bincount(y_ent[vecinos], minlength=3)))
+    return np.array(predicciones)
+
+iris = load_iris()
+y = iris.target
+# Esta vez usamos las medidas del SÉPALO (columnas 0 y 1): el problema es más difícil.
+X = iris.data[:, 0:2]                 # forma: (150, 2)
+X_ent, X_pru, y_ent, y_pru = train_test_split(X, y, test_size=0.25, stratify=y, random_state=0)
+pred = predecir_knn(X_ent, y_ent, X_pru, k=5)    # forma: (38,)
+print("reales:      ", y_pru[:12])
+print("predicciones:", pred[:12])</code></pre>
+<pre class="salida">reales:       [0 0 0 0 1 1 1 0 1 2 2 2]
+predicciones: [0 0 0 0 1 1 1 0 2 2 2 1]</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> ya en las 12 primeras flores hay dos errores: una versicolor (1) predicha como virginica (2) y una virginica predicha como versicolor.</p>
+    </div>
+
+    <div class="bloque-py" data-bloque="2" data-titulo="Exactitud a mano">
+      <p>Contamos las predicciones iguales a la etiqueta real con <code>np.sum(pred == y_pru)</code> (los <code>True</code> cuentan como 1) y dividimos entre el total.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>aciertos = np.sum(pred == y_pru)      # cuántas predicciones coinciden
+total = len(y_pru)
+print(aciertos, "de", total, "-&gt; exactitud", round(aciertos / total, 3))</code></pre>
+<pre class="salida">26 de 38 -&gt; exactitud 0.684</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> 26 de 38, exactitud 0.684. ¿Es buena? Todavía no lo sabemos: falta con qué compararla.</p>
+    </div>
+
+    <div class="bloque-py" data-bloque="3" data-titulo="Una línea base tonta">
+      <p>La línea base dice siempre la especie más frecuente del entrenamiento. <code>np.full(total, valor)</code> crea un array de <code>total</code> elementos todos iguales a <code>valor</code>. Después, lo mismo con <code>DummyClassifier(strategy="most_frequent")</code>, la línea base que trae scikit-learn.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code># Predecir siempre la especie más frecuente del entrenamiento, sin mirar la flor.
+mas_frecuente = np.argmax(np.bincount(y_ent))
+base = np.full(total, mas_frecuente)          # forma: (38,) todo el mismo número
+print("especie más frecuente:", mas_frecuente, "-&gt; exactitud de la línea base:", round(np.mean(base == y_pru), 3))
+
+from sklearn.dummy import DummyClassifier
+tonto = DummyClassifier(strategy="most_frequent").fit(X_ent, y_ent)
+print("DummyClassifier:", round(tonto.score(X_pru, y_pru), 3))</code></pre>
+<pre class="salida">especie más frecuente: 2 -&gt; exactitud de la línea base: 0.316
+DummyClassifier: 0.316</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la especie más frecuente del entrenamiento es virginica (2), con 38 flores, y la línea base acierta 0.316, igual con las dos versiones. Nuestro modelo (0.684) la duplica: ha aprendido algo de verdad.</p>
+    </div>
+
+    <div class="bloque-py" data-bloque="4" data-titulo="El detector que siempre dice «sano»">
+      <p>El ejemplo inventado del principio: 10 enfermos y 990 sanos, y un detector que responde 0 («sano») siempre. <code>np.zeros(1000, dtype=int)</code> crea mil ceros enteros. El símbolo <code>&amp;</code> es el «y» lógico entre dos arrays de <code>True</code>/<code>False</code>: vale <code>True</code> solo donde los dos lo son.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code># Ejemplo inventado: 1000 pacientes, 10 enfermos (1) y 990 sanos (0).
+real = np.array([1] * 10 + [0] * 990)
+siempre_sano = np.zeros(1000, dtype=int)
+print("exactitud:", np.mean(siempre_sano == real))
+print("enfermos detectados:", np.sum((siempre_sano == 1) &amp; (real == 1)), "de", np.sum(real == 1))</code></pre>
+<pre class="salida">exactitud: 0.99
+enfermos detectados: 0 de 10</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> exactitud 0.99 y 0 enfermos detectados de 10. El número que suena tan bien esconde un detector inútil.</p>
+    </div>
+
+    <div class="bloque-py" data-bloque="5" data-titulo="La matriz de confusión a mano">
+      <p>Convertimos el problema en uno de sí/no: positivo = virginica. Cada casilla se cuenta combinando dos máscaras con <code>&amp;</code>; el símbolo <code>~</code> invierte una máscara («no virginica»).</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code># Convertimos el problema en uno de sí/no: positivo = virginica (especie 2).
+real_pos = (y_pru == 2)               # forma: (38,) True si de verdad es virginica
+pred_pos = (pred == 2)                # True si el modelo dice virginica
+VP = np.sum(pred_pos &amp; real_pos)      # verdaderos positivos
+FP = np.sum(pred_pos &amp; ~real_pos)     # falsos positivos
+FN = np.sum(~pred_pos &amp; real_pos)     # falsos negativos
+VN = np.sum(~pred_pos &amp; ~real_pos)    # verdaderos negativos
+print("VP =", VP, " FP =", FP, " FN =", FN, " VN =", VN, " total =", VP + FP + FN + VN)</code></pre>
+<pre class="salida">VP = 6  FP = 6  FN = 6  VN = 20  total = 38</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> de las 12 virginicas, el modelo encuentra 6 ($VP$) y se le escapan 6 ($FN$). Además llama virginica a 6 flores que no lo son ($FP$): las versicolor confundidas. Las cuatro casillas suman 38.</p>
+    </div>
+
+    <div class="bloque-py" data-bloque="6" data-titulo="Precisión, exhaustividad y F1 a mano">
+      <p>Aplicamos las tres fichas con los cuatro números del bloque anterior.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>precision = VP / (VP + FP)
+exhaustividad = VP / (VP + FN)
+f1 = 2 * precision * exhaustividad / (precision + exhaustividad)
+print("precisión:     ", round(precision, 3))
+print("exhaustividad: ", round(exhaustividad, 3))
+print("F1:            ", round(f1, 3))</code></pre>
+<pre class="salida">precisión:      0.5
+exhaustividad:  0.5
+F1:             0.5</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> las tres valen 0.5. Que precisión y exhaustividad coincidan no es casualidad aquí: $FP = FN = 6$. Cuando dice «virginica», acierta la mitad de las veces; y encuentra la mitad de las virginicas. Para la tarea «¿es virginica?» con el sépalo, este modelo es flojo, aunque su exactitud global fuera 0.684.</p>
+    </div>
+
+    <div class="bloque-py" data-bloque="7" data-titulo="Lo mismo con sklearn.metrics">
+      <p>El módulo <code>sklearn.metrics</code> trae todas estas métricas. Reciben primero las etiquetas reales y después las predichas. <code>confusion_matrix</code> pone las clases reales en las filas y las predichas en las columnas, en orden (primero «no», después «sí»).</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>from sklearn.metrics import confusion_matrix, precision_score, recall_score, f1_score, accuracy_score
+
+print(confusion_matrix(real_pos, pred_pos))          # filas: real (no, sí); columnas: predicho (no, sí)
+print("precisión:", round(precision_score(real_pos, pred_pos), 3),
+      " exhaustividad:", round(recall_score(real_pos, pred_pos), 3),
+      " F1:", round(f1_score(real_pos, pred_pos), 3))
+print("exactitud de las 3 especies:", round(accuracy_score(y_pru, pred), 3))</code></pre>
+<pre class="salida">[[20  6]
+ [ 6  6]]
+precisión: 0.5  exhaustividad: 0.5  F1: 0.5
+exactitud de las 3 especies: 0.684</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la matriz es $\begin{smallmatrix} VN & FP \\ FN & VP \end{smallmatrix} = \begin{smallmatrix} 20 & 6 \\ 6 & 6 \end{smallmatrix}$, y las tres métricas coinciden con las nuestras. La exactitud de las tres especies, 0.684, también.</p>
+    </div>
+
+    <div class="bloque-py" data-bloque="8" data-titulo="La matriz de confusión de las tres especies">
+      <p>Ahora la matriz completa de $3 \times 3$, a mano: recorremos las parejas (real, predicha) y sumamos 1 en la casilla <code>M[real, predicha]</code>.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>M = np.zeros((3, 3), dtype=int)       # filas: especie real; columnas: especie predicha
+for r, p in zip(y_pru, pred):
+    M[r, p] += 1
+print(M)
+print("¿igual que scikit-learn?", np.array_equal(M, confusion_matrix(y_pru, pred)))</code></pre>
+<pre class="salida">[[13  0  0]
+ [ 0  7  6]
+ [ 0  6  6]]
+¿igual que scikit-learn? True</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la fila de setosa es perfecta: 13 de 13, ninguna confundida. Todos los errores están entre versicolor y virginica: 6 versicolor llamadas virginica y 6 virginicas llamadas versicolor. La matriz dice <em>dónde</em> falla el modelo, cosa que la exactitud sola no dice.</p>
+    </div>
+
+    <div class="bloque-py" data-bloque="9" data-titulo="Curvas de entrenamiento y validación al barrer k">
+      <p>Para elegir k sin tocar la prueba, apartamos una validación dentro del entrenamiento: 84 flores para entrenar y 28 para validar. Probamos k de 1 a 84 (con 84 votan todas las flores de entrenamiento) y dibujamos las dos exactitudes. <code>np.arange(1, 85)</code> da los enteros del 1 al 84.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import matplotlib.pyplot as plt
+
+# Apartamos una validación DENTRO del entrenamiento; la prueba no se toca.
+X_e, X_val, y_e, y_val = train_test_split(X_ent, y_ent, test_size=0.25, stratify=y_ent, random_state=0)
+ks = np.arange(1, 85)                 # de 1 a 84: todas las flores de entrenamiento
+acc_e = [np.mean(predecir_knn(X_e, y_e, X_e, k) == y_e) for k in ks]
+acc_v = [np.mean(predecir_knn(X_e, y_e, X_val, k) == y_val) for k in ks]
+print(X_e.shape, X_val.shape)
+print("k = 1: entrenamiento", round(acc_e[0], 3), " validación", round(acc_v[0], 3))
+mejor = ks[np.argmax(acc_v)]
+print("mejor k en validación:", mejor, "con", round(max(acc_v), 3))
+plt.plot(ks, acc_e, label="entrenamiento")
+plt.plot(ks, acc_v, label="validación")
+plt.axvline(mejor, color="gray", linestyle="--")
+plt.xlabel("k (número de vecinos)")
+plt.ylabel("exactitud")
+plt.legend()
+plt.show()</code></pre>
+<pre class="salida">(84, 2) (28, 2)
+k = 1: entrenamiento 0.952  validación 0.821
+mejor k en validación: 9 con 0.929</pre>
+<figure class="salida-fig"><img src="../img/0-3-4-b9-1.png" alt="Gráfica que produce el bloque 9: Curvas de entrenamiento y validación al barrer k" width="704" height="528" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> con $k = 1$ el entrenamiento llega a 0.952 y la validación se queda en 0.821: sobreajuste. Al subir k, la curva de entrenamiento baja y la de validación sube hasta 0.929, que alcanza por primera vez con $k = 9$ (la línea discontinua; <code>np.argmax</code> se queda con el primer máximo). La validación sube y baja a saltos: con 28 flores, cada flor acertada o fallada mueve la exactitud $1/28 \approx 0.036$. A partir de $k \approx 75$ las dos curvas se hunden juntas, hasta 0.333 y 0.321 con $k = 84$: subajuste.</p>
+    </div>
+
+    <div class="bloque-py" data-bloque="10" data-titulo="La nota final, una sola vez">
+      <p>Con el k elegido en validación, entrenamos con las 112 flores de entrenamiento y medimos la prueba. Es la primera y única vez que la prueba interviene en la decisión.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>pred_final = predecir_knn(X_ent, y_ent, X_pru, mejor)
+print("k elegido:", mejor, "-&gt; exactitud en prueba:", round(np.mean(pred_final == y_pru), 3))</code></pre>
+<pre class="salida">k elegido: 9 -&gt; exactitud en prueba: 0.737</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> 0.737 en prueba, mejor que el 0.684 con $k = 5$, pero lejos del 0.929 de validación. Con solo 28 flores de validación, la mejor nota de entre 84 intentos sale optimista: elegir el máximo favorece al k que tuvo suerte. Por eso la nota que se publica es la de prueba.</p>
+    </div>
+
+    <div class="caja aplicacion"><div class="caja-titulo">Cambia esto y observa</div><ul>
+      <li>En el bloque 5, toma como positivo setosa (<code>== 0</code>) en vez de virginica: precisión, exhaustividad y F1 valen 1. Las métricas dependen de qué clase llames positiva.</li>
+      <li>En el bloque 1, vuelve a las medidas del pétalo (<code>iris.data[:, 2:4]</code>): la matriz de las tres especies queda diagonal (todo aciertos) y la exactitud es 1.0.</li>
+      <li>En el bloque 9, cambia la semilla de la validación (<code>random_state=1</code>): el mejor k y su exactitud cambian. Con tan pocos datos de validación, el k elegido depende bastante del azar.</li>
+    </ul></div>
+  </section>
+
+  <section class="etapa" id="laboratorio" data-corto="Laboratorio"><h2>Laboratorio interactivo</h2>
+    <div class="lab" id="lab-matriz">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 1</span><span class="lab-titulo">Mueve las casillas de la matriz de confusión</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-matriz-lienzo"></div><div class="lab-panel" id="lab-matriz-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> las barras son las cuatro métricas calculadas con las casillas que elijas. Empieza con los valores del bloque 5 ($VP = 6$, $FP = 6$, $FN = 6$, $VN = 20$).</p><ul>
+        <li>Pulsa «Siempre sano»: exactitud 0.99, exhaustividad 0 y F1 0. La exactitud no se entera.</li>
+        <li>Sube $FP$ sin tocar lo demás: baja la precisión, la exhaustividad no se mueve. Sube $FN$: al revés.</li>
+        <li>Pon $VN$ muy alto: la exactitud se acerca a 1, mientras que precisión, exhaustividad y F1 ni se mueven, porque no usan $VN$.</li>
+      </ul></div>
+    </div>
+    <div class="lab" id="lab-curvas">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 2</span><span class="lab-titulo">Elige k con las curvas de entrenamiento y validación</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-curvas-lienzo"></div><div class="lab-panel" id="lab-curvas-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> las curvas son las del bloque 9, recalculadas en el navegador con las mismas 84 + 28 flores. El punto marca el k del deslizador.</p><ul>
+        <li>Con $k = 1$: entrenamiento 0.952, validación 0.821, brecha 0.131. Sobreajuste.</li>
+        <li>Mueve k hasta el primer máximo de la validación ($k = 9$, 0.929). Busca otros k que empaten con él.</li>
+        <li>Lleva k a 84: las dos exactitudes caen a 0.333 y 0.321 y la brecha casi desaparece. Subajuste: una brecha pequeña no siempre es buena noticia.</li>
+      </ul></div>
+    </div>
+  </section>
+
+  <section class="etapa" id="ejemplos" data-corto="Ejemplos"><h2>Ejemplos resueltos</h2>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 1 <span class="nombre">Directo: las cuatro métricas</span></span></div>
+      <div class="enunciado"><p>Un detector, con 100 pacientes: $VP = 8$, $FP = 2$, $FN = 4$, $VN = 86$. Calcula exactitud, precisión, exhaustividad y F1.</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> Aplicar las cuatro fichas.</p></div>
+        <div class="paso"><p>Exactitud: $(8 + 86)/100 = 0.94$. Precisión: $8/(8+2) = 0.8$. Exhaustividad: $8/(8+4) \approx 0.667$.</p></div>
+        <div class="paso"><p>$F_1 = 2 \cdot 0.8 \cdot 0.667/(0.8 + 0.667) \approx 0.727$. <span class="resultado">0.94 · 0.8 · 0.667 · 0.727</span></p></div>
+        <div class="paso"><p><strong>Comentario.</strong> Un 94 % de exactitud, pero uno de cada tres enfermos se escapa. Para un detector médico, esa exhaustividad es lo preocupante.</p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 2 <span class="nombre">Aplicado: elegir entre dos filtros de spam</span></span></div>
+      <div class="enunciado"><p>Datos inventados: 1000 correos, 100 de ellos spam (positivo = spam). El filtro A atrapa 90 spam y manda 30 correos normales a la papelera. El filtro B atrapa 70 spam y manda 2 normales a la papelera. Perder un correo normal te cuesta 10 veces más que ver un spam. ¿Cuál eliges?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> Construir las dos matrices y calcular las métricas y el coste.</p></div>
+        <div class="paso"><p>A: $VP = 90$, $FN = 10$, $FP = 30$, $VN = 870$. Exactitud 0.96, precisión $90/120 = 0.75$, exhaustividad $0.9$, $F_1 \approx 0.818$.</p></div>
+        <div class="paso"><p>B: $VP = 70$, $FN = 30$, $FP = 2$, $VN = 898$. Exactitud 0.968, precisión $70/72 \approx 0.972$, exhaustividad $0.7$, $F_1 \approx 0.814$.</p></div>
+        <div class="paso"><p>Coste, contando 10 por cada normal perdido ($FP$) y 1 por cada spam que entra ($FN$): A $= 30 \cdot 10 + 10 = 310$; B $= 2 \cdot 10 + 30 = 50$. <span class="resultado">Filtro B (coste 50 frente a 310)</span></p></div>
+        <div class="paso"><p><strong>Comentario.</strong> Sus F1 son casi iguales (0.818 y 0.814), así que F1 no decide. Lo que decide es qué error es caro: aquí los falsos positivos, así que importa la precisión. Si fuera un detector de enfermedades, la elección sería la contraria.</p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 3 <span class="nombre">Al límite: la trampa de elegir con la prueba</span></span></div>
+      <div class="enunciado"><p>En el bloque 9, la mejor exactitud de validación fue 0.929 con $k = 9$, y la prueba dio 0.737. ¿Por qué tanta diferencia? ¿Qué número publicarías?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> Pensar en cómo se obtuvo cada número.</p></div>
+        <div class="paso"><p>El 0.929 es el <em>máximo</em> de 84 exactitudes medidas con solo 28 flores. Cada flor vale $1/28 \approx 0.036$ de exactitud, así que una o dos flores de suerte cambian mucho el resultado, y al quedarnos con el máximo elegimos precisamente el k más afortunado.</p></div>
+        <div class="paso"><p>El 0.737 se midió una sola vez, con datos que no intervinieron en ninguna decisión. <span class="resultado">Se publica 0.737</span></p></div>
+        <div class="paso"><p><strong>Comentario.</strong> Es la misma fuga lenta de <a href="0-3-2.html">ia-0.3.2</a>, pero con la validación: al elegir con ella, su nota deja de ser imparcial. Por eso hace falta una prueba aparte. Con pocos datos, todas estas cifras tienen mucho margen de error; en la Fase 1 verás técnicas para reducirlo.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="etapa" id="errores" data-corto="Errores"><h2>Errores frecuentes y cómo depurarlos</h2>
+    <div class="bloque-py" data-bloque="11" data-titulo="Etiquetas de distinta longitud">
+      <p>Un error real: pasar a una métrica las etiquetas reales de la prueba y predicciones de otro tamaño (aquí, solo las 10 primeras). El bloque falla a propósito.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>print(accuracy_score(y_pru, pred[:10]))     # 38 etiquetas reales, solo 10 predicciones</code></pre>
+<pre class="salida error">Traceback (most recent call last):
+  File "0-3-4.py", line 106, in &lt;module&gt;
+    print(accuracy_score(y_pru, pred[:10]))     # 38 etiquetas reales, solo 10 predicciones
+          ~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^
+  File "C:\Users\Agustin\anaconda3\Lib\site-packages\sklearn\utils\_param_validation.py", line 218, in wrapper
+    return func(*args, **kwargs)
+  File "C:\Users\Agustin\anaconda3\Lib\site-packages\sklearn\metrics\_classification.py", line 359, in accuracy_score
+    y_type, y_true, y_pred = _check_targets(y_true, y_pred)
+                             ~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^
+  File "C:\Users\Agustin\anaconda3\Lib\site-packages\sklearn\metrics\_classification.py", line 97, in _check_targets
+    check_consistent_length(y_true, y_pred)
+    ~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^
+  File "C:\Users\Agustin\anaconda3\Lib\site-packages\sklearn\utils\validation.py", line 473, in check_consistent_length
+    raise ValueError(
+    ...&lt;2 lines&gt;...
+    )
+ValueError: Found input variables with inconsistent numbers of samples: [38, 10]</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> scikit-learn comprueba que las dos listas tengan el mismo número de muestras: 38 frente a 10. Cada predicción debe corresponder a una etiqueta real.</p>
+    </div>
+    <div class="tabla-scroll"><table class="tabla-datos tabla-errores"><thead><tr><th>Síntoma</th><th>Causa probable</th><th>Cómo comprobarlo</th><th>Arreglo</th></tr></thead><tbody>
+      <tr><td>Exactitud altísima con una clase rara</td><td>Clases desequilibradas: el modelo dice siempre la mayoritaria</td><td>Mirar la matriz de confusión y la exhaustividad</td><td>Usar precisión, exhaustividad y F1; comparar con la línea base</td></tr>
+      <tr><td>Precisión y exhaustividad intercambiadas</td><td>Argumentos al revés: primero van las etiquetas reales</td><td>Calcularlas a mano con $VP$, $FP$, $FN$</td><td><code>precision_score(y_real, y_pred)</code></td></tr>
+      <tr><td>Aviso <code>UndefinedMetricWarning</code></td><td>El modelo nunca predice la clase positiva: precisión $0/0$</td><td><code>np.sum(pred_pos)</code> da 0</td><td>Revisar el modelo; el resultado 0 que devuelve es una convención</td></tr>
+      <tr><td><code>ValueError: Found input variables with inconsistent numbers of samples</code></td><td>Reales y predicciones de distinta longitud</td><td><code>print(len(y_real), len(y_pred))</code></td><td>Predecir sobre los mismos ejemplos que se evalúan</td></tr>
+      <tr><td>Validación excelente y prueba mucho peor</td><td>Se eligió con la validación entre muchas opciones, con pocos datos</td><td>Comparar ambas cifras</td><td>Publicar la de prueba; usar más datos de validación</td></tr>
+      <tr><td>Entrenamiento casi perfecto y validación mala</td><td>Sobreajuste</td><td>Calcular la brecha</td><td>Modelo más simple (en k-NN, subir k)</td></tr>
+    </tbody></table></div>
+  </section>
+
+  <section class="etapa" id="ejercicios" data-corto="Ejercicios"><h2>Ejercicios</h2>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 1</span><span class="nivel nivel-1">básico</span></div>
+      <p>Con $VP = 30$, $FP = 10$, $FN = 20$ y $VN = 140$, calcula la exactitud.</p>
+      <details class="pista"><summary>Pista</summary><div><p>Aciertos de la diagonal entre el total (200).</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="0.85" data-tol="0.001" data-etiqueta="exactitud $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$(30 + 140)/200 = 0.85$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 2</span><span class="nivel nivel-1">básico</span></div>
+      <p>Con los mismos números, calcula la precisión.</p>
+      <details class="pista"><summary>Pista</summary><div><p>$VP/(VP + FP)$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="0.75" data-tol="0.001" data-etiqueta="precisión $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$30/40 = 0.75$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 3</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Con los mismos números, calcula la exhaustividad y el F1. Escribe el F1.</p>
+      <details class="pista"><summary>Pista</summary><div><p>Exhaustividad: $30/50$. Después, la media armónica con la precisión 0.75.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="2*0.75*0.6/(0.75+0.6)" data-tol="0.002" data-etiqueta="$F_1=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>Exhaustividad $30/50 = 0.6$. $F_1 = 2 \cdot 0.75 \cdot 0.6/(0.75 + 0.6) = 0.9/1.35 \approx 0.667$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 4</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Predice la salida:</p>
+      <pre class="codigo" data-lenguaje="python"><code>real = np.array([1, 0, 1, 1, 0])
+pred = np.array([1, 1, 0, 1, 0])
+print(np.sum((pred == 1) &amp; (real == 1)))</code></pre>
+      <details class="pista"><summary>Pista</summary><div><p>Cuenta las posiciones donde las dos son 1.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="2" data-tol-abs="0.01" data-etiqueta="salida:"></div>
+      <details class="solucion"><summary>Solución</summary><div><p><code>2</code>: las posiciones 0 y 3. Es el número de verdaderos positivos.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 5</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>En un conjunto de prueba hay 300 ejemplos de la clase A, 150 de la B y 50 de la C. ¿Qué exactitud tiene la línea base que dice siempre la clase más frecuente?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Siempre dice A.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="0.6" data-tol="0.001" data-etiqueta="exactitud $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>Acierta las 300 A de 500: $0.6$. Un modelo que no supere 0.6 no sirve.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 6</span><span class="nivel nivel-3">avanzado</span></div>
+      <p>Un modelo tiene exactitud 0.98 en entrenamiento y 0.72 en validación; otro, 0.81 y 0.79. Calcula la brecha del primero. ¿Cuál de los dos elegirías?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Brecha = entrenamiento − validación. Se elige por la validación.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="0.26" data-tol-abs="0.002" data-etiqueta="brecha $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$0.98 - 0.72 = 0.26$: sobreajuste. Se elige el segundo, que tiene mejor validación (0.79 frente a 0.72).</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 7</span><span class="nivel nivel-3">abierto</span></div>
+      <p>Repite el bloque 9 con las cuatro medidas de las flores (<code>iris.data</code> completo), normalizadas con <code>StandardScaler</code> aprendido solo del entrenamiento (<a href="0-3-2.html">ia-0.3.2</a>). ¿Qué k elige la validación? ¿Qué exactitud de prueba obtienes?</p>
+      <details class="pista"><summary>Pista</summary><div><p>La función <code>predecir_knn</code> funciona con cualquier número de columnas: la distancia euclídea suma tantos cuadrados como medidas haya. Ojo: <code>minlength=3</code> sigue valiendo porque hay 3 especies.</p></div></details>
+      <details class="solucion"><summary>Una posible respuesta</summary><div><p>No hay un número único: depende de las semillas. Lo importante es el procedimiento: partir, normalizar con el entrenamiento, elegir k con validación y medir la prueba una sola vez al final. Ejecútalo y compara con el 0.737 del sépalo.</p></div></details>
+    </div>
+  </section>
+
+  <section class="etapa" id="evaluacion" data-corto="Cuestionario"><h2>Cuestionario</h2>
+    <p>Con un 70 % la clase queda aprobada.</p>
+    <div class="quiz" data-quiz="ia-0.3.4"></div>
+  </section>
+
+  <section id="resumen"><h2>Resumen y siguiente paso</h2>
+    <ul>
+      <li>La exactitud (aciertos / total) engaña cuando una clase domina: compárala siempre con la línea base.</li>
+      <li>La matriz de confusión cuenta $VP$, $FP$, $FN$ y $VN$ (filas = real, columnas = predicho).</li>
+      <li>Precisión = ¿me fío de un «sí»?; exhaustividad = ¿se escapa alguno?; F1 las resume.</li>
+      <li>Se elige la métrica según qué error cuesta más.</li>
+      <li>Sobreajuste: entrenamiento alto y validación baja; subajuste: las dos bajas. Se decide con validación y se mide la prueba una vez.</li>
+    </ul>
+    <div class="caja definicion"><div class="caja-titulo">Chuleta</div>
+      <p>$\text{exactitud} = \dfrac{VP+VN}{VP+VN+FP+FN}$ · $\text{precisión} = \dfrac{VP}{VP+FP}$ · $\text{exhaustividad} = \dfrac{VP}{VP+FN}$ · $F_1 = \dfrac{2pr}{p+r}$ · <code>confusion_matrix(y, pred)</code> · <code>precision_score</code>, <code>recall_score</code>, <code>f1_score</code>, <code>accuracy_score</code> · <code>DummyClassifier(strategy="most_frequent")</code></p></div>
+    <p><strong>Volvemos al problema inicial:</strong> el detector del 99 % que dice siempre «sano» tiene exhaustividad 0: no encuentra a ningún enfermo. Su 99 % es exactamente el de la línea base. Y entre los dos filtros de spam, cuando perder un correo bueno cuesta 10 veces más, gana el de mayor precisión (B), aunque sus F1 sean casi iguales. Con el k-NN de flores, elegir k con validación dio $k = 9$ y una nota final honesta de 0.737.</p>
+    <p><strong>Siguiente paso:</strong> con esto termina la Fase 0. En la Fase 1 empieza el aprendizaje automático clásico, con <a href="../fase1/1-1-1.html">ia-1.1.1 · Regresión lineal</a>.</p>
+    <p><strong>Para saber más:</strong> <a href="https://es.wikipedia.org/wiki/Matriz_de_confusi%C3%B3n" target="_blank" rel="noopener">Matriz de confusión</a>, <a href="https://es.wikipedia.org/wiki/Precisi%C3%B3n_y_exhaustividad" target="_blank" rel="noopener">Precisión y exhaustividad</a>, <a href="https://es.wikipedia.org/wiki/Valor-F" target="_blank" rel="noopener">Valor-F</a> y <a href="https://es.wikipedia.org/wiki/Sobreajuste" target="_blank" rel="noopener">Sobreajuste</a> en Wikipedia; la guía de <a href="https://scikit-learn.org/stable/modules/model_evaluation.html" target="_blank" rel="noopener">evaluación de modelos de scikit-learn</a>.</p>
+  </section>
+
+  <section id="fuentes"><h2>Fuentes</h2>
+    <ul class="referencias">
+      <li><a href="https://scikit-learn.org/stable/modules/model_evaluation.html" target="_blank" rel="noopener">scikit-learn: Metrics and scoring</a> — definiciones de precisión $tp/(tp+fp)$, exhaustividad $tp/(tp+fn)$, $F_1$ y exactitud, y convención de la matriz de confusión (filas = clase real, columnas = predicha; orden tn, fp, fn, tp).</li>
+      <li><a href="https://scikit-learn.org/stable/modules/generated/sklearn.metrics.confusion_matrix.html" target="_blank" rel="noopener">Documentación de scikit-learn: confusion_matrix</a> — la función del bloque 7.</li>
+      <li><a href="https://scikit-learn.org/stable/modules/generated/sklearn.dummy.DummyClassifier.html" target="_blank" rel="noopener">Documentación de scikit-learn: DummyClassifier</a> — la estrategia <code>most_frequent</code> y su uso como línea base simple.</li>
+      <li><a href="https://es.wikipedia.org/wiki/Matriz_de_confusi%C3%B3n" target="_blank" rel="noopener">Wikipedia: Matriz de confusión</a> — tabla que visualiza el rendimiento de un clasificador.</li>
+      <li><a href="https://es.wikipedia.org/wiki/Precisi%C3%B3n_y_exhaustividad" target="_blank" rel="noopener">Wikipedia: Precisión y exhaustividad</a> — definición de ambas métricas.</li>
+      <li><a href="https://es.wikipedia.org/wiki/Valor-F" target="_blank" rel="noopener">Wikipedia: Valor-F</a> — $F_1$ como media armónica de precisión y exhaustividad.</li>
+      <li><a href="https://en.wikipedia.org/wiki/Accuracy_and_precision" target="_blank" rel="noopener">Wikipedia (en inglés): Accuracy and precision</a> — exactitud en clasificación binaria, $(VP+VN)/(VP+VN+FP+FN)$.</li>
+      <li><a href="https://es.wikipedia.org/wiki/Sobreajuste" target="_blank" rel="noopener">Wikipedia: Sobreajuste</a> — definición: el modelo se adapta a rasgos particulares del entrenamiento y recuerda ejemplos en vez de aprender.</li>
+      <li><a href="https://en.wikipedia.org/wiki/Overfitting" target="_blank" rel="noopener">Wikipedia (en inglés): Overfitting</a> — definición de subajuste (<em>underfitting</em>): el modelo no captura la estructura de los datos.</li>
+    </ul>
+  </section>
+</article>
+</main>
+<script>
+Curso.alCargar(function () {
+  'use strict';
+  const D = {"xe":[[5.1,2.5],[6.4,2.8],[5.4,3.7],[6.0,2.7],[6.2,2.8],[5.2,3.4],[4.4,3.2],[4.8,3.4],[4.8,3.0],[5.7,4.4],[5.1,3.5],[6.4,3.1],[6.9,3.2],[6.3,2.5],[5.9,3.0],[7.9,3.8],[5.8,2.8],[6.8,2.8],[6.5,3.0],[5.2,2.7],[5.4,3.0],[6.7,3.3],[5.2,3.5],[6.8,3.0],[7.2,3.2],[6.1,2.9],[6.3,3.3],[4.6,3.6],[6.3,2.3],[6.7,2.5],[6.0,2.9],[4.7,3.2],[5.6,2.9],[6.3,2.7],[5.0,3.0],[6.2,2.9],[5.5,2.4],[6.5,3.2],[5.0,3.5],[5.6,2.5],[6.7,3.0],[5.5,2.3],[5.1,3.8],[6.7,3.3],[5.4,3.4],[6.9,3.1],[5.4,3.9],[7.6,3.0],[6.0,2.2],[6.1,3.0],[5.0,3.2],[6.2,2.2],[6.2,3.4],[5.6,2.7],[4.4,3.0],[5.0,2.0],[6.4,3.2],[4.7,3.2],[4.9,2.4],[7.7,3.0],[5.0,3.3],[6.8,3.2],[6.6,3.0],[4.9,3.1],[6.7,3.0],[5.8,2.7],[5.4,3.9],[5.0,3.4],[6.3,2.5],[5.7,3.8],[6.4,2.9],[6.4,2.7],[6.6,2.9],[6.0,3.0],[4.8,3.1],[7.1,3.0],[4.4,2.9],[5.8,2.7],[5.7,2.9],[5.0,3.4],[5.5,4.2],[6.4,2.8],[5.2,4.1],[6.9,3.1]],"ye":[1,2,0,1,2,0,0,0,0,0,0,2,2,2,1,2,2,1,2,1,1,2,0,2,2,1,1,0,1,2,1,0,1,2,0,1,1,2,0,1,1,1,0,2,0,1,0,2,1,2,0,1,2,1,0,1,2,0,1,2,0,2,1,0,2,1,0,0,1,0,1,2,1,2,0,2,0,2,1,0,0,2,0,2],"xv":[[6.0,2.2],[6.1,2.8],[7.7,3.8],[6.1,2.8],[4.5,2.3],[5.4,3.4],[4.9,2.5],[5.6,3.0],[4.3,3.0],[5.0,3.5],[5.0,3.6],[6.1,3.0],[5.0,2.3],[6.5,3.0],[7.7,2.8],[5.7,3.0],[6.3,2.8],[6.7,3.1],[7.7,2.6],[4.9,3.6],[5.8,2.6],[5.8,4.0],[7.4,2.8],[4.6,3.2],[5.9,3.2],[5.7,2.6],[7.3,2.9],[4.9,3.0]],"yv":[2,1,2,1,0,0,2,1,0,0,0,1,1,2,2,1,2,2,2,0,1,0,2,0,1,1,2,0]}; // xe, ye: 84 flores de entrenamiento; xv, yv: 28 de validación (sépalo, bloque 9)
+
+  (function () { // figura de las cuatro casillas
+    const p = new Viz.Plot2D('#fig-casillas', { xmin: 0, xmax: 10, ymin: 0, ymax: 6, height: 240, axes: false, grid: false });
+    p.draw = function (q) {
+      function celda(x, y, ok, t1, t2) { q.rect(x, y, 3.2, 2, { color: ok ? 'verde' : 'rojo', fill: ok ? 'verde' : 'rojo', fillAlpha: 0.18, width: 1.5 }); q.text(t1, x + 1.6, y + 1.3, { bold: true }); q.text(t2, x + 1.6, y + 0.65, { size: 11.5 }); }
+      q.text('predice «no»', 4.6, 5.6, { size: 12, bold: true }); q.text('predice «sí»', 7.8, 5.6, { size: 12, bold: true });
+      q.text('real «no»', 1.4, 4.1, { size: 12, bold: true }); q.text('real «sí»', 1.4, 1.9, { size: 12, bold: true });
+      celda(3.0, 3.1, true, 'VN', 'verdadero negativo'); celda(6.3, 3.1, false, 'FP', 'falso positivo (falsa alarma)');
+      celda(3.0, 0.9, false, 'FN', 'falso negativo (se escapa)'); celda(6.3, 0.9, true, 'VP', 'verdadero positivo');
+    };
+  })();
+
+  (function () { // Lab 1: matriz de confusión
+    const v = { vp: 6, fp: 6, fn: 6, vn: 20 };
+    const p = new Viz.Plot2D('#lab-matriz-lienzo', { xmin: -0.5, xmax: 3.5, ymin: 0, ymax: 1.1, height: 280, ylabel: 'valor', xticks: 1, xfmt: function () { return ''; } });
+    const panel = Viz.panel('#lab-matriz-panel');
+    const ctl = {};
+    [['vp', 'VP (verdaderos positivos)', 100], ['fp', 'FP (falsos positivos)', 100], ['fn', 'FN (falsos negativos)', 100], ['vn', 'VN (verdaderos negativos)', 1000]].forEach(function (d) {
+      ctl[d[0]] = panel.slider({ label: d[1], min: 0, max: d[2], step: 1, value: v[d[0]], onInput: function (x) { v[d[0]] = Math.round(x); pintar(); } });
+    });
+    panel.buttons([
+      { label: 'Siempre sano', onClick: function () { fijar(0, 0, 10, 990); } },
+      { label: 'Bloque 5', onClick: function () { fijar(6, 6, 6, 20); } }
+    ]);
+    const lec = panel.readouts([['a', 'Exactitud'], ['p', 'Precisión'], ['r', 'Exhaustividad'], ['f', 'F1']]);
+    let m = [0, 0, 0, 0];
+    function fijar(a, b, c, d) { v.vp = a; v.fp = b; v.fn = c; v.vn = d; ctl.vp.set(a, true); ctl.fp.set(b, true); ctl.fn.set(c, true); ctl.vn.set(d, true); pintar(); }
+    function txt(x) { return isNaN(x) ? 'no definida' : x.toFixed(3); }
+    function pintar() {
+      const tot = v.vp + v.fp + v.fn + v.vn;
+      const a = tot ? (v.vp + v.vn) / tot : NaN, pr = (v.vp + v.fp) ? v.vp / (v.vp + v.fp) : NaN, re = (v.vp + v.fn) ? v.vp / (v.vp + v.fn) : NaN;
+      const pz = isNaN(pr) ? 0 : pr, rz = isNaN(re) ? 0 : re;
+      const f = (pz + rz) ? 2 * pz * rz / (pz + rz) : 0;
+      lec.set('a', txt(a)); lec.set('p', txt(pr)); lec.set('r', txt(re)); lec.set('f', f.toFixed(3));
+      m = [isNaN(a) ? 0 : a, pz, rz, f];
+      p.redraw();
+    }
+    p.draw = function (q) {
+      m.forEach(function (x, i) { q.bars([i], [x], 0.6, { color: i }); });
+      ['exactitud', 'precisión', 'exhaustividad', 'F1'].forEach(function (t, i) { q.text(t, i, 1.05, { size: 11.5 }); });
+    };
+    pintar();
+  })();
+
+  (function () { // Lab 2: curvas de entrenamiento y validación
+    function dist(a, b) { const dx = a[0] - b[0], dy = a[1] - b[1]; return Math.sqrt(dx * dx + dy * dy); }
+    function predecir(x, k) {
+      const idx = D.xe.map(function (_, i) { return i; }), ds = D.xe.map(function (q) { return dist(q, x); });
+      idx.sort(function (i, j) { return ds[i] - ds[j]; });
+      const v = [0, 0, 0]; idx.slice(0, k).forEach(function (i) { v[D.ye[i]]++; });
+      let m = 0; for (let c = 1; c < 3; c++) if (v[c] > v[m]) m = c;
+      return m;
+    }
+    function acc(X, Y, k) { let a = 0; X.forEach(function (x, i) { if (predecir(x, k) === Y[i]) a++; }); return a / X.length; }
+    const ks = [], ae = [], av = [];
+    for (let k = 1; k <= 84; k++) { ks.push(k); ae.push(acc(D.xe, D.ye, k)); av.push(acc(D.xv, D.yv, k)); }
+    let k = 1;
+    const p = new Viz.Plot2D('#lab-curvas-lienzo', { xmin: 0, xmax: 85, ymin: 0.2, ymax: 1.02, height: 300, xlabel: 'k (número de vecinos)', ylabel: 'exactitud', xticks: 10 });
+    const panel = Viz.panel('#lab-curvas-panel');
+    panel.slider({ label: 'k', min: 1, max: 84, step: 1, value: k, onInput: function (x) { k = Math.round(x); pintar(); } });
+    const lec = panel.readouts([['e', 'Entrenamiento'], ['v', 'Validación'], ['b', 'Brecha']]);
+    function pintar() {
+      lec.set('e', ae[k - 1].toFixed(3)); lec.set('v', av[k - 1].toFixed(3));
+      lec.set('b', (ae[k - 1] - av[k - 1]).toFixed(3).replace('-', '−'));
+      p.redraw();
+    }
+    p.draw = function (q) {
+      q.path(ks, { color: 0, width: 2 }, ae);
+      q.path(ks, { color: 1, width: 2 }, av);
+      q.vline(k, { color: 'gris' });
+      q.point(k, ae[k - 1], { color: 0 }); q.point(k, av[k - 1], { color: 1 });
+    };
+    p.legend([{ label: 'entrenamiento', color: 0 }, { label: 'validación', color: 1 }]);
+    pintar();
+  })();
+});
+</script>
+</body>
+</html>

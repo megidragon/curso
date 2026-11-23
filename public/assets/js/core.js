@@ -40,11 +40,31 @@
     });
   });
 
+  /* Cursos distintos de Física llevan un prefijo en sus ids ('ia-0.1.1') y viven en su carpeta:
+   *   clase  ia/fase0/0-1-1.html   ·   banco  assets/quiz/ia/0-1-1.js
+   * Física no tiene prefijo ni carpeta (fase1/1-1-1.html, assets/quiz/1-1-1.js). */
+  const PREFIJO = DATA.prefijo || '';
+  const CARPETA = DATA.carpeta || '';
+  function sinPrefijo(id) { return PREFIJO && id.indexOf(PREFIJO) === 0 ? id.slice(PREFIJO.length) : id; }
   function rutaSub(id) {
-    const fase = id.split('.')[0];
-    return 'fase' + fase + '/' + id.replace(/\./g, '-') + '.html';
+    const corto = sinPrefijo(id);
+    return CARPETA + 'fase' + corto.split('.')[0] + '/' + corto.replace(/\./g, '-') + '.html';
   }
-  function rutaQuiz(id) { return 'assets/quiz/' + id.replace(/\./g, '-') + '.js'; }
+  function rutaQuiz(id) { return 'assets/quiz/' + CARPETA + sinPrefijo(id).replace(/\./g, '-') + '.js'; }
+  /** Parámetro ?curso= para las páginas compartidas (examen.html, progreso.html). */
+  const QCURSO = DATA.id && DATA.id !== 'fisica' ? 'curso=' + DATA.id : '';
+  function rutaExamen(consulta) { const q = [QCURSO, consulta].filter(Boolean).join('&'); return 'examen.html' + (q ? '?' + q : ''); }
+  function rutaProgreso() { return 'progreso.html' + (QCURSO ? '?' + QCURSO : ''); }
+  /** Clave con la que se guarda el examen final de una fase ('F3' en Física, 'Fia-3' en otro curso). */
+  function claveFase(n) { return 'F' + PREFIJO + n; }
+  /** ¿Pertenece esta clave (id de clase o clave de examen) al curso cargado en la página? */
+  function esDelCurso(clave) {
+    clave = String(clave);
+    if (porId[clave] && porId[clave].tipo === 'sub') return true;
+    if (clave.charAt(0) === 'M') return !!(porId[clave.slice(1)] && porId[clave.slice(1)].tipo === 'modulo');
+    if (clave.charAt(0) === 'F') { const r = clave.slice(1); return PREFIJO ? r.indexOf(PREFIJO) === 0 : /^\d+$/.test(r); }
+    return false;
+  }
 
   /* ---------- Utilidades ---------- */
   function el(tag, attrs, html) {
@@ -228,6 +248,14 @@
         p.examenes[clave] = ex;
         p.intentos.unshift(it); p.intentos = p.intentos.slice(0, 300);
       }, '/api/intentos', { tipo: 'examen', clave: clave, correctas: it.correctas, total: it.total, duracion: it.duracion, detalle: it.detalle }, true);
+    },
+    /** Última clase visitada de ESTE curso (la cuenta guarda una sola «última» para todos los cursos). */
+    ultimoDelCurso: function () {
+      const p = this.todo();
+      if (p.ultimo && porId[p.ultimo] && porId[p.ultimo].tipo === 'sub') return p.ultimo;
+      let mejor = null, t = 0;
+      subs.forEach(function (info) { const s = p.subs[info.obj.id]; if (s && s.visitado && (s.ultimaVisita || 1) > t) { t = s.ultimaVisita || 1; mejor = info.obj.id; } });
+      return mejor;
     },
     estado: function (id) {
       const s = this.get(id);
@@ -457,11 +485,12 @@
       (enCurso ? '<button class="btn-icono menu-btn" aria-label="Abrir índice del curso">' + ICONOS.menu + '</button>' : '') +
       (enCurso
         ? '<a class="marca" href="' + inicioCurso() + '">' + ICONOS.logo + '<span class="txt">' + esc(DATA.tituloCorto || 'Curso') + '<small>' + PLATAFORMA + '</small></span></a>' +
-          '<nav class="enlaces"><a href="' + url('index.html') + '">Cursos</a><a href="' + url('herramientas.html') + '">Herramientas</a><a href="' + url('examen.html') + '">Exámenes</a><a href="' + url('progreso.html') + '">Mi progreso</a></nav>'
+          '<nav class="enlaces"><a href="' + url('index.html') + '">Cursos</a>' + (DATA.herramientas === false ? '' : '<a href="' + url('herramientas.html') + '">Herramientas</a>') +
+          '<a href="' + url(rutaExamen()) + '">Exámenes</a><a href="' + url(rutaProgreso()) + '">Mi progreso</a></nav>'
         : '<a class="marca" href="' + url('index.html') + '">' + ICONOS.logo + '<span class="txt">' + PLATAFORMA + '<small>Cursos interactivos</small></span></a>' +
           '<nav class="enlaces"><a href="' + url('index.html') + '">Cursos</a></nav>') +
       '<span class="espacio"></span>' +
-      (enCurso ? '<div class="buscador">' + ICONOS.lupa + '<input type="search" placeholder="Buscar tema… (p. ej. «Fourier»)" aria-label="Buscar en el curso"><div class="resultados" role="listbox"></div></div>' : '') +
+      (enCurso ? '<div class="buscador">' + ICONOS.lupa + '<input type="search" placeholder="Buscar tema… (p. ej. «' + esc(DATA.ejemploBusqueda || 'Fourier') + '»)" aria-label="Buscar en el curso"><div class="resultados" role="listbox"></div></div>' : '') +
       '<div class="usuario-zona"></div>' +
       '<button class="btn-icono tema-btn" aria-label="Cambiar tema claro/oscuro"></button>';
     document.body.insertBefore(t, document.body.firstChild);
@@ -491,7 +520,7 @@
     z.innerHTML = '<button class="usuario-btn" type="button" aria-haspopup="true" aria-expanded="false"><span class="avatar">' + esc(ini) + '</span><span class="u-nombre">' + esc(u.nombre) + '</span></button>' +
       '<div class="menu-usuario" role="menu"><div class="mu-cab"><strong>' + esc(u.nombre) + '</strong><span>@' + esc(u.usuario) + (u.rol === 'admin' ? ' · administrador' : '') + '</span></div>' +
       '<a role="menuitem" href="' + url('index.html') + '">📚 Mis cursos</a>' +
-      '<a role="menuitem" href="' + url('progreso.html') + '">📈 Progreso en Física</a>' +
+      (enCurso ? '<a role="menuitem" href="' + url(rutaProgreso()) + '">📈 Mi progreso en este curso</a>' : '') +
       (u.rol === 'admin' ? '<a role="menuitem" href="' + url('admin.html') + '">🛠 Administración</a>' : '') +
       '<a role="menuitem" href="' + url('cuenta.html') + '">⚙ Mi cuenta</a>' +
       '<button role="menuitem" type="button" class="mu-salir">↩ Cerrar sesión</button></div>';
@@ -586,7 +615,7 @@
             : '<span class="' + cls + '" title="En preparación"><span class="sid">' + s.id + '</span><span>' + esc(s.titulo) + '</span></span>';
         });
         const algunoListo = m.submodulos.some(function (s) { return listos.has(s.id); });
-        if (algunoListo) html += '<a class="sb-examen" href="' + url('examen.html?modulo=' + m.id) + '">✎ Examen del módulo ' + m.id + '</a>';
+        if (algunoListo) html += '<a class="sb-examen" href="' + url(rutaExamen('modulo=' + m.id)) + '">✎ Examen del módulo ' + m.id + '</a>';
         html += '</div></div>';
       });
       html += '</div></div>';
@@ -698,7 +727,7 @@
     if (ultimoDelModulo) {
       const ex = el('div', { class: 'caja aplicacion' });
       ex.innerHTML = '<div class="caja-titulo">Fin del módulo ' + info.modulo.id + '</div><p>Has llegado a la última clase del módulo. ' +
-        'Comprueba lo aprendido con el <a href="' + url('examen.html?modulo=' + info.modulo.id) + '">examen del módulo ' + info.modulo.id + '</a>.</p>';
+        'Comprueba lo aprendido con el <a href="' + url(rutaExamen('modulo=' + info.modulo.id)) + '">examen del módulo ' + info.modulo.id + '</a>.</p>';
       articulo.insertBefore(ex, pie);
     }
     progreso.visitar(id);
@@ -717,6 +746,60 @@
   }
 
   /* ---------- Componentes ---------- */
+  /* Bloques de código Python de las clases (curso de IA):
+   *   <div class="bloque-py" data-bloque="2" data-titulo="…"> <p>antes</p> <pre class="codigo"><code>…</code></pre> <pre class="salida">…</pre> <p>lectura</p> </div>
+   * El núcleo añade la cabecera «Bloque 2 de 4 · título», el botón de copiar y el coloreado. */
+  const PY_CLAVES = /^(False|None|True|and|as|assert|async|await|break|class|continue|def|del|elif|else|except|finally|for|from|global|if|import|in|is|lambda|nonlocal|not|or|pass|raise|return|try|while|with|yield)$/;
+  const PY_FUNC = /^(print|len|range|int|float|str|list|dict|set|tuple|sum|min|max|abs|round|type|input|open|enumerate|zip|sorted|isinstance|bool|map|filter|any|all)$/;
+  function colorearPython(src) {
+    const re = /(#[^\n]*)|((?:[rRbBfFuU]{0,2})(?:"""[\s\S]*?"""|'''[\s\S]*?'''|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'))|(\b\d+(?:\.\d+)?(?:[eE][+-]?\d+)?\b)|([A-Za-z_]\w*)/g;
+    let out = '', i = 0, m;
+    while ((m = re.exec(src))) {
+      out += esc(src.slice(i, m.index));
+      const t = m[0];
+      if (m[1]) out += '<span class="py-com">' + esc(t) + '</span>';
+      else if (m[2]) out += '<span class="py-cad">' + esc(t) + '</span>';
+      else if (m[3]) out += '<span class="py-num">' + esc(t) + '</span>';
+      else if (PY_CLAVES.test(t)) out += '<span class="py-cla">' + t + '</span>';
+      else if (PY_FUNC.test(t) && src.charAt(re.lastIndex) === '(') out += '<span class="py-fun">' + t + '</span>';
+      else out += t;
+      i = re.lastIndex;
+    }
+    return out + esc(src.slice(i));
+  }
+  function copiarTexto(texto) {
+    if (navigator.clipboard && navigator.clipboard.writeText) return navigator.clipboard.writeText(texto);
+    return new Promise(function (ok, mal) {
+      const ta = el('textarea', { style: 'position:fixed;opacity:0' }); ta.value = texto; document.body.appendChild(ta); ta.select();
+      try { document.execCommand('copy'); ok(); } catch (e) { mal(e); } finally { ta.remove(); }
+    });
+  }
+  function iniciarBloquesPy(raizNodo) {
+    const bloques = raizNodo.querySelectorAll('.bloque-py');
+    bloques.forEach(function (b) {
+      if (b.querySelector(':scope > .bp-cab')) return;
+      const n = b.getAttribute('data-bloque'), tit = b.getAttribute('data-titulo') || '';
+      const cab = el('div', { class: 'bp-cab' });
+      cab.innerHTML = '<span class="bp-etq">Bloque ' + esc(n || '') + (bloques.length > 1 ? ' de ' + bloques.length : '') + '</span><span class="bp-titulo">' + esc(tit) + '</span>';
+      b.insertBefore(cab, b.firstChild);
+    });
+    raizNodo.querySelectorAll('pre.codigo').forEach(function (pre) {
+      if (pre.getAttribute('data-listo')) return;
+      pre.setAttribute('data-listo', '1');
+      const code = pre.querySelector('code') || pre;
+      const fuente = code.textContent;
+      if (pre.getAttribute('data-lenguaje') !== 'texto') code.innerHTML = colorearPython(fuente);
+      const caja = el('div', { class: 'codigo-caja' });
+      pre.parentNode.insertBefore(caja, pre); caja.appendChild(pre);
+      const boton = el('button', { class: 'copiar-btn', type: 'button', 'aria-label': 'Copiar el código', text: 'Copiar' });
+      boton.addEventListener('click', function () {
+        copiarTexto(fuente).then(function () { boton.textContent = 'Copiado ✓'; }, function () { boton.textContent = 'No se pudo copiar'; })
+          .then(function () { setTimeout(function () { boton.textContent = 'Copiar'; }, 1600); });
+      });
+      caja.appendChild(boton);
+    });
+  }
+
   function iniciarDerivaciones(raizNodo) {
     raizNodo.querySelectorAll('.derivacion[data-revelar]').forEach(function (d) { revelador(d, d.querySelectorAll(':scope > .paso'), false); });
   }
@@ -858,8 +941,11 @@
       if (!body.classList.contains('sin-sidebar')) construirSidebar(id);
       if (id) {
         construirLeccion(id);
-        if (!window.Glosario) { const sg = document.createElement('script'); sg.src = url('assets/js/glosario.js'); document.head.appendChild(sg); }
+        // Glosario emergente: el de Física por defecto; otros cursos indican el suyo en DATA.glosario (o ninguno).
+        const glos = DATA.glosario !== undefined ? DATA.glosario : (PREFIJO ? null : 'assets/js/glosario.js');
+        if (glos && !window.Glosario) { const sg = document.createElement('script'); sg.src = url(glos); document.head.appendChild(sg); }
       }
+      iniciarBloquesPy(body);
       iniciarDerivaciones(body);
       iniciarEjemplos(body);
       iniciarPestanas(body);
@@ -900,6 +986,11 @@
     listos: listos,
     rutaSub: rutaSub,
     rutaQuiz: rutaQuiz,
+    rutaExamen: rutaExamen,
+    rutaProgreso: rutaProgreso,
+    claveFase: claveFase,
+    esDelCurso: esDelCurso,
+    sinPrefijo: sinPrefijo,
     url: url,
     raiz: raiz,
     enCurso: enCurso,
@@ -924,7 +1015,7 @@
     aviso: aviso,
     iconoEstado: iconoEstado,
     revelador: revelador,
-    iniciarComponentes: function (n) { iniciarDerivaciones(n); iniciarEjemplos(n); iniciarPestanas(n); iniciarComprobadores(n); renderMath(n); },
+    iniciarComponentes: function (n) { iniciarBloquesPy(n); iniciarDerivaciones(n); iniciarEjemplos(n); iniciarPestanas(n); iniciarComprobadores(n); renderMath(n); },
     errores: errores
   };
 })();

@@ -12,6 +12,7 @@
        --movil         emula un teléfono (390×844) además de escritorio
        --salida DIR    carpeta para capturas (por defecto _dev/test/capturas)
        --json          imprime el informe completo en JSON
+       --enlaces       comprueba que existen los enlaces externos (fuentes, Wikipedia) de las clases de IA
        --servidor      arranca el servidor Node (BD temporal), crea una cuenta de prueba y carga las páginas por http
    Requisitos: Node ≥ 22 (WebSocket global) y Chrome o Edge instalados (o variable CHROME_PATH).
    ========================================================================== */
@@ -35,6 +36,7 @@ for (let i = 0; i < args.length; i++) {
   else if (a === '--movil') opt.movil = true;
   else if (a === '--json') opt.json = true;
   else if (a === '--servidor') opt.servidor = true;
+  else if (a === '--enlaces') opt.enlaces = true;
   else if (a === '--salida') opt.salida = path.resolve(args[++i]);
   else rutas.push(a);
 }
@@ -42,8 +44,8 @@ for (let i = 0; i < args.length; i++) {
 /* ---------- Selección de páginas ---------- */
 function todasLasPaginas() {
   const r = [];
-  for (let f = 0; f <= 9; f++) {
-    const d = path.join(WEB, 'fase' + f);
+  for (const curso of ['', 'ia/']) for (let f = 0; f <= 9; f++) {   // Física en fase{N}/; los demás cursos en <curso>/fase{N}/
+    const d = path.join(WEB, curso + 'fase' + f);
     if (!fs.existsSync(d)) continue;
     for (const n of fs.readdirSync(d)) if (/^\d+-\d+-\d+\.html$/.test(n)) r.push(path.join(d, n));
   }
@@ -140,11 +142,15 @@ function validarBanco(rutaBanco, idEsperado) {
 
 /* ---------- Comprobaciones estáticas de una página ---------- */
 const SECCIONES = ['intuicion', 'desarrollo', 'laboratorio', 'ejemplos', 'ejercicios', 'evaluacion'];
+// Curso de IA: estructura de clase de _dev/cursos/ia/ESTRUCTURA_DE_CLASE.md
+const SECCIONES_IA = ['para-que', 'idea', 'paso-a-paso', 'python', 'laboratorio', 'ejemplos', 'errores', 'ejercicios', 'evaluacion', 'resumen', 'fuentes'];
 function estatico(archivo) {
   const html = fs.readFileSync(archivo, 'utf8');
   const rel = path.relative(WEB, archivo).split(path.sep).join('/');
   const r = { pagina: rel, problemas: [], avisos: [] };
-  const m = rel.match(/^fase(\d)\/(\d+)-(\d+)-(\d+)\.html$/);
+  const m = rel.match(/^(?:(ia)\/)?fase(\d)\/(\d+)-(\d+)-(\d+)\.html$/);
+  const curso = m && m[1] ? m[1] : '';                 // '' = Física
+  const sube = curso ? '../../' : '../';               // de la clase a public/
   // enlaces y recursos locales
   const refs = [...html.matchAll(/\b(?:href|src)\s*=\s*"([^"]+)"/g)].map(x => x[1]);
   for (const u of refs) {
@@ -160,15 +166,37 @@ function estatico(archivo) {
   if (!/<title>[^<]{3,}<\/title>/.test(html)) r.problemas.push('Falta <title>');
   if (/\b(TODO|FIXME|XXX)\b/.test(html) || /lorem ipsum/i.test(html)) r.problemas.push('Contiene marcadores TODO/FIXME/lorem');
   if (!m) return r;
-  const id = m[2] + '.' + m[3] + '.' + m[4];
+  const corto = m[3] + '-' + m[4] + '-' + m[5];
+  const id = (curso ? curso + '-' : '') + m[3] + '.' + m[4] + '.' + m[5];
   r.id = id;
   const dataId = (html.match(/<body[^>]*data-id="([^"]+)"/) || [])[1];
   if (dataId !== id) r.problemas.push('data-id del <body> («' + dataId + '») no coincide con el archivo (' + id + ')');
-  if (!/<body[^>]*data-root="\.\."/.test(html)) r.problemas.push('Falta data-root=".." en <body>');
-  for (const s of ['assets/js/curso-data.js', 'assets/js/core.js', 'assets/js/num.js', 'assets/js/viz.js', 'assets/js/quiz.js', 'assets/css/curso.css']) if (!html.includes('../' + s)) r.problemas.push('No incluye ../' + s);
-  const banco = 'assets/quiz/' + id.replace(/\./g, '-') + '.js';
-  if (!html.includes('../' + banco)) r.problemas.push('No incluye el banco ../' + banco);
-  for (const s of SECCIONES) if (!new RegExp('<section[^>]*id="' + s + '"').test(html)) r.problemas.push('Falta la sección #' + s);
+  const raizEsperada = sube.slice(0, -1);
+  if ((html.match(/<body[^>]*data-root="([^"]+)"/) || [])[1] !== raizEsperada) r.problemas.push('Falta data-root="' + raizEsperada + '" en <body>');
+  const datos = curso ? 'assets/js/cursos/' + curso + '-data.js' : 'assets/js/curso-data.js';
+  for (const s of [datos, 'assets/js/core.js', 'assets/js/num.js', 'assets/js/viz.js', 'assets/js/quiz.js', 'assets/css/curso.css']) if (!html.includes(sube + s)) r.problemas.push('No incluye ' + sube + s);
+  const banco = 'assets/quiz/' + (curso ? curso + '/' : '') + corto + '.js';
+  if (!html.includes(sube + banco)) r.problemas.push('No incluye el banco ' + sube + banco);
+  for (const s of (curso === 'ia' ? SECCIONES_IA : SECCIONES)) if (!new RegExp('<section[^>]*id="' + s + '"').test(html)) r.problemas.push('Falta la sección #' + s);
+  if (curso === 'ia') {
+    // Código Python: cada bloque debe estar relleno por _dev/cursos/ia/sincronizar.py (código y salida reales).
+    const nBloques = (html.match(/class="bloque-py"/g) || []).length, nRellenos = (html.match(/<!-- py:inicio -->\s*<pre class="codigo">/g) || []).length;
+    const sinCodigo = /<body[^>]*data-sin-codigo/.test(html);
+    if (!nBloques && !sinCodigo) r.problemas.push('No hay ningún bloque de código Python (.bloque-py)');
+    if (nRellenos !== nBloques) r.problemas.push(nBloques - nRellenos + ' bloque(s) Python sin sincronizar: ejecuta python _dev/cursos/ia/sincronizar.py ' + corto);
+    if (nBloques && !fs.existsSync(path.join(WEB, 'ia/codigo', corto + '.py'))) r.problemas.push('Falta el código de la clase: ia/codigo/' + corto + '.py');
+    // Fichas de fórmula: las seis partes y un enlace a Wikipedia.
+    for (const f of html.split('<div class="ficha-formula">').slice(1)) {
+      const cuerpo = f.split('</dl>')[0], nombre = (cuerpo.match(/<span class="nombre">([^<]*)/) || [])[1] || '?';
+      for (const parte of ['Qué es', 'Cada símbolo', 'Cómo trabaja', 'En Python', 'Para qué la usamos aquí', 'Saber más']) if (!cuerpo.includes('<dt>' + parte + '</dt>')) r.problemas.push('Ficha «' + nombre + '»: falta «' + parte + '»');
+      if (!/href="https:\/\/(es|en)\.wikipedia\.org\/wiki\//.test(cuerpo)) r.problemas.push('Ficha «' + nombre + '»: falta el enlace a Wikipedia');
+    }
+    // Fuentes: enlaces externos reales que respaldan el contenido.
+    const fuentes = (html.split(/<section[^>]*id="fuentes"/)[1] || '').split('</section>')[0];
+    const nFuentes = (fuentes.match(/href="https?:\/\//g) || []).length;
+    if (nFuentes < 4) r.problemas.push('Pocas fuentes en #fuentes (' + nFuentes + ' enlaces, mínimo 4)');
+    r.externos = [...new Set([...html.matchAll(/href="(https?:\/\/[^"]+)"/g)].map(x => x[1]))];
+  }
   if (!/data-quiz="' + id + '"/.test(html) && !html.includes('data-quiz="' + id + '"')) r.problemas.push('Falta <div class="quiz" data-quiz="' + id + '">');
   const nEj = (html.match(/class="ejemplo"/g) || []).length, nEx = (html.match(/class="ejercicio"/g) || []).length, nLab = (html.match(/class="lab"/g) || []).length;
   if (nEj < 2) r.problemas.push('Pocos ejemplos resueltos (' + nEj + ', mínimo 2)');
@@ -407,6 +435,30 @@ async function comprobarServidor(informes) {
   return { visitas: Object.keys(p.subs).length, sinVisita, intentos: its.total };
 }
 
+/* ---------- Enlaces externos (fuentes y Wikipedia de las clases de IA): --enlaces ---------- */
+async function comprobarEnlaces(informes) {
+  const urls = [...new Set(informes.flatMap(i => i.externos || []))];
+  const estado = new Map();
+  async function mirar(u) {
+    for (let intento = 0; intento < 2; intento++) {
+      try {
+        const r = await fetch(encodeURI(decodeURI(u.split('#')[0])), { redirect: 'follow', signal: AbortSignal.timeout(20000), headers: { 'User-Agent': 'Mozilla/5.0 (comprobador-de-enlaces; uso educativo)', Accept: 'text/html,*/*' } });
+        if (r.status === 429) { await new Promise(s => setTimeout(s, 2500)); continue; }
+        return estado.set(u, r.status);
+      } catch (e) { if (intento === 1) return estado.set(u, 'sin respuesta'); }
+    }
+    estado.set(u, 429);
+  }
+  for (let i = 0; i < urls.length; i += 5) { await Promise.all(urls.slice(i, i + 5).map(mirar)); await new Promise(s => setTimeout(s, 200)); }
+  for (const inf of informes) for (const u of inf.externos || []) {
+    const e = estado.get(u);
+    if (e === 200) continue;
+    if (e === 404 || e === 410) inf.problemas.push('Enlace externo roto (' + e + '): ' + u);
+    else inf.avisos.push('Enlace externo sin verificar (' + e + '): ' + u);
+  }
+  console.log('Enlaces externos comprobados: ' + urls.length + ' · correctos: ' + [...estado.values()].filter(v => v === 200).length);
+}
+
 /* ---------- Programa principal ---------- */
 (async () => {
   const informes = [];
@@ -415,6 +467,7 @@ async function comprobarServidor(informes) {
     catch (e) { console.error('⚠ No se pudo arrancar el servidor: ' + e.message); process.exitCode = 1; return; }
   }
   for (const a of paginas) informes.push(estatico(a));
+  if (opt.enlaces) await comprobarEnlaces(informes);
   if (!opt.estatico) {
     let chrome;
     try { chrome = await lanzarChrome(); }

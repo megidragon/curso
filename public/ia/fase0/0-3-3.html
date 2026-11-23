@@ -1,0 +1,524 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ia-0.3.3 Tu primer modelo: los k vecinos más cercanos · Redes neuronales e IA</title>
+<link rel="stylesheet" href="../../assets/css/curso.css">
+<script src="../../assets/js/cursos/ia-data.js"></script>
+<script src="../../assets/js/core.js"></script>
+<script src="../../assets/js/num.js"></script>
+<script src="../../assets/js/viz.js"></script>
+<script src="../../assets/js/quiz.js"></script>
+<script src="../../assets/quiz/ia/0-3-3.js"></script>
+</head>
+<body data-id="ia-0.3.3" data-root="../..">
+<main class="contenido">
+<article class="ancho leccion">
+  <header class="leccion-cabecera">
+    <h1>Tu primer modelo: los k vecinos más cercanos, desde cero</h1>
+    <p class="subtitulo">En una frase: para clasificar algo nuevo, miramos a qué ejemplos conocidos se parece más y copiamos lo que diga la mayoría.</p>
+    <div class="chips"><span class="chip">⏱ 2–3 h</span><span class="chip">Nivel: inicial</span><span class="chip">Necesitas: <a href="0-3-2.html">ia-0.3.2</a> (datos, partición y escala), <a href="0-2-1.html">ia-0.2.1</a> (vectores), <a href="0-1-3.html">ia-0.1.3</a> (NumPy)</span></div>
+  </header>
+  <section class="objetivos"><h2>Al terminar sabrás</h2><ul>
+    <li>Calcular a mano la distancia euclídea entre dos puntos y usarla como medida de parecido.</li>
+    <li>Clasificar a mano un punto nuevo votando entre sus k vecinos más cercanos.</li>
+    <li>Programar el clasificador completo en unas veinte líneas de NumPy y comprobarlo con <code>KNeighborsClassifier</code>.</li>
+    <li>Dibujar la frontera de decisión y explicar cómo cambia con k pequeño y con k grande.</li>
+  </ul></section>
+
+  <section class="etapa" id="para-que" data-corto="¿Para qué?"><h2>¿Para qué sirve?</h2>
+    <p>Encuentras un lirio con un pétalo de 4.8 cm de largo y 1.6 cm de ancho. Tienes las medidas de 112 flores cuya especie conoces (las del conjunto Iris de <a href="0-3-2.html">ia-0.3.2</a>). ¿De qué especie es tu flor: <em>setosa</em>, <em>versicolor</em> o <em>virginica</em>?</p>
+    <p>No sabes ninguna regla de botánica, y no hace falta. En esta clase construyes tu primer modelo de aprendizaje automático, entero, sin cajas negras: el de los k vecinos más cercanos. Al final sabrás qué especie es esa flor y cuánto te puedes fiar de la respuesta.</p>
+  </section>
+
+  <section class="etapa" id="idea" data-corto="La idea"><h2>La idea, sin fórmulas</h2>
+    <p>«Dime con quién andas y te diré quién eres». Si llegas a una ciudad y no sabes si un barrio es caro, miras el precio de las casas de al lado. Si las cinco casas más cercanas son caras, apuestas a que esta también lo es.</p>
+    <p>El clasificador de los <strong>k vecinos más cercanos</strong> (en inglés, <em>k-nearest neighbors</em>, abreviado k-NN) hace exactamente eso. Cada ejemplo es un punto en un dibujo; la flor nueva es otro punto. Buscamos los k puntos conocidos más próximos y la flor nueva recibe la etiqueta que más se repita entre ellos. La idea se remonta a un informe de Evelyn Fix y Joseph Hodges de 1951.</p>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Vecino</span></div>
+      <p><strong>Qué es:</strong> un ejemplo de entrenamiento que está cerca del punto que queremos clasificar. <strong>Ejemplo:</strong> si tu flor mide 4.8 × 1.6 cm, una flor conocida de 4.7 × 1.5 cm es una vecina muy próxima. <strong>Por qué importa aquí:</strong> el modelo no aprende ninguna regla; solo consulta a los vecinos.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">k</span></div>
+      <p><strong>Qué es:</strong> cuántos vecinos se consultan. Es un número entero que eliges tú antes de usar el modelo. <strong>Ejemplo:</strong> con $k = 3$ votan los tres vecinos más cercanos. <strong>Por qué importa aquí:</strong> cambia mucho el comportamiento del modelo, como verás en la sección 3.4. A los números que elige la persona (y no el aprendizaje) se les llama <em>hiperparámetros</em>.</p></div>
+
+    <h3>Un ejemplo diminuto, a mano</h3>
+    <p>Ocho puntos inventados de dos clases: cuatro azules en la esquina de abajo a la izquierda, tres naranjas arriba a la derecha y un naranja «intruso» en $(2.5, 3)$. Clasifica con $k = 3$ los tres puntos marcados con una cruz.</p>
+    <figure class="figura"><div id="fig-mano"></div><figcaption>Ocho puntos de entrenamiento inventados (círculos) y tres puntos por clasificar (cruces): P1 = (1.5, 1.5), P2 = (4.5, 4.2) y P3 = (2.4, 2.6).</figcaption></figure>
+    <ul>
+      <li><strong>P1 = (1.5, 1.5):</strong> los cuatro azules están a 0.707 y todo lo demás más lejos. Sus 3 vecinos son azules: <strong>azul</strong>.</li>
+      <li><strong>P2 = (4.5, 4.2):</strong> los dos naranjas de abajo están a 0.539 y el de arriba a 0.943. Tres naranjas: <strong>naranja</strong>.</li>
+      <li><strong>P3 = (2.4, 2.6):</strong> el más cercano es el intruso naranja (0.412), y después dos azules, $(2, 2)$ a 0.721 y $(1, 2)$ a 1.523. Votos: 2 azules y 1 naranja: <strong>azul</strong>. Con $k = 1$ habría salido naranja.</li>
+    </ul>
+    <details class="pista"><summary>Prueba tú: ¿qué sale para P3 con $k = 1$ y por qué?</summary><div><p>Naranja: con $k = 1$ solo vota el vecino más cercano, que es el intruso, a 0.412. Un solo punto raro decide.</p></div></details>
+  </section>
+
+  <section class="etapa" id="paso-a-paso" data-corto="Paso a paso"><h2>Paso a paso</h2>
+    <h3 id="s31">3.1 Medir el parecido con la distancia</h3>
+    <p><strong>La pregunta:</strong> ¿qué significa que dos flores «se parezcan»?</p>
+    <p>Cada flor es un punto del plano: su largo de pétalo es la coordenada horizontal y su ancho, la vertical. Es lo que en <a href="0-2-1.html">ia-0.2.1</a> llamamos un vector de dos componentes. Dos flores se parecen si sus puntos están cerca, y la cercanía se mide con la distancia de toda la vida: la longitud del segmento que los une. Por el teorema de Pitágoras, es la raíz de la suma de los cuadrados de las diferencias.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Distancia euclídea</span></div>
+      <div class="ff-formula">$$d(\mathbf{a}, \mathbf{b}) = \sqrt{(a_1 - b_1)^2 + (a_2 - b_2)^2 + \dots + (a_n - b_n)^2}$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>La distancia en línea recta entre dos puntos: cuanto más pequeña, más se parecen los dos ejemplos.</dd>
+        <dt>Cada símbolo</dt><dd>$\mathbf{a}$ y $\mathbf{b}$ son los dos puntos (vectores), cada uno con $n$ características; $a_1, \dots, a_n$ son las componentes de $\mathbf{a}$ (por ejemplo, largo y ancho del pétalo en cm, con $n = 2$); igual para $\mathbf{b}$. $d$ se mide en las mismas unidades que las características y nunca es negativa.</dd>
+        <dt>Cómo trabaja</dt><dd>Para una setosa $\mathbf{a} = (1.4, 0.2)$ y una versicolor $\mathbf{b} = (4.5, 1.5)$: las diferencias son $-3.1$ y $-1.3$; sus cuadrados, $9.61$ y $1.69$; la suma, $11.30$; y la raíz, $d \approx 3.362$ cm. Si los dos puntos son el mismo, $d = 0$. El signo de las diferencias no importa, porque se elevan al cuadrado.</dd>
+        <dt>En Python</dt><dd><code>np.sqrt(np.sum((a - b) ** 2))</code>, o <code>np.linalg.norm(a - b)</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para encontrar qué flores conocidas son las más parecidas a la flor nueva.</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Distancia_euclidiana" target="_blank" rel="noopener">Distancia euclidiana en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <p>Como vimos en <a href="0-3-2.html#s34">ia-0.3.2</a>, si las características estuvieran en unidades muy distintas habría que normalizarlas antes. Aquí las dos van en centímetros y tienen tamaños comparables, así que usamos los valores tal cual.</p>
+    <p><strong>Cálculo a mano.</strong> Distancia entre $(0, 0)$ y $(3, 4)$: $\sqrt{9 + 16} = \sqrt{25} = 5$.</p>
+    <details class="pista"><summary>Comprueba: ¿cuál es la distancia entre $(1, 2)$ y $(4, 6)$?</summary><div><p>Diferencias $3$ y $4$: $\sqrt{9 + 16} = 5$.</p></div></details>
+
+    <h3 id="s32">3.2 Ordenar y quedarse con los k más cercanos</h3>
+    <p><strong>La pregunta:</strong> una vez tengo todas las distancias, ¿cómo encuentro los vecinos?</p>
+    <p>Se calcula la distancia de la flor nueva a <em>cada</em> flor de entrenamiento (112 distancias) y se ordenan de menor a mayor. Los k primeros puestos son los vecinos. Si dos flores están exactamente a la misma distancia, hay un empate y hay que decidir cuál entra; nosotros dejaremos delante la que aparece antes en los datos.</p>
+    <p><strong>Cálculo a mano.</strong> Distancias a cinco flores: $[2.0,\ 0.5,\ 3.1,\ 0.9,\ 1.2]$. Ordenadas: $0.5$ (flor 1), $0.9$ (flor 3), $1.2$ (flor 4), $2.0$ (flor 0), $3.1$ (flor 2). Con $k = 3$, los vecinos son las flores 1, 3 y 4.</p>
+    <details class="pista"><summary>Comprueba: con esas distancias y $k = 2$, ¿qué flores votan?</summary><div><p>Las flores 1 y 3, a 0.5 y 0.9.</p></div></details>
+
+    <h3 id="s33">3.3 Votar</h3>
+    <p><strong>La pregunta:</strong> si los vecinos no están de acuerdo, ¿qué respondo?</p>
+    <p>Lo que diga la mayoría. Se cuentan las etiquetas de los k vecinos y gana la más repetida (en estadística, la <em>moda</em>). Con un número impar de vecinos y dos clases nunca hay empate; con tres clases puede haberlo, y entonces elegimos la clase con el número más bajo, que es lo que hace <code>np.argmax</code>.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Regla de los k vecinos más próximos</span></div>
+      <div class="ff-formula">$$\hat{y}(\mathbf{x}) = \text{la etiqueta más frecuente entre } y_{(1)}, y_{(2)}, \dots, y_{(k)}$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>La receta completa del clasificador: la predicción para un punto nuevo es la clase mayoritaria entre sus k vecinos de entrenamiento más cercanos.</dd>
+        <dt>Cada símbolo</dt><dd>$\mathbf{x}$ es el punto nuevo; $k$ es cuántos vecinos votan (entero, de 1 al número de ejemplos de entrenamiento); $y_{(1)}$ es la etiqueta del ejemplo más cercano a $\mathbf{x}$, $y_{(2)}$ la del segundo más cercano, y así hasta $y_{(k)}$; $\hat{y}$ («y gorro») es la predicción. El gorro indica «valor estimado por el modelo».</dd>
+        <dt>Cómo trabaja</dt><dd>Para la flor $(4.8, 1.6)$ con $k = 5$, las etiquetas de los vecinos ordenados son $1, 1, 1, 2, 1$: cuatro versicolor y una virginica, así que $\hat{y} = 1$ (versicolor). Con $k = 1$ solo cuenta el más cercano. Con $k$ igual al número total de ejemplos votan todos, y la respuesta es siempre la clase más frecuente del entrenamiento, sea cual sea el punto.</dd>
+        <dt>En Python</dt><dd><code>vecinos = np.argsort(dist, kind="stable")[:k]</code> y <code>np.argmax(np.bincount(y_ent[vecinos], minlength=3))</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Es el modelo de la clase: decide la especie de cada flor nueva.</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/K_vecinos_m%C3%A1s_pr%C3%B3ximos" target="_blank" rel="noopener">k vecinos más próximos en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <p><strong>Cálculo a mano.</strong> Vecinos con etiquetas $[2, 1, 2, 2, 1]$: dos votos para la 1 y tres para la 2. Gana la 2.</p>
+    <details class="pista"><summary>Comprueba: con etiquetas $[0, 1, 2, 1]$ ($k=4$), ¿qué sale?</summary><div><p>Votos: 1 para la 0, 2 para la 1, 1 para la 2. Gana la 1.</p></div></details>
+
+    <h3 id="s34">3.4 La frontera de decisión y el papel de k</h3>
+    <p><strong>La pregunta:</strong> ¿qué decide el modelo en cada punto del plano?</p>
+    <p>Si clasificamos <em>todos</em> los puntos de una rejilla fina y pintamos cada uno del color de su predicción, el plano queda dividido en zonas. La línea donde se pasa de una zona a otra es la <strong>frontera de decisión</strong>.</p>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Frontera de decisión</span></div>
+      <p><strong>Qué es:</strong> la línea (o curva) que separa las zonas del espacio donde el modelo predice clases distintas. <strong>Ejemplo:</strong> en el dibujo de la sección 2, una línea diagonal entre los azules y los naranjas. <strong>Por qué importa aquí:</strong> es la forma de «ver» lo que ha aprendido un modelo, y la usarás con todos los clasificadores del curso.</p></div>
+    <ul>
+      <li><strong>k pequeño (k = 1):</strong> la frontera es muy irregular. Cada punto, incluso uno raro o mal etiquetado, crea a su alrededor una isla de su color. El modelo se fía demasiado de cada ejemplo.</li>
+      <li><strong>k grande:</strong> la frontera se suaviza, porque cada decisión promedia muchos vecinos. Pero si k es demasiado grande, votan puntos lejanos que no tienen nada que ver, y la clase más numerosa se come a las demás. En el extremo, con k igual a todos los ejemplos, todo el plano es de un solo color.</li>
+    </ul>
+    <p>Elegir k es un equilibrio. Y se elige con datos de validación, no de prueba (<a href="0-3-2.html#s32">ia-0.3.2</a>). Lo harás bien en <a href="0-3-4.html">ia-0.3.4</a>.</p>
+    <p><strong>Cálculo a mano.</strong> En el dibujo a mano, con los 8 puntos (4 de cada color) y $k = 8$, cualquier punto recibe 4 votos de cada color: empate en todas partes. Por eso conviene que $k$ no sea igual al número de ejemplos.</p>
+    <details class="pista"><summary>Comprueba: con $k = 1$, ¿cuántos de los ejemplos de entrenamiento clasifica mal el modelo si no hay dos puntos idénticos?</summary><div><p>Ninguno: el vecino más cercano de cada punto de entrenamiento es él mismo (distancia 0). Por eso el acierto en entrenamiento con $k = 1$ no dice nada.</p></div></details>
+  </section>
+
+  <section class="etapa" id="python" data-corto="Python"><h2>Hazlo en Python</h2>
+    <p>El código completo de la clase está en <a href="../codigo/0-3-3.py" download>0-3-3.py</a>. Usamos NumPy (<a href="0-1-3.html">ia-0.1.3</a>), Matplotlib (<a href="0-1-4.html">ia-0.1.4</a>) y la partición de <a href="0-3-2.html">ia-0.3.2</a>.</p>
+
+    <div class="bloque-py" data-bloque="1" data-titulo="Los datos: dos medidas de las flores">
+      <p>Nos quedamos con dos columnas de Iris, el largo y el ancho del pétalo (<code>[:, 2:4]</code> toma las columnas 2 y 3), para poder dibujarlas en el plano. Partimos con <code>train_test_split</code>: un 25 % para la prueba, estratificado y con semilla.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import numpy as np
+from sklearn.datasets import load_iris
+from sklearn.model_selection import train_test_split
+
+iris = load_iris()
+X = iris.data[:, 2:4]                 # forma: (150, 2) -&gt; largo y ancho del pétalo, en cm
+y = iris.target                       # forma: (150,)
+X_ent, X_pru, y_ent, y_pru = train_test_split(X, y, test_size=0.25, stratify=y, random_state=0)
+print(X_ent.shape, X_pru.shape)       # 112 para entrenar, 38 para probar
+print("especies en entrenamiento:", np.bincount(y_ent))</code></pre>
+<pre class="salida">(112, 2) (38, 2)
+especies en entrenamiento: [37 37 38]</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> 112 flores para entrenar y 38 para probar, con 37, 37 y 38 flores de cada especie en el entrenamiento.</p>
+    </div>
+
+    <div class="bloque-py" data-bloque="2" data-titulo="La distancia entre dos flores">
+      <p>La distancia euclídea de la ficha, paso a paso: restar, elevar al cuadrado (<code>** 2</code>), sumar y sacar la raíz. Después, lo mismo con <code>np.linalg.norm</code>. Esperamos 3.362.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>a = np.array([1.4, 0.2])              # una setosa: pétalo de 1.4 x 0.2 cm
+b = np.array([4.5, 1.5])              # una versicolor: pétalo de 4.5 x 1.5 cm
+dif = a - b                           # [-3.1, -1.3]
+d = np.sqrt(np.sum(dif ** 2))         # Pitágoras: raíz de la suma de cuadrados
+print(dif, d)
+print(np.linalg.norm(a - b))          # lo mismo con NumPy</code></pre>
+<pre class="salida">[-3.1 -1.3] 3.361547262794322
+3.361547262794322</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> 3.3615… con las dos maneras, como en el cálculo a mano de la ficha.</p>
+    </div>
+
+    <div class="bloque-py" data-bloque="3" data-titulo="Distancias de una flor nueva a todas las de entrenamiento">
+      <p>Ahora la flor del problema, $(4.8, 1.6)$. <code>X_ent - nueva</code> resta la flor nueva a <em>cada fila</em> de una vez (NumPy repite la resta en todas las filas: se llama <em>difusión</em>, <a href="0-1-3.html">ia-0.1.3</a>). <code>np.sum(..., axis=1)</code> suma cada fila, así que obtenemos 112 distancias. <code>np.argsort</code> devuelve las <em>posiciones</em> que ordenan el array de menor a mayor; con <code>kind="stable"</code>, en caso de empate queda delante la flor que va antes en los datos.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>nueva = np.array([4.8, 1.6])                          # una flor que no conocemos
+dist = np.sqrt(np.sum((X_ent - nueva) ** 2, axis=1))  # forma: (112,) una distancia por flor
+orden = np.argsort(dist, kind="stable")               # índices de la más cercana a la más lejana
+k = 5
+vecinos = orden[:k]
+print("distancias de los 5 vecinos:", dist[vecinos].round(3))
+print("sus especies:", y_ent[vecinos])</code></pre>
+<pre class="salida">distancias de los 5 vecinos: [0.1   0.141 0.141 0.2   0.2  ]
+sus especies: [1 1 1 2 1]</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> los cinco vecinos están a menos de 0.2 cm de nuestra flor. Hay empates (dos a 0.141 y dos a 0.2). Sus especies son 1, 1, 1, 2, 1: cuatro versicolor y una virginica.</p>
+    </div>
+
+    <div class="bloque-py" data-bloque="4" data-titulo="Votar">
+      <p><code>np.bincount(..., minlength=3)</code> cuenta los votos de cada especie (con <code>minlength=3</code> siempre salen tres casillas, aunque alguna especie no tenga votos) y <code>np.argmax</code> da la posición del mayor.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>votos = np.bincount(y_ent[vecinos], minlength=3)   # cuántos vecinos de cada especie
+print("votos (setosa, versicolor, virginica):", votos)
+ganadora = np.argmax(votos)                         # la especie con más votos
+print("predicción:", ganadora, iris.target_names[ganadora])</code></pre>
+<pre class="salida">votos (setosa, versicolor, virginica): [0 4 1]
+predicción: 1 versicolor</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> 0 votos para setosa, 4 para versicolor y 1 para virginica. La flor es una <em>versicolor</em>.</p>
+    </div>
+
+    <div class="bloque-py" data-bloque="5" data-titulo="El clasificador completo">
+      <p>Juntamos los tres pasos en una función que clasifica muchas flores: para cada una, distancias, vecinos y votación. Las comillas triples bajo el <code>def</code> son un comentario que describe la función. La probamos con las 38 flores de prueba y calculamos el acierto: la fracción de predicciones iguales a la especie real.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def predecir_knn(X_ent, y_ent, X_nuevos, k):
+    """Clasifica cada fila de X_nuevos por votación de sus k vecinos más cercanos."""
+    predicciones = []
+    for x in X_nuevos:
+        dist = np.sqrt(np.sum((X_ent - x) ** 2, axis=1))   # distancia a cada flor conocida
+        vecinos = np.argsort(dist, kind="stable")[:k]       # los k más cercanos
+        votos = np.bincount(y_ent[vecinos], minlength=3)    # recuento de especies
+        predicciones.append(np.argmax(votos))               # gana la más votada
+    return np.array(predicciones)
+
+pred = predecir_knn(X_ent, y_ent, X_pru, k=5)      # forma: (38,)
+print("primeras 10 predicciones:", pred[:10])
+print("primeras 10 reales:      ", y_pru[:10])
+print("acierto en prueba:", round(np.mean(pred == y_pru), 3))</code></pre>
+<pre class="salida">primeras 10 predicciones: [0 0 0 0 1 1 1 0 1 2]
+primeras 10 reales:       [0 0 0 0 1 1 1 0 1 2]
+acierto en prueba: 1.0</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> acierta las 38 flores de prueba: un acierto de 1.0. Con dos medidas del pétalo y un modelo de diez líneas, las tres especies se distinguen muy bien. (No siempre será así: la prueba es pequeña y esta partición es favorable; en el bloque 8 verás que con $k = 1$ ya falla una.)</p>
+    </div>
+
+    <div class="bloque-py" data-bloque="6" data-titulo="Comprobar con scikit-learn">
+      <p><code>KNeighborsClassifier</code> es el mismo algoritmo en scikit-learn. Por defecto usa 5 vecinos, votos iguales y la distancia euclídea. Su <code>fit</code> solo guarda las flores de entrenamiento, y <code>score</code> calcula el acierto. Comprobamos con <code>np.array_equal</code> si las 38 predicciones coinciden con las nuestras.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>from sklearn.neighbors import KNeighborsClassifier
+
+modelo = KNeighborsClassifier(n_neighbors=5)   # por defecto usa la distancia euclídea
+modelo.fit(X_ent, y_ent)                       # «entrenar» = guardar las flores
+pred_sk = modelo.predict(X_pru)
+print("¿mismas predicciones?", np.array_equal(pred, pred_sk))
+print("acierto de scikit-learn:", round(modelo.score(X_pru, y_pru), 3))
+print("flor nueva [4.8, 1.6] -&gt;", iris.target_names[modelo.predict([[4.8, 1.6]])[0]])</code></pre>
+<pre class="salida">¿mismas predicciones? True
+acierto de scikit-learn: 1.0
+flor nueva [4.8, 1.6] -&gt; versicolor</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> <code>True</code>: las 38 predicciones son idénticas, el acierto también es 1.0 y la flor del problema es versicolor. Nuestra implementación desde cero hace lo mismo que la de la biblioteca.</p>
+    </div>
+
+    <div class="bloque-py" data-bloque="7" data-titulo="La frontera de decisión para varios k">
+      <p>Clasificamos una rejilla de 8037 puntos que cubre el dibujo. <code>np.meshgrid</code> fabrica la rejilla a partir de los valores de cada eje, <code>ravel</code> la aplana en una lista y <code>np.column_stack</code> la convierte en una tabla de dos columnas. <code>contourf</code> pinta cada zona del color de su clase. Tarda unos segundos: son miles de puntos por cada k.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import matplotlib.pyplot as plt
+
+xs = np.linspace(0.5, 7.5, 141)                     # 141 valores de largo
+ys = np.linspace(0, 2.8, 57)                        # 57 valores de ancho
+GX, GY = np.meshgrid(xs, ys)                        # rejilla, forma: (57, 141)
+rejilla = np.column_stack([GX.ravel(), GY.ravel()]) # forma: (8037, 2)
+fig, ejes = plt.subplots(1, 3, figsize=(12, 3.6), sharey=True)
+for eje, kk in zip(ejes, [1, 15, 60]):
+    zona = predecir_knn(X_ent, y_ent, rejilla, kk).reshape(GX.shape)
+    eje.contourf(GX, GY, zona, levels=[-0.5, 0.5, 1.5, 2.5], alpha=0.25, colors=["C0", "C1", "C2"])
+    for c, marca in zip(range(3), ["o", "s", "^"]):
+        eje.scatter(X_ent[y_ent == c, 0], X_ent[y_ent == c, 1], marker=marca, s=18, color=f"C{c}")
+    eje.set(title=f"k = {kk}", xlabel="largo del pétalo (cm)")
+ejes[0].set_ylabel("ancho del pétalo (cm)")
+plt.tight_layout()
+plt.show()</code></pre>
+<figure class="salida-fig"><img src="../img/0-3-3-b7-1.png" alt="Gráfica que produce el bloque 7: La frontera de decisión para varios k" width="1320" height="396" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> con $k = 1$ aparecen pequeñas islas y entrantes donde versicolor y virginica se mezclan. Con $k = 15$ la frontera es más suave. Con $k = 60$ la frontera entre versicolor y virginica es casi recta, y la zona de setosa (azul) se ensancha un poco: su borde pasa de unos 2.9 cm de largo a unos 3.3 cm. Con 60 vecinos y solo 37 setosas, cerca de ese borde las setosas y las versicolor ya votan casi a partes iguales.</p>
+    </div>
+
+    <div class="bloque-py" data-bloque="8" data-titulo="¿Qué k elegir?">
+      <p>Probamos varios valores de k y medimos el acierto en entrenamiento y en prueba. (Aquí miramos la prueba solo para ver el fenómeno; en la clase siguiente lo haremos con validación, como se debe.)</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>for kk in [1, 3, 5, 15, 40, 60, 112]:
+    p_ent = predecir_knn(X_ent, y_ent, X_ent, kk)
+    p_pru = predecir_knn(X_ent, y_ent, X_pru, kk)
+    print(f"k = {kk:3}   acierto entrenamiento: {np.mean(p_ent == y_ent):.3f}   prueba: {np.mean(p_pru == y_pru):.3f}")</code></pre>
+<pre class="salida">k =   1   acierto entrenamiento: 0.991   prueba: 0.974
+k =   3   acierto entrenamiento: 0.973   prueba: 1.000
+k =   5   acierto entrenamiento: 0.955   prueba: 1.000
+k =  15   acierto entrenamiento: 0.946   prueba: 1.000
+k =  40   acierto entrenamiento: 0.929   prueba: 1.000
+k =  60   acierto entrenamiento: 0.946   prueba: 1.000
+k = 112   acierto entrenamiento: 0.339   prueba: 0.316</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> con $k = 1$ el acierto en entrenamiento es 0.991, no 1.0: hay flores con las mismas medidas de pétalo y especies distintas. Entre $k = 3$ y $k = 60$ la prueba sale perfecta. Con $k = 112$ votan todas las flores, gana siempre virginica (la más numerosa, con 38) y el acierto se hunde a 0.316.</p>
+    </div>
+
+    <div class="caja aplicacion"><div class="caja-titulo">Cambia esto y observa</div><ul>
+      <li>En el bloque 3, cambia la flor nueva a <code>[2.5, 0.8]</code>, a medio camino entre setosa y versicolor. Mira las distancias y qué especie gana.</li>
+      <li>En el bloque 1, usa las medidas del sépalo (<code>iris.data[:, 0:2]</code>) en lugar de las del pétalo: el acierto en prueba con $k = 5$ baja de 1.0 a 0.684, porque versicolor y virginica tienen sépalos parecidos. Elegir buenas características importa tanto como el modelo.</li>
+      <li>En el bloque 6, pasa <code>weights="distance"</code> a <code>KNeighborsClassifier</code>: los vecinos más cercanos pesan más en la votación. Compara sus predicciones con las nuestras.</li>
+    </ul></div>
+  </section>
+
+  <section class="etapa" id="laboratorio" data-corto="Laboratorio"><h2>Laboratorio interactivo</h2>
+    <p>Los laboratorios usan las mismas 112 flores de entrenamiento y 38 de prueba que el código de Python, y la misma regla de desempate.</p>
+    <div class="lab" id="lab-frontera">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 1</span><span class="lab-titulo">La frontera de decisión con un deslizador para k</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-frontera-lienzo"></div><div class="lab-panel" id="lab-frontera-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> los colores de fondo son la especie que el modelo predice en cada punto. Los círculos son las flores de entrenamiento y, si lo activas, los triángulos huecos son las de prueba.</p><ul>
+        <li>Con $k = 1$ busca las islas pequeñas en la zona donde se mezclan versicolor y virginica. Acierto en entrenamiento: 0.991.</li>
+        <li>Sube k poco a poco: la frontera se suaviza. ¿A partir de qué k empieza a crecer la zona de setosa?</li>
+        <li>Lleva k a 112: todo el fondo pasa a virginica y el acierto en prueba cae a 0.316, como en el bloque 8.</li>
+      </ul></div>
+    </div>
+    <div class="lab" id="lab-vecinos">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 2</span><span class="lab-titulo">Arrastra una flor y mira quién vota</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-vecinos-lienzo"></div><div class="lab-panel" id="lab-vecinos-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> el punto rojo es una flor nueva; las líneas lo unen con sus k vecinos de entrenamiento.</p><ul>
+        <li>En la posición inicial, $(4.8, 1.6)$, con $k = 5$: votos 0, 4 y 1, versicolor, como en el bloque 4.</li>
+        <li>Arrástrala hacia $(5, 1.7)$, donde se mezclan versicolor y virginica, y cambia k entre 1 y 15: la respuesta puede cambiar.</li>
+        <li>Llévala a un sitio sin flores, como $(7, 0.5)$: el modelo responde igualmente, con total seguridad, aunque ninguna flor real se parezca. Un k-NN nunca dice «no lo sé».</li>
+      </ul></div>
+    </div>
+  </section>
+
+  <section class="etapa" id="ejemplos" data-corto="Ejemplos"><h2>Ejemplos resueltos</h2>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 1 <span class="nombre">Directo: una distancia y un voto</span></span></div>
+      <div class="enunciado"><p>Tres flores conocidas: A = (1.5, 0.3) setosa, B = (4.0, 1.2) versicolor, C = (5.5, 2.0) virginica. Clasifica la flor (4.4, 1.4) con $k = 1$.</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> Calcular las tres distancias y quedarse con la menor.</p></div>
+        <div class="paso"><p>A: $\sqrt{2.9^2 + 1.1^2} = \sqrt{8.41 + 1.21} = \sqrt{9.62} \approx 3.102$. B: $\sqrt{0.4^2 + 0.2^2} = \sqrt{0.20} \approx 0.447$. C: $\sqrt{1.1^2 + 0.6^2} = \sqrt{1.57} \approx 1.253$.</p></div>
+        <div class="paso"><p>La más cercana es B. <span class="resultado">versicolor</span></p></div>
+        <div class="paso"><p><strong>Comentario.</strong> Con $k = 3$ votarían las tres, una por especie: empate a uno, y con nuestra regla de desempate ganaría la de número más bajo, setosa, que es la más lejana. Un $k$ mal elegido da respuestas absurdas.</p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 2 <span class="nombre">Aplicado: la flor del problema</span></span></div>
+      <div class="enunciado"><p>Con las 112 flores de entrenamiento, ¿de qué especie es la flor (4.8, 1.6) con $k = 5$, y cuánto te puedes fiar?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> Es lo que hacen los bloques 3 y 4.</p></div>
+        <div class="paso"><p>Los cinco vecinos están a 0.1, 0.141, 0.141, 0.2 y 0.2 cm, con especies 1, 1, 1, 2, 1. Votos: 0, 4, 1.</p></div>
+        <div class="paso"><p>Gana versicolor por 4 a 1. <span class="resultado">versicolor (4 de 5 votos)</span></p></div>
+        <div class="paso"><p><strong>Comentario.</strong> Un vecino era virginica: la flor está cerca de la frontera entre las dos especies. El número de votos da una idea de lo segura que es la respuesta, y el acierto en prueba (1.0 con estas 38 flores) indica que el modelo funciona bien en general.</p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 3 <span class="nombre">Al límite: k igual a todo el entrenamiento</span></span></div>
+      <div class="enunciado"><p>¿Qué predice el modelo con $k = 112$ para cualquier flor, y qué acierto tiene en la prueba?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> Si votan las 112 flores, los votos son siempre los mismos: 37 setosa, 37 versicolor y 38 virginica.</p></div>
+        <div class="paso"><p>Gana virginica siempre, sea cual sea la flor. En la prueba hay 12 virginicas de 38 (la prueba estratificada tiene 13, 13 y 12).</p></div>
+        <div class="paso"><p>Acierto: $12/38 \approx 0.316$, el valor del bloque 8. <span class="resultado">siempre virginica · acierto $\approx 0.316$</span></p></div>
+        <div class="paso"><p><strong>Comentario.</strong> Con k máximo el modelo ignora por completo la flor: es un «modelo» que siempre dice lo mismo. Esa respuesta tonta servirá en la clase siguiente como línea base con la que compararse.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="etapa" id="errores" data-corto="Errores"><h2>Errores frecuentes y cómo depurarlos</h2>
+    <div class="bloque-py" data-bloque="9" data-titulo="Restar arrays de formas incompatibles">
+      <p>Un error de formas muy típico: restar a las flores (2 columnas) un punto con 3 componentes. El bloque falla a propósito.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>rara = np.array([4.8, 1.6, 0.3])      # forma: (3,) -&gt; ¡una medida de más!
+print(X_ent - rara)                   # X_ent tiene forma (112, 2)</code></pre>
+<pre class="salida error">Traceback (most recent call last):
+  File "0-3-3.py", line 90, in &lt;module&gt;
+    print(X_ent - rara)                   # X_ent tiene forma (112, 2)
+          ~~~~~~^~~~~~
+ValueError: operands could not be broadcast together with shapes (112,2) (3,)</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> NumPy no sabe restar algo de forma (112, 2) y algo de forma (3,): las últimas dimensiones (2 y 3) no coinciden. Comprueba siempre con <code>.shape</code> que la flor nueva tiene tantas medidas como las de entrenamiento.</p>
+    </div>
+    <div class="tabla-scroll"><table class="tabla-datos tabla-errores"><thead><tr><th>Síntoma</th><th>Causa probable</th><th>Cómo comprobarlo</th><th>Arreglo</th></tr></thead><tbody>
+      <tr><td><code>ValueError: operands could not be broadcast together</code></td><td>La flor nueva tiene otro número de medidas</td><td><code>print(X_ent.shape, nueva.shape)</code></td><td>Usar las mismas columnas en entrenamiento y en predicción</td></tr>
+      <tr><td>Salen 2 distancias en vez de 112</td><td><code>axis=0</code> en lugar de <code>axis=1</code> al sumar</td><td><code>print(dist.shape)</code></td><td><code>np.sum(..., axis=1)</code>: sumar cada fila</td></tr>
+      <tr><td>Los vecinos están lejísimos</td><td><code>np.sort</code> en vez de <code>np.argsort</code>: se obtienen distancias, no posiciones</td><td>Imprimir <code>vecinos</code>: ¿son números enteros de 0 a 111?</td><td><code>np.argsort(dist)[:k]</code></td></tr>
+      <tr><td>Acierto en entrenamiento casi perfecto con $k = 1$</td><td>Cada flor es su propio vecino</td><td>Medir en prueba o validación</td><td>No usar el entrenamiento para medir</td></tr>
+      <tr><td>Una característica decide sola</td><td>Escalas muy distintas</td><td><code>X_ent.std(axis=0)</code></td><td>Normalizar (<a href="0-3-2.html#s34">ia-0.3.2</a>)</td></tr>
+      <tr><td>Resultados distintos de scikit-learn en algunos puntos</td><td>Empates de distancia resueltos en otro orden</td><td>Mirar si hay distancias repetidas entre los vecinos</td><td>Usar <code>kind="stable"</code> y aceptar que en los empates puede haber diferencias</td></tr>
+    </tbody></table></div>
+  </section>
+
+  <section class="etapa" id="ejercicios" data-corto="Ejercicios"><h2>Ejercicios</h2>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 1</span><span class="nivel nivel-1">básico</span></div>
+      <p>Calcula la distancia euclídea entre $(2, 1)$ y $(5, 5)$.</p>
+      <details class="pista"><summary>Pista</summary><div><p>Diferencias: 3 y 4.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="5" data-tol="0.001" data-etiqueta="$d=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$\sqrt{3^2 + 4^2} = \sqrt{25} = 5$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 2</span><span class="nivel nivel-1">básico</span></div>
+      <p>Las etiquetas de los 7 vecinos más cercanos de una flor son $[1, 2, 2, 1, 2, 0, 2]$. ¿Qué especie (0, 1 o 2) predice el modelo con $k = 7$?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Cuenta los votos de cada especie.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="2" data-tol-abs="0.01" data-etiqueta="especie $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>Votos: uno para la 0, dos para la 1 y cuatro para la 2. Gana la 2.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 3</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Con las mismas etiquetas del ejercicio 2, pero $k = 3$ (solo votan las tres primeras, que son las más cercanas), ¿qué especie sale?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Las tres primeras son $[1, 2, 2]$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="2" data-tol-abs="0.01" data-etiqueta="especie $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>Un voto para la 1 y dos para la 2: gana la 2.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 4</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Predice la salida: <code>print(np.argsort(np.array([0.9, 0.2, 0.5])))</code></p>
+      <details class="pista"><summary>Pista</summary><div><p><code>argsort</code> devuelve posiciones, no valores: ¿en qué posición está el menor?</p></div></details>
+      <div class="comprobar" data-tipo="texto" data-respuesta="[1 2 0]" data-aceptar="[1 2 0]|[1, 2, 0]|1 2 0" data-etiqueta="salida:"></div>
+      <details class="solucion"><summary>Solución</summary><div><p><code>[1 2 0]</code>: el menor (0.2) está en la posición 1, después 0.5 en la 2 y por último 0.9 en la 0.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 5</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Completa la línea que calcula, en una sola orden, la distancia de la flor <code>x</code> a todas las filas de <code>X_ent</code>:</p>
+      <pre class="codigo" data-lenguaje="python"><code>dist = np.sqrt(np.sum((X_ent - x) ** 2, axis=___))</code></pre>
+      <details class="pista"><summary>Pista</summary><div><p>Queremos una distancia por fila: hay que sumar a lo largo de las columnas.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="1" data-tol-abs="0.01" data-etiqueta="axis $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p><code>axis=1</code>: suma los cuadrados de cada fila y deja un número por flor. Con <code>axis=0</code> sumaría cada columna y saldrían 2 números.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 6</span><span class="nivel nivel-3">avanzado</span></div>
+      <p>Un conjunto de entrenamiento tiene 30 ejemplos de la clase A y 70 de la clase B. Con $k = 100$, ¿qué fracción de una prueba de 50 A y 50 B acierta el modelo?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Con $k = 100$ votan todos: ¿qué clase gana siempre?</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="0.5" data-tol="0.001" data-etiqueta="acierto $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>Gana siempre B (70 votos contra 30). Acierta las 50 B y falla las 50 A: $50/100 = 0.5$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 7</span><span class="nivel nivel-3">abierto</span></div>
+      <p>Modifica <code>predecir_knn</code> para que use la distancia «de taxi» (suma de los valores absolutos de las diferencias, <code>np.sum(np.abs(X_ent - x), axis=1)</code>) en lugar de la euclídea. ¿Cambia el acierto en prueba para $k = 1$ y $k = 5$? Compruébalo con <code>KNeighborsClassifier(p=1)</code>.</p>
+      <details class="pista"><summary>Pista</summary><div><p>La documentación de scikit-learn dice que <code>p=1</code> equivale a la distancia de Manhattan.</p></div></details>
+      <details class="solucion"><summary>Una posible respuesta</summary><div><p>Solo cambia una línea de la función. Con flores tan bien separadas como estas, los aciertos suelen cambiar poco o nada; las fronteras, en cambio, se vuelven más «escalonadas». Ejecútalo para ver tus números.</p></div></details>
+    </div>
+  </section>
+
+  <section class="etapa" id="evaluacion" data-corto="Cuestionario"><h2>Cuestionario</h2>
+    <p>Con un 70 % la clase queda aprobada.</p>
+    <div class="quiz" data-quiz="ia-0.3.3"></div>
+  </section>
+
+  <section id="resumen"><h2>Resumen y siguiente paso</h2>
+    <ul>
+      <li>k-NN: para clasificar un punto, se buscan sus k vecinos de entrenamiento más cercanos y gana la etiqueta más votada.</li>
+      <li>El parecido se mide con la distancia euclídea: raíz de la suma de las diferencias al cuadrado.</li>
+      <li>«Entrenar» un k-NN es solo guardar los ejemplos; el trabajo se hace al predecir.</li>
+      <li>La frontera de decisión separa las zonas de cada clase; k pequeño la hace irregular, k grande la suaviza y en exceso la borra.</li>
+      <li>Nuestra versión de diez líneas da las mismas predicciones que <code>KNeighborsClassifier</code>.</li>
+    </ul>
+    <div class="caja definicion"><div class="caja-titulo">Chuleta</div>
+      <p>$d(\mathbf{a},\mathbf{b}) = \sqrt{\sum_i (a_i - b_i)^2}$ · <code>dist = np.sqrt(np.sum((X_ent - x) ** 2, axis=1))</code> · <code>vecinos = np.argsort(dist, kind="stable")[:k]</code> · <code>np.argmax(np.bincount(y_ent[vecinos], minlength=3))</code> · <code>KNeighborsClassifier(n_neighbors=5).fit(X_ent, y_ent).predict(X_pru)</code></p></div>
+    <p><strong>Volvemos al problema inicial:</strong> la flor de 4.8 × 1.6 cm es una <em>versicolor</em>, con 4 de 5 votos. El mismo modelo acertó las 38 flores de prueba con $k = 5$. Pero, ¿basta el acierto para saber si un modelo es bueno? No siempre, como verás en la siguiente clase.</p>
+    <p><strong>Siguiente clase:</strong> <a href="0-3-4.html">ia-0.3.4 · ¿Funciona? Cómo se mide un modelo</a>.</p>
+    <p><strong>Para saber más:</strong> <a href="https://es.wikipedia.org/wiki/K_vecinos_m%C3%A1s_pr%C3%B3ximos" target="_blank" rel="noopener">k vecinos más próximos</a> y <a href="https://es.wikipedia.org/wiki/Distancia_euclidiana" target="_blank" rel="noopener">Distancia euclidiana</a> en Wikipedia; la <a href="https://scikit-learn.org/stable/modules/neighbors.html" target="_blank" rel="noopener">guía de vecinos más cercanos de scikit-learn</a>.</p>
+  </section>
+
+  <section id="fuentes"><h2>Fuentes</h2>
+    <ul class="referencias">
+      <li><a href="https://es.wikipedia.org/wiki/K_vecinos_m%C3%A1s_pr%C3%B3ximos" target="_blank" rel="noopener">Wikipedia: k vecinos más próximos</a> — el método k-NN y su origen en el trabajo de Fix y Hodges (1951).</li>
+      <li><a href="https://es.wikipedia.org/wiki/Distancia_euclidiana" target="_blank" rel="noopener">Wikipedia: Distancia euclidiana</a> — definición a partir del teorema de Pitágoras.</li>
+      <li><a href="https://scikit-learn.org/stable/modules/generated/sklearn.neighbors.KNeighborsClassifier.html" target="_blank" rel="noopener">Documentación de scikit-learn: KNeighborsClassifier</a> — valores por defecto (<code>n_neighbors=5</code>, <code>weights='uniform'</code>, métrica de Minkowski con <code>p=2</code>, que es la euclídea; <code>p=1</code> es Manhattan) y aviso sobre los empates de distancia.</li>
+      <li><a href="https://numpy.org/doc/stable/reference/generated/numpy.argsort.html" target="_blank" rel="noopener">Documentación de NumPy: argsort</a> — devuelve los índices que ordenan un array; opción <code>kind="stable"</code>.</li>
+      <li><a href="https://numpy.org/doc/stable/reference/generated/numpy.bincount.html" target="_blank" rel="noopener">Documentación de NumPy: bincount</a> — recuento de votos y parámetro <code>minlength</code>.</li>
+      <li><a href="https://scikit-learn.org/stable/modules/generated/sklearn.datasets.load_iris.html" target="_blank" rel="noopener">Documentación de scikit-learn: load_iris</a> — el conjunto de datos usado.</li>
+      <li><a href="https://scikit-learn.org/stable/modules/neighbors.html" target="_blank" rel="noopener">scikit-learn: Nearest Neighbors</a> — guía general de los métodos de vecinos.</li>
+    </ul>
+  </section>
+</article>
+</main>
+<script>
+Curso.alCargar(function () {
+  'use strict';
+  const D = {"xe":[[3.5,1.0],[1.4,0.2],[1.4,0.2],[3.3,1.0],[4.5,1.7],[5.0,1.9],[4.4,1.3],[1.3,0.3],[4.7,1.2],[1.6,0.6],[1.2,0.2],[3.9,1.1],[1.4,0.2],[5.1,2.4],[1.6,0.4],[3.6,1.3],[5.1,1.6],[4.4,1.4],[4.3,1.3],[5.6,2.2],[6.7,2.2],[3.5,1.0],[1.5,0.1],[4.9,1.8],[6.7,2.0],[4.8,1.8],[6.1,2.3],[4.0,1.2],[4.3,1.3],[5.7,2.3],[5.1,1.9],[6.3,1.8],[4.8,1.4],[1.3,0.2],[1.4,0.2],[5.0,1.5],[5.6,2.1],[3.3,1.0],[4.6,1.3],[5.6,2.4],[6.9,2.3],[1.9,0.4],[1.6,0.2],[4.5,1.5],[1.7,0.2],[4.9,1.5],[6.4,2.0],[1.5,0.2],[1.7,0.3],[5.5,2.1],[4.0,1.3],[6.6,2.1],[3.9,1.4],[1.5,0.4],[1.6,0.2],[1.2,0.2],[1.3,0.3],[5.1,2.0],[1.5,0.4],[4.5,1.5],[4.8,1.8],[4.2,1.3],[5.5,1.8],[1.5,0.2],[4.2,1.5],[4.2,1.2],[1.4,0.1],[3.8,1.1],[5.8,1.8],[4.9,1.5],[5.9,2.1],[1.4,0.2],[4.7,1.4],[5.3,2.3],[4.8,1.8],[5.0,1.7],[5.7,2.5],[1.1,0.1],[3.0,1.1],[1.6,0.2],[1.4,0.3],[4.9,1.8],[4.7,1.6],[5.9,2.3],[1.5,0.2],[1.4,0.2],[1.4,0.3],[1.7,0.4],[1.5,0.2],[4.2,1.3],[5.7,2.1],[5.4,2.3],[6.0,1.8],[1.0,0.2],[5.1,1.5],[1.3,0.2],[5.8,2.2],[1.3,0.2],[4.6,1.4],[4.0,1.3],[3.9,1.2],[4.0,1.0],[1.3,0.4],[5.2,2.3],[5.5,1.8],[1.4,0.2],[4.5,1.5],[4.5,1.5],[1.6,0.2],[6.1,1.9],[5.1,2.3],[5.3,1.9]],"ye":[1,0,0,1,2,2,1,0,1,0,0,1,0,2,0,1,1,1,1,2,2,1,0,2,2,2,2,1,1,2,2,2,1,0,0,2,2,1,1,2,2,0,0,1,0,1,2,0,0,2,1,2,1,0,0,0,0,2,0,1,1,1,2,0,1,1,0,1,2,1,2,0,1,2,2,1,2,0,1,0,0,2,1,2,0,0,0,0,0,1,2,2,2,0,2,0,2,0,1,1,1,1,0,2,2,0,1,1,0,2,2,2],"xp":[[1.5,0.2],[1.4,0.1],[1.5,0.2],[1.7,0.5],[3.7,1.0],[4.5,1.3],[4.1,1.3],[1.5,0.1],[4.5,1.6],[5.8,1.6],[6.0,2.5],[4.9,2.0],[4.1,1.0],[5.6,1.8],[4.0,1.3],[1.5,0.4],[1.5,0.2],[5.2,2.0],[1.5,0.3],[4.5,1.5],[5.1,1.8],[4.1,1.3],[4.7,1.5],[1.4,0.2],[5.6,1.4],[1.3,0.2],[1.9,0.2],[4.4,1.2],[5.1,1.9],[4.4,1.4],[1.6,0.2],[4.6,1.5],[5.4,2.1],[5.0,2.0],[1.4,0.3],[4.7,1.4],[5.6,2.4],[6.1,2.5]],"yp":[0,0,0,0,1,1,1,0,1,2,2,2,1,2,1,0,0,2,0,1,2,1,1,0,2,0,0,1,2,1,0,1,2,2,0,1,2,2]}; // xe, ye: 112 flores de entrenamiento; xp, yp: 38 de prueba (train_test_split, random_state=0)
+  const NOMBRES = ['setosa', 'versicolor', 'virginica'];
+  function dist(a, b) { const dx = a[0] - b[0], dy = a[1] - b[1]; return Math.sqrt(dx * dx + dy * dy); }
+  function vecinos(x, k) {
+    const idx = D.xe.map(function (_, i) { return i; });
+    const ds = D.xe.map(function (p) { return dist(p, x); });
+    idx.sort(function (i, j) { return ds[i] - ds[j]; });   // sort estable: en empate, el que va antes
+    return idx.slice(0, k).map(function (i) { return { i: i, d: ds[i] }; });
+  }
+  function votar(vs) {
+    const v = [0, 0, 0]; vs.forEach(function (o) { v[D.ye[o.i]]++; });
+    let m = 0; for (let c = 1; c < 3; c++) if (v[c] > v[m]) m = c;
+    return { votos: v, clase: m };
+  }
+  function predecir(x, k) { return votar(vecinos(x, k)).clase; }
+  function acierto(X, Y, k) { let a = 0; X.forEach(function (x, i) { if (predecir(x, k) === Y[i]) a++; }); return a / X.length; }
+
+  (function () { // figura del ejemplo a mano
+    const P = [[1, 1, 0], [2, 1, 0], [1, 2, 0], [2, 2, 0], [4, 4, 1], [5, 4, 1], [4, 5, 1], [2.5, 3, 1]];
+    const Q = [[1.5, 1.5, 'P1'], [4.5, 4.2, 'P2'], [2.4, 2.6, 'P3']];
+    const p = new Viz.Plot2D('#fig-mano', { xmin: 0, xmax: 6, ymin: 0, ymax: 6, height: 300, equal: true, xticks: 1 });
+    p.draw = function (q) {
+      P.forEach(function (a) { q.point(a[0], a[1], { r: 6, color: a[2] === 0 ? 'azul' : 'naranja' }); });
+      Q.forEach(function (a) {
+        q.line(a[0] - 0.12, a[1] - 0.12, a[0] + 0.12, a[1] + 0.12, { color: 'texto', width: 2.5 });
+        q.line(a[0] - 0.12, a[1] + 0.12, a[0] + 0.12, a[1] - 0.12, { color: 'texto', width: 2.5 });
+        q.text(a[2], a[0] + 0.3, a[1] + 0.3, { bold: true });
+      });
+      q.text('intruso', 2.5, 3.35, { size: 11, color: 'naranja' });
+    };
+  })();
+
+  (function () { // Lab 1: frontera de decisión
+    let k = 5, verPrueba = true;
+    const NX = 70, NY = 28, x0 = 0.5, x1 = 7.5, y0 = 0, y1 = 2.8;
+    let zona = [];
+    const p = new Viz.Plot2D('#lab-frontera-lienzo', { xmin: x0, xmax: x1, ymin: y0, ymax: y1, height: 320, xlabel: 'largo del pétalo (cm)', ylabel: 'ancho del pétalo (cm)' });
+    const panel = Viz.panel('#lab-frontera-panel');
+    panel.slider({ label: 'k (vecinos)', min: 1, max: 112, step: 1, value: k, onChange: function (v) { k = Math.round(v); pintar(); } });
+    panel.checkbox({ label: 'Mostrar flores de prueba', value: true, onChange: function (v) { verPrueba = v; p.redraw(); } });
+    const lec = panel.readouts([['e', 'Acierto en entrenamiento'], ['t', 'Acierto en prueba']]);
+    function pintar() {
+      const dx = (x1 - x0) / NX, dy = (y1 - y0) / NY;
+      zona = [];
+      for (let j = 0; j < NY; j++) for (let i = 0; i < NX; i++) {
+        const cx = x0 + (i + 0.5) * dx, cy = y0 + (j + 0.5) * dy;
+        zona.push([x0 + i * dx, y0 + j * dy, dx, dy, predecir([cx, cy], k)]);
+      }
+      lec.set('e', acierto(D.xe, D.ye, k).toFixed(3));
+      lec.set('t', acierto(D.xp, D.yp, k).toFixed(3));
+      p.redraw();
+    }
+    p.draw = function (q) {
+      zona.forEach(function (z) { q.rect(z[0], z[1], z[2], z[3], { color: z[4], fill: z[4], fillAlpha: 0.22, width: 0 }); });
+      D.xe.forEach(function (a, i) { q.point(a[0], a[1], { r: 3.5, color: D.ye[i] }); });
+      if (verPrueba) D.xp.forEach(function (a, i) { q.point(a[0], a[1], { r: 4.5, color: D.yp[i], hueco: true }); });
+    };
+    p.legend([{ label: 'setosa', color: 0, punto: true }, { label: 'versicolor', color: 1, punto: true }, { label: 'virginica', color: 2, punto: true }]);
+    pintar();
+  })();
+
+  (function () { // Lab 2: arrastrar una flor
+    let k = 5;
+    const p = new Viz.Plot2D('#lab-vecinos-lienzo', { xmin: 0.5, xmax: 7.5, ymin: 0, ymax: 2.8, height: 320, xlabel: 'largo del pétalo (cm)', ylabel: 'ancho del pétalo (cm)' });
+    const panel = Viz.panel('#lab-vecinos-panel');
+    panel.slider({ label: 'k (vecinos)', min: 1, max: 25, step: 1, value: k, onInput: function (v) { k = Math.round(v); pintar(); } });
+    const lec = panel.readouts([['pos', 'Flor nueva'], ['v', 'Votos (set., vers., virg.)'], ['c', 'Predicción'], ['dm', 'Distancia del vecino más lejano']]);
+    const h = p.handle({ x: 4.8, y: 1.6, color: 'rojo', onDrag: function (x, y) { h.x = Math.round(x * 20) / 20; h.y = Math.round(y * 20) / 20; pintar(); } });
+    let vs = [];
+    function pintar() {
+      vs = vecinos([h.x, h.y], k);
+      const r = votar(vs);
+      lec.set('pos', '(' + h.x.toFixed(2) + ', ' + h.y.toFixed(2) + ')');
+      lec.set('v', r.votos.join(', '));
+      lec.set('c', NOMBRES[r.clase]);
+      lec.set('dm', Curso.fmt(vs[vs.length - 1].d, 3) + ' cm');
+      p.redraw();
+    }
+    p.draw = function (q) {
+      vs.forEach(function (o) { const a = D.xe[o.i]; q.line(h.x, h.y, a[0], a[1], { color: 'tenue', width: 1.5 }); });
+      D.xe.forEach(function (a, i) { q.point(a[0], a[1], { r: 3.5, color: D.ye[i], alpha: 0.85 }); });
+    };
+    p.legend([{ label: 'setosa', color: 0, punto: true }, { label: 'versicolor', color: 1, punto: true }, { label: 'virginica', color: 2, punto: true }]);
+    pintar();
+  })();
+});
+</script>
+</body>
+</html>

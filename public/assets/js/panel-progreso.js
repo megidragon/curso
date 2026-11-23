@@ -21,12 +21,12 @@
   function nombreClave(tipo, clave) {
     if (tipo === 'quiz') { const i = Curso.porId[clave]; return 'Clase ' + clave + (i ? ' · ' + i.obj.titulo : ''); }
     if (clave.charAt(0) === 'M') { const i = Curso.porId[clave.slice(1)]; return 'Examen del módulo ' + clave.slice(1) + (i ? ' · ' + i.obj.titulo : ''); }
-    return 'Examen final de la fase ' + clave.slice(1);
+    return 'Examen final de la fase ' + Curso.sinPrefijo(clave.slice(1));
   }
   function urlClave(tipo, clave) {
     if (tipo === 'quiz') return Curso.listos.has(clave) ? Curso.url(Curso.rutaSub(clave)) + '#evaluacion' : null;
-    if (clave.charAt(0) === 'M') return Curso.url('examen.html?modulo=' + clave.slice(1));
-    return Curso.url('examen.html?fase=' + clave.slice(1));
+    if (clave.charAt(0) === 'M') return Curso.url(Curso.rutaExamen('modulo=' + clave.slice(1)));
+    return Curso.url(Curso.rutaExamen('fase=' + Curso.sinPrefijo(clave.slice(1))));
   }
   function faseDe(clave) { const m = String(clave).match(/(\d)/); return m ? m[1] : ''; }
   function pill(p) { return '<span class="nota-pill ' + (p >= APROBADO ? 'ok' : 'mal') + '">' + Math.round(100 * p) + ' %</span>'; }
@@ -84,9 +84,9 @@
         const disp = m.submodulos.some(function (s) { return Curso.listos.has(s.id); });
         filas += '<tr><td><span class="sid" style="font-family:var(--font-mono);color:var(--text-3)">' + m.id + '</span> ' + esc(m.titulo) + (disp ? '' : ' <span class="etq-prep">en preparación</span>') + '</td>' +
           '<td style="min-width:140px"><div class="barra' + (c === n ? ' ok' : '') + '"><i style="width:' + Math.round(100 * c / n) + '%"></i></div><span style="font-size:.78rem;color:var(--text-3)">' + c + ' / ' + n + ' aprobadas · ' + v + ' visitadas</span></td>' +
-          '<td class="num">' + (ex ? pill(ex.mejor) + '<br><span style="font-size:.75rem;color:var(--text-3)">' + ex.intentos + ' intento' + (ex.intentos === 1 ? '' : 's') + '</span>' : (disp ? '<a href="' + Curso.url('examen.html?modulo=' + m.id) + '">hacer examen</a>' : '—')) + '</td></tr>';
+          '<td class="num">' + (ex ? pill(ex.mejor) + '<br><span style="font-size:.75rem;color:var(--text-3)">' + ex.intentos + ' intento' + (ex.intentos === 1 ? '' : 's') + '</span>' : (disp ? '<a href="' + Curso.url(Curso.rutaExamen('modulo=' + m.id)) + '">hacer examen</a>' : '—')) + '</td></tr>';
       });
-      const exF = (P.examenes || {})['F' + f.n];
+      const exF = (P.examenes || {})[Curso.claveFase(f.n)];
       h += '<section class="fase-card" style="--fase-color:' + f.color + '"><div class="fc-cab"><div class="fc-num">' + f.n + '</div><div><h3 class="fc-tit">' + esc(f.titulo) + '</h3>' +
         '<p class="fc-desc">' + ok + ' de ' + tot + ' clases aprobadas' + (exF ? ' · examen final: ' + pill(exF.mejor) : '') + '</p></div></div>' +
         '<div class="tabla-scroll" style="padding:0 1rem"><table class="tabla-datos"><thead><tr><th>Módulo</th><th>Clases</th><th class="num">Mejor examen</th></tr></thead><tbody>' + filas + '</tbody></table></div></section>';

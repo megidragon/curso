@@ -4,12 +4,19 @@ La web es una plataforma con varios cursos y un único sistema de usuarios.
 
 - `public/index.html`: catálogo. Con servidor, solo se muestra tras iniciar sesión; abierto como archivo, se muestra siempre.
 - `public/assets/js/cursos.js`: registro de cursos (`window.CURSOS`). Añadir aquí cada curso nuevo.
-- Física: portada `public/fisica.html`, temario `assets/js/curso-data.js`, clases `public/fase{N}/…`. Sus ids de clase no llevan prefijo (`1.1.1`) para conservar el progreso ya guardado.
-- Cursos en diseño (`estado: 'en-diseno'`): solo tarjeta y página de plan (por ejemplo `public/ia.html`, ver `ia/PLAN.md`).
+- **Física:** portada `public/fisica.html`, temario `assets/js/curso-data.js`, clases `public/fase{N}/…`, bancos `assets/quiz/…`. Sus ids no llevan prefijo (`1.1.1`), para conservar el progreso ya guardado.
+- **IA:** portada `public/ia.html`, temario `assets/js/cursos/ia-data.js` (generado), clases `public/ia/fase{N}/…`, bancos `assets/quiz/ia/…`, código Python `public/ia/codigo/…`. Ids con prefijo (`ia-0.1.1`). Diseño y guía de autor en `ia/`.
 
-## Convenciones para un curso nuevo
+## Cómo funciona un curso con prefijo
 
-1. **Ids con prefijo**: las clases usan `<curso>-<fase>.<módulo>.<clase>`, por ejemplo `ia-1.2.3`. Así el progreso (`progreso.sub_id`) y los intentos (`intentos.clave`) de todos los cursos conviven en las mismas tablas sin migrar la base de datos.
-2. **Archivos**: portada `public/<curso>.html`, temario `public/assets/js/cursos/<curso>-data.js` (misma forma que `curso-data.js`, con `id` e `inicio`), clases en `public/<curso>/…`.
-3. **core.js**: hoy `rutaSub`, `rutaQuiz` y el índice lateral asumen el temario de Física (`window.CURSO_DATA`). Cuando llegue el primer curso con clases hay que generalizarlos para leer el prefijo del id. Es el único cambio de núcleo pendiente.
-4. **Servidor**: `servidor/index.mjs → cargarCurso()` lee solo `curso-data.js` para validar ids. Habrá que leer todos los temarios de `cursos.js` y unir sus conjuntos de ids. Las páginas «Mi progreso» y «Administración» muestran hoy el progreso de Física.
+1. **Temario del curso:** su archivo de datos define `id`, `prefijo` (`'ia-'`), `carpeta` (`'ia/'`) e `inicio`. Cada página carga el temario de su curso, y `core.js` saca de ahí las rutas (`Curso.rutaSub`, `Curso.rutaQuiz`), el índice lateral y la navegación.
+2. **Ids con prefijo:** el progreso (`progreso.sub_id`) y los intentos (`intentos.clave`) de todos los cursos conviven en las mismas tablas. Claves de examen: `Mia-0.1` (módulo) y `Fia-0` (fase); `Curso.claveFase(n)` y `Curso.esDelCurso(clave)` lo resuelven.
+3. **Páginas compartidas:** `examen.html` y `progreso.html` reciben `?curso=ia` para cargar el temario de ese curso (`Curso.rutaExamen()`, `Curso.rutaProgreso()`). Sin parámetro, Física.
+4. **Portadas:** `assets/js/portada.js` pinta las cifras, el botón de continuar y el mapa de fases de cualquier curso.
+5. **Servidor:** `servidor/index.mjs → cargarCurso()` lee `curso-data.js` y todos los `assets/js/cursos/*-data.js` para validar ids.
+6. **Pruebas y publicación:** `node _dev/test/probar.mjs "ia/fase0/*.html"` y `node _dev/publicar.mjs ia-0.1`.
+
+## Pendiente
+
+- «Administración» (`admin.html`) muestra el progreso de los usuarios contando todos los cursos juntos.
+- El glosario emergente solo existe para Física (`DATA.glosario` permite dar uno a cada curso).

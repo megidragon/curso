@@ -1,0 +1,584 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ia-0.3.2 Los datos: la materia prima · Redes neuronales e IA</title>
+<link rel="stylesheet" href="../../assets/css/curso.css">
+<script src="../../assets/js/cursos/ia-data.js"></script>
+<script src="../../assets/js/core.js"></script>
+<script src="../../assets/js/num.js"></script>
+<script src="../../assets/js/viz.js"></script>
+<script src="../../assets/js/quiz.js"></script>
+<script src="../../assets/quiz/ia/0-3-2.js"></script>
+</head>
+<body data-id="ia-0.3.2" data-root="../..">
+<main class="contenido">
+<article class="ancho leccion">
+  <header class="leccion-cabecera">
+    <h1>Los datos: la materia prima</h1>
+    <p class="subtitulo">En una frase: un modelo solo puede ser tan bueno como los datos de los que aprende, y solo sabemos si es bueno si lo probamos con datos que no ha visto.</p>
+    <div class="chips"><span class="chip">⏱ 2–3 h</span><span class="chip">Nivel: inicial</span><span class="chip">Necesitas: <a href="0-3-1.html">ia-0.3.1</a> (qué es aprender de ejemplos), <a href="0-1-3.html">ia-0.1.3</a> (arrays de NumPy), <a href="0-2-5.html">ia-0.2.5</a> (media y desviación típica)</span></div>
+  </header>
+  <section class="objetivos"><h2>Al terminar sabrás</h2><ul>
+    <li>Distinguir en una tabla de datos qué es un ejemplo, qué es una característica y qué es la etiqueta.</li>
+    <li>Barajar y partir un conjunto de datos en entrenamiento, validación y prueba, a mano y con scikit-learn.</li>
+    <li>Reconocer una fuga de datos y explicar por qué infla los resultados.</li>
+    <li>Normalizar características restando la media y dividiendo por la desviación típica, con las cifras del entrenamiento.</li>
+    <li>Detectar un conjunto desequilibrado y partirlo de forma estratificada.</li>
+  </ul></section>
+
+  <section class="etapa" id="para-que" data-corto="¿Para qué?"><h2>¿Para qué sirve?</h2>
+    <p>Un botánico te da las medidas de 150 flores de lirio (en inglés, <em>iris</em>) de tres especies y te pide un programa que, a partir de las medidas de una flor nueva, diga su especie. En la clase siguiente construirás ese programa. Pero antes hay tres preguntas que, si se responden mal, estropean cualquier modelo:</p>
+    <ol>
+      <li>Si el programa acierta las 150 flores que ya conoce, ¿quiere decir que funciona?</li>
+      <li>Las medidas del sépalo vienen en metros y las del pétalo en milímetros. ¿Importa?</li>
+      <li>Si una especie fuera muy rara (10 flores de cada 1000), ¿qué cuidado hay que tener?</li>
+    </ol>
+    <p>Esta clase responde a las tres con el conjunto de datos Iris de verdad, que está dentro de scikit-learn. Al final volvemos a ellas.</p>
+  </section>
+
+  <section class="etapa" id="idea" data-corto="La idea"><h2>La idea, sin fórmulas</h2>
+    <p>Piensa en dos alumnos que preparan un examen con una colección de problemas resueltos. El primero se aprende de memoria las respuestas. El segundo entiende cómo se resuelven. Si el examen trae <em>los mismos</em> problemas, los dos sacan un 10. Si trae problemas nuevos, el primero se hunde.</p>
+    <p>Con un modelo pasa lo mismo. Por eso los datos se reparten antes de empezar: una parte para aprender (los problemas resueltos), y otra que se guarda bajo llave para el examen final. Si el modelo ve el examen mientras estudia, la nota ya no mide nada.</p>
+    <figure class="figura"><div id="fig-particion"></div><figcaption>Las 150 flores, barajadas y repartidas: 90 para entrenar, 30 para validar y 30 para la prueba final. Cada cuadrado es una flor, coloreada por su especie.</figcaption></figure>
+
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Ejemplo</span></div>
+      <p><strong>Qué es:</strong> cada una de las cosas sobre las que tenemos datos; una fila de la tabla. <strong>Ejemplo:</strong> una flor concreta, o un correo de la clase anterior. <strong>Por qué importa aquí:</strong> el conjunto Iris tiene 150 ejemplos. También se les llama <em>muestras</em> u <em>observaciones</em>.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Característica</span></div>
+      <p><strong>Qué es:</strong> cada una de las medidas que describen un ejemplo; una columna de la tabla. <strong>Ejemplo:</strong> el largo del pétalo, en centímetros. <strong>Por qué importa aquí:</strong> son lo que el modelo puede mirar para decidir. Iris tiene 4: largo y ancho del sépalo, largo y ancho del pétalo. (El sépalo es la hoja verde, o a veces coloreada, que envuelve la flor por fuera; el pétalo, la hoja de color de dentro.)</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Etiqueta</span></div>
+      <p><strong>Qué es:</strong> la respuesta que queremos que el modelo aprenda a dar. <strong>Ejemplo:</strong> la especie: <em>setosa</em>, <em>versicolor</em> o <em>virginica</em>, guardadas como 0, 1 y 2. <strong>Por qué importa aquí:</strong> en el aprendizaje supervisado (<a href="0-3-1.html#s33">ia-0.3.1</a>) cada ejemplo de entrenamiento lleva su etiqueta.</p></div>
+
+    <h3>Un ejemplo diminuto, a mano</h3>
+    <p>Imagina 6 flores inventadas, numeradas del 0 al 5, de las que queremos guardar 2 para la prueba. Lanzamos un dado imaginario y nos sale el orden 4, 1, 5, 0, 3, 2. Las 4 primeras de esa lista (4, 1, 5, 0) son el entrenamiento y las 2 últimas (3, 2) la prueba. Barajar antes de partir importa: si los datos venían ordenados por especie (las dos primeras setosa, las dos siguientes versicolor…), partir sin barajar dejaría toda una especie fuera del entrenamiento.</p>
+    <details class="pista"><summary>Prueba tú: con 20 flores y un reparto 60 % / 20 % / 20 %, ¿cuántas van a cada parte?</summary><div><p>$20 \times 0.6 = 12$ de entrenamiento, $20 \times 0.2 = 4$ de validación y $4$ de prueba.</p></div></details>
+  </section>
+
+  <section class="etapa" id="paso-a-paso" data-corto="Paso a paso"><h2>Paso a paso</h2>
+    <h3 id="s31">3.1 Ejemplos, características y etiquetas en una tabla</h3>
+    <p><strong>La pregunta:</strong> ¿cómo se guarda un conjunto de datos en el ordenador?</p>
+    <p>Como una tabla de números: una fila por ejemplo y una columna por característica. Con NumPy (<a href="0-1-3.html">ia-0.1.3</a>) es un array de dos dimensiones que se suele llamar <code>X</code>; su forma es (número de ejemplos, número de características). Las etiquetas van aparte, en un array de una dimensión llamado <code>y</code>, con un valor por ejemplo. La fila <code>X[i]</code> y el número <code>y[i]</code> son la misma flor.</p>
+    <p>El conjunto Iris lo publicó el estadístico Ronald Fisher en 1936; las medidas las había tomado el botánico Edgar Anderson. Tiene 50 flores de cada una de las tres especies, 150 en total, con 4 medidas en centímetros.</p>
+    <p><strong>Cálculo a mano.</strong> Una tabla de 150 flores con 4 medidas tiene $150 \times 4 = 600$ números en <code>X</code> y 150 en <code>y</code>.</p>
+    <details class="pista"><summary>Comprueba: si <code>X</code> tiene forma (150, 4), ¿qué es <code>X[:, 2]</code>?</summary><div><p>La columna 2 entera: el largo del pétalo de las 150 flores. Los dos puntos significan «todas las filas».</p></div></details>
+
+    <h3 id="s32">3.2 Entrenamiento, validación y prueba</h3>
+    <p><strong>La pregunta:</strong> ¿cómo sabemos si un modelo ha aprendido o solo ha memorizado?</p>
+    <p>Probándolo con ejemplos que no vio mientras aprendía. Se hacen tres partes:</p>
+    <ul>
+      <li><strong>Entrenamiento:</strong> los datos de los que el modelo aprende. Es la parte más grande (60–80 %).</li>
+      <li><strong>Validación:</strong> datos para elegir entre varias versiones del modelo (por ejemplo, el valor de <em>k</em> en la clase siguiente). Es como hacer exámenes de prueba.</li>
+      <li><strong>Prueba:</strong> datos que se miran <em>una sola vez</em>, al final, para dar la nota definitiva. Si se usan para tomar decisiones, dejan de ser un examen limpio.</li>
+    </ul>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Generalizar</span></div>
+      <p><strong>Qué es:</strong> funcionar bien con datos nuevos, no solo con los del entrenamiento. <strong>Ejemplo:</strong> el alumno que entiende generaliza; el que memoriza, no. <strong>Por qué importa aquí:</strong> es lo único que de verdad nos interesa de un modelo, y solo se mide con datos apartados.</p></div>
+    <p><strong>Cálculo a mano.</strong> Con 150 flores y un reparto 90 / 30 / 30, las proporciones son $90/150 = 0.6$, $30/150 = 0.2$ y $0.2$.</p>
+    <details class="pista"><summary>Comprueba: ¿por qué no basta con dos partes, entrenamiento y prueba?</summary><div><p>Porque si eliges el modelo mirando la nota de prueba, has usado la prueba para decidir y su nota sale optimista. La validación sirve para decidir; la prueba, solo para medir al final.</p></div></details>
+
+    <h3 id="s33">3.3 La fuga de datos: hacer trampa sin querer</h3>
+    <p><strong>La pregunta:</strong> ¿qué pasa si la información de la prueba se cuela en el entrenamiento?</p>
+    <p>La documentación de scikit-learn llama <em>fuga de datos</em> (<em>data leakage</em>) a usar, al construir el modelo, información que no estaría disponible en el momento de predecir. El resultado son estimaciones del rendimiento demasiado optimistas. Las formas más comunes:</p>
+    <ul>
+      <li>Que flores de prueba estén también en el entrenamiento (por ejemplo, filas duplicadas).</li>
+      <li>Calcular algo con <em>todos</em> los datos antes de partir: la media para normalizar, por ejemplo. La regla de scikit-learn es partir primero, y aprender cualquier transformación solo de los datos de entrenamiento.</li>
+    </ul>
+    <p><strong>Cálculo a mano.</strong> Un «memorizador» que solo sabe responder flores idénticas a las que vio acierta el 100 % de la prueba si la prueba está dentro de su memoria, aunque no haya aprendido nada útil. Lo verás en el bloque 5.</p>
+    <details class="pista"><summary>Comprueba: calculas la media de las 150 flores, normalizas y después partes. ¿Hay fuga?</summary><div><p>Sí: la media incluye las flores de prueba, así que el entrenamiento «ha visto» algo de ellas. Hay que partir primero y calcular la media solo con el entrenamiento.</p></div></details>
+
+    <h3 id="s34">3.4 Misma escala para todas las características</h3>
+    <p><strong>La pregunta:</strong> si una medida va en metros y otra en milímetros, ¿cambia algo?</p>
+    <p>Muchos modelos, empezando por el de la clase siguiente, comparan ejemplos midiendo la distancia entre ellos (la longitud del segmento que los une, por el teorema de Pitágoras; la verás con calma en <a href="0-3-3.html">ia-0.3.3</a>). Si una característica se mide en milímetros, sus números son 1000 veces más grandes que los de otra en metros, y la distancia solo «ve» la de los milímetros. Cambiar de unidades no cambia la flor, pero sí lo que el modelo cree que es parecido.</p>
+    <p>La solución es <em>normalizar</em>: expresar cada característica como «cuántas desviaciones típicas está por encima o por debajo de la media». Recuerda de <a href="0-2-5.html">ia-0.2.5</a>: la media es el valor central y la desviación típica mide cuánto se alejan los valores de ella, en las mismas unidades que los datos.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Normalización (unidad tipificada)</span></div>
+      <div class="ff-formula">$$z = \frac{x - \mu}{\sigma}$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>Una forma de cambiar de escala un valor: dice a cuántas desviaciones típicas está de la media. Así todas las características quedan centradas en 0 y con la misma dispersión, sin importar sus unidades.</dd>
+        <dt>Cada símbolo</dt><dd>$x$ es el valor original (por ejemplo, 180 cm); $\mu$ («mu») es la media de esa característica en los datos de entrenamiento; $\sigma$ («sigma») es su desviación típica, en las mismas unidades que $x$; $z$ es el valor normalizado, sin unidades: positivo si está por encima de la media, negativo si está por debajo.</dd>
+        <dt>Cómo trabaja</dt><dd>Con las alturas 160, 170 y 180 cm: $\mu = 170$ y $\sigma \approx 8.165$ (desviación típica dividiendo entre $n$). Para 180: $z = (180 - 170)/8.165 \approx 1.225$. Para 170: $z = 0$. Para 160: $z \approx -1.225$. Si pasas las alturas a metros, $\mu$ y $\sigma$ también se dividen entre 100 y los $z$ salen idénticos: las unidades desaparecen. Si todos los valores fueran iguales, $\sigma = 0$ y la fórmula no se puede usar (dividir entre cero).</dd>
+        <dt>En Python</dt><dd><code>Z = (X - X_ent.mean(axis=0)) / X_ent.std(axis=0)</code>, o <code>StandardScaler().fit(X_ent).transform(X)</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para que las cuatro medidas de las flores pesen lo mismo al comparar flores, en cualquier unidad.</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Unidad_tipificada" target="_blank" rel="noopener">Unidad tipificada en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <p><strong>Cálculo a mano.</strong> Los valores 2, 4, 6 y 8 tienen media 5 y desviación típica $\sqrt{5} \approx 2.236$. El 8 se convierte en $(8 - 5)/2.236 \approx 1.342$, y el 4 en $(4-5)/2.236 \approx -0.447$.</p>
+    <details class="pista"><summary>Comprueba: un valor igual a la media, ¿qué $z$ tiene?</summary><div><p>$z = (\mu - \mu)/\sigma = 0$.</p></div></details>
+
+    <h3 id="s35">3.5 Datos desequilibrados</h3>
+    <p><strong>La pregunta:</strong> ¿qué pasa si una de las clases es muy rara?</p>
+    <p>Iris está equilibrado: 50 flores de cada especie. Muchos problemas reales no lo están: en un conjunto inventado de 1000 pacientes con 10 enfermos, el 99 % son sanos. Dos consecuencias:</p>
+    <ul>
+      <li>Al partir al azar, la prueba puede quedarse con muy pocos enfermos o ninguno, y entonces no mide nada sobre ellos.</li>
+      <li>Un modelo que dice siempre «sano» acierta el 99 %. Medir bien en este caso es el tema de <a href="0-3-4.html">ia-0.3.4</a>.</li>
+    </ul>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Partición estratificada</span></div>
+      <p><strong>Qué es:</strong> partir de forma que cada parte conserve las proporciones de cada clase. <strong>Ejemplo:</strong> con 10 enfermos de 1000 y una prueba del 10 %, la prueba estratificada tiene 100 pacientes, de los que exactamente 1 está enfermo. <strong>Por qué importa aquí:</strong> evita que la suerte del barajado deje una clase fuera de alguna parte. En scikit-learn es la opción <code>stratify=y</code>.</p></div>
+    <p><strong>Cálculo a mano.</strong> Con 10 enfermos de 1000 y una prueba de 100 pacientes, la proporción se conserva si hay $100 \times 10/1000 = 1$ enfermo en la prueba.</p>
+    <details class="pista"><summary>Comprueba: Iris con una prueba estratificada de 30 flores, ¿cuántas de cada especie?</summary><div><p>Cada especie es un tercio: $30/3 = 10$ de cada una.</p></div></details>
+  </section>
+
+  <section class="etapa" id="python" data-corto="Python"><h2>Hazlo en Python</h2>
+    <p>El código completo de la clase está en <a href="../codigo/0-3-2.py" download>0-3-2.py</a>. Usamos NumPy (<a href="0-1-3.html">ia-0.1.3</a>) y scikit-learn, que trae el conjunto Iris dentro: no hace falta descargar nada.</p>
+
+    <div class="bloque-py" data-bloque="1" data-titulo="Cargar el conjunto Iris">
+      <p><code>load_iris()</code> devuelve un objeto con varios campos: <code>.data</code> son las medidas, <code>.target</code> las especies como números, y <code>.feature_names</code> y <code>.target_names</code> los nombres. Esperamos ver la forma (150, 4).</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import numpy as np
+from sklearn.datasets import load_iris
+
+iris = load_iris()
+X = iris.data                       # forma: (150, 4) -&gt; 150 flores, 4 medidas
+y = iris.target                     # forma: (150,)   -&gt; la especie de cada flor (0, 1 o 2)
+print(X.shape, y.shape)
+print(iris.feature_names)
+print(iris.target_names)</code></pre>
+<pre class="salida">(150, 4) (150,)
+['sepal length (cm)', 'sepal width (cm)', 'petal length (cm)', 'petal width (cm)']
+['setosa' 'versicolor' 'virginica']</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> 150 flores y 4 medidas, en centímetros: largo y ancho del sépalo, largo y ancho del pétalo. Las tres especies son <em>setosa</em>, <em>versicolor</em> y <em>virginica</em>.</p>
+    </div>
+
+    <div class="bloque-py" data-bloque="2" data-titulo="Ejemplo, característica y etiqueta">
+      <p>Miramos una fila (un ejemplo con su etiqueta), una columna (una característica) y cuántas flores hay de cada especie. <code>np.bincount(y)</code> cuenta cuántas veces sale cada número entero: cuántos 0, cuántos 1 y cuántos 2.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>print("ejemplo 0:", X[0], "-&gt; etiqueta", y[0], "=", iris.target_names[y[0]])
+print("ejemplo 100:", X[100], "-&gt; etiqueta", y[100], "=", iris.target_names[y[100]])
+print("columna 2 (largo del pétalo), primeras 5:", X[:5, 2])
+print("flores de cada especie:", np.bincount(y))    # cuántas veces sale 0, 1 y 2</code></pre>
+<pre class="salida">ejemplo 0: [5.1 3.5 1.4 0.2] -&gt; etiqueta 0 = setosa
+ejemplo 100: [6.3 3.3 6.  2.5] -&gt; etiqueta 2 = virginica
+columna 2 (largo del pétalo), primeras 5: [1.4 1.4 1.3 1.5 1.4]
+flores de cada especie: [50 50 50]</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la flor 0 es una setosa con un pétalo de 1.4 cm; la 100, una virginica con un pétalo de 6 cm. Hay 50 de cada especie: el conjunto está equilibrado. Fíjate en que los datos vienen <em>ordenados</em> por especie: partir sin barajar sería un desastre.</p>
+    </div>
+
+    <div class="bloque-py" data-bloque="3" data-titulo="Barajar y partir a mano">
+      <p><code>np.random.default_rng(0)</code> crea un generador de números al azar con semilla 0: cada vez que ejecutes el código dará el mismo azar (<a href="0-2-5.html">ia-0.2.5</a>). <code>rng.permutation(150)</code> devuelve los números del 0 al 149 desordenados. Tomamos los 90 primeros para entrenar, los 30 siguientes para validar y los 30 últimos para la prueba. <code>X[i_ent]</code> selecciona las filas cuyos números están en <code>i_ent</code>.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>rng = np.random.default_rng(0)       # generador de azar con semilla: siempre igual
+orden = rng.permutation(150)         # los números 0..149 desordenados
+print("primeros 8 del orden:", orden[:8])
+i_ent, i_val, i_pru = orden[:90], orden[90:120], orden[120:]   # 90 / 30 / 30
+X_ent, y_ent = X[i_ent], y[i_ent]    # forma: (90, 4) y (90,)
+X_val, y_val = X[i_val], y[i_val]    # forma: (30, 4) y (30,)
+X_pru, y_pru = X[i_pru], y[i_pru]    # forma: (30, 4) y (30,)
+print(X_ent.shape, X_val.shape, X_pru.shape)
+print("especies en prueba:", np.bincount(y_pru, minlength=3))</code></pre>
+<pre class="salida">primeros 8 del orden: [ 71 108  54 118 130  52  64 110]
+(90, 4) (30, 4) (30, 4)
+especies en prueba: [ 8 12 10]</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> las tres partes tienen las formas esperadas. La prueba quedó con 8 setosas, 12 versicolor y 10 virginicas: no son exactamente 10 de cada, porque el barajado es al azar. Lo arreglaremos en el bloque 8.</p>
+    </div>
+
+    <div class="bloque-py" data-bloque="4" data-titulo="El alumno que memoriza">
+      <p>Un «modelo» que memoriza: guarda cada flor de entrenamiento en un diccionario y, si le preguntan por una flor idéntica, devuelve su especie; si no, dice 0. <code>tuple(fila)</code> convierte la fila en una tupla para poder usarla como clave, y <code>zip</code> recorre dos listas a la vez. <code>np.mean(pred == y)</code> da la fracción de aciertos: la comparación produce <code>True</code> y <code>False</code>, que cuentan como 1 y 0.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code># Guarda cada flor de entrenamiento con su especie. Si le preguntan por una flor
+# idéntica, responde; si no la ha visto nunca, dice siempre la especie 0.
+memoria = {tuple(fila): etiqueta for fila, etiqueta in zip(X_ent, y_ent)}
+
+def memorizador(filas):
+    return np.array([memoria.get(tuple(f), 0) for f in filas])
+
+acierto_ent = np.mean(memorizador(X_ent) == y_ent)   # fracción de aciertos
+acierto_pru = np.mean(memorizador(X_pru) == y_pru)
+print("acierto en entrenamiento:", round(acierto_ent, 3))
+print("acierto en prueba:       ", round(acierto_pru, 3))</code></pre>
+<pre class="salida">acierto en entrenamiento: 1.0
+acierto en prueba:        0.267</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> un 100 % en entrenamiento y un 26.7 % en prueba. Ese 26.7 % son exactamente las 8 setosas de 30 ($8/30$): las acierta por casualidad, porque su respuesta por defecto es 0. Medido en entrenamiento parece perfecto; medido en prueba, es peor que tirar un dado de tres caras.</p>
+    </div>
+
+    <div class="bloque-py" data-bloque="5" data-titulo="Hacer trampa sin querer: fuga de datos">
+      <p>Repetimos, pero dejamos que las flores de prueba entren en la memoria. <code>np.vstack</code> apila dos arrays uno encima del otro y <code>np.concatenate</code> pega dos listas de etiquetas.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code># Si las flores de prueba se cuelan en la memoria, la nota de prueba deja de valer.
+memoria_con_fuga = {tuple(f): e for f, e in zip(np.vstack([X_ent, X_pru]), np.concatenate([y_ent, y_pru]))}
+pred = np.array([memoria_con_fuga.get(tuple(f), 0) for f in X_pru])
+print("acierto en prueba con fuga:", np.mean(pred == y_pru))</code></pre>
+<pre class="salida">acierto en prueba con fuga: 1.0</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> ¡un 100 % en prueba! El modelo es igual de inútil que antes; lo único que ha cambiado es que ha visto el examen. Una nota de prueba solo vale si la prueba se mantuvo aparte.</p>
+    </div>
+
+    <div class="bloque-py" data-bloque="6" data-titulo="Metros contra milímetros">
+      <p>Tomamos dos flores y solo dos medidas: largo del sépalo y largo del pétalo. Calculamos la distancia entre ellas con <code>np.linalg.norm(a - b)</code>, que hace la raíz de la suma de las diferencias al cuadrado (Pitágoras). Después pasamos el sépalo a metros y el pétalo a milímetros.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code># Las mismas dos flores; cambiamos solo las unidades: sépalo en metros, pétalo en milímetros.
+a, b = X[0, [0, 2]], X[100, [0, 2]]           # largo del sépalo y del pétalo, en cm
+print("en cm:      ", a, b, "distancia:", round(np.linalg.norm(a - b), 3))
+escala = np.array([0.01, 10])                 # cm -&gt; m para el sépalo, cm -&gt; mm para el pétalo
+a2, b2 = a * escala, b * escala
+print("en m y mm:  ", a2, b2, "distancia:", round(np.linalg.norm(a2 - b2), 3))
+print("diferencias:", np.abs(a2 - b2))</code></pre>
+<pre class="salida">en cm:       [5.1 1.4] [6.3 6. ] distancia: 4.754
+en m y mm:   [ 0.051 14.   ] [ 0.063 60.   ] distancia: 46.0
+diferencias: [1.2e-02 4.6e+01]</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> en centímetros la distancia es 4.754, y las dos diferencias (1.2 y 4.6 cm) cuentan. En metros y milímetros es 46.0: la diferencia del sépalo (0.012) ya no aporta casi nada frente a la del pétalo (46). Las flores son las mismas; solo hemos cambiado las unidades, y el modelo «vería» otra cosa.</p>
+    </div>
+
+    <div class="bloque-py" data-bloque="7" data-titulo="Normalizar a mano">
+      <p>Calculamos la media y la desviación típica de cada columna <em>solo con el entrenamiento</em>. <code>axis=0</code> significa «a lo largo de las filas», es decir, una cifra por columna (<a href="0-1-3.html">ia-0.1.3</a>). Después aplicamos $z = (x - \mu)/\sigma$ a entrenamiento y prueba con las mismas cifras. NumPy resta y divide fila por fila sin bucles. Esperamos medias 0 y desviaciones 1 en el entrenamiento.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>media = X_ent.mean(axis=0)            # forma: (4,) -&gt; una media por columna
+desv = X_ent.std(axis=0)              # forma: (4,) -&gt; una desviación típica por columna
+Z_ent = (X_ent - media) / desv        # forma: (90, 4)
+Z_pru = (X_pru - media) / desv        # la prueba se transforma con las MISMAS cifras
+print("media de entrenamiento:", media.round(3))
+print("desviación típica:      ", desv.round(3))
+print("medias tras normalizar: ", Z_ent.mean(axis=0).round(3) + 0.0)   # + 0.0 evita ver «-0.»
+print("desviaciones tras normalizar:", Z_ent.std(axis=0).round(3))
+print("medias de la prueba normalizada:", Z_pru.mean(axis=0).round(3))</code></pre>
+<pre class="salida">media de entrenamiento: [5.864 3.077 3.742 1.18 ]
+desviación típica:       [0.871 0.44  1.838 0.772]
+medias tras normalizar:  [0. 0. 0. 0.]
+desviaciones tras normalizar: [1. 1. 1. 1.]
+medias de la prueba normalizada: [0.018 0.061 0.071 0.138]</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> en entrenamiento, medias 0 y desviaciones 1, como se esperaba. En la prueba las medias no son exactamente 0 (0.018, 0.061…): es correcto, porque son flores distintas normalizadas con las cifras del entrenamiento. Si salieran exactamente 0 sospecharíamos que se ha usado la prueba para calcularlas.</p>
+    </div>
+
+    <div class="bloque-py" data-bloque="8" data-titulo="Lo mismo con scikit-learn">
+      <p><code>StandardScaler</code> hace la misma normalización: <code>fit_transform</code> aprende la media y la desviación del entrenamiento y lo transforma; <code>transform</code> aplica esas mismas cifras a la prueba. <code>np.allclose</code> comprueba si dos arrays son iguales salvo errores de redondeo. Además, <code>train_test_split</code> baraja y parte en una línea; con <code>stratify=y</code> conserva la proporción de especies y con <code>random_state=0</code> fija la semilla.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>from sklearn.preprocessing import StandardScaler
+from sklearn.model_selection import train_test_split
+
+escalador = StandardScaler()
+Z_ent_sk = escalador.fit_transform(X_ent)    # aprende media y desviación SOLO del entrenamiento
+Z_pru_sk = escalador.transform(X_pru)        # y las aplica a la prueba
+print("¿igual que a mano?", np.allclose(Z_ent_sk, Z_ent), np.allclose(Z_pru_sk, Z_pru))
+
+Xa, Xb, ya, yb = train_test_split(X, y, test_size=0.2, stratify=y, random_state=0)
+print(Xa.shape, Xb.shape, "especies en prueba:", np.bincount(yb))</code></pre>
+<pre class="salida">¿igual que a mano? True True
+(120, 4) (30, 4) especies en prueba: [10 10 10]</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> <code>True True</code>: scikit-learn da lo mismo que nuestra fórmula (también divide entre $n$ al calcular la desviación típica). Y la prueba estratificada tiene exactamente 10 flores de cada especie.</p>
+    </div>
+
+    <div class="bloque-py" data-bloque="9" data-titulo="Dibujar antes y después de normalizar">
+      <p>Dibujamos las flores de entrenamiento con dos medidas, sin normalizar y normalizadas. <code>plt.subplots(1, 2)</code> crea dos gráficas lado a lado (<a href="0-1-4.html">ia-0.1.4</a>), y <code>X_ent[m, 0]</code> toma la columna 0 de las filas donde la máscara <code>m</code> es <code>True</code>.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import matplotlib.pyplot as plt
+
+fig, ejes = plt.subplots(1, 2, figsize=(9, 3.6))
+for clase, marca in zip(range(3), ["o", "s", "^"]):
+    m = y_ent == clase
+    ejes[0].scatter(X_ent[m, 0], X_ent[m, 3], marker=marca, label=iris.target_names[clase])
+    ejes[1].scatter(Z_ent[m, 0], Z_ent[m, 3], marker=marca)
+ejes[0].set(title="original (cm)", xlabel="largo del sépalo", ylabel="ancho del pétalo")
+ejes[1].set(title="normalizado", xlabel="largo del sépalo (z)", ylabel="ancho del pétalo (z)")
+ejes[0].legend()
+plt.tight_layout()
+plt.show()</code></pre>
+<figure class="salida-fig"><img src="../img/0-3-2-b9-1.png" alt="Gráfica que produce el bloque 9: Dibujar antes y después de normalizar" width="990" height="396" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la forma de la nube es la misma; solo cambian los números de los ejes. Tras normalizar, los dos ejes van más o menos de −2 a 2 y están centrados en 0: ninguna medida domina por sus unidades. Se ve también que las setosas (círculos) quedan muy separadas de las otras dos especies.</p>
+    </div>
+
+    <div class="bloque-py" data-bloque="10" data-titulo="Datos desequilibrados">
+      <p>Un ejemplo inventado: 1000 pacientes, 10 enfermos. Separamos un 10 % para prueba con tres semillas distintas y contamos los enfermos que caen en ella; después lo hacemos estratificando. Al final repetimos 1000 particiones al azar y contamos en cuántas la prueba se queda sin ningún enfermo.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code># Un ejemplo inventado: 1000 pacientes, de los que solo 10 están enfermos (etiqueta 1).
+etiquetas = np.array([1] * 10 + [0] * 990)
+for semilla in [1, 2, 3]:
+    _, _, _, e_pru = train_test_split(etiquetas, etiquetas, test_size=0.1, random_state=semilla)
+    print("semilla", semilla, "-&gt; enfermos en prueba sin estratificar:", e_pru.sum())
+_, _, _, e_pru = train_test_split(etiquetas, etiquetas, test_size=0.1, stratify=etiquetas, random_state=1)
+print("estratificando -&gt; enfermos en prueba:", e_pru.sum())
+
+# Repetimos 1000 particiones al azar y contamos en cuántas no queda ningún enfermo en prueba
+sin_enfermos = 0
+for semilla in range(1000):
+    _, _, _, e_pru = train_test_split(etiquetas, etiquetas, test_size=0.1, random_state=semilla)
+    sin_enfermos += (e_pru.sum() == 0)
+print("particiones sin ningún enfermo en prueba:", sin_enfermos, "de 1000")</code></pre>
+<pre class="salida">semilla 1 -&gt; enfermos en prueba sin estratificar: 1
+semilla 2 -&gt; enfermos en prueba sin estratificar: 0
+semilla 3 -&gt; enfermos en prueba sin estratificar: 0
+estratificando -&gt; enfermos en prueba: 1
+particiones sin ningún enfermo en prueba: 361 de 1000</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> sin estratificar, con dos de las tres semillas la prueba no tiene ni un enfermo; en 361 de cada 1000 particiones pasa lo mismo, más de un tercio. Estratificando, siempre hay exactamente 1, como en el cálculo a mano.</p>
+    </div>
+
+    <div class="caja aplicacion"><div class="caja-titulo">Cambia esto y observa</div><ul>
+      <li>En el bloque 3, cambia la semilla a <code>default_rng(1)</code>: cambian qué flores van a cada parte y las especies en prueba ya no son 8, 12 y 10. Por eso conviene estratificar.</li>
+      <li>En el bloque 7, calcula <code>media</code> y <code>desv</code> con <code>X</code> (todas las flores) en lugar de <code>X_ent</code>: las medias de la prueba normalizada cambian. Eso es justo la fuga de la sección 3.3.</li>
+      <li>En el bloque 10, sube a 100 los enfermos (cambia <code>[1] * 10 + [0] * 990</code> por <code>[1] * 100 + [0] * 900</code>): los recuentos sin estratificar se acercan más a 10. Cuanto más rara es una clase, más importa estratificar.</li>
+    </ul></div>
+  </section>
+
+  <section class="etapa" id="laboratorio" data-corto="Laboratorio"><h2>Laboratorio interactivo</h2>
+    <div class="lab" id="lab-escala">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 1</span><span class="lab-titulo">Unidades y normalización</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-escala-lienzo"></div><div class="lab-panel" id="lab-escala-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> las 150 flores de Iris con el largo del sépalo (eje horizontal) y el largo del pétalo (eje vertical). Las dos flores marcadas son la 0 y la 100 del bloque 6, unidas por un segmento.</p><ul>
+        <li>Con las dos medidas en cm, la distancia es 4.754, como en Python. Pasa el sépalo a metros y el pétalo a milímetros: 46.0.</li>
+        <li>Con unidades mezcladas, la nube se ve casi igual, porque cada eje se ajusta solo a sus números. Pero mira las marcas: el eje horizontal va de unas centésimas a otras y el vertical, de decenas a decenas. La distancia no ve la gráfica, ve los números.</li>
+        <li>Marca «Normalizar»: da igual qué unidades elijas, la distancia es siempre la misma. La normalización borra las unidades.</li>
+      </ul></div>
+    </div>
+    <div class="lab" id="lab-desequilibrio">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 2</span><span class="lab-titulo">¿Cuántos enfermos caen en la prueba?</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-desequilibrio-lienzo"></div><div class="lab-panel" id="lab-desequilibrio-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> se reparten 1000 pacientes inventados, con los enfermos que elijas, y se aparta un 10 % para la prueba. Se repite 1000 veces al azar y las barras dicen cuántas veces quedaron 0, 1, 2… enfermos en la prueba. La línea marca lo que daría una partición estratificada.</p><ul>
+        <li>Con 10 enfermos, en torno a un tercio de las particiones se quedan sin ninguno (el azar del navegador no es el de Python, pero ronda el mismo 0.36).</li>
+        <li>Sube a 100 enfermos: la mayoría de particiones tiene entre 7 y 13; casi nunca 0.</li>
+        <li>Baja a 2 enfermos: la prueba casi siempre se queda sin ninguno. Así no se puede medir nada sobre los enfermos.</li>
+      </ul></div>
+    </div>
+  </section>
+
+  <section class="etapa" id="ejemplos" data-corto="Ejemplos"><h2>Ejemplos resueltos</h2>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 1 <span class="nombre">Directo: normalizar tres números</span></span></div>
+      <div class="enunciado"><p>Las temperaturas de entrenamiento son 10, 20 y 30 grados. Normaliza una temperatura nueva de 25 grados.</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> Calcular $\mu$ y $\sigma$ con el entrenamiento y aplicar $z = (x-\mu)/\sigma$.</p></div>
+        <div class="paso"><p>$\mu = (10+20+30)/3 = 20$. Diferencias con la media: $-10, 0, 10$; sus cuadrados: $100, 0, 100$; media de los cuadrados: $200/3 \approx 66.67$; $\sigma = \sqrt{66.67} \approx 8.165$.</p></div>
+        <div class="paso"><p>$z = (25 - 20)/8.165 \approx 0.612$. <span class="resultado">$z \approx 0.612$</span></p></div>
+        <div class="paso"><p><strong>Comentario.</strong> La temperatura nueva se normaliza con las cifras del entrenamiento, no se recalculan $\mu$ y $\sigma$ incluyéndola.</p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 2 <span class="nombre">Aplicado: la primera flor de Iris</span></span></div>
+      <div class="enunciado"><p>La flor 0 tiene un sépalo de 5.1 cm. En el bloque 7, la media del sépalo en entrenamiento salió 5.864 cm y la desviación típica 0.871 cm. ¿Cuál es su valor normalizado? ¿Es un sépalo largo o corto?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> $z = (5.1 - 5.864)/0.871$.</p></div>
+        <div class="paso"><p>$5.1 - 5.864 = -0.764$; $-0.764 / 0.871 \approx -0.877$. <span class="resultado">$z \approx -0.877$</span></p></div>
+        <div class="paso"><p><strong>Comentario.</strong> Está casi una desviación típica por debajo de la media: es un sépalo corto. Las setosas tienen sépalos cortos y, sobre todo, pétalos mucho más pequeños.</p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 3 <span class="nombre">Al límite: una fuga escondida</span></span></div>
+      <div class="enunciado"><p>Una persona parte Iris en entrenamiento y prueba, entrena, mira el acierto en prueba, cambia algo del modelo, vuelve a mirar el acierto en prueba… y así 50 veces, quedándose con la mejor versión. ¿Es fiable el acierto final?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> ¿Se ha usado la prueba para tomar decisiones?</p></div>
+        <div class="paso"><p>Sí: 50 veces. Cada decisión adapta un poco el modelo a esas 30 flores concretas. Es una fuga lenta: la información de la prueba se ha colado en las decisiones.</p></div>
+        <div class="paso"><p>El acierto final sale optimista. Lo correcto es decidir con la parte de <strong>validación</strong> y mirar la prueba una sola vez al final. <span class="resultado">No es fiable: hay que usar validación</span></p></div>
+        <div class="paso"><p><strong>Comentario.</strong> Esta es la fuga más frecuente en la práctica, y no exige ninguna línea de código equivocada: solo un mal procedimiento.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="etapa" id="errores" data-corto="Errores"><h2>Errores frecuentes y cómo depurarlos</h2>
+    <div class="bloque-py" data-bloque="11" data-titulo="Partir con proporciones imposibles">
+      <p>Un error real de scikit-learn: pedir una prueba del 120 % de los datos. El bloque falla a propósito.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>train_test_split(X, y, test_size=1.2)     # ¿una prueba del 120 %?</code></pre>
+<pre class="salida error">Traceback (most recent call last):
+  File "0-3-2.py", line 113, in &lt;module&gt;
+    train_test_split(X, y, test_size=1.2)     # ¿una prueba del 120 %?
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\Agustin\anaconda3\Lib\site-packages\sklearn\utils\_param_validation.py", line 208, in wrapper
+    validate_parameter_constraints(
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^
+        parameter_constraints, params, caller_name=func.__qualname__
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    )
+    ^
+  File "C:\Users\Agustin\anaconda3\Lib\site-packages\sklearn\utils\_param_validation.py", line 98, in validate_parameter_constraints
+    raise InvalidParameterError(
+    ...&lt;2 lines&gt;...
+    )
+sklearn.utils._param_validation.InvalidParameterError: The 'test_size' parameter of train_test_split must be a float in the range (0.0, 1.0), an int in the range [1, inf) or None. Got 1.2 instead.</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> el mensaje es largo porque el error salta dentro de scikit-learn, pero la última línea lo explica: <code>test_size</code> debe ser un número decimal entre 0.0 y 1.0 (una fracción), un número entero de ejemplos (1 o más) o <code>None</code>. <code>InvalidParameterError</code> es el tipo de error que usa scikit-learn para un parámetro no válido.</p>
+    </div>
+    <div class="tabla-scroll"><table class="tabla-datos tabla-errores"><thead><tr><th>Síntoma</th><th>Causa probable</th><th>Cómo comprobarlo</th><th>Arreglo</th></tr></thead><tbody>
+      <tr><td>Acierto altísimo en prueba que luego no se repite con datos nuevos</td><td>Fuga de datos: la prueba se ha usado al entrenar o al decidir</td><td>Revisar qué datos entran en cada <code>fit</code> y cuántas veces se ha mirado la prueba</td><td>Partir primero; decidir con validación; mirar la prueba una vez</td></tr>
+      <tr><td>Una especie no aparece en la prueba</td><td>Datos ordenados y partidos sin barajar, o clase rara sin estratificar</td><td><code>np.bincount(y_pru, minlength=3)</code></td><td>Barajar; usar <code>stratify=y</code></td></tr>
+      <tr><td>Una característica domina las distancias</td><td>Características en escalas muy distintas</td><td><code>X.std(axis=0)</code>: valores muy diferentes</td><td>Normalizar con <code>StandardScaler</code></td></tr>
+      <tr><td>Las medias de la prueba normalizada salen exactamente 0</td><td>Se ha normalizado la prueba con sus propias cifras (o con todos los datos)</td><td>Ver si se llamó a <code>fit</code> o <code>fit_transform</code> con la prueba</td><td><code>fit_transform</code> en entrenamiento, <code>transform</code> en prueba</td></tr>
+      <tr><td>Resultados distintos cada vez que se ejecuta</td><td>Barajado sin semilla</td><td>Ejecutar dos veces y comparar</td><td><code>random_state=0</code> o <code>default_rng(0)</code></td></tr>
+      <tr><td><code>InvalidParameterError</code> con <code>test_size</code></td><td>Fracción fuera de 0–1, o un valor que no es fracción ni número entero</td><td>Leer la última línea del mensaje</td><td>Usar, por ejemplo, <code>test_size=0.2</code></td></tr>
+    </tbody></table></div>
+  </section>
+
+  <section class="etapa" id="ejercicios" data-corto="Ejercicios"><h2>Ejercicios</h2>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 1</span><span class="nivel nivel-1">básico</span></div>
+      <p>Un conjunto tiene 200 ejemplos. Lo partes 70 % / 15 % / 15 %. ¿Cuántos ejemplos de validación hay?</p>
+      <details class="pista"><summary>Pista</summary><div><p>$200 \times 0.15$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="30" data-tol-abs="0.01" data-etiqueta="validación $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$200 \times 0.15 = 30$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 2</span><span class="nivel nivel-1">básico</span></div>
+      <p>Con media 5 y desviación típica 2, normaliza el valor 9.</p>
+      <details class="pista"><summary>Pista</summary><div><p>$z = (x - \mu)/\sigma$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="2" data-tol-abs="0.001" data-etiqueta="$z=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$(9 - 5)/2 = 2$: está dos desviaciones típicas por encima de la media.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 3</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Al revés: un valor normalizado es $z = -1.5$, con $\mu = 170$ y $\sigma = 10$. ¿Cuál era el valor original?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Despeja $x$: $x = \mu + z\,\sigma$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="155" data-tol-abs="0.01" data-etiqueta="$x=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$x = 170 + (-1.5)(10) = 155$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 4</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Completa la línea que normaliza la prueba con las cifras del entrenamiento, usando un <code>StandardScaler</code> ya entrenado llamado <code>escalador</code>:</p>
+      <pre class="codigo" data-lenguaje="python"><code>Z_pru = ______________________</code></pre>
+      <details class="pista"><summary>Pista</summary><div><p>En la prueba no se vuelve a aprender nada: solo se transforma.</p></div></details>
+      <div class="comprobar" data-tipo="texto" data-respuesta="escalador.transform(X_pru)" data-aceptar="escalador.transform(X_pru)|escalador.transform( X_pru )" data-etiqueta="Z_pru ="></div>
+      <details class="solucion"><summary>Solución</summary><div><p><code>escalador.transform(X_pru)</code>. Usar <code>fit_transform</code> aquí volvería a calcular la media con la prueba: fuga.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 5</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Predice la salida: <code>print(np.bincount(np.array([2, 0, 2, 2, 1])))</code></p>
+      <details class="pista"><summary>Pista</summary><div><p>Cuenta cuántos 0, cuántos 1 y cuántos 2 hay.</p></div></details>
+      <div class="comprobar" data-tipo="texto" data-respuesta="[1 1 3]" data-aceptar="[1 1 3]|[1, 1, 3]|1 1 3" data-etiqueta="salida:"></div>
+      <details class="solucion"><summary>Solución</summary><div><p><code>[1 1 3]</code>: un 0, un 1 y tres 2.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 6</span><span class="nivel nivel-3">avanzado</span></div>
+      <p>En un conjunto de 500 correos hay 25 spam. Partes un 20 % para la prueba de forma estratificada. ¿Cuántos spam habrá en la prueba?</p>
+      <details class="pista"><summary>Pista</summary><div><p>La prueba tiene $500 \times 0.2 = 100$ correos y conserva la proporción $25/500$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="5" data-tol-abs="0.01" data-etiqueta="spam en prueba $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$100 \times 25/500 = 5$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 7</span><span class="nivel nivel-3">abierto</span></div>
+      <p>Modifica el bloque 4 para que el memorizador, en lugar de decir 0 cuando no conoce una flor, diga la especie más frecuente del entrenamiento. ¿Cambia mucho su acierto en prueba? ¿Por qué?</p>
+      <details class="pista"><summary>Pista</summary><div><p><code>np.bincount(y_ent).argmax()</code> da la especie más frecuente.</p></div></details>
+      <details class="solucion"><summary>Una posible respuesta</summary><div><p>Su acierto en prueba pasa a ser la fracción de flores de prueba que son de esa especie, que con datos casi equilibrados ronda un tercio. Sigue sin aprender nada: solo cambia a qué especie «apuesta». Es la idea de la línea base que verás en <a href="0-3-4.html">ia-0.3.4</a>.</p></div></details>
+    </div>
+  </section>
+
+  <section class="etapa" id="evaluacion" data-corto="Cuestionario"><h2>Cuestionario</h2>
+    <p>Con un 70 % la clase queda aprobada.</p>
+    <div class="quiz" data-quiz="ia-0.3.2"></div>
+  </section>
+
+  <section id="resumen"><h2>Resumen y siguiente paso</h2>
+    <ul>
+      <li>Ejemplo = fila, característica = columna, etiqueta = la respuesta; en código, <code>X</code> (forma (n, d)) e <code>y</code> (forma (n,)).</li>
+      <li>Se baraja y se parte en entrenamiento (aprender), validación (decidir) y prueba (medir una vez, al final).</li>
+      <li>Fuga de datos: información de la prueba que se cuela en el entrenamiento o en las decisiones; infla los resultados.</li>
+      <li>Normalizar, $z = (x-\mu)/\sigma$, con $\mu$ y $\sigma$ del entrenamiento, borra las unidades.</li>
+      <li>Con clases raras, partir de forma estratificada.</li>
+    </ul>
+    <div class="caja definicion"><div class="caja-titulo">Chuleta</div>
+      <p>$z = \dfrac{x - \mu}{\sigma}$ · <code>orden = np.random.default_rng(0).permutation(n)</code> · <code>train_test_split(X, y, test_size=0.2, stratify=y, random_state=0)</code> · <code>escalador = StandardScaler().fit(X_ent)</code> y luego <code>escalador.transform(X_pru)</code> · <code>np.bincount(y)</code></p></div>
+    <p><strong>Volvemos al problema inicial:</strong> (1) no: acertar las flores conocidas no prueba nada; el memorizador lo hacía con un 100 % y en prueba se quedaba en un 26.7 %. Hay que medir con flores apartadas. (2) Sí importa: en metros y milímetros la distancia pasaba de 4.754 a 46.0 y solo contaba el pétalo; normalizando, las unidades dejan de importar. (3) Con una especie rara hay que estratificar, o más de un tercio de las veces la prueba se queda sin ningún ejemplo de ella.</p>
+    <p><strong>Siguiente clase:</strong> <a href="0-3-3.html">ia-0.3.3 · Tu primer modelo: los k vecinos más cercanos</a>, donde por fin clasificamos flores nuevas.</p>
+    <p><strong>Para saber más:</strong> <a href="https://es.wikipedia.org/wiki/Unidad_tipificada" target="_blank" rel="noopener">Unidad tipificada</a> y <a href="https://es.wikipedia.org/wiki/Conjunto_de_datos_flor_iris" target="_blank" rel="noopener">Conjunto de datos flor iris</a> en Wikipedia; la guía de <a href="https://scikit-learn.org/stable/common_pitfalls.html" target="_blank" rel="noopener">errores comunes de scikit-learn</a>.</p>
+  </section>
+
+  <section id="fuentes"><h2>Fuentes</h2>
+    <ul class="referencias">
+      <li><a href="https://es.wikipedia.org/wiki/Conjunto_de_datos_flor_iris" target="_blank" rel="noopener">Wikipedia: Conjunto de datos flor iris</a> — Fisher (1936), Edgar Anderson, 50 flores de cada una de tres especies, cuatro medidas en centímetros y que setosa queda claramente separada.</li>
+      <li><a href="https://scikit-learn.org/stable/modules/generated/sklearn.datasets.load_iris.html" target="_blank" rel="noopener">Documentación de scikit-learn: load_iris</a> — qué devuelve: <code>data</code> de forma (150, 4), <code>target</code> de forma (150,), 3 clases de 50 muestras.</li>
+      <li><a href="https://scikit-learn.org/stable/modules/generated/sklearn.model_selection.train_test_split.html" target="_blank" rel="noopener">Documentación de scikit-learn: train_test_split</a> — parámetros <code>test_size</code>, <code>shuffle</code>, <code>stratify</code> y <code>random_state</code>.</li>
+      <li><a href="https://scikit-learn.org/stable/modules/generated/sklearn.preprocessing.StandardScaler.html" target="_blank" rel="noopener">Documentación de scikit-learn: StandardScaler</a> — fórmula $z = (x - u)/s$ con la media y la desviación del entrenamiento, y que divide entre $n$ (<code>ddof=0</code>).</li>
+      <li><a href="https://scikit-learn.org/stable/common_pitfalls.html" target="_blank" rel="noopener">scikit-learn: Common pitfalls and recommended practices</a> — definición de fuga de datos, «partir primero» y no llamar nunca a <code>fit</code> con los datos de prueba.</li>
+      <li><a href="https://numpy.org/doc/stable/reference/random/generated/numpy.random.Generator.permutation.html" target="_blank" rel="noopener">Documentación de NumPy: Generator.permutation</a> — barajar los índices.</li>
+      <li><a href="https://numpy.org/doc/stable/reference/generated/numpy.bincount.html" target="_blank" rel="noopener">Documentación de NumPy: bincount</a> — contar cuántas veces sale cada entero.</li>
+      <li><a href="https://es.wikipedia.org/wiki/Unidad_tipificada" target="_blank" rel="noopener">Wikipedia: Unidad tipificada</a> — definición: número de desviaciones típicas que un valor se aleja de la media.</li>
+    </ul>
+  </section>
+</article>
+</main>
+<script>
+Curso.alCargar(function () {
+  'use strict';
+  const IRIS = [[5.1,3.5,1.4,0.2],[4.9,3.0,1.4,0.2],[4.7,3.2,1.3,0.2],[4.6,3.1,1.5,0.2],[5.0,3.6,1.4,0.2],[5.4,3.9,1.7,0.4],[4.6,3.4,1.4,0.3],[5.0,3.4,1.5,0.2],[4.4,2.9,1.4,0.2],[4.9,3.1,1.5,0.1],[5.4,3.7,1.5,0.2],[4.8,3.4,1.6,0.2],[4.8,3.0,1.4,0.1],[4.3,3.0,1.1,0.1],[5.8,4.0,1.2,0.2],[5.7,4.4,1.5,0.4],[5.4,3.9,1.3,0.4],[5.1,3.5,1.4,0.3],[5.7,3.8,1.7,0.3],[5.1,3.8,1.5,0.3],[5.4,3.4,1.7,0.2],[5.1,3.7,1.5,0.4],[4.6,3.6,1.0,0.2],[5.1,3.3,1.7,0.5],[4.8,3.4,1.9,0.2],[5.0,3.0,1.6,0.2],[5.0,3.4,1.6,0.4],[5.2,3.5,1.5,0.2],[5.2,3.4,1.4,0.2],[4.7,3.2,1.6,0.2],[4.8,3.1,1.6,0.2],[5.4,3.4,1.5,0.4],[5.2,4.1,1.5,0.1],[5.5,4.2,1.4,0.2],[4.9,3.1,1.5,0.2],[5.0,3.2,1.2,0.2],[5.5,3.5,1.3,0.2],[4.9,3.6,1.4,0.1],[4.4,3.0,1.3,0.2],[5.1,3.4,1.5,0.2],[5.0,3.5,1.3,0.3],[4.5,2.3,1.3,0.3],[4.4,3.2,1.3,0.2],[5.0,3.5,1.6,0.6],[5.1,3.8,1.9,0.4],[4.8,3.0,1.4,0.3],[5.1,3.8,1.6,0.2],[4.6,3.2,1.4,0.2],[5.3,3.7,1.5,0.2],[5.0,3.3,1.4,0.2],[7.0,3.2,4.7,1.4],[6.4,3.2,4.5,1.5],[6.9,3.1,4.9,1.5],[5.5,2.3,4.0,1.3],[6.5,2.8,4.6,1.5],[5.7,2.8,4.5,1.3],[6.3,3.3,4.7,1.6],[4.9,2.4,3.3,1.0],[6.6,2.9,4.6,1.3],[5.2,2.7,3.9,1.4],[5.0,2.0,3.5,1.0],[5.9,3.0,4.2,1.5],[6.0,2.2,4.0,1.0],[6.1,2.9,4.7,1.4],[5.6,2.9,3.6,1.3],[6.7,3.1,4.4,1.4],[5.6,3.0,4.5,1.5],[5.8,2.7,4.1,1.0],[6.2,2.2,4.5,1.5],[5.6,2.5,3.9,1.1],[5.9,3.2,4.8,1.8],[6.1,2.8,4.0,1.3],[6.3,2.5,4.9,1.5],[6.1,2.8,4.7,1.2],[6.4,2.9,4.3,1.3],[6.6,3.0,4.4,1.4],[6.8,2.8,4.8,1.4],[6.7,3.0,5.0,1.7],[6.0,2.9,4.5,1.5],[5.7,2.6,3.5,1.0],[5.5,2.4,3.8,1.1],[5.5,2.4,3.7,1.0],[5.8,2.7,3.9,1.2],[6.0,2.7,5.1,1.6],[5.4,3.0,4.5,1.5],[6.0,3.4,4.5,1.6],[6.7,3.1,4.7,1.5],[6.3,2.3,4.4,1.3],[5.6,3.0,4.1,1.3],[5.5,2.5,4.0,1.3],[5.5,2.6,4.4,1.2],[6.1,3.0,4.6,1.4],[5.8,2.6,4.0,1.2],[5.0,2.3,3.3,1.0],[5.6,2.7,4.2,1.3],[5.7,3.0,4.2,1.2],[5.7,2.9,4.2,1.3],[6.2,2.9,4.3,1.3],[5.1,2.5,3.0,1.1],[5.7,2.8,4.1,1.3],[6.3,3.3,6.0,2.5],[5.8,2.7,5.1,1.9],[7.1,3.0,5.9,2.1],[6.3,2.9,5.6,1.8],[6.5,3.0,5.8,2.2],[7.6,3.0,6.6,2.1],[4.9,2.5,4.5,1.7],[7.3,2.9,6.3,1.8],[6.7,2.5,5.8,1.8],[7.2,3.6,6.1,2.5],[6.5,3.2,5.1,2.0],[6.4,2.7,5.3,1.9],[6.8,3.0,5.5,2.1],[5.7,2.5,5.0,2.0],[5.8,2.8,5.1,2.4],[6.4,3.2,5.3,2.3],[6.5,3.0,5.5,1.8],[7.7,3.8,6.7,2.2],[7.7,2.6,6.9,2.3],[6.0,2.2,5.0,1.5],[6.9,3.2,5.7,2.3],[5.6,2.8,4.9,2.0],[7.7,2.8,6.7,2.0],[6.3,2.7,4.9,1.8],[6.7,3.3,5.7,2.1],[7.2,3.2,6.0,1.8],[6.2,2.8,4.8,1.8],[6.1,3.0,4.9,1.8],[6.4,2.8,5.6,2.1],[7.2,3.0,5.8,1.6],[7.4,2.8,6.1,1.9],[7.9,3.8,6.4,2.0],[6.4,2.8,5.6,2.2],[6.3,2.8,5.1,1.5],[6.1,2.6,5.6,1.4],[7.7,3.0,6.1,2.3],[6.3,3.4,5.6,2.4],[6.4,3.1,5.5,1.8],[6.0,3.0,4.8,1.8],[6.9,3.1,5.4,2.1],[6.7,3.1,5.6,2.4],[6.9,3.1,5.1,2.3],[5.8,2.7,5.1,1.9],[6.8,3.2,5.9,2.3],[6.7,3.3,5.7,2.5],[6.7,3.0,5.2,2.3],[6.3,2.5,5.0,1.9],[6.5,3.0,5.2,2.0],[6.2,3.4,5.4,2.3],[5.9,3.0,5.1,1.8]];   // las 150 flores de load_iris(): [sépalo largo, sépalo ancho, pétalo largo, pétalo ancho] en cm
+  const ESPECIE = IRIS.map(function (f, i) { return Math.floor(i / 50); });
+
+  (function () { // figura: la partición 90/30/30 con el orden de default_rng(0).permutation(150)
+    const ORDEN = [71,108,54,118,130,52,64,110,119,42,87,72,116,85,5,91,53,16,39,123,106,98,99,97,102,13,129,140,74,134,136,148,147,1,84,2,132,11,37,122,93,131,23,139,48,38,36,68,20,145,34,10,27,50,124,25,43,144,8,117,44,9,111,92,22,19,125,90,142,126,88,4,55,75,17,80,3,83,109,15,100,30,66,35,107,81,137,28,82,18,6,67,65,94,24,133,57,21,105,114,103,47,0,60,70,62,45,86,63,26,51,101,112,49,128,146,41,40,96,135,61,12,79,141,32,56,89,46,58,14,73,138,143,115,31,104,77,76,7,149,69,113,127,121,78,120,59,29,33,95];
+    const p = new Viz.Plot2D('#fig-particion', { xmin: 0, xmax: 30, ymin: 0.8, ymax: 5.6, height: 200, axes: false, grid: false });
+    p.draw = function (q) {
+      ORDEN.forEach(function (idx, k) {
+        const fila = Math.floor(k / 30), col = k % 30;
+        q.rect(col + 0.1, 4 - fila + 0.1, 0.8, 0.8, { color: ESPECIE[idx], fill: ESPECIE[idx], fillAlpha: 0.8, width: 0 });
+      });
+      q.line(0, 1.95, 30, 1.95, { color: 'texto', width: 1.5 }); q.line(0, 0.95, 30, 0.95, { color: 'texto', width: 1.5 });
+      q.text('entrenamiento (90)', 15, 5.4, { size: 12, bold: true }); q.text('validación (30) ↑ · prueba (30) ↓', 15, 1.45, { size: 11, bg: true });
+    };
+    p.legend([{ label: 'setosa', color: 0, punto: true }, { label: 'versicolor', color: 1, punto: true }, { label: 'virginica', color: 2, punto: true }]);
+  })();
+
+  (function () { // Lab 1: unidades y normalización (flores 0 y 100, sépalo largo y pétalo largo)
+    const fac = { cm: 1, m: 0.01, mm: 10 };
+    let uS = 'cm', uP = 'cm', norm = false;
+    const p = new Viz.Plot2D('#lab-escala-lienzo', { xmin: 0, xmax: 10, ymin: 0, ymax: 10, height: 320, xlabel: 'largo del sépalo', ylabel: 'largo del pétalo' });
+    const panel = Viz.panel('#lab-escala-panel');
+    panel.select({ label: 'Unidades del sépalo', options: [['cm', 'centímetros'], ['m', 'metros'], ['mm', 'milímetros']], value: 'cm', onChange: function (v) { uS = v; pintar(); } });
+    panel.select({ label: 'Unidades del pétalo', options: [['cm', 'centímetros'], ['m', 'metros'], ['mm', 'milímetros']], value: 'cm', onChange: function (v) { uP = v; pintar(); } });
+    panel.checkbox({ label: 'Normalizar (con las 150 flores)', value: false, onChange: function (v) { norm = v; pintar(); } });
+    const lec = panel.readouts([['d', 'Distancia flor 0 – flor 100'], ['dx', 'Diferencia en sépalo'], ['dy', 'Diferencia en pétalo']]);
+    let pts = [];
+    function datos() {
+      let xs = IRIS.map(function (f) { return f[0] * fac[uS]; }), ys = IRIS.map(function (f) { return f[2] * fac[uP]; });
+      if (norm) {
+        const mx = Num.mean(xs), sx = Math.sqrt(Num.mean(xs.map(function (v) { return (v - mx) * (v - mx); })));
+        const my = Num.mean(ys), sy = Math.sqrt(Num.mean(ys.map(function (v) { return (v - my) * (v - my); })));
+        xs = xs.map(function (v) { return (v - mx) / sx; }); ys = ys.map(function (v) { return (v - my) / sy; });
+      }
+      return xs.map(function (x, i) { return [x, ys[i]]; });
+    }
+    function pintar() {
+      pts = datos();
+      const xs = pts.map(function (q) { return q[0]; }), ys = pts.map(function (q) { return q[1]; });
+      const x0 = Math.min.apply(null, xs), x1 = Math.max.apply(null, xs), y0 = Math.min.apply(null, ys), y1 = Math.max.apply(null, ys);
+      const mx = (x1 - x0) * 0.08 || 1, my = (y1 - y0) * 0.08 || 1;
+      const a = pts[0], b = pts[100], dx = Math.abs(a[0] - b[0]), dy = Math.abs(a[1] - b[1]);
+      lec.set('d', Curso.fmt(Math.hypot(dx, dy), 4)); lec.set('dx', Curso.fmt(dx, 3)); lec.set('dy', Curso.fmt(dy, 3));
+      p.setView(x0 - mx, x1 + mx, y0 - my, y1 + my);
+    }
+    p.draw = function (q) {
+      pts.forEach(function (v, i) { q.point(v[0], v[1], { r: 3, color: ESPECIE[i], alpha: 0.75, borde: false }); });
+      q.line(pts[0][0], pts[0][1], pts[100][0], pts[100][1], { color: 'texto', width: 2 });
+      q.point(pts[0][0], pts[0][1], { r: 6, color: 'rojo', label: 'flor 0' });
+      q.point(pts[100][0], pts[100][1], { r: 6, color: 'rojo', label: 'flor 100' });
+    };
+    pintar();
+  })();
+
+  (function () { // Lab 2: desequilibrio
+    let enfermos = 10;
+    const N = 1000, NPRU = 100, REP = 1000;
+    const p = new Viz.Plot2D('#lab-desequilibrio-lienzo', { xmin: -0.5, xmax: 20.5, ymin: 0, ymax: 1000, height: 280, xlabel: 'enfermos en la prueba', ylabel: 'particiones (de 1000)', xticks: 2 });
+    const panel = Viz.panel('#lab-desequilibrio-panel');
+    panel.slider({ label: 'Enfermos de 1000', min: 1, max: 100, step: 1, value: enfermos, onChange: function (v) { enfermos = v; pintar(); } });
+    panel.buttons([{ label: 'Repetir con otro azar', onClick: function () { semilla++; pintar(); } }]);
+    const lec = panel.readouts([['cero', 'Particiones sin ningún enfermo'], ['estr', 'Enfermos en prueba estratificada']]);
+    let semilla = 1, hist = [];
+    function pintar() {
+      const r = Num.rng(semilla);
+      const cuentas = new Array(NPRU + 1).fill(0);
+      for (let k = 0; k < REP; k++) {
+        // sacar 100 pacientes al azar sin repetir y contar los enfermos (índices 0..enfermos-1)
+        let quedan = N, enfQuedan = enfermos, c = 0;
+        for (let j = 0; j < NPRU; j++) { if (r() < enfQuedan / quedan) { c++; enfQuedan--; } quedan--; }
+        cuentas[c]++;
+      }
+      hist = cuentas;
+      const estr = Math.round(NPRU * enfermos / N);
+      lec.set('cero', (cuentas[0] / REP).toFixed(3)); lec.set('estr', String(estr));
+      const xmax = Math.max(10, Math.ceil(2.2 * enfermos / 10) + 2);
+      p.setView(-0.5, xmax + 0.5, 0, Math.max(100, Math.max.apply(null, cuentas) * 1.1));
+    }
+    p.draw = function (q) {
+      const xs = [], hs = [];
+      hist.forEach(function (h, i) { if (h) { xs.push(i); hs.push(h); } });
+      q.bars(xs, hs, 0.7, { color: 0 });
+      q.vline(Math.round(NPRU * enfermos / N), { color: 'rojo', width: 2 });
+    };
+    pintar();
+  })();
+});
+</script>
+</body>
+</html>

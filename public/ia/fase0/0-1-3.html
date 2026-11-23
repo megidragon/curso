@@ -1,0 +1,618 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ia-0.1.3 NumPy: vectores y matrices en código · Redes neuronales e IA</title>
+<link rel="stylesheet" href="../../assets/css/curso.css">
+<script src="../../assets/js/cursos/ia-data.js"></script>
+<script src="../../assets/js/core.js"></script>
+<script src="../../assets/js/num.js"></script>
+<script src="../../assets/js/viz.js"></script>
+<script src="../../assets/js/quiz.js"></script>
+<script src="../../assets/quiz/ia/0-1-3.js"></script>
+<style>
+  .tabla-ejes td.marcada { background: var(--primary-bg); font-weight: 650; }
+  .tabla-ejes td.res, .tabla-ejes th.res { color: var(--primary); font-weight: 700; }
+</style>
+</head>
+<body data-id="ia-0.1.3" data-root="../..">
+<main class="contenido">
+<article class="ancho leccion">
+  <header class="leccion-cabecera">
+    <h1>NumPy: vectores y matrices en código</h1>
+    <p class="subtitulo">En una frase: guardar muchos números en una tabla con forma y operar con toda la tabla de golpe, sin escribir bucles.</p>
+    <div class="chips"><span class="chip">⏱ 3 h</span><span class="chip">Nivel: inicial</span><span class="chip">Necesitas: <a href="0-1-2.html">ia-0.1.2</a> (listas, índices, trozos, <code>for</code> e <code>import</code>)</span></div>
+  </header>
+  <section class="objetivos"><h2>Al terminar sabrás</h2><ul>
+    <li>Crear arrays de NumPy y leer su forma (<code>shape</code>), que es lo primero que hay que mirar.</li>
+    <li>Operar elemento a elemento y aprovechar la difusión (<em>broadcasting</em>) para combinar arrays de formas distintas.</li>
+    <li>Sacar filas, columnas y trozos de una tabla, y calcular sumas y medias por filas o por columnas con <code>axis</code>.</li>
+    <li>Cambiar la forma de un array con <code>reshape</code> y generar números aleatorios repetibles con una semilla.</li>
+    <li>Explicar, con una medida real, por qué «vectorizar» es mucho más rápido que un bucle.</li>
+  </ul></section>
+
+  <section class="etapa" id="para-que" data-corto="¿Para qué?"><h2>¿Para qué sirve?</h2>
+    <p>Una fotografía en blanco y negro de un móvil tiene millones de puntos. Cada punto (cada <strong>píxel</strong>) es un número que dice lo claro que es. Si quieres hacer el negativo de la foto tienes que cambiar cada uno de esos números. Y una red neuronal que reconoce imágenes hace cosas así, multiplicar y sumar millones de números, para cada imagen, miles de veces mientras aprende.</p>
+    <p>Con lo que sabes, escribirías un bucle <code>for</code> que recorre los píxeles uno a uno. Funciona, pero en Python es lento: en esta clase lo cronometrarás y verás que tarda decenas de veces más de lo necesario. Hace falta una herramienta que guarde los números como una tabla con filas y columnas, y que haga la misma operación con toda la tabla a la vez.</p>
+    <p>Esa herramienta es <strong>NumPy</strong>. Al final de la clase harás el negativo de una imagen con una sola resta, calcularás las medias de una tabla de notas por alumno y por asignatura en una línea, y sabrás cuánto tiempo te ahorras.</p>
+  </section>
+
+  <section class="etapa" id="idea" data-corto="La idea"><h2>La idea, sin fórmulas</h2>
+    <p>Piensa en una hoja de cálculo o en una huevera. Una lista de Python es como una bolsa en la que caben cosas de cualquier tipo, una detrás de otra. Un <strong>array</strong> de NumPy se parece más a una huevera: tiene un número fijo de huecos colocados en filas y columnas, y todos los huecos contienen lo mismo (números del mismo tipo). Como su forma es regular, se puede hacer algo con <em>toda</em> la huevera a la vez: «pinta todos los huevos», «multiplica todos los números por 2».</p>
+    <figure class="figura"><div id="fig-imagen"></div><figcaption>Una imagen de 8 × 8 píxeles. Cada casilla es un número entre 0 (negro) y 255 (blanco); el número de cada casilla está escrito encima. Para el ordenador, la imagen <em>es</em> esa tabla.</figcaption></figure>
+    <p><strong>Un ejemplo diminuto, a mano.</strong> Tenemos tres píxeles en fila: 0, 128 y 255 (negro, gris y blanco). El negativo de cada uno es 255 menos su valor: $255 - 0 = 255$, $255 - 128 = 127$ y $255 - 255 = 0$. El negro pasa a blanco, el blanco a negro y el gris se queda casi igual. Con un bucle harías tres restas, una por píxel. Con NumPy escribes una sola: <code>255 - pixeles</code>, y NumPy hace las tres (o los tres millones) por ti.</p>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">NumPy</span></div>
+      <p><strong>Qué es:</strong> la biblioteca de Python para calcular con tablas de números. Se instala con <code>pip</code> (lo hiciste en la <a href="0-1-1.html">clase ia-0.1.1</a>) y se importa con <code>import numpy as np</code>. <strong>Ejemplo:</strong> <code>np.array([1, 2, 3]) * 2</code> da <code>[2 4 6]</code>. <strong>Por qué importa aquí:</strong> casi todo el código de IA del curso, y las bibliotecas que usaremos después, se apoya en NumPy.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Array</span></div>
+      <p><strong>Qué es:</strong> una tabla de números del mismo tipo, con una o más dimensiones. Con una dimensión es una fila de números (un <strong>vector</strong>); con dos, una tabla de filas y columnas (una <strong>matriz</strong>). <strong>Ejemplo:</strong> <code>np.array([[1, 2], [3, 4]])</code> es una matriz de 2 filas y 2 columnas. <strong>Por qué importa aquí:</strong> los datos, las imágenes y los modelos de IA se guardan en arrays. Las matemáticas de vectores y matrices las verás en la <a href="0-2-1.html">clase ia-0.2.1</a>; aquí solo los usamos como tablas.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Forma (shape)</span></div>
+      <p><strong>Qué es:</strong> cuántos elementos tiene un array en cada dimensión, escrito entre paréntesis. <strong>Ejemplo:</strong> una tabla de 4 alumnos por 3 asignaturas tiene forma <code>(4, 3)</code>; una fila de 4 números, forma <code>(4,)</code> (la coma indica que solo hay una dimensión). <strong>Por qué importa aquí:</strong> la mayoría de los errores al programar IA son errores de forma: dos arrays que no encajan. Por eso en el curso se comenta la forma de cada array.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Píxel</span></div>
+      <p><strong>Qué es:</strong> cada uno de los puntos de una imagen digital. En una imagen en escala de grises es un solo número que dice lo claro que es. Es habitual guardarlo con 8 bits, lo que da valores de 0 (negro) a 255 (blanco). <strong>Ejemplo:</strong> 128 es un gris medio. <strong>Por qué importa aquí:</strong> las redes que reconocen imágenes reciben exactamente esto, una tabla de números.</p></div>
+  </section>
+
+  <section class="etapa" id="paso-a-paso" data-corto="Paso a paso"><h2>Paso a paso</h2>
+    <h3 id="s31">3.1 Crear un array y mirar su forma</h3>
+    <p><strong>La pregunta:</strong> ¿cómo paso de una lista de Python a un array? Con <code>np.array(lista)</code>. Un array tiene, entre otros, dos datos que conviene mirar siempre:</p>
+    <ul>
+      <li><code>a.shape</code>, su forma. Fíjate en que se escribe sin paréntesis detrás: no es una función que se llama, sino un dato que el array lleva guardado (un <strong>atributo</strong>).</li>
+      <li><code>a.dtype</code>, el tipo de <em>todos</em> sus elementos. Si escribes números enteros, NumPy usa <code>int64</code> (enteros de 64 bits); si hay algún decimal, <code>float64</code> (decimales de 64 bits). Todos los elementos de un array comparten tipo.</li>
+    </ul>
+    <p>Para tablas se escribe una lista de filas, cada una entre corchetes: <code>np.array([[1, 2, 3], [4, 5, 6]])</code> tiene 2 filas y 3 columnas, forma <code>(2, 3)</code>. El primer número de la forma es siempre el de filas.</p>
+    <p><strong>Cálculo a mano.</strong> ¿Qué forma tiene <code>np.array([[1, 2], [3, 4], [5, 6]])</code>? Hay tres listas internas (tres filas) con dos números cada una (dos columnas): <code>(3, 2)</code>. En total, $3 \times 2 = 6$ números.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿qué forma tiene <code>np.array([5, 6, 7])</code>? ¿Y una imagen de 28 píxeles de alto por 28 de ancho?</summary><div><p><code>(3,)</code>: una sola dimensión con 3 elementos. La imagen: <code>(28, 28)</code>, con $28 \times 28 = 784$ números.</p></div></details>
+
+    <h3 id="s32">3.2 Operaciones elemento a elemento</h3>
+    <p><strong>La pregunta:</strong> ¿qué hace <code>a + b</code> si <code>a</code> y <code>b</code> son arrays? Opera <strong>elemento a elemento</strong>: suma el primero con el primero, el segundo con el segundo, y así. Lo mismo con <code>-</code>, <code>*</code>, <code>/</code>, <code>**</code> y las comparaciones (<code>&gt;</code>, <code>==</code>…). Las funciones de NumPy como <code>np.sqrt</code> (raíz cuadrada) también se aplican a cada elemento.</p>
+    <p><strong>Cálculo a mano.</strong> Con <code>a = [2, 4, 6, 8]</code> y <code>b = [1, 0.5, 2, 1]</code>: <code>a * b</code> es $[2 \cdot 1,\ 4 \cdot 0.5,\ 6 \cdot 2,\ 8 \cdot 1] = [2, 2, 12, 8]$. Y <code>a &gt; 5</code> es <code>[False, False, True, True]</code>.</p>
+    <p>Cuidado: con listas normales de Python, <code>*</code> hace otra cosa. <code>[1, 2] * 2</code> no dobla los números: repite la lista, <code>[1, 2, 1, 2]</code>. Lo verás en el bloque 3.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿qué da <code>np.array([1, 2, 3]) ** 2</code>?</summary><div><p>El cuadrado de cada elemento: <code>[1 4 9]</code>.</p></div></details>
+
+    <h3 id="s33">3.3 Seleccionar filas, columnas y trozos</h3>
+    <p><strong>La pregunta:</strong> ¿cómo saco un dato, una fila o una columna de una tabla? Con corchetes y una coma que separa la fila de la columna: <code>notas[fila, columna]</code>. Como en las listas, se empieza a contar en 0 y los trozos <code>inicio:fin</code> no incluyen el <code>fin</code>. Un <code>:</code> solo significa «todas».</p>
+    <div class="tabla-scroll"><table class="tabla-datos"><thead><tr><th>Se escribe</th><th>Significa</th><th>Forma del resultado</th></tr></thead><tbody>
+      <tr><td><code>notas[2, 0]</code></td><td>fila 2, columna 0: un solo número</td><td>un número</td></tr>
+      <tr><td><code>notas[1]</code></td><td>la fila 1 entera</td><td><code>(3,)</code></td></tr>
+      <tr><td><code>notas[:, 1]</code></td><td>todas las filas, columna 1: la columna entera</td><td><code>(4,)</code></td></tr>
+      <tr><td><code>notas[1:3, :2]</code></td><td>filas 1 y 2, columnas 0 y 1</td><td><code>(2, 2)</code></td></tr>
+    </tbody></table></div>
+    <p><strong>Cálculo a mano.</strong> Usaremos esta tabla de notas inventada (filas: Ana, Luis, Marta, Pablo; columnas: Matemáticas, Lengua, Ciencias):</p>
+    <div class="tabla-scroll"><table class="tabla-datos"><thead><tr><th></th><th>Mat. (col. 0)</th><th>Len. (col. 1)</th><th>Cie. (col. 2)</th></tr></thead><tbody>
+      <tr><th>Ana (fila 0)</th><td>7.0</td><td>6.5</td><td>8.0</td></tr>
+      <tr><th>Luis (fila 1)</th><td>4.0</td><td>5.5</td><td>3.5</td></tr>
+      <tr><th>Marta (fila 2)</th><td>9.0</td><td>8.5</td><td>9.5</td></tr>
+      <tr><th>Pablo (fila 3)</th><td>6.0</td><td>7.0</td><td>5.0</td></tr>
+    </tbody></table></div>
+    <p><code>notas[2, 0]</code> es la nota de Marta en Matemáticas, 9.0. <code>notas[:, 1]</code> son las cuatro notas de Lengua: 6.5, 5.5, 8.5 y 7.0.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿qué es <code>notas[3, 1]</code>?</summary><div><p>Fila 3 (Pablo), columna 1 (Lengua): 7.0.</p></div></details>
+
+    <h3 id="s34">3.4 Sumas y medias por ejes</h3>
+    <p><strong>La pregunta:</strong> ¿cómo calculo la media de cada alumno, o la de cada asignatura? <code>notas.mean()</code> da la media de todos los números. Para hacerlo por filas o por columnas se indica el <strong>eje</strong> (en inglés, <em>axis</em>):</p>
+    <ul>
+      <li><code>axis=0</code> recorre las <strong>filas</strong> hacia abajo y las «aplasta»: queda <strong>un resultado por columna</strong>. Con nuestra tabla, una media por asignatura, forma <code>(3,)</code>.</li>
+      <li><code>axis=1</code> recorre las <strong>columnas</strong> hacia la derecha: queda <strong>un resultado por fila</strong>. Una media por alumno, forma <code>(4,)</code>.</li>
+    </ul>
+    <p>Truco para recordarlo: el eje que indicas es el que <em>desaparece</em> de la forma. La forma es <code>(4, 3)</code>; con <code>axis=0</code> desaparece el 4 y queda <code>(3,)</code>; con <code>axis=1</code> desaparece el 3 y queda <code>(4,)</code>. Lo mismo vale para <code>sum</code>, <code>max</code> y <code>min</code>.</p>
+    <p><strong>Cálculo a mano.</strong> Media de Matemáticas (columna 0, parte del resultado con <code>axis=0</code>): $(7 + 4 + 9 + 6)/4 = 26/4 = 6.5$. Media de Ana (fila 0, parte del resultado con <code>axis=1</code>): $(7 + 6.5 + 8)/3 = 21.5/3 \approx 7.17$.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿qué forma tiene <code>notas.sum(axis=1)</code> y qué vale su primer elemento?</summary><div><p>Forma <code>(4,)</code>, una suma por alumno. La primera es la de Ana: $7 + 6.5 + 8 = 21.5$.</p></div></details>
+
+    <h3 id="s35">3.5 Difusión (<em>broadcasting</em>)</h3>
+    <p><strong>La pregunta:</strong> ¿qué pasa si opero arrays de formas distintas? A veces NumPy sabe «estirar» el pequeño para que encaje con el grande. A eso se le llama <strong>difusión</strong>. El caso más simple es un número suelto: en <code>255 - cara</code>, el 255 se usa con cada píxel.</p>
+    <p>La regla general, según la documentación de NumPy: se comparan las formas <strong>empezando por la derecha</strong>; dos tamaños encajan si son <strong>iguales</strong> o si uno de ellos es <strong>1</strong> (o falta). Si no encajan, NumPy se detiene con <code>ValueError: operands could not be broadcast together</code>.</p>
+    <ul>
+      <li><code>(4, 3)</code> y <code>(3,)</code>: a la derecha, 3 y 3, iguales. Al <code>(3,)</code> le falta la dimensión de la izquierda, así que se repite en cada una de las 4 filas. <strong>Encajan.</strong></li>
+      <li><code>(4, 3)</code> y <code>(4,)</code>: a la derecha, 3 y 4, distintos y ninguno es 1. <strong>No encajan.</strong></li>
+      <li><code>(4, 3)</code> y <code>(4, 1)</code>: a la derecha, 3 y 1 (el 1 se estira); después, 4 y 4. <strong>Encajan</strong>: el valor de cada fila se repite en sus 3 columnas.</li>
+    </ul>
+    <p><strong>Cálculo a mano.</strong> Sumamos <code>[0.5, 0, 1]</code> (un punto extra por asignatura) a la tabla de notas. La fila de Ana, <code>[7, 6.5, 8]</code>, pasa a $[7.5,\ 6.5,\ 9]$. La de Luis, <code>[4, 5.5, 3.5]</code>, a $[4.5,\ 5.5,\ 4.5]$. El mismo vector se suma a cada fila.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿encajan las formas <code>(28, 28)</code> y <code>(28,)</code>? ¿Y <code>(2, 5)</code> y <code>(2,)</code>?</summary><div><p>La primera sí (28 y 28 a la derecha). La segunda no: a la derecha hay un 5 y un 2.</p></div></details>
+
+    <h3 id="s36">3.6 Cambiar la forma con <code>reshape</code></h3>
+    <p><strong>La pregunta:</strong> ¿puedo colocar los mismos números con otra forma? Sí: <code>a.reshape(filas, columnas)</code> los reparte de nuevo, leyendo fila a fila. La condición es que el número total de elementos no cambie. Una de las dimensiones puede ser <code>-1</code>, que significa «calcúlala tú a partir de las demás».</p>
+    <p>Para fabricar arrays de prueba es útil <code>np.arange(n)</code>, que crea los enteros de 0 a <code>n - 1</code> (como <code>range</code>, pero en forma de array).</p>
+    <p><strong>Cálculo a mano.</strong> <code>np.arange(12)</code> tiene 12 elementos. Se puede reorganizar como <code>(3, 4)</code>, <code>(4, 3)</code>, <code>(2, 6)</code>, <code>(6, 2)</code>, <code>(12, 1)</code>… pero no como <code>(5, 2)</code>, porque $5 \times 2 = 10 \neq 12$. Con <code>reshape(2, -1)</code>, NumPy calcula $12 / 2 = 6$ columnas.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: una imagen de forma <code>(28, 28)</code> se «aplana» con <code>reshape(-1)</code>. ¿Qué forma queda?</summary><div><p><code>(784,)</code>: los $28 \times 28 = 784$ píxeles en una sola fila. Así se preparan las imágenes para algunas redes neuronales.</p></div></details>
+
+    <h3 id="s37">3.7 Números aleatorios con semilla</h3>
+    <p><strong>La pregunta:</strong> ¿cómo genero datos de prueba al azar y obtengo siempre los mismos? Con un <strong>generador</strong> de números aleatorios. <code>rng = np.random.default_rng(42)</code> crea uno con la <strong>semilla</strong> 42; <code>rng.integers(1, 7, size=10)</code> da 10 enteros del 1 al 6 (el 7, como siempre, no entra) y <code>rng.random(3)</code> da 3 decimales entre 0 y 1 (el 1 no entra).</p>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Semilla</span></div>
+      <p><strong>Qué es:</strong> el número con el que arranca el generador. Los números que produce parecen al azar, pero salen de un cálculo: con la misma semilla, la secuencia es siempre la misma. <strong>Ejemplo:</strong> dos generadores creados con <code>default_rng(42)</code> dan los mismos «dados». <strong>Por qué importa aquí:</strong> el entrenamiento de un modelo usa mucho azar; con semilla fija, tú obtienes exactamente los números de la clase. La documentación de NumPy avisa de que la secuencia puede cambiar entre versiones de NumPy.</p></div>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿qué valores puede dar <code>rng.integers(0, 2, size=5)</code>?</summary><div><p>Cinco números, cada uno 0 o 1 (el 2 no entra). Es como lanzar cinco monedas.</p></div></details>
+
+    <h3 id="s38">3.8 Por qué vectorizar es tan rápido</h3>
+    <p><strong>La pregunta:</strong> si un bucle y NumPy dan lo mismo, ¿por qué usar NumPy? Por la velocidad. Escribir una operación sobre un array entero, sin bucle, se llama <strong>vectorizar</strong>. La documentación de NumPy lo explica así: el bucle sigue existiendo, pero se ejecuta «por detrás» en código C ya compilado y optimizado, sin el coste que tiene cada vuelta de un bucle de Python. Cada vuelta de un bucle de Python lleva trabajo extra del intérprete (averiguar de qué tipo es cada número, crear el resultado…); NumPy sabe de antemano que todos los elementos son del mismo tipo y se ahorra ese trabajo.</p>
+    <p><strong>Cálculo a mano (de tiempos).</strong> Si cada vuelta de un bucle de Python costara unos 100 nanosegundos, sumar un millón de números llevaría $10^6 \times 100 \cdot 10^{-9} = 0.1$ segundos. Esto es solo una cuenta para hacerse una idea; el tiempo real depende de tu ordenador, y lo mediremos en el bloque 10.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿cambia el <em>resultado</em> al vectorizar?</summary><div><p>No: la suma es la misma (como mucho cambian las últimas cifras decimales por el orden en que se suma). Solo cambia el tiempo.</p></div></details>
+  </section>
+
+  <section class="etapa" id="python" data-corto="Python"><h2>Hazlo en Python</h2>
+    <p>El código completo de la clase está en <a href="../codigo/0-1-3.py" download>0-1-3.py</a>. Necesitas NumPy y, para el bloque 8, Matplotlib, instalados en tu entorno virtual (<a href="0-1-1.html">clase ia-0.1.1</a>).</p>
+
+    <div class="bloque-py" data-bloque="1" data-titulo="Crear un array">
+      <p>Convertimos una lista en array y le preguntamos su tipo, su forma y el tipo de sus elementos. Esperamos forma <code>(4,)</code>.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import numpy as np                     # el apodo «np» es la costumbre de todo el mundo
+
+lista = [2.0, 4.0, 6.0, 8.0]           # una lista normal de Python
+a = np.array(lista)                    # el mismo contenido, como array de NumPy; forma: (4,)
+print(a)
+print(type(a))
+print(a.shape)                         # la forma: 4 elementos en una sola fila
+print(a.dtype)                         # el tipo de todos sus elementos
+print(a[0], a[-1], a[1:3])             # se indexa y se trocea como una lista</code></pre>
+<pre class="salida">[2. 4. 6. 8.]
+&lt;class 'numpy.ndarray'&gt;
+(4,)
+float64
+2.0 8.0 [4. 6.]</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> NumPy muestra el array sin comas y con los decimales abreviados (<code>2.</code> es 2.0). Su tipo es <code>numpy.ndarray</code> (<em>n-dimensional array</em>, array de n dimensiones), su forma <code>(4,)</code> y sus elementos son <code>float64</code>. Los índices y trozos funcionan como en las listas.</p>
+    </div>
+
+    <div class="bloque-py" data-bloque="2" data-titulo="Operaciones elemento a elemento">
+      <p>Un número por un array, dos arrays entre sí, una raíz y una comparación. Todo elemento a elemento, sin bucles.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>b = np.array([1.0, 0.5, 2.0, 1.0])     # forma: (4,)
+print(a * 2)                           # cada elemento por 2
+print(a + b)                           # elemento a elemento: 2+1, 4+0.5, ...
+print(a * b)                           # 2*1, 4*0.5, 6*2, 8*1
+print(np.sqrt(a))                      # la raíz de cada elemento
+print(a &gt; 5)                           # una comparación también va elemento a elemento</code></pre>
+<pre class="salida">[ 4.  8. 12. 16.]
+[3.  4.5 8.  9. ]
+[ 2.  2. 12.  8.]
+[1.41421356 2.         2.44948974 2.82842712]
+[False False  True  True]</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> <code>a * b</code> da <code>[2, 2, 12, 8]</code>, como en el cálculo a mano del apartado 3.2. La raíz se aplica a cada número (la de 4 es exactamente 2). La comparación da un array de <code>True</code>/<code>False</code>, uno por elemento.</p>
+    </div>
+
+    <div class="bloque-py" data-bloque="3" data-titulo="Lo mismo con un bucle, para comparar">
+      <p>El producto elemento a elemento, hecho «desde cero» con un bucle sobre listas normales. Y una trampa típica: multiplicar una lista por 2.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>lista_b = [1.0, 0.5, 2.0, 1.0]         # los números de b, en una lista normal
+producto = []
+for i in range(len(lista)):            # recorremos las posiciones 0, 1, 2, 3
+    producto.append(lista[i] * lista_b[i])
+print(producto)
+print(lista * 2)                       # ¡ojo! con una lista, «* 2» la repite</code></pre>
+<pre class="salida">[2.0, 2.0, 12.0, 8.0]
+[2.0, 4.0, 6.0, 8.0, 2.0, 4.0, 6.0, 8.0]</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> el bucle da los mismos números que <code>a * b</code>, pero con cuatro líneas en lugar de una. Y <code>lista * 2</code> no dobla nada: repite la lista. Si un resultado te sale con el doble de elementos de lo esperado, comprueba si tienes una lista donde querías un array.</p>
+    </div>
+
+    <div class="bloque-py" data-bloque="4" data-titulo="Una tabla: alumnos por asignaturas">
+      <p>La tabla de notas del apartado 3.3 como array de forma <code>(4, 3)</code>, y las cuatro formas de seleccionar de la tabla.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code># filas: Ana, Luis, Marta, Pablo · columnas: Matemáticas, Lengua, Ciencias (datos inventados)
+notas = np.array([[7.0, 6.5, 8.0],
+                  [4.0, 5.5, 3.5],
+                  [9.0, 8.5, 9.5],
+                  [6.0, 7.0, 5.0]])    # forma: (4, 3)
+print(notas.shape)
+print(notas[2, 0])                     # fila 2 (Marta), columna 0 (Matemáticas)
+print(notas[1])                        # la fila 1 entera: las notas de Luis
+print(notas[:, 1])                     # la columna 1 entera: todas las notas de Lengua
+print(notas[1:3, :2])                  # filas 1 y 2, columnas 0 y 1; forma: (2, 2)</code></pre>
+<pre class="salida">(4, 3)
+9.0
+[4.  5.5 3.5]
+[6.5 5.5 8.5 7. ]
+[[4.  5.5]
+ [9.  8.5]]</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> Marta en Matemáticas, 9.0. La fila de Luis, <code>[4, 5.5, 3.5]</code>. La columna de Lengua, <code>[6.5, 5.5, 8.5, 7]</code>. Y el trozo de filas 1–2 y columnas 0–1 es una tabla de 2 × 2.</p>
+    </div>
+
+    <div class="bloque-py" data-bloque="5" data-titulo="Sumas y medias por ejes">
+      <p>La media global, por alumno (<code>axis=1</code>) y por asignatura (<code>axis=0</code>), la suma por asignatura y la mejor nota de cada alumno.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>print(notas.mean())                    # la media de los 12 números
+print(notas.mean(axis=1))              # una media por fila: la de cada alumno; forma: (4,)
+print(notas.mean(axis=0))              # una media por columna: la de cada asignatura; forma: (3,)
+print(notas.sum(axis=0))               # la suma de cada columna
+print(notas.max(axis=1))               # la mejor nota de cada alumno</code></pre>
+<pre class="salida">6.625
+[7.16666667 4.33333333 9.         6.        ]
+[6.5   6.875 6.5  ]
+[26.  27.5 26. ]
+[8.  5.5 9.5 7. ]</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la media global es 6.625. Por alumno salen 4 números: Ana 7.17, Luis 4.33, Marta 9 y Pablo 6. Por asignatura salen 3: Matemáticas 6.5, como en el cálculo a mano; Lengua 6.875; Ciencias 6.5. El eje indicado es el que desaparece de la forma <code>(4, 3)</code>.</p>
+    </div>
+
+    <div class="bloque-py" data-bloque="6" data-titulo="Difusión (broadcasting)">
+      <p>Dos usos de la difusión: sumar un punto extra distinto por asignatura y restar a cada nota la media de su asignatura.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>extra = np.array([0.5, 0.0, 1.0])      # un punto extra distinto por asignatura; forma: (3,)
+print(notas + extra)                   # (4, 3) + (3,): se suma a cada fila
+media_asig = notas.mean(axis=0)        # forma: (3,)
+print(notas - media_asig)              # cuánto se aleja cada nota de la media de su asignatura</code></pre>
+<pre class="salida">[[ 7.5  6.5  9. ]
+ [ 4.5  5.5  4.5]
+ [ 9.5  8.5 10.5]
+ [ 6.5  7.   6. ]]
+[[ 0.5   -0.375  1.5  ]
+ [-2.5   -1.375 -3.   ]
+ [ 2.5    1.625  3.   ]
+ [-0.5    0.125 -1.5  ]]</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> el vector <code>[0.5, 0, 1]</code> se ha sumado a cada fila (la de Ana es <code>[7.5, 6.5, 9]</code>, como a mano). En la segunda tabla, un número positivo indica que esa nota está por encima de la media de su asignatura: Marta está por encima en todo; Luis, por debajo en todo. Restar la media de cada columna es un paso que se hace muy a menudo al preparar datos para un modelo.</p>
+    </div>
+
+    <div class="bloque-py" data-bloque="7" data-titulo="Cambiar la forma con reshape">
+      <p>Doce números en una fila, recolocados como tabla de 3 × 4, y las formas que salen con otras opciones.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>c = np.arange(12)                      # los enteros del 0 al 11; forma: (12,)
+print(c)
+m = c.reshape(3, 4)                    # los mismos 12 números en 3 filas y 4 columnas
+print(m)
+print(m.shape, c.reshape(4, 3).shape, c.reshape(2, -1).shape)   # -1: «calcúlalo tú»</code></pre>
+<pre class="salida">[ 0  1  2  3  4  5  6  7  8  9 10 11]
+[[ 0  1  2  3]
+ [ 4  5  6  7]
+ [ 8  9 10 11]]
+(3, 4) (4, 3) (2, 6)</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> <code>reshape(3, 4)</code> rellena la tabla fila a fila: la primera fila es 0, 1, 2, 3. Con <code>(2, -1)</code>, NumPy calculó que hacían falta 6 columnas.</p>
+    </div>
+
+    <div class="bloque-py" data-bloque="8" data-titulo="Una imagen es una tabla de números">
+      <p>Una cara sonriente de 8 × 8 píxeles escrita a mano. <code>dtype=np.uint8</code> pide enteros sin signo de 8 bits (de 0 a 255), el tipo habitual de las imágenes. Para verla usamos dos funciones de Matplotlib, la biblioteca de gráficas que presentaremos con calma en la <a href="0-1-4.html">clase ia-0.1.4</a>: <code>plt.imshow</code> pinta una tabla de números como una imagen (con <code>cmap='gray'</code>, en grises, y <code>vmin</code>/<code>vmax</code> diciendo qué número es negro y cuál blanco), y <code>plt.subplot(1, 2, k)</code> coloca dos dibujos uno al lado del otro.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>cara = np.array([
+    [255, 255, 255, 255, 255, 255, 255, 255],
+    [255, 255,   0, 255, 255,   0, 255, 255],
+    [255, 255,   0, 255, 255,   0, 255, 255],
+    [255, 255, 255, 255, 255, 255, 255, 255],
+    [255,   0, 255, 255, 255, 255,   0, 255],
+    [255, 255,   0,   0,   0,   0, 255, 255],
+    [255, 255, 255, 255, 255, 255, 255, 255],
+    [128, 128, 128, 128, 128, 128, 128, 128]], dtype=np.uint8)   # forma: (8, 8)
+print(cara.shape, cara.dtype, cara.min(), cara.max())
+
+import matplotlib.pyplot as plt
+plt.figure(figsize=(6, 3))
+plt.subplot(1, 2, 1)                   # 1 fila y 2 columnas de dibujos: el primero
+plt.imshow(cara, cmap='gray', vmin=0, vmax=255)
+plt.title('cara')
+plt.subplot(1, 2, 2)                   # el segundo
+plt.imshow(255 - cara, cmap='gray', vmin=0, vmax=255)   # negativo: una resta elemento a elemento
+plt.title('255 - cara')
+plt.show()</code></pre>
+<pre class="salida">(8, 8) uint8 0 255</pre>
+<figure class="salida-fig"><img src="../img/0-1-3-b8-1.png" alt="Gráfica que produce el bloque 8: Una imagen es una tabla de números" width="660" height="330" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la forma es <code>(8, 8)</code>, el tipo <code>uint8</code> y los valores van de 0 a 255. El negativo de la derecha sale de una sola resta, <code>255 - cara</code>: difusión de un número con un array de 64 elementos. La última fila (128) es gris en las dos imágenes, porque $255 - 128 = 127$, casi lo mismo.</p>
+    </div>
+
+    <div class="bloque-py" data-bloque="9" data-titulo="Números aleatorios con semilla">
+      <p>Diez lanzamientos de dado y tres decimales al azar. Después creamos otro generador con la misma semilla para comprobar que repite la secuencia.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>rng = np.random.default_rng(42)        # generador con semilla 42
+dados = rng.integers(1, 7, size=10)    # 10 enteros del 1 al 6 (el 7 no entra); forma: (10,)
+print(dados)
+print(rng.random(3))                   # 3 decimales entre 0 y 1
+rng = np.random.default_rng(42)        # misma semilla: se repite la misma secuencia
+print(rng.integers(1, 7, size=10))</code></pre>
+<pre class="salida">[1 5 4 3 3 6 1 5 2 1]
+[0.97562235 0.7611397  0.78606431]
+[1 5 4 3 3 6 1 5 2 1]</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> los diez dados están entre 1 y 6. Al volver a crear el generador con la semilla 42 salen exactamente los mismos diez números. Si ejecutas este bloque en tu ordenador con la misma versión de NumPy, verás estos mismos números.</p>
+    </div>
+
+    <div class="bloque-py" data-bloque="10" data-titulo="Cronometrar: bucle frente a NumPy">
+      <p>Sumamos un millón de números de dos maneras y medimos el tiempo con <code>time.perf_counter()</code>, que da la hora del reloj interno del ordenador con mucha precisión: la diferencia entre dos lecturas es el tiempo transcurrido, en segundos. <code>1_000_000</code> es un millón (Python permite guiones bajos para leer mejor los números largos). Al final, <code>np.isclose</code> comprueba que las dos sumas son iguales salvo por errores minúsculos de redondeo. <em>Este bloque da tiempos distintos en cada ejecución y en cada ordenador.</em></p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import time
+n = 1_000_000
+datos = rng.random(n)                  # un millón de números; forma: (1000000,)
+lista_datos = list(datos)              # los mismos, en una lista normal
+
+t0 = time.perf_counter()
+total = 0.0
+for x in lista_datos:                  # suma con un bucle de Python
+    total = total + x
+t_bucle = time.perf_counter() - t0
+
+t0 = time.perf_counter()
+total_np = datos.sum()                 # la misma suma con NumPy
+t_numpy = time.perf_counter() - t0
+
+print('bucle:', round(t_bucle, 4), 's    NumPy:', round(t_numpy, 4), 's')
+print('NumPy es unas', round(t_bucle / t_numpy), 'veces más rápido')
+print('¿misma suma?', np.isclose(total, total_np))</code></pre>
+<pre class="salida">bucle: 0.2034 s    NumPy: 0.0013 s
+NumPy es unas 156 veces más rápido
+¿misma suma? True</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> las dos sumas coinciden, pero NumPy tarda muchísimo menos. En nuestras ejecuciones, NumPy fue decenas de veces más rápido, a veces más de cien; en tu ordenador la cifra será otra, pero del mismo orden. Con un millón de números la diferencia es de una fracción de segundo; al entrenar una red neuronal, con miles de millones de operaciones, es la diferencia entre minutos y días.</p>
+    </div>
+
+    <div class="caja aplicacion"><div class="caja-titulo">Cambia esto y observa</div><ul>
+      <li>En el bloque 5, cambia <code>mean</code> por <code>min</code> con <code>axis=0</code>: obtienes la peor nota de cada asignatura, <code>[4, 5.5, 3.5]</code>, que son todas de Luis.</li>
+      <li>En el bloque 8, cambia <code>255 - cara</code> por <code>cara // 2</code>: la imagen se oscurece, porque cada píxel pasa a valer la mitad (el blanco 255 pasa a 127).</li>
+      <li>En el bloque 9, cambia la semilla 42 por 0: salen otros números, pero las dos secuencias siguen siendo iguales entre sí.</li>
+      <li>En el bloque 10, cambia <code>n</code> a <code>10_000_000</code> (diez millones): el bucle tarda varias veces más, porque hay diez veces más vueltas; la ventaja de NumPy se mantiene.</li>
+    </ul></div>
+  </section>
+
+  <section class="etapa" id="laboratorio" data-corto="Laboratorio"><h2>Laboratorio interactivo</h2>
+    <div class="lab" id="lab-ejes">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 1</span><span class="lab-titulo">Ejes: ¿qué se aplasta?</span></div>
+      <div class="lab-cuerpo">
+        <div class="lab-lienzo" id="lab-ejes-lienzo"><div class="tabla-scroll"><table class="tabla-datos tabla-ejes" id="lab-ejes-tabla"></table></div></div>
+        <div class="lab-panel" id="lab-ejes-panel"></div>
+      </div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> la tabla es el array <code>notas</code> de los bloques 4 y 5. Elige la operación y el eje; el resultado aparece en la fila o columna resaltada.</p><ul>
+        <li>Con «media» y <code>axis=0</code>, el resultado ocupa una fila nueva debajo: un número por columna. Debe coincidir con el bloque 5: 6.5, 6.875, 6.5.</li>
+        <li>Con <code>axis=1</code>, el resultado ocupa una columna nueva a la derecha: un número por fila.</li>
+        <li>Fíjate en la lectura «Forma del resultado»: el número de la forma que desaparece es el del eje elegido.</li>
+      </ul></div>
+    </div>
+    <div class="lab" id="lab-pixeles">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 2</span><span class="lab-titulo">Pinta píxeles y opera con la imagen entera</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-pixeles-lienzo"></div><div class="lab-panel" id="lab-pixeles-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> haz clic en una casilla para cambiar su valor entre 0 y 255; las operaciones se aplican a <em>todos</em> los píxeles a la vez, como en NumPy.</p><ul>
+        <li>Con la cara original, la media de los píxeles es 199.28: compruébalo en Python con <code>cara.mean()</code>.</li>
+        <li>Marca «Negativo» (<code>255 - cara</code>): la media pasa a $255 - 199.28 = 55.72$.</li>
+        <li>Baja el factor de brillo a 0.5 (<code>cara * 0.5</code>): todos los valores se reducen a la mitad, también el máximo.</li>
+      </ul></div>
+    </div>
+  </section>
+
+  <section class="etapa" id="ejemplos" data-corto="Ejemplos"><h2>Ejemplos resueltos</h2>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 1 <span class="nombre">Directo: el precio con IVA</span></span></div>
+      <div class="enunciado"><p>Tres productos cuestan 10, 25 y 40 euros sin impuestos. Con un impuesto del 21 %, ¿cuánto cuesta cada uno? Hazlo con NumPy en una línea.</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> Añadir un 21 % es multiplicar por $1 + 0.21 = 1.21$. Con difusión, un número por un array.</p></div>
+        <div class="paso"><pre class="codigo" data-lenguaje="texto"><code>precios = np.array([10, 25, 40])   # forma: (3,)
+print(precios * 1.21)</code></pre></div>
+        <div class="paso"><p>$10 \times 1.21 = 12.1$, $25 \times 1.21 = 30.25$, $40 \times 1.21 = 48.4$. <span class="resultado"><code>[12.1  30.25 48.4 ]</code></span></p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 2 <span class="nombre">Aplicado: la nota final ponderada</span></span></div>
+      <div class="enunciado"><p>Con la tabla <code>notas</code> de forma <code>(4, 3)</code>, el centro decide que Matemáticas cuenta un 50 %, Lengua un 30 % y Ciencias un 20 %. ¿Cuál es la nota final de cada alumno?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> Multiplicar cada columna por su peso, <code>pesos = np.array([0.5, 0.3, 0.2])</code> de forma <code>(3,)</code>, y sumar por filas. Las formas <code>(4, 3)</code> y <code>(3,)</code> encajan por difusión.</p></div>
+        <div class="paso"><pre class="codigo" data-lenguaje="texto"><code>pesos = np.array([0.5, 0.3, 0.2])   # forma: (3,)
+final = (notas * pesos).sum(axis=1)  # forma: (4,)</code></pre></div>
+        <div class="paso"><p>A mano para Ana: $7 \times 0.5 + 6.5 \times 0.3 + 8 \times 0.2 = 3.5 + 1.95 + 1.6 = 7.05$. Para Luis: $2 + 1.65 + 0.7 = 4.35$. Para Marta: $4.5 + 2.55 + 1.9 = 8.95$. Para Pablo: $3 + 2.1 + 1 = 6.1$. <span class="resultado"><code>[7.05 4.35 8.95 6.1 ]</code></span></p></div>
+        <div class="paso"><p><strong>Comentario.</strong> «Multiplicar cada dato por un peso y sumar» es exactamente lo que hace una neurona artificial, como verás en la Fase 1. Ya lo sabes hacer con NumPy.</p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 3 <span class="nombre">Al límite: el blanco que se vuelve negro</span></span></div>
+      <div class="enunciado"><p>Queremos aclarar un píxel que vale 250, guardado como <code>uint8</code>, sumándole 10. ¿Qué sale?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> Esperaríamos 260, pero <code>uint8</code> solo puede guardar de 0 a 255.</p></div>
+        <div class="paso"><p>Al pasarse, el número «da la vuelta» como el cuentakilómetros de un coche: $260 - 256 = 4$. <code>np.array([250], dtype=np.uint8) + 10</code> da <code>[4]</code>, sin ningún aviso. Un píxel casi blanco se ha vuelto casi negro.</p></div>
+        <div class="paso"><p><strong>Arreglo.</strong> Pasar la imagen a decimales antes de operar, <code>cara.astype(float)</code> o, más corto, dividir entre 255 para trabajar con valores entre 0 y 1, que es lo que se hace casi siempre antes de dar una imagen a una red neuronal. <span class="resultado">250 + 10 da 4 en <code>uint8</code></span></p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="etapa" id="errores" data-corto="Errores"><h2>Errores frecuentes y cómo depurarlos</h2>
+    <div class="bloque-py" data-bloque="11" data-titulo="Un error de formas">
+      <p>Queremos sumar una cantidad distinta a cada alumno con un vector de 4 números. Parece lógico (hay 4 alumnos), pero las formas no encajan.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>mal = np.array([1.0, 2.0, 3.0, 4.0])   # forma: (4,): una por alumno
+print(notas + mal)                     # (4, 3) + (4,): no encajan</code></pre>
+<pre class="salida error">Traceback (most recent call last):
+  File "0-1-3.py", line 115, in &lt;module&gt;
+    print(notas + mal)                     # (4, 3) + (4,): no encajan
+          ~~~~~~^~~~~
+ValueError: operands could not be broadcast together with shapes (4,3) (4,)</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> <code>ValueError: operands could not be broadcast together with shapes (4,3) (4,)</code>: «no se pueden difundir juntos los operandos con formas (4,3) y (4,)». Python incluso te dice las dos formas. Aplicando la regla desde la derecha: 3 y 4 no son iguales y ninguno es 1.</p>
+    </div>
+    <div class="bloque-py" data-bloque="12" data-titulo="El arreglo: dar la forma correcta">
+      <p>Convertimos el vector en una columna, forma <code>(4, 1)</code>. Ahora, desde la derecha: 3 y 1 (se estira), 4 y 4.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>bien = mal.reshape(4, 1)               # forma: (4, 1): una columna
+print(bien.shape)
+print(notas + bien)                    # ahora se suma a cada columna: una cantidad por alumno</code></pre>
+<pre class="salida">(4, 1)
+[[ 8.   7.5  9. ]
+ [ 6.   7.5  5.5]
+ [12.  11.5 12.5]
+ [10.  11.   9. ]]</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> Ana ha recibido 1 punto en todo, Luis 2, Marta 3 y Pablo 4. El mismo contenido con otra forma cambia completamente el significado de la operación.</p>
+    </div>
+    <div class="tabla-scroll"><table class="tabla-datos tabla-errores"><thead><tr><th>Síntoma</th><th>Causa probable</th><th>Cómo comprobarlo</th><th>Arreglo</th></tr></thead><tbody>
+      <tr><td><code>ValueError: operands could not be broadcast together with shapes …</code></td><td>Las formas no encajan según la regla de difusión</td><td><code>print(a.shape, b.shape)</code> y compara desde la derecha</td><td><code>reshape</code> para dar la forma correcta (por ejemplo, <code>(4, 1)</code>)</td></tr>
+      <tr><td><code>ValueError: cannot reshape array of size 12 into shape (5,2)</code></td><td>La nueva forma no tiene el mismo número de elementos</td><td>Multiplica los números de la forma nueva</td><td>Elegir una forma con el mismo total, o usar <code>-1</code></td></tr>
+      <tr><td><code>IndexError: index 4 is out of bounds for axis 0 with size 4</code></td><td>Pides la fila 4 de una tabla de 4 filas (van de 0 a 3)</td><td><code>print(a.shape)</code></td><td>Restar 1, o usar <code>-1</code> para la última</td></tr>
+      <tr><td>Sale una media por alumno cuando querías una por asignatura</td><td>Eje cambiado</td><td>Mira la forma del resultado: ¿tiene tantos números como filas o como columnas?</td><td>Cambiar <code>axis=1</code> por <code>axis=0</code> o al revés</td></tr>
+      <tr><td>El resultado tiene el doble de elementos</td><td>Era una lista de Python, no un array: <code>*</code> la ha repetido</td><td><code>print(type(x))</code></td><td>Convertir con <code>np.array(x)</code></td></tr>
+      <tr><td>Píxeles claros que se vuelven oscuros al sumar</td><td>Desbordamiento de <code>uint8</code> (más de 255 da la vuelta)</td><td><code>print(x.dtype)</code></td><td><code>x.astype(float)</code> o <code>x / 255</code> antes de operar</td></tr>
+      <tr><td>Los números «aleatorios» cambian en cada ejecución</td><td>Generador sin semilla</td><td>Busca <code>default_rng()</code> sin número</td><td><code>np.random.default_rng(42)</code></td></tr>
+    </tbody></table></div>
+  </section>
+
+  <section class="etapa" id="ejercicios" data-corto="Ejercicios"><h2>Ejercicios</h2>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 1</span><span class="nivel nivel-1">básico</span></div>
+      <p>¿Cuántos números tiene en total un array de forma <code>(5, 7)</code>?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Filas por columnas.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="35" data-tol="0.001" data-etiqueta="total $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$5 \times 7 = 35$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 2</span><span class="nivel nivel-1">básico</span></div>
+      <p>Predice la salida de <code>print((np.array([1, 2, 3]) * np.array([4, 5, 6])).sum())</code>.</p>
+      <details class="pista"><summary>Pista</summary><div><p>Primero el producto elemento a elemento; después la suma.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="32" data-tol="0.001" data-etiqueta="salida $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$[1 \cdot 4, 2 \cdot 5, 3 \cdot 6] = [4, 10, 18]$ y $4 + 10 + 18 = 32$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 3</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Con la tabla <code>notas</code> de la clase, ¿cuánto vale <code>notas[:, 2].mean()</code>? Calcúlalo a mano.</p>
+      <details class="pista"><summary>Pista</summary><div><p><code>[:, 2]</code> es la columna de Ciencias: 8.0, 3.5, 9.5 y 5.0.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="6.5" data-tol="0.001" data-etiqueta="media $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$(8 + 3.5 + 9.5 + 5)/4 = 26/4 = 6.5$. Coincide con el tercer número de <code>notas.mean(axis=0)</code> en el bloque 5.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 4</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Completa la línea para obtener la media de cada alumno: <code>notas.mean(axis=___)</code>.</p>
+      <details class="pista"><summary>Pista</summary><div><p>Queremos un resultado por fila: debe desaparecer la dimensión de las columnas.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="1" data-tol="0.001" data-etiqueta="axis $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p><code>axis=1</code>: la forma <code>(4, 3)</code> pierde el 3 y queda <code>(4,)</code>, una media por alumno.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 5</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Un conjunto de 60 imágenes de 28 × 28 píxeles se guarda en un array de forma <code>(60, 28, 28)</code>. Se aplana cada imagen con <code>reshape(60, -1)</code>. ¿Cuántas columnas tiene el resultado?</p>
+      <details class="pista"><summary>Pista</summary><div><p>El total de números no cambia: $60 \times 28 \times 28$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="784" data-tol="0.001" data-etiqueta="columnas $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>Total: $60 \times 784 = 47\,040$ números. Entre 60 filas: $784$ columnas, una por píxel. Forma <code>(60, 784)</code>.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 6</span><span class="nivel nivel-3">avanzado</span></div>
+      <p>¿Encajan por difusión las formas <code>(3, 1)</code> y <code>(1, 4)</code>? Si encajan, ¿cuántos elementos tiene el resultado?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Desde la derecha: 1 y 4; después, 3 y 1. En cada pareja, un 1 se estira hasta el otro tamaño.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="12" data-tol="0.001" data-etiqueta="elementos $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>Sí: el resultado tiene forma <code>(3, 4)</code>, con 12 elementos. Por ejemplo, <code>np.arange(3).reshape(3, 1) + np.arange(4).reshape(1, 4)</code> da una tabla de sumas de 3 × 4.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 7</span><span class="nivel nivel-3">abierto</span></div>
+      <p>Dibuja tu propia imagen de 8 × 8 (una letra, una flecha…) en el bloque 8. Después, voltéala de arriba abajo con <code>cara[::-1]</code> (un trozo con paso −1 recorre las filas al revés) y de izquierda a derecha con <code>cara[:, ::-1]</code>. ¿Qué operación hace un espejo?</p>
+      <details class="solucion"><summary>Qué deberías ver</summary><div><p><code>cara[::-1]</code> invierte el orden de las filas (la imagen queda boca abajo) y <code>cara[:, ::-1]</code> el de las columnas (un espejo). No se cambia ningún valor, solo su posición.</p></div></details>
+    </div>
+  </section>
+
+  <section class="etapa" id="evaluacion" data-corto="Cuestionario"><h2>Cuestionario</h2>
+    <p>Con un 70 % la clase queda aprobada.</p>
+    <div class="quiz" data-quiz="ia-0.1.3"></div>
+  </section>
+
+  <section id="resumen"><h2>Resumen y siguiente paso</h2>
+    <ul>
+      <li>Un array es una tabla de números del mismo tipo; su forma (<code>shape</code>) dice cuántos hay en cada dimensión, filas primero.</li>
+      <li>Las operaciones van elemento a elemento, y la difusión estira el array pequeño si las formas encajan desde la derecha.</li>
+      <li><code>a[fila, columna]</code> y los trozos <code>inicio:fin</code> seleccionan; <code>:</code> es «todo».</li>
+      <li><code>axis=0</code> da un resultado por columna y <code>axis=1</code> uno por fila: el eje indicado desaparece.</li>
+      <li>Vectorizar (operar sin bucles) da lo mismo, pero decenas de veces más rápido; el azar se fija con una semilla.</li>
+    </ul>
+    <div class="caja definicion"><div class="caja-titulo">Chuleta</div>
+      <p><code>import numpy as np</code> · <code>a = np.array([[1, 2], [3, 4]])</code> · <code>a.shape</code> · <code>a.dtype</code></p>
+      <p><code>a + b</code>, <code>a * 2</code>, <code>np.sqrt(a)</code>, <code>a &gt; 0</code> · <code>a[i, j]</code>, <code>a[i]</code>, <code>a[:, j]</code>, <code>a[1:3, :2]</code></p>
+      <p><code>a.sum()</code>, <code>a.mean(axis=0)</code>, <code>a.max(axis=1)</code> · <code>np.arange(12).reshape(3, -1)</code></p>
+      <p><code>rng = np.random.default_rng(42)</code> · <code>rng.integers(1, 7, size=10)</code> · <code>rng.random(3)</code></p>
+    </div>
+    <p><strong>Volvemos al problema inicial:</strong> el negativo de una imagen es <code>255 - imagen</code>, una sola operación vectorizada, sea la imagen de 64 píxeles o de varios millones; y las medias de la tabla de notas por alumno y por asignatura salen con <code>notas.mean(axis=1)</code> y <code>notas.mean(axis=0)</code>.</p>
+    <p><strong>Qué viene después:</strong> ya sabes guardar y calcular con tablas. En la <a href="0-1-4.html">clase ia-0.1.4</a> aprenderás a cargarlas desde un archivo con pandas y a <em>mirarlas</em> con gráficas de Matplotlib, que es lo primero que hay que hacer antes de entrenar cualquier modelo.</p>
+  </section>
+
+  <section id="fuentes"><h2>Fuentes</h2>
+    <ul class="referencias">
+      <li><a href="https://numpy.org/doc/stable/user/absolute_beginners.html" target="_blank" rel="noopener">NumPy: the absolute basics for beginners</a> (en inglés) — el array homogéneo, la forma como tupla, <code>reshape</code> con el mismo número de elementos, indexado y trozos, <code>sum</code> con <code>axis</code> y la costumbre <code>import numpy as np</code>.</li>
+      <li><a href="https://numpy.org/doc/stable/user/basics.broadcasting.html" target="_blank" rel="noopener">NumPy: Broadcasting</a> (en inglés) — la regla de difusión desde la derecha (iguales o 1) y el error <code>operands could not be broadcast together</code>.</li>
+      <li><a href="https://numpy.org/doc/stable/user/whatisnumpy.html" target="_blank" rel="noopener">NumPy: What is NumPy?</a> (en inglés) — vectorización y bucles ejecutados en código C precompilado.</li>
+      <li><a href="https://numpy.org/doc/stable/reference/random/generator.html" target="_blank" rel="noopener">NumPy: Random Generator</a> (en inglés) — <code>default_rng</code> con semilla, <code>integers</code> (el extremo superior no entra), <code>random</code> en [0, 1) y el aviso sobre cambios entre versiones.</li>
+      <li><a href="https://numpy.org/doc/stable/reference/generated/numpy.reshape.html" target="_blank" rel="noopener">NumPy: numpy.reshape</a> (en inglés) — la dimensión <code>-1</code> que se calcula sola.</li>
+      <li><a href="https://matplotlib.org/stable/api/_as_gen/matplotlib.pyplot.imshow.html" target="_blank" rel="noopener">Matplotlib: pyplot.imshow</a> (en inglés) — pintar una tabla de números como imagen con <code>cmap</code>, <code>vmin</code> y <code>vmax</code>.</li>
+      <li><a href="https://en.wikipedia.org/wiki/Grayscale" target="_blank" rel="noopener">Wikipedia: Grayscale</a> (en inglés) — imágenes en escala de grises guardadas habitualmente con 8 bits por píxel, de 0 (negro) a 255 (blanco).</li>
+      <li><a href="https://es.wikipedia.org/wiki/Escala_de_grises" target="_blank" rel="noopener">Wikipedia: Escala de grises</a> — cada píxel tiene un valor que corresponde a un nivel de gris.</li>
+    </ul>
+  </section>
+</article>
+</main>
+<script>
+Curso.alCargar(function () {
+  'use strict';
+  const CARA = [
+    [255, 255, 255, 255, 255, 255, 255, 255],
+    [255, 255, 0, 255, 255, 0, 255, 255],
+    [255, 255, 0, 255, 255, 0, 255, 255],
+    [255, 255, 255, 255, 255, 255, 255, 255],
+    [255, 0, 255, 255, 255, 255, 0, 255],
+    [255, 255, 0, 0, 0, 0, 255, 255],
+    [255, 255, 255, 255, 255, 255, 255, 255],
+    [128, 128, 128, 128, 128, 128, 128, 128]];
+  function gris(v) { return Viz.colormap('gris', Math.max(0, Math.min(255, v)) / 255); }
+  function pintarImagen(q, img, numeros) {
+    for (let f = 0; f < 8; f++) for (let c = 0; c < 8; c++) {
+      const v = img[f][c];
+      q.rect(c, 7 - f, 1, 1, { fill: gris(v), fillAlpha: 1, color: 'eje', width: 0.5 });
+      if (numeros) q.text(String(Math.round(v * 100) / 100), c + 0.5, 7.5 - f, { align: 'center', size: 10, color: v > 140 ? 'azul' : 'naranja' });
+    }
+  }
+
+  (function () { // figura de la sección 2
+    const p = new Viz.Plot2D('#fig-imagen', { xmin: 0, xmax: 8, ymin: 0, ymax: 8, equal: true, height: 320, axes: false });
+    p.draw = function (q) { pintarImagen(q, CARA, true); };
+  })();
+
+  (function () { // Lab 1: ejes
+    const N = [[7.0, 6.5, 8.0], [4.0, 5.5, 3.5], [9.0, 8.5, 9.5], [6.0, 7.0, 5.0]];
+    const FILAS = ['Ana', 'Luis', 'Marta', 'Pablo'], COLS = ['Mat.', 'Len.', 'Cie.'];
+    let op = 'mean', eje = '0';
+    const tabla = document.getElementById('lab-ejes-tabla');
+    const panel = Viz.panel('#lab-ejes-panel');
+    panel.select({ label: 'Operación', options: [['mean', 'media (mean)'], ['sum', 'suma (sum)'], ['max', 'máximo (max)'], ['min', 'mínimo (min)']], value: op, onChange: function (v) { op = v; pintar(); } });
+    panel.radio({ label: 'Eje', options: [['ninguno', 'sin eje'], ['0', 'axis=0'], ['1', 'axis=1']], value: eje, onChange: function (v) { eje = v; pintar(); } });
+    const lec = panel.readouts([['cod', 'Código'], ['forma', 'Forma del resultado'], ['res', 'Resultado']]);
+    function red(v) { return Math.round(v * 1e8) / 1e8; }
+    function aplicar(v) {
+      if (op === 'mean') return red(v.reduce(function (a, b) { return a + b; }, 0) / v.length);
+      if (op === 'sum') return red(v.reduce(function (a, b) { return a + b; }, 0));
+      if (op === 'max') return Math.max.apply(null, v);
+      return Math.min.apply(null, v);
+    }
+    function fmt(x) { return String(Math.round(x * 1000) / 1000); }
+    function pintar() {
+      let porFila = null, porCol = null, total = null;
+      if (eje === '1') porFila = N.map(aplicar);
+      else if (eje === '0') porCol = [0, 1, 2].map(function (c) { return aplicar(N.map(function (f) { return f[c]; })); });
+      else total = aplicar([].concat.apply([], N));
+      let h = '<thead><tr><th></th>' + COLS.map(function (c) { return '<th>' + c + '</th>'; }).join('') + (porFila ? '<th class="res">resultado</th>' : '') + '</tr></thead><tbody>';
+      N.forEach(function (f, i) {
+        h += '<tr><th>' + FILAS[i] + '</th>' + f.map(function (v) { return '<td class="marcada">' + v + '</td>'; }).join('') + (porFila ? '<td class="res">' + fmt(porFila[i]) + '</td>' : '') + '</tr>';
+      });
+      if (porCol) h += '<tr><th class="res">resultado</th>' + porCol.map(function (v) { return '<td class="res">' + fmt(v) + '</td>'; }).join('') + '</tr>';
+      tabla.innerHTML = h + '</tbody>';
+      lec.set('cod', '<code>notas.' + op + '(' + (eje === 'ninguno' ? '' : 'axis=' + eje) + ')</code>');
+      lec.set('forma', porFila ? '(4,)' : porCol ? '(3,)' : 'un solo número');
+      lec.set('res', porFila ? porFila.map(fmt).join(', ') : porCol ? porCol.map(fmt).join(', ') : fmt(total));
+    }
+    pintar();
+  })();
+
+  (function () { // Lab 2: píxeles
+    const img = CARA.map(function (f) { return f.slice(); });
+    let negativo = false, factor = 1, ultimo = null;
+    const p = new Viz.Plot2D('#lab-pixeles-lienzo', { xmin: 0, xmax: 8, ymin: 0, ymax: 8, equal: true, height: 320, axes: false });
+    const panel = Viz.panel('#lab-pixeles-panel');
+    panel.checkbox({ label: 'Negativo: 255 − cara', value: false, onChange: function (v) { negativo = v; pintar(); } });
+    panel.slider({ label: 'Factor de brillo (cara × f)', min: 0, max: 1, step: 0.05, value: 1, onInput: function (v) { factor = v; pintar(); } });
+    panel.buttons([{ label: 'Restaurar la cara', onClick: function () { for (let f = 0; f < 8; f++) for (let c = 0; c < 8; c++) img[f][c] = CARA[f][c]; ultimo = null; pintar(); } }]);
+    const lec = panel.readouts([['op', 'Operación'], ['media', 'Media de los píxeles'], ['max', 'Máximo'], ['px', 'Último píxel tocado']]);
+    function resultado() { return img.map(function (f) { return f.map(function (v) { return (negativo ? 255 - v : v) * factor; }); }); }
+    function pintar() {
+      const r = resultado(), todos = [].concat.apply([], r);
+      lec.set('op', '<code>' + (negativo ? '(255 - cara)' : 'cara') + (factor !== 1 ? ' * ' + factor : '') + '</code>');
+      lec.set('media', Curso.fmt(Math.round(Num.mean(todos) * 1e5) / 1e5, 6));
+      lec.set('max', Curso.fmt(Math.max.apply(null, todos), 5));
+      lec.set('px', ultimo ? 'fila ' + ultimo[0] + ', columna ' + ultimo[1] + ': <code>cara[' + ultimo[0] + ', ' + ultimo[1] + '] = ' + img[ultimo[0]][ultimo[1]] + '</code>' : 'haz clic en una casilla');
+      p.redraw();
+    }
+    p.draw = function (q) { pintarImagen(q, resultado(), true); };
+    p.onClick(function (x, y) {
+      const c = Math.floor(x), f = 7 - Math.floor(y);
+      if (c < 0 || c > 7 || f < 0 || f > 7) return;
+      img[f][c] = img[f][c] > 127 ? 0 : 255;
+      ultimo = [f, c];
+      pintar();
+    });
+    pintar();
+  })();
+});
+</script>
+</body>
+</html>

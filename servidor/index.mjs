@@ -20,6 +20,7 @@ const PUBLICO = path.join(RAIZ, 'public');
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8', '.txt': 'text/plain; charset=utf-8',
+  '.py': 'text/plain; charset=utf-8', '.csv': 'text/csv; charset=utf-8',
   '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp',
   '.ico': 'image/x-icon', '.woff2': 'font/woff2', '.woff': 'font/woff', '.ttf': 'font/ttf', '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.pdf': 'application/pdf'
 };
@@ -30,18 +31,26 @@ const CABECERAS_SEGURIDAD = {
   'Content-Security-Policy': "default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; font-src 'self' data: https://cdn.jsdelivr.net; img-src 'self' data: blob:; connect-src 'self'; media-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'"
 };
 
-/** Lee la estructura del curso (public/assets/js/curso-data.js) para validar identificadores. */
+/** Lee la estructura de todos los cursos para validar identificadores:
+ *  Física (public/assets/js/curso-data.js) y los demás (public/assets/js/cursos/*-data.js, con ids con prefijo). */
 export function cargarCurso() {
-  const ctx = { window: {} };
-  vm.createContext(ctx);
-  vm.runInContext(fs.readFileSync(path.join(PUBLICO, 'assets/js/curso-data.js'), 'utf8'), ctx);
-  const datos = ctx.window.CURSO_DATA;
   const subs = new Set(), modulos = new Set(), fases = new Set();
-  for (const f of datos.fases) {
-    fases.add(String(f.n));
-    for (const m of f.modulos) { modulos.add(m.id); for (const s of m.submodulos) subs.add(s.id); }
+  let titulo = '';
+  const dirCursos = path.join(PUBLICO, 'assets/js/cursos');
+  const archivos = [path.join(PUBLICO, 'assets/js/curso-data.js')];
+  if (fs.existsSync(dirCursos)) for (const n of fs.readdirSync(dirCursos).sort()) if (n.endsWith('-data.js')) archivos.push(path.join(dirCursos, n));
+  for (const archivo of archivos) {
+    const ctx = { window: {} };
+    vm.createContext(ctx);
+    vm.runInContext(fs.readFileSync(archivo, 'utf8'), ctx);
+    const datos = ctx.window.CURSO_DATA;
+    titulo = titulo || datos.titulo;
+    for (const f of datos.fases) {
+      fases.add((datos.prefijo || '') + f.n);
+      for (const m of f.modulos) { modulos.add(m.id); for (const s of m.submodulos) subs.add(s.id); }
+    }
   }
-  return { subs, modulos, fases, totalSubs: subs.size, titulo: datos.titulo };
+  return { subs, modulos, fases, totalSubs: subs.size, titulo };
 }
 
 function servirEstatico(req, res, url) {

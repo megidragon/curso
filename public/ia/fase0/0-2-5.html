@@ -1,0 +1,538 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ia-0.2.5 Probabilidad y estadística mínimas · Redes neuronales e IA</title>
+<link rel="stylesheet" href="../../assets/css/curso.css">
+<script src="../../assets/js/cursos/ia-data.js"></script>
+<script src="../../assets/js/core.js"></script>
+<script src="../../assets/js/num.js"></script>
+<script src="../../assets/js/viz.js"></script>
+<script src="../../assets/js/quiz.js"></script>
+<script src="../../assets/quiz/ia/0-2-5.js"></script>
+</head>
+<body data-id="ia-0.2.5" data-root="../..">
+<main class="contenido">
+<article class="ancho leccion">
+  <header class="leccion-cabecera">
+    <h1>Probabilidad y estadística mínimas</h1>
+    <p class="subtitulo">En una frase: los modelos no dan certezas, dan probabilidades, y aquí aprendes a calcularlas, a resumir datos y a simular azar.</p>
+    <div class="chips"><span class="chip">⏱ 3–4 h</span><span class="chip">Nivel: inicial</span><span class="chip">Necesitas: <a href="0-1-3.html">ia-0.1.3</a> (NumPy, números aleatorios con semilla), <a href="0-1-4.html">ia-0.1.4</a> (histogramas), <a href="0-2-2.html">ia-0.2.2</a> (exponencial)</span></div>
+  </header>
+  <section class="objetivos"><h2>Al terminar sabrás</h2><ul>
+    <li>Interpretar una probabilidad como la proporción a largo plazo y comprobarlo simulando con NumPy.</li>
+    <li>Calcular una probabilidad condicionada y aplicar el teorema de Bayes a un test médico.</li>
+    <li>Resumir unos datos con su media, su varianza y su desviación típica, a mano y con NumPy.</li>
+    <li>Reconocer una distribución normal en un histograma y muestrear valores de ella.</li>
+  </ul></section>
+
+  <section class="etapa" id="para-que" data-corto="¿Para qué?"><h2>¿Para qué sirve?</h2>
+    <p>Una enfermedad afecta a 1 de cada 1000 personas. Existe un test que acierta el 99 % de las veces: detecta al 99 % de los enfermos y da negativo al 99 % de los sanos. Te haces el test y da <strong>positivo</strong>. ¿Qué probabilidad hay de que estés enfermo? (Las cifras son un ejemplo inventado para la clase.)</p>
+    <p>La respuesta que casi todo el mundo da es «un 99 %». La correcta está alrededor del <strong>9 %</strong>: más de 9 de cada 10 positivos son falsas alarmas. No es un truco: es lo que ocurre cuando una condición es rara, y es la misma situación de un modelo de IA que busca fraudes, spam o defectos poco frecuentes. Al final de la clase lo habrás calculado con el teorema de Bayes y lo habrás comprobado simulando un millón de personas.</p>
+  </section>
+
+  <section class="etapa" id="idea" data-corto="La idea"><h2>La idea, sin fórmulas</h2>
+    <p>Si tiras un dado una vez, no sabes qué saldrá. Si lo tiras mil veces, sabes bastante bien qué pasará <em>en conjunto</em>: cada cara saldrá alrededor de una sexta parte de las veces. Esa es la idea de <strong>probabilidad</strong> que usa el curso: la proporción de veces que ocurre algo cuando repites la situación muchísimas veces. Que la proporción observada se acerca a la probabilidad al aumentar las repeticiones es un resultado matemático, la <em>ley de los grandes números</em>, que Jakob Bernoulli demostró en un caso particular y se publicó en 1713.</p>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Probabilidad</span></div>
+      <p><strong>Qué es:</strong> un número entre 0 (imposible) y 1 (seguro) que dice qué proporción de las veces ocurre algo a largo plazo. Se escribe $P(\text{algo})$. <strong>Ejemplo:</strong> $P(\text{sacar un 6}) = 1/6 \approx 0.167$; $P(\text{sacar un número par}) = 3/6 = 0.5$. <strong>Por qué importa aquí:</strong> cuando un clasificador dice «spam con probabilidad 0.9», quiere decir que, de muchos correos parecidos, unos 9 de cada 10 serían spam.</p></div>
+    <p>Ahora el test médico, sin fórmulas. Imagina 1000 personas. Una está enferma, y el test casi seguro la detecta. Las otras 999 están sanas, pero el test se equivoca con el 1 % de ellas: unas 10 dan positivo sin estar enfermas. En total hay unos 11 positivos, y solo 1 está enfermo: $1/11 \approx 0.09$. La clave es que el 1 % de error se aplica a un grupo enorme (los sanos) y el 99 % de acierto a un grupo diminuto (los enfermos).</p>
+    <figure class="figura"><div id="fig-personas"></div><figcaption>1000 personas. El punto rojo es la persona enferma (con positivo); los naranjas, sanos con un falso positivo; los grises, sanos con negativo. De los 11 positivos, solo 1 está enfermo.</figcaption></figure>
+    <p>Hay una segunda familia de ideas, la <strong>estadística</strong>: resumir muchos datos con pocos números. Si mides la altura de diez mil personas, no puedes mirarlas una a una. Quieres saber dónde está el centro (la <em>media</em>) y cuánto se apartan los datos de ese centro (la <em>desviación típica</em>). Y si dibujas cuántas personas hay de cada altura, verás una forma de campana: la <em>distribución normal</em>.</p>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Distribución</span></div>
+      <p><strong>Qué es:</strong> la descripción de qué valores puede tomar algo al azar y con qué frecuencia sale cada uno. <strong>Ejemplo:</strong> en un dado, los valores 1 a 6, cada uno con probabilidad 1/6; en las alturas, valores alrededor de una media, con los extremos cada vez más raros. <strong>Por qué importa aquí:</strong> un modelo de lenguaje, al elegir la siguiente palabra, produce una distribución sobre todas las palabras posibles.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Muestrear</span></div>
+      <p><strong>Qué es:</strong> sacar valores al azar siguiendo una distribución. El conjunto de valores obtenidos es una <em>muestra</em>. <strong>Ejemplo:</strong> tirar el dado 1000 veces es sacar una muestra de 1000 valores de la distribución del dado. <strong>Por qué importa aquí:</strong> los modelos se inicializan con valores muestreados al azar, y los modelos generativos producen texto o imágenes muestreando.</p></div>
+  </section>
+
+  <section class="etapa" id="paso-a-paso" data-corto="Paso a paso"><h2>Paso a paso</h2>
+    <h3 id="s31">3.1 Probabilidad como proporción a largo plazo</h3>
+    <p><strong>La pregunta:</strong> ¿cómo se calcula una probabilidad si no puedo repetir algo infinitas veces? De dos maneras. Si todos los resultados son igual de probables (un dado equilibrado), se cuentan: casos que te interesan entre casos posibles, como $1/6$ para el 6. Si no, se simula o se observa muchas veces y se toma la proporción. Con 10 tiradas la proporción puede salir muy lejos de $1/6$; con 1000 ya se acerca, aunque nunca es exactamente $1/6$.</p>
+    <p>Dos reglas que usaremos: la probabilidad de que algo <em>no</em> ocurra es $1$ menos la de que ocurra ($P(\text{no sale 6}) = 1 - 1/6 = 5/6$); y si dos cosas no pueden ocurrir a la vez, la probabilidad de una u otra es la suma ($P(\text{sale 5 o 6}) = 1/6 + 1/6 = 1/3$).</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿cuál es la probabilidad de sacar menos de 3 con un dado?</summary><div><p>Hay 2 casos favorables (1 y 2) de 6: $2/6 = 1/3 \approx 0.333$.</p></div></details>
+
+    <h3 id="s32">3.2 Probabilidad condicionada</h3>
+    <p><strong>La pregunta:</strong> ¿cómo cambia una probabilidad cuando sabes algo más? Si sabes que el dado ha salido par, la probabilidad de que sea un 6 ya no es $1/6$: solo quedan tres casos posibles (2, 4, 6) y uno es el 6, así que es $1/3$. Saber algo <em>reduce el mundo</em> a los casos compatibles con lo que sabes.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Probabilidad condicionada</span></div>
+      <div class="ff-formula">$$P(A \mid B) = \frac{P(A \text{ y } B)}{P(B)}$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>La probabilidad de que ocurra $A$ sabiendo que ha ocurrido $B$: de todas las veces en que pasa $B$, la fracción en la que también pasa $A$.</dd>
+        <dt>Cada símbolo</dt><dd>$A$ y $B$ son dos sucesos (cosas que pueden ocurrir o no); la barra vertical $\mid$ se lee «sabiendo que» o «dado»; $P(A \text{ y } B)$ es la probabilidad de que ocurran los dos (en los libros se escribe $P(A \cap B)$); $P(B)$ debe ser mayor que 0.</dd>
+        <dt>Cómo trabaja</dt><dd>Dado: $A$ = «sale 6», $B$ = «sale par». $P(A \text{ y } B) = P(\text{sale 6}) = 1/6$ y $P(B) = 1/2$, así que $P(A \mid B) = (1/6)/(1/2) = 1/3$. Al revés, $P(\text{par} \mid \text{sale 6}) = (1/6)/(1/6) = 1$: si sale 6, seguro que es par. En general, $P(A \mid B)$ y $P(B \mid A)$ son <em>distintas</em>.</dd>
+        <dt>En Python</dt><dd>Con una simulación: <code>np.mean(A[B])</code>, la proporción de casos con <code>A</code> entre los que cumplen <code>B</code> (<code>A</code> y <code>B</code> son arrays de <code>True</code>/<code>False</code>)</dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para separar dos preguntas que se confunden: «si estoy enfermo, ¿qué probabilidad hay de dar positivo?» (99 %) y «si doy positivo, ¿qué probabilidad hay de estar enfermo?» (la que buscamos).</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Probabilidad_condicionada" target="_blank" rel="noopener">Probabilidad condicionada en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <p>En el lenguaje de los tests médicos, $P(\text{positivo} \mid \text{enfermo})$ se llama <strong>sensibilidad</strong> y $P(\text{negativo} \mid \text{sano})$, <strong>especificidad</strong>. Nuestro test tiene las dos del 99 %.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: sabiendo que el dado ha salido mayor que 3, ¿qué probabilidad hay de que sea par?</summary><div><p>Mayor que 3: {4, 5, 6}, tres casos. Pares entre ellos: 4 y 6. $P = 2/3$.</p></div></details>
+
+    <h3 id="s33">3.3 El teorema de Bayes</h3>
+    <p><strong>La pregunta:</strong> conozco $P(\text{positivo} \mid \text{enfermo})$; ¿cómo obtengo $P(\text{enfermo} \mid \text{positivo})$? Dándole la vuelta con el teorema de Bayes, que lleva el nombre de Thomas Bayes; su trabajo se publicó en 1763, después de su muerte.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Teorema de Bayes</span></div>
+      <div class="ff-formula">$$P(A \mid B) = \frac{P(B \mid A)\,P(A)}{P(B)}$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>La regla para invertir una probabilidad condicionada: pasar de «probabilidad de la prueba si la hipótesis es cierta» a «probabilidad de la hipótesis vista la prueba».</dd>
+        <dt>Cada símbolo</dt><dd>$A$ es la hipótesis (estar enfermo); $B$ es lo observado (dar positivo); $P(A)$ es la probabilidad de la hipótesis antes de ver nada (la <em>probabilidad a priori</em>: 0.001); $P(B \mid A)$, la de observar $B$ si $A$ es cierta (0.99); $P(B)$, la probabilidad total de observar $B$; $P(A \mid B)$, la de la hipótesis tras observar $B$ (la <em>probabilidad a posteriori</em>).</dd>
+        <dt>Cómo trabaja</dt><dd>Primero $P(\text{positivo})$, sumando los dos caminos para dar positivo: enfermo y detectado, $0.99 \times 0.001 = 0.00099$; sano y falsa alarma, $0.01 \times 0.999 = 0.00999$. Total: $0.01098$. Después, $P(\text{enfermo} \mid \text{positivo}) = 0.00099 / 0.01098 \approx 0.0902$, un 9 %. Si la enfermedad fuera común, con $P(A) = 0.5$, el mismo test daría $0.495/0.5 = 0.99$. El resultado depende muchísimo de la probabilidad a priori.</dd>
+        <dt>En Python</dt><dd><code>p_pos = sens * p_enf + (1 - espec) * (1 - p_enf)</code> y <code>sens * p_enf / p_pos</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para resolver el problema del test. En la Fase 1 verás un clasificador (Bayes ingenuo) basado directamente en esta fórmula.</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Teorema_de_Bayes" target="_blank" rel="noopener">Teorema de Bayes en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <p>Con frecuencias en lugar de probabilidades se ve mejor. De 100 000 personas, 100 están enfermas y 99 de ellas dan positivo. De las 99 900 sanas, el 1 %, 999, dan positivo. Positivos: $99 + 999 = 1098$. Enfermos entre ellos: $99/1098 \approx 0.0902$. Este fenómeno, que los positivos de una condición rara sean mayoritariamente falsos, es tan frecuente que tiene nombre: la falacia de la frecuencia base.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: si la enfermedad afectara a 1 de cada 100 (con el mismo test), ¿qué probabilidad habría de estar enfermo tras un positivo?</summary><div><p>$0.99 \times 0.01 = 0.0099$; falsas alarmas $0.01 \times 0.99 = 0.0099$; $P = 0.0099/0.0198 = 0.5$. Un 50 %.</p></div></details>
+
+    <h3 id="s34">3.4 La media: el centro de los datos</h3>
+    <p><strong>La pregunta:</strong> ¿qué número resume mejor dónde están unos datos? El más usado es la media: repartir el total a partes iguales.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Media aritmética</span></div>
+      <div class="ff-formula">$$\bar{x} = \frac{x_1 + x_2 + \dots + x_n}{n}$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>Un único número que resume dónde está el centro de una lista: el valor que tendría cada dato si el total se repartiera a partes iguales.</dd>
+        <dt>Cada símbolo</dt><dd>$x_1, \dots, x_n$ son los datos; $n$ es cuántos hay; $\bar{x}$ («x barra») es la media. Cuando se habla de la media de toda una distribución (no de una muestra) se usa la letra griega $\mu$ («mu»).</dd>
+        <dt>Cómo trabaja</dt><dd>Grupo A (notas inventadas): 5, 5, 6, 6, 7, 7. Suma 36, $n = 6$, media 6. Grupo B: 1, 3, 6, 6, 9, 11. Suma 36, media 6 también. Las dos medias coinciden aunque los grupos son muy distintos: la media no dice nada de cuánto se dispersan los datos. Para el dado, la media a largo plazo es $(1 + 2 + \dots + 6)/6 = 3.5$.</dd>
+        <dt>En Python</dt><dd><code>np.mean(x)</code> o <code>x.mean()</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para describir el centro de unas notas y de unas alturas. En el resto del curso, el error de un modelo suele ser la media de los errores en todos los datos.</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Media_aritmética" target="_blank" rel="noopener">Media aritmética en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿cuál es la media de 2, 4, 4 y 10?</summary><div><p>$20/4 = 5$.</p></div></details>
+
+    <h3 id="s35">3.5 Varianza y desviación típica: cuánto se dispersan</h3>
+    <p><strong>La pregunta:</strong> ¿cómo medimos que el grupo B está más disperso que el A? Mira cuánto se aparta cada dato de la media (su <em>desviación</em>). En A: $-1, -1, 0, 0, 1, 1$. En B: $-5, -3, 0, 0, 3, 5$. No sirve promediarlas tal cual, porque las positivas y negativas se cancelan (las dos sumas dan 0). Por eso se elevan al cuadrado, que las vuelve positivas, y se promedian: eso es la varianza. Su raíz cuadrada, que vuelve a las unidades de los datos, es la desviación típica.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Varianza</span></div>
+      <div class="ff-formula">$$\sigma^2 = \frac{(x_1 - \bar{x})^2 + (x_2 - \bar{x})^2 + \dots + (x_n - \bar{x})^2}{n}$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>La media de los cuadrados de las distancias de cada dato a la media. Mide la dispersión.</dd>
+        <dt>Cada símbolo</dt><dd>$x_i$ son los datos; $\bar{x}$ su media; $n$ cuántos hay; $\sigma^2$ («sigma al cuadrado») es la varianza. Sus unidades son las de los datos al cuadrado: si los datos están en cm, la varianza está en cm².</dd>
+        <dt>Cómo trabaja</dt><dd>Grupo A: $(1 + 1 + 0 + 0 + 1 + 1)/6 = 4/6 \approx 0.667$. Grupo B: $(25 + 9 + 0 + 0 + 9 + 25)/6 = 68/6 \approx 11.33$. Si todos los datos son iguales, la varianza es 0. Una variante divide entre $n - 1$ en lugar de $n$ para estimar la varianza de una población a partir de una muestra; <code>np.var</code> divide entre $n$ salvo que le pidas <code>ddof=1</code>.</dd>
+        <dt>En Python</dt><dd><code>np.var(x)</code>, o a mano <code>np.mean((x - x.mean()) ** 2)</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para distinguir grupos con la misma media y distinta dispersión, y como paso previo a la desviación típica.</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Varianza" target="_blank" rel="noopener">Varianza en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Desviación típica</span></div>
+      <div class="ff-formula">$$\sigma = \sqrt{\sigma^2}$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>La raíz cuadrada de la varianza: una medida de cuánto se apartan los datos de la media, en las mismas unidades que los datos.</dd>
+        <dt>Cada símbolo</dt><dd>$\sigma$ es la letra griega «sigma» (minúscula); $\sigma^2$ es la varianza.</dd>
+        <dt>Cómo trabaja</dt><dd>Grupo A: $\sqrt{0.667} \approx 0.816$ puntos. Grupo B: $\sqrt{11.33} \approx 3.37$ puntos. Se lee como «distancia típica a la media»: en A las notas se apartan de 6 menos de un punto; en B, más de tres. También se llama desviación estándar.</dd>
+        <dt>En Python</dt><dd><code>np.std(x)</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para describir la anchura de la campana de las alturas y, en el curso, para escalar datos y para fijar el tamaño de los pesos iniciales de una red.</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Desviación_típica" target="_blank" rel="noopener">Desviación típica en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿cuál es la desviación típica de 4, 4, 4, 4?</summary><div><p>0: todos los datos son iguales a la media, así que todas las desviaciones son 0.</p></div></details>
+
+    <h3 id="s36">3.6 La distribución normal</h3>
+    <p><strong>La pregunta:</strong> ¿qué forma tienen muchas medidas cuando se dibuja su histograma? Muy a menudo, la de una campana simétrica: muchos valores cerca de la media y cada vez menos al alejarse, por los dos lados igual. La curva matemática con esa forma es la <strong>distribución normal</strong>, también llamada campana de Gauss. Abraham de Moivre la presentó por primera vez en 1733.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Distribución normal</span></div>
+      <div class="ff-formula">$$f(x) = \frac{1}{\sqrt{2\pi\sigma^2}}\, e^{-\frac{(x - \mu)^2}{2\sigma^2}}$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>La curva en forma de campana que describe muchos fenómenos con un valor central y desviaciones simétricas. La altura de la curva en $x$ no es una probabilidad, sino una <em>densidad</em>: el área bajo la curva entre dos valores es la probabilidad de caer entre ellos, y el área total es 1.</dd>
+        <dt>Cada símbolo</dt><dd>$x$ es el valor (por ejemplo, una altura en cm); $\mu$ es la media, donde está el centro de la campana; $\sigma$ es la desviación típica, que fija su anchura; $\pi \approx 3.1416$; $e$ es el número de <a href="0-2-2.html">ia-0.2.2</a>; el exponente $-\frac{(x - \mu)^2}{2\sigma^2}$ es 0 en el centro y cada vez más negativo al alejarse, así que $e$ elevado a él baja hacia 0.</dd>
+        <dt>Cómo trabaja</dt><dd>Con $\mu = 170$ y $\sigma = 7$: en $x = 170$ el exponente es 0 y $f = 1/\sqrt{2\pi \cdot 49} \approx 0.057$, el máximo. En $x = 177$ (una $\sigma$ más), el exponente es $-1/2$ y $f \approx 0.057 \times 0.607 \approx 0.035$. Regla práctica: aproximadamente el 68 % de los valores cae a menos de una $\sigma$ de la media, el 95 % a menos de dos y el 99.7 % a menos de tres.</dd>
+        <dt>En Python</dt><dd>Para muestrear: <code>rng.normal(loc=mu, scale=sigma, size=n)</code>; para dibujar la curva: <code>np.exp(-(x - mu)**2 / (2 * sigma**2)) / np.sqrt(2 * np.pi * sigma**2)</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para simular alturas y comprobar en un histograma la forma de campana y la regla del 68-95-99.7.</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Distribución_normal" target="_blank" rel="noopener">Distribución normal en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <p><strong>Muestrear de una normal</strong> es pedir números al azar que, en conjunto, formen esa campana. Una muestra pequeña refleja la distribución de forma tosca; una grande, con detalle. La media y la desviación típica de la muestra se acercan a $\mu$ y $\sigma$ cuanto mayor es la muestra.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: si las alturas siguen una normal con $\mu = 170$ cm y $\sigma = 7$ cm, ¿entre qué dos alturas está aproximadamente el 95 % de la gente?</summary><div><p>A menos de dos desviaciones: $170 \pm 14$, es decir, entre 156 y 184 cm.</p></div></details>
+  </section>
+
+  <section class="etapa" id="python" data-corto="Python"><h2>Hazlo en Python</h2>
+    <p>El código completo de la clase está en <a href="../codigo/0-2-5.py" download>0-2-5.py</a>. Recuerda de <a href="0-1-3.html">ia-0.1.3</a>: <code>np.random.default_rng(0)</code> crea un generador de números aleatorios con semilla 0; con la misma semilla, salen siempre los mismos números, y por eso obtendrás exactamente las salidas de esta página. Lo usamos en todos los bloques (es el mismo generador, que va avanzando).</p>
+    <div class="bloque-py" data-bloque="1" data-titulo="Mil tiradas de un dado">
+      <p><code>rng.integers(1, 7, size=1000)</code> saca 1000 enteros al azar entre 1 y 6 (el límite superior, 7, no se incluye). <code>tiradas == cara</code> da un array de <code>True</code>/<code>False</code>, y su media es la proporción de <code>True</code>, porque Python cuenta <code>True</code> como 1 y <code>False</code> como 0. Esperamos proporciones cercanas a 0.167.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import numpy as np
+import matplotlib.pyplot as plt
+
+rng = np.random.default_rng(0)          # generador de azar con semilla 0: siempre los mismos números
+tiradas = rng.integers(1, 7, size=1000) # enteros de 1 a 6 (el 7 no se incluye); forma: (1000,)
+print('primeras 10 tiradas:', tiradas[:10])
+for cara in range(1, 7):
+    proporcion = np.mean(tiradas == cara)   # fracción de tiradas que valen «cara»
+    print('cara', cara, '-&gt; proporción', round(proporcion, 3))
+print('1/6 =', round(1 / 6, 3))</code></pre>
+<pre class="salida">primeras 10 tiradas: [6 4 4 2 2 1 1 1 2 5]
+cara 1 -&gt; proporción 0.151
+cara 2 -&gt; proporción 0.164
+cara 3 -&gt; proporción 0.148
+cara 4 -&gt; proporción 0.182
+cara 5 -&gt; proporción 0.181
+cara 6 -&gt; proporción 0.174
+1/6 = 0.167</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> las seis proporciones están entre 0.148 y 0.182, alrededor de $1/6 \approx 0.167$, pero ninguna es exactamente 0.167. Con 1000 tiradas, desviarse un punto o dos de 0.167 es normal.</p>
+    </div>
+    <div class="bloque-py" data-bloque="2" data-titulo="La proporción de seises se estabiliza">
+      <p><code>np.cumsum</code> suma acumulando (el elemento $k$ es la suma de los $k$ primeros): dividiendo entre $1, 2, \dots, 1000$ obtenemos la proporción de seises tras cada tirada. El eje horizontal está en escala logarítmica para ver bien las primeras tiradas.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>es_seis = (tiradas == 6)                 # True/False por tirada; forma: (1000,)
+acumulada = np.cumsum(es_seis) / np.arange(1, 1001)   # proporción tras 1, 2, …, 1000 tiradas
+for n in [10, 100, 1000]:
+    print('tras', n, 'tiradas:', round(acumulada[n - 1], 3))
+
+plt.plot(np.arange(1, 1001), acumulada, label='proporción de seises')
+plt.axhline(1 / 6, color='red', linestyle='--', label='1/6')
+plt.xscale('log')
+plt.xlabel('número de tiradas')
+plt.ylabel('proporción')
+plt.legend()
+plt.show()</code></pre>
+<pre class="salida">tras 10 tiradas: 0.1
+tras 100 tiradas: 0.16
+tras 1000 tiradas: 0.174</pre>
+<figure class="salida-fig"><img src="../img/0-2-5-b2-1.png" alt="Gráfica que produce el bloque 2: La proporción de seises se estabiliza" width="704" height="528" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> tras 10 tiradas la proporción es 0.1; tras 100, 0.16; tras 1000, 0.174. Al principio la línea da saltos enormes; después oscila cada vez menos alrededor de $1/6$. Es la ley de los grandes números en acción.</p>
+    </div>
+    <div class="bloque-py" data-bloque="3" data-titulo="El test médico con el teorema de Bayes">
+      <p>Aplicamos la ficha de Bayes con las cifras del problema. Esperamos $P(\text{positivo}) = 0.01098$ y unos 0.09 de probabilidad de estar enfermo.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>p_enf = 0.001                            # 1 de cada 1000 personas está enferma (ejemplo inventado)
+sensibilidad = 0.99                      # P(positivo | enfermo)
+especificidad = 0.99                     # P(negativo | sano)
+
+p_pos_si_enf = sensibilidad
+p_pos_si_sano = 1 - especificidad        # falsos positivos: 1 %
+p_pos = p_pos_si_enf * p_enf + p_pos_si_sano * (1 - p_enf)   # P(positivo) total
+p_enf_si_pos = p_pos_si_enf * p_enf / p_pos                  # Bayes
+print('P(positivo) =', round(p_pos, 5))
+print('P(enfermo | positivo) =', round(p_enf_si_pos, 4))</code></pre>
+<pre class="salida">P(positivo) = 0.01098
+P(enfermo | positivo) = 0.0902</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> $P(\text{enfermo} \mid \text{positivo}) = 0.0902$: un 9 %, como a mano. El test tiene un 99 % de acierto, pero la mayoría de sus positivos son falsas alarmas.</p>
+    </div>
+    <div class="bloque-py" data-bloque="4" data-titulo="El mismo test, simulado con un millón de personas">
+      <p>Ahora sin fórmula: simulamos un millón de personas. <code>rng.random(n)</code> da números entre 0 y 1; compararlos con 0.001 da <code>True</code> en un 0.1 % de los casos (los enfermos). <code>np.where(cond, a, b)</code> elige, persona a persona, <code>a</code> si se cumple la condición y <code>b</code> si no: a los enfermos les aplica la sensibilidad, a los sanos la tasa de falsos positivos. <code>&amp;</code> es «y» elemento a elemento.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>n = 1_000_000
+enfermo = rng.random(n) &lt; p_enf          # True con probabilidad 0.001; forma: (1000000,)
+azar = rng.random(n)
+positivo = np.where(enfermo, azar &lt; sensibilidad, azar &lt; p_pos_si_sano)
+print('enfermos:', enfermo.sum(), '  positivos:', positivo.sum())
+print('positivos que están enfermos:', (positivo &amp; enfermo).sum())
+print('proporción de enfermos entre los positivos:', round((positivo &amp; enfermo).sum() / positivo.sum(), 4))</code></pre>
+<pre class="salida">enfermos: 1016   positivos: 10953
+positivos que están enfermos: 1008
+proporción de enfermos entre los positivos: 0.092</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> salieron 1016 enfermos (esperábamos unos 1000) y 10 953 positivos, de los que solo 1008 están enfermos. Proporción: 0.092, muy cerca del 0.0902 de Bayes. La simulación y la fórmula cuentan la misma historia.</p>
+    </div>
+    <div class="bloque-py" data-bloque="5" data-titulo="Media, varianza y desviación típica: a mano y con NumPy">
+      <p>Programamos las fichas para el grupo A y comparamos con <code>np.mean</code>, <code>np.var</code> y <code>np.std</code>. Después, el grupo B.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>grupo_a = np.array([5, 5, 6, 6, 7, 7])   # notas inventadas de dos grupos
+grupo_b = np.array([1, 3, 6, 6, 9, 11])
+
+media_a = np.sum(grupo_a) / len(grupo_a)
+var_a = np.sum((grupo_a - media_a) ** 2) / len(grupo_a)   # media de los cuadrados de las desviaciones
+print('A a mano: media', media_a, ' varianza', round(var_a, 4), ' desviación', round(np.sqrt(var_a), 4))
+print('A NumPy:  media', np.mean(grupo_a), ' varianza', round(np.var(grupo_a), 4), ' desviación', round(np.std(grupo_a), 4))
+print('B NumPy:  media', np.mean(grupo_b), ' varianza', round(np.var(grupo_b), 4), ' desviación', round(np.std(grupo_b), 4))</code></pre>
+<pre class="salida">A a mano: media 6.0  varianza 0.6667  desviación 0.8165
+A NumPy:  media 6.0  varianza 0.6667  desviación 0.8165
+B NumPy:  media 6.0  varianza 11.3333  desviación 3.3665</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> a mano y con NumPy, el grupo A tiene media 6, varianza 0.667 y desviación 0.816. El grupo B tiene la misma media, pero varianza 11.33 y desviación 3.37: unas cuatro veces más disperso en puntos de nota.</p>
+    </div>
+    <div class="bloque-py" data-bloque="6" data-titulo="Alturas como campana: muestrear de una normal">
+      <p>Muestreamos 10 000 alturas de una normal con $\mu = 170$ cm y $\sigma = 7$ cm (datos inventados; no son las alturas reales de ningún país). Dibujamos su histograma con <code>density=True</code>, que ajusta la escala para que el área total sea 1 y se pueda comparar con la curva de la ficha.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>alturas = rng.normal(loc=170, scale=7, size=10_000)   # 10 000 alturas inventadas, en cm; forma: (10000,)
+m, s = alturas.mean(), alturas.std()
+print('media de la muestra:', round(m, 2), ' desviación:', round(s, 2))
+print('fracción a menos de 1 desviación de la media:', round(np.mean(np.abs(alturas - m) &lt; s), 4))
+print('fracción a menos de 2 desviaciones:', round(np.mean(np.abs(alturas - m) &lt; 2 * s), 4))
+
+x = np.linspace(140, 200, 300)
+campana = np.exp(-(x - 170) ** 2 / (2 * 7 ** 2)) / np.sqrt(2 * np.pi * 7 ** 2)
+plt.hist(alturas, bins=40, density=True, alpha=0.6, label='10 000 alturas simuladas')
+plt.plot(x, campana, 'r', label='normal, μ = 170, σ = 7')
+plt.xlabel('altura (cm)')
+plt.ylabel('densidad')
+plt.legend()
+plt.show()</code></pre>
+<pre class="salida">media de la muestra: 170.04  desviación: 7.03
+fracción a menos de 1 desviación de la media: 0.6803
+fracción a menos de 2 desviaciones: 0.9558</pre>
+<figure class="salida-fig"><img src="../img/0-2-5-b6-1.png" alt="Gráfica que produce el bloque 6: Alturas como campana: muestrear de una normal" width="704" height="528" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la muestra tiene media 170.04 y desviación 7.03, muy cerca de 170 y 7. El 68.03 % de las alturas cae a menos de una desviación de la media y el 95.58 % a menos de dos, como dice la regla del 68-95. El histograma sigue la campana roja, con pequeñas irregularidades propias del azar.</p>
+    </div>
+    <div class="bloque-py" data-bloque="7" data-titulo="Muestras pequeñas y grandes">
+      <p>Sacamos muestras de distintos tamaños de la misma normal y miramos su media y su desviación. <code>f'{tam:>6}'</code> solo alinea los números a la derecha.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>for tam in [10, 100, 1000, 100_000]:
+    muestra = rng.normal(170, 7, size=tam)
+    print(f'muestra de {tam:&gt;6}: media = {muestra.mean():7.2f}   desviación = {muestra.std():5.2f}')</code></pre>
+<pre class="salida">muestra de     10: media =  168.94   desviación =  6.75
+muestra de    100: media =  170.33   desviación =  6.00
+muestra de   1000: media =  170.04   desviación =  6.78
+muestra de 100000: media =  169.94   desviación =  7.00</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> con 10 alturas la media sale 168.94, más de 1 cm lejos de 170; con 100 000, 169.94. La desviación con 100 alturas sale 6.00, lejos de 7; con 100 000, 7.00. Cuanto mayor es la muestra, más fiable es el resumen.</p>
+    </div>
+    <div class="caja aplicacion"><div class="caja-titulo">Cambia esto y observa</div><ul>
+      <li>En el bloque 3, cambia <code>p_enf = 0.001</code> por <code>p_enf = 0.1</code>: la probabilidad de estar enfermo tras un positivo sube a 0.9167. El mismo test es muy fiable si la enfermedad es frecuente.</li>
+      <li>En el bloque 1, cambia la semilla de <code>default_rng(0)</code> por <code>default_rng(1)</code>: las proporciones cambian, pero siguen alrededor de 0.167. Sin semilla (<code>default_rng()</code>), cambiarían en cada ejecución.</li>
+      <li>En el bloque 6, cambia <code>scale=7</code> por <code>scale=3</code>: la campana se hace más estrecha y alta (el área sigue siendo 1), y el 68 % de las alturas queda entre 167 y 173.</li>
+    </ul></div>
+  </section>
+
+  <section class="etapa" id="laboratorio" data-corto="Laboratorio"><h2>Laboratorio interactivo</h2>
+    <div class="lab" id="lab-dado">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 1</span><span class="lab-titulo">Tira el dado y mira cómo se estabilizan las proporciones</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-dado-lienzo"></div><div class="lab-panel" id="lab-dado-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> las barras son la proporción de cada cara; la línea discontinua, $1/6$. El navegador usa su propio generador de azar, así que sus números no coinciden con los de Python, pero el comportamiento es el mismo.</p><ul>
+        <li>Con 10 tiradas, alguna cara suele estar muy lejos de $1/6$ (incluso en 0).</li>
+        <li>Llega a 10 000 tiradas: todas las barras quedan muy cerca de la línea y la mayor distancia baja.</li>
+        <li>Mira la media de las tiradas: se acerca a 3.5, la media del dado.</li>
+      </ul></div>
+    </div>
+    <div class="lab" id="lab-bayes">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 2</span><span class="lab-titulo">El test médico con tus propias cifras</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-bayes-lienzo"></div><div class="lab-panel" id="lab-bayes-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> las barras muestran, de 100 000 personas, cuántos positivos son verdaderos (enfermos) y cuántos falsos (sanos).</p><ul>
+        <li>Con 0.1 %, 99 % y 99 % obtienes 9.02 %, como en el bloque 3.</li>
+        <li>Sube la especificidad a 99.9 %: la probabilidad salta a casi el 50 %. Para condiciones raras importa sobre todo no dar falsas alarmas.</li>
+        <li>Deja el test igual y sube la frecuencia de la enfermedad al 10 %: 91.67 %, como en «Cambia esto y observa».</li>
+      </ul></div>
+    </div>
+  </section>
+
+  <section class="etapa" id="ejemplos" data-corto="Ejemplos"><h2>Ejemplos resueltos</h2>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 1 <span class="nombre">Directo: media y desviación de unos tiempos</span></span></div>
+      <div class="enunciado"><p>Un programa tarda 2, 4, 4, 4, 5, 5, 7 y 9 segundos en ocho ejecuciones (datos inventados). Calcula la media y la desviación típica.</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Media.</strong> Suma: $2 + 4 + 4 + 4 + 5 + 5 + 7 + 9 = 40$. Media: $40/8 = 5$ s.</p></div>
+        <div class="paso"><p><strong>Desviaciones al cuadrado.</strong> $9, 1, 1, 1, 0, 0, 4, 16$, que suman 32. Varianza: $32/8 = 4$ s².</p></div>
+        <div class="paso"><p>Desviación típica: $\sqrt{4} = 2$ s. <span class="resultado">$\bar{x} = 5$ s, $\sigma = 2$ s</span></p></div>
+        <div class="paso"><p><strong>Comentario.</strong> Compruébalo con <code>np.mean</code> y <code>np.std</code>. La desviación (2 s) está en las mismas unidades que los datos; la varianza (4 s²), no.</p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 2 <span class="nombre">Aplicado: un filtro de spam con Bayes</span></span></div>
+      <div class="enunciado"><p>En un buzón (cifras inventadas), el 20 % de los correos es spam. La palabra «gratis» aparece en el 40 % de los correos spam y en el 5 % de los normales. Llega un correo con «gratis». ¿Qué probabilidad hay de que sea spam?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> Hipótesis $A$ = «es spam», con $P(A) = 0.2$. Observación $B$ = «contiene gratis». $P(B \mid A) = 0.4$ y $P(B \mid \text{no } A) = 0.05$.</p></div>
+        <div class="paso"><p>$P(B) = 0.4 \times 0.2 + 0.05 \times 0.8 = 0.08 + 0.04 = 0.12$.</p></div>
+        <div class="paso"><p>$P(A \mid B) = 0.08/0.12 \approx 0.667$. <span class="resultado">unos 2 de cada 3</span></p></div>
+        <div class="paso"><p><strong>Comentario.</strong> Una sola palabra sube la sospecha del 20 % al 67 %. Un filtro real combina muchas palabras (sumando logaritmos de probabilidades, como en <a href="0-2-2.html">ia-0.2.2</a>, para no caer en el desbordamiento por abajo).</p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 3 <span class="nombre">Al límite: un dato extremo y la desviación típica</span></span></div>
+      <div class="enunciado"><p>Cinco sueldos (inventados) son 1000, 1100, 1200, 1300 y 1400 €. Después, el quinto se cambia por 9400 €. ¿Qué pasa con la media y la desviación típica?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Antes.</strong> Media $6000/5 = 1200$. Desviaciones: $-200, -100, 0, 100, 200$; cuadrados $40\,000, 10\,000, 0, 10\,000, 40\,000$, suma $100\,000$; varianza $20\,000$; desviación $\sqrt{20\,000} \approx 141.4$ €.</p></div>
+        <div class="paso"><p><strong>Después.</strong> Media $14\,000/5 = 2800$. Desviaciones: $-1800, -1700, -1600, -1500, 6600$. Cuadrados: $3\,240\,000 + 2\,890\,000 + 2\,560\,000 + 2\,250\,000 + 43\,560\,000 = 54\,500\,000$; varianza $10\,900\,000$; desviación $\approx 3301.5$ €.</p></div>
+        <div class="paso"><p><span class="resultado">media de 1200 a 2800 €; desviación de 141 a 3302 €</span></p></div>
+        <div class="paso"><p><strong>Comentario.</strong> Un solo dato extremo multiplica la desviación por más de 20, porque al elevar al cuadrado las distancias grandes pesan muchísimo. La media y la desviación típica describen bien datos con forma de campana; con datos muy asimétricos o con errores, pueden engañar. Por eso hay que mirar siempre el histograma (<a href="0-1-4.html">ia-0.1.4</a>).</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="etapa" id="errores" data-corto="Errores"><h2>Errores frecuentes y cómo depurarlos</h2>
+    <div class="bloque-py" data-bloque="8" data-titulo="Una desviación típica negativa">
+      <p>Pedimos muestras de una normal con desviación típica −7. Este bloque falla a propósito.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>print(rng.normal(170, -7, size=3))</code></pre>
+<pre class="salida error">Traceback (most recent call last):
+  File "0-2-5.py", line 82, in &lt;module&gt;
+    print(rng.normal(170, -7, size=3))
+          ~~~~~~~~~~^^^^^^^^^^^^^^^^^
+  File "numpy/random/_generator.pyx", line 1290, in numpy.random._generator.Generator.normal
+  File "numpy/random/_common.pyx", line 635, in numpy.random._common.cont
+  File "numpy/random/_common.pyx", line 433, in numpy.random._common.check_constraint
+ValueError: scale &lt; 0</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> <code>ValueError: scale &lt; 0</code>. El parámetro <code>scale</code> es la desviación típica, que no puede ser negativa (es la raíz de un promedio de cuadrados). Las líneas intermedias del mensaje son internas de NumPy; la útil es la última.</p>
+    </div>
+    <div class="tabla-scroll"><table class="tabla-datos tabla-errores"><thead><tr><th>Síntoma</th><th>Causa probable</th><th>Cómo comprobarlo</th><th>Arreglo</th></tr></thead><tbody>
+      <tr><td><code>ValueError: scale &lt; 0</code></td><td>Desviación típica negativa en <code>rng.normal</code></td><td>Revisa el segundo argumento</td><td>Usa un valor positivo (y no la varianza: <code>scale</code> es $\sigma$, no $\sigma^2$)</td></tr>
+      <tr><td>El dado nunca saca 6</td><td><code>rng.integers(1, 6)</code>: el límite superior no se incluye</td><td><code>print(np.unique(tiradas))</code></td><td><code>rng.integers(1, 7)</code></td></tr>
+      <tr><td>Los resultados cambian cada vez que ejecutas</td><td>Generador sin semilla</td><td>Busca <code>default_rng()</code> sin número</td><td><code>np.random.default_rng(0)</code></td></tr>
+      <tr><td>Tu varianza no coincide con la de otro programa (por ejemplo, una hoja de cálculo)</td><td>Uno divide entre $n$ y el otro entre $n - 1$</td><td>Compara <code>np.var(x)</code> y <code>np.var(x, ddof=1)</code></td><td>Elige una convención y dila; para muestras pequeñas la diferencia se nota</td></tr>
+      <tr><td>Confundes $P(A \mid B)$ con $P(B \mid A)$ («el test acierta el 99 %, así que estoy enfermo al 99 %»)</td><td>Error de razonamiento, no de código</td><td>Escribe las dos probabilidades por separado, con palabras</td><td>Usa Bayes, o cuenta con 100 000 casos imaginarios</td></tr>
+      <tr><td>El histograma no se parece a la curva normal dibujada encima</td><td>Falta <code>density=True</code>: el histograma muestra cuentas, no densidades</td><td>Mira el eje vertical: si llega a cientos, son cuentas</td><td><code>plt.hist(x, bins=40, density=True)</code></td></tr>
+    </tbody></table></div>
+  </section>
+
+  <section class="etapa" id="ejercicios" data-corto="Ejercicios"><h2>Ejercicios</h2>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 1</span><span class="nivel nivel-1">básico</span></div>
+      <p>Tiras dos monedas. ¿Qué probabilidad hay de sacar dos caras?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Hay cuatro resultados igual de probables: cara-cara, cara-cruz, cruz-cara y cruz-cruz.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="0.25" data-tol="0.001" data-etiqueta="$P=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>Uno de cuatro: $1/4 = 0.25$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 2</span><span class="nivel nivel-1">básico</span></div>
+      <p>Calcula la desviación típica de 3, 5, 7, 9 (divide entre $n$).</p>
+      <details class="pista"><summary>Pista</summary><div><p>Media 6. Desviaciones: $-3, -1, 1, 3$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="sqrt(5)" data-tol="0.001" data-etiqueta="$\sigma=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>Cuadrados: $9 + 1 + 1 + 9 = 20$. Varianza $20/4 = 5$. Desviación $\sqrt5 \approx 2.236$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 3</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>En una clase, el 60 % de los alumnos estudia y el 40 % no. Aprueba el 90 % de los que estudian y el 30 % de los que no (cifras inventadas). Un alumno ha aprobado. ¿Qué probabilidad hay de que haya estudiado?</p>
+      <details class="pista"><summary>Pista</summary><div><p>$P(\text{aprueba}) = 0.9 \times 0.6 + 0.3 \times 0.4$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="0.8182" data-tol="0.002" data-etiqueta="$P(\text{estudió}\mid\text{aprobó})=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$P(\text{aprueba}) = 0.54 + 0.12 = 0.66$. Bayes: $0.54/0.66 \approx 0.818$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 4</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Predice la salida de este código sin ejecutarlo.</p>
+      <pre class="codigo" data-lenguaje="python"><code>import numpy as np
+x = np.array([1, 2, 3, 4, 5, 6])
+print(np.mean(x % 2 == 0))</code></pre>
+      <p>(<code>x % 2</code> es el resto de dividir entre 2: 0 para los pares.)</p>
+      <details class="pista"><summary>Pista</summary><div><p><code>x % 2 == 0</code> es <code>True</code> para 2, 4 y 6. La media de <code>True</code>/<code>False</code> es la proporción de <code>True</code>.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="0.5" data-tol="0.001" data-etiqueta="salida $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>Tres <code>True</code> de seis: <code>0.5</code>, la probabilidad de sacar par con un dado.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 5</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Las notas de un examen siguen aproximadamente una normal con media 6 y desviación típica 1.5. ¿Qué porcentaje de alumnos sacó entre 3 y 9, aproximadamente?</p>
+      <details class="pista"><summary>Pista</summary><div><p>¿Cuántas desviaciones típicas hay entre 6 y 9?</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="95" data-tol="0.01" data-etiqueta="porcentaje $\approx$" data-unidad="%"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>De 3 a 9 es $6 \pm 3 = 6 \pm 2\sigma$: aproximadamente el 95 %.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 6</span><span class="nivel nivel-3">avanzado</span></div>
+      <p>Con la enfermedad de 1 de cada 1000 y el test del 99 % / 99 %, te haces un <strong>segundo</strong> test independiente y también da positivo. ¿Qué probabilidad hay ahora de estar enfermo? (Usa como probabilidad a priori el 0.0902 obtenido tras el primero.)</p>
+      <details class="pista"><summary>Pista</summary><div><p>Repite Bayes con $P(\text{enfermo}) = 0.0902$: $\frac{0.99 \times 0.0902}{0.99 \times 0.0902 + 0.01 \times 0.9098}$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="0.9075" data-tol="0.003" data-etiqueta="$P\approx$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>Numerador $0.0893$; falsas alarmas $0.0091$; $0.0893/0.0984 \approx 0.907$. Dos positivos seguidos llevan la probabilidad del 9 % al 91 %: así se usa Bayes para ir actualizando lo que sabes con cada prueba nueva.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 7</span><span class="nivel nivel-3">exploración</span></div>
+      <p>Modifica el bloque 1 para tirar <strong>dos</strong> dados 10 000 veces y sumar sus valores (<code>rng.integers(1, 7, size=10_000) + rng.integers(1, 7, size=10_000)</code>). Dibuja el histograma de las sumas. ¿Qué suma sale más? ¿Qué forma tiene?</p>
+      <details class="solucion"><summary>Solución</summary><div><p>La suma más frecuente es 7 (hay 6 combinaciones de las 36 que la dan, $6/36 \approx 0.167$), y las sumas 2 y 12 son las más raras ($1/36$ cada una). El histograma es un triángulo, más «campana» que el del dado solo. Si sumas más dados, se parece cada vez más a una normal.</p></div></details>
+    </div>
+  </section>
+
+  <section class="etapa" id="evaluacion" data-corto="Cuestionario"><h2>Cuestionario</h2>
+    <p>Con un 70 % la clase queda aprobada.</p>
+    <div class="quiz" data-quiz="ia-0.2.5"></div>
+  </section>
+
+  <section id="resumen"><h2>Resumen y siguiente paso</h2>
+    <ul>
+      <li>Una probabilidad es la proporción a largo plazo; las simulaciones con semilla la estiman.</li>
+      <li>$P(A \mid B)$ es la probabilidad de $A$ sabiendo $B$, y no es lo mismo que $P(B \mid A)$.</li>
+      <li>El teorema de Bayes invierte las condicionadas; con condiciones raras, la mayoría de los positivos son falsos.</li>
+      <li>La media dice dónde está el centro; la varianza y la desviación típica, cuánto se dispersan los datos.</li>
+      <li>La normal es una campana definida por $\mu$ y $\sigma$, con la regla del 68-95-99.7; muestrear es sacar valores al azar de una distribución.</li>
+    </ul>
+    <div class="caja definicion"><div class="caja-titulo">Chuleta</div>
+      <p>$P(A \mid B) = \dfrac{P(A \text{ y } B)}{P(B)}$ · $P(A \mid B) = \dfrac{P(B \mid A)P(A)}{P(B)}$ · $\bar{x} = \dfrac{1}{n}\sum x_i$ · $\sigma^2 = \dfrac{1}{n}\sum (x_i - \bar{x})^2$ · $\sigma = \sqrt{\sigma^2}$</p>
+      <p><code>rng = np.random.default_rng(0)</code> · <code>rng.integers(1, 7, size=n)</code> · <code>rng.random(n)</code> · <code>rng.normal(mu, sigma, size=n)</code> · <code>np.mean</code>, <code>np.var</code>, <code>np.std</code> · <code>np.mean(condicion)</code> (proporción) · <code>plt.hist(x, bins=40, density=True)</code></p></div>
+    <p><strong>Volvemos al problema inicial:</strong> con un positivo, la probabilidad de estar enfermo es del 9.02 % según el teorema de Bayes, y del 9.2 % en la simulación de un millón de personas. El test es bueno, pero la enfermedad es tan rara que las falsas alarmas (el 1 % de 999 sanos de cada mil) superan con mucho a los enfermos detectados.</p>
+    <p><strong>Lo que viene:</strong> con esta clase terminas las matemáticas de la Fase 0. En el módulo siguiente, empezando por <a href="0-3-1.html">ia-0.3.1</a>, verás qué es la inteligencia artificial y construirás tu primer modelo completo.</p>
+  </section>
+
+  <section id="fuentes"><h2>Fuentes</h2>
+    <ul class="referencias">
+      <li><a href="https://es.wikipedia.org/wiki/Ley_de_los_grandes_números" target="_blank" rel="noopener">Wikipedia: Ley de los grandes números</a> — la frecuencia relativa se acerca a la probabilidad; Jakob Bernoulli y <em>Ars Conjectandi</em> (1713); la media de muchas tiradas de un dado se acerca a 3.5.</li>
+      <li><a href="https://es.wikipedia.org/wiki/Probabilidad_condicionada" target="_blank" rel="noopener">Wikipedia: Probabilidad condicionada</a> — la fórmula $P(A \mid B) = P(A \cap B)/P(B)$ con $P(B) \gt 0$.</li>
+      <li><a href="https://es.wikipedia.org/wiki/Teorema_de_Bayes" target="_blank" rel="noopener">Wikipedia: Teorema de Bayes</a> — el enunciado, probabilidades a priori y a posteriori, y la publicación póstuma del trabajo de Bayes en 1763.</li>
+      <li><a href="https://es.wikipedia.org/wiki/Sensibilidad_y_especificidad" target="_blank" rel="noopener">Wikipedia: Sensibilidad y especificidad</a> — definición de los dos indicadores de un test.</li>
+      <li><a href="https://es.wikipedia.org/wiki/Falacia_de_la_frecuencia_base" target="_blank" rel="noopener">Wikipedia: Falacia de la frecuencia base</a> — con una condición poco frecuente, los positivos están dominados por falsos positivos (comprobado en la versión inglesa, <a href="https://en.wikipedia.org/wiki/Base_rate_fallacy" target="_blank" rel="noopener">Base rate fallacy</a>).</li>
+      <li><a href="https://es.wikipedia.org/wiki/Media_aritmética" target="_blank" rel="noopener">Wikipedia: Media aritmética</a> — definición.</li>
+      <li><a href="https://es.wikipedia.org/wiki/Varianza" target="_blank" rel="noopener">Wikipedia: Varianza</a> — media de los cuadrados de las desviaciones; unidades al cuadrado.</li>
+      <li><a href="https://es.wikipedia.org/wiki/Desviación_típica" target="_blank" rel="noopener">Wikipedia: Desviación típica</a> — raíz cuadrada de la varianza, en las unidades de los datos.</li>
+      <li><a href="https://es.wikipedia.org/wiki/Distribución_normal" target="_blank" rel="noopener">Wikipedia: Distribución normal</a> — función de densidad, porcentajes a 1, 2 y 3 desviaciones, forma de campana y su presentación por De Moivre en 1733.</li>
+      <li><a href="https://numpy.org/doc/stable/reference/random/generator.html" target="_blank" rel="noopener">Documentación de NumPy: Random Generator</a> — <code>default_rng</code> con semilla, <code>integers</code> (límite superior excluido), <code>random</code> y <code>normal</code>.</li>
+      <li><a href="https://numpy.org/doc/stable/reference/generated/numpy.var.html" target="_blank" rel="noopener">Documentación de NumPy: numpy.var</a> — divisor $N - $ <code>ddof</code>, con <code>ddof=0</code> por defecto.</li>
+      <li><a href="https://numpy.org/doc/stable/reference/generated/numpy.std.html" target="_blank" rel="noopener">Documentación de NumPy: numpy.std</a> — desviación típica con el mismo parámetro <code>ddof</code>.</li>
+    </ul>
+  </section>
+</article>
+</main>
+<script>
+Curso.alCargar(function () {
+  'use strict';
+  (function () { // figura de la sección 2: 1000 personas
+    const p = new Viz.Plot2D('#fig-personas', { xmin: -0.5, xmax: 49.5, ymin: -0.5, ymax: 19.5, height: 260, axes: false, grid: false });
+    const r = Num.rng(7), falsos = {};
+    while (Object.keys(falsos).length < 10) { const k = r.int(1, 999); falsos[k] = true; }
+    p.draw = function (q) {
+      for (let k = 0; k < 1000; k++) {
+        const x = k % 50, y = Math.floor(k / 50);
+        if (k === 0) q.point(x, y, { color: 'rojo', r: 5 });
+        else if (falsos[k]) q.point(x, y, { color: 'naranja', r: 5 });
+        else q.point(x, y, { color: 'gris', r: 2.5, borde: false });
+      }
+    };
+  })();
+
+  (function () { // Lab 1: el dado
+    let r = Num.rng(1), cuentas = [0, 0, 0, 0, 0, 0], total = 0, suma = 0;
+    const p = new Viz.Plot2D('#lab-dado-lienzo', { xmin: 0.3, xmax: 6.7, ymin: 0, ymax: 0.5, height: 300, xlabel: 'cara', ylabel: 'proporción', xticks: 1 });
+    const panel = Viz.panel('#lab-dado-panel');
+    function tirar(n) { for (let i = 0; i < n; i++) { const c = r.int(1, 6); cuentas[c - 1]++; total++; suma += c; } pintar(); }
+    panel.buttons([
+      { label: '+1', onClick: function () { tirar(1); } },
+      { label: '+10', onClick: function () { tirar(10); } },
+      { label: '+100', onClick: function () { tirar(100); } },
+      { label: '+1000', primary: true, onClick: function () { tirar(1000); } },
+      { label: 'Empezar de nuevo', onClick: function () { cuentas = [0, 0, 0, 0, 0, 0]; total = 0; suma = 0; pintar(); } }
+    ]);
+    const lec = panel.readouts([['n', 'Tiradas'], ['seis', 'Proporción de seises'], ['max', 'Mayor distancia a 1/6'], ['m', 'Media de las tiradas']]);
+    function pintar() {
+      lec.set('n', String(total));
+      if (total) {
+        const pr = cuentas.map(function (c) { return c / total; });
+        lec.set('seis', Curso.fmt(pr[5], 3));
+        lec.set('max', Curso.fmt(Math.max.apply(null, pr.map(function (x) { return Math.abs(x - 1 / 6); })), 3));
+        lec.set('m', Curso.fmt(suma / total, 4));
+      } else { lec.set('seis', '—'); lec.set('max', '—'); lec.set('m', '—'); }
+      p.redraw();
+    }
+    p.draw = function (q) {
+      q.bars([1, 2, 3, 4, 5, 6], cuentas.map(function (c) { return total ? c / total : 0; }), 0.6, { color: 0 });
+      q.hline(1 / 6, { color: 'rojo', width: 2 });
+    };
+    tirar(10);
+  })();
+
+  (function () { // Lab 2: Bayes
+    let prev = 0.001, sens = 0.99, esp = 0.99;
+    const p = new Viz.Plot2D('#lab-bayes-lienzo', { xmin: 0.3, xmax: 2.7, ymin: 0, ymax: 2000, height: 300, ylabel: 'personas con positivo (de 100 000)', xticks: false });
+    const panel = Viz.panel('#lab-bayes-panel');
+    const fmtPct = function (x) { return Curso.fmt(100 * x, 3) + ' %'; };
+    panel.slider({ label: 'Frecuencia de la enfermedad', min: 0.0001, max: 0.5, value: prev, log: true, fmt: fmtPct, onInput: function (x) { prev = x; pintar(); } });
+    panel.slider({ label: 'Sensibilidad', min: 0.5, max: 0.999, step: 0.001, value: sens, fmt: fmtPct, onInput: function (x) { sens = x; pintar(); } });
+    panel.slider({ label: 'Especificidad', min: 0.5, max: 0.999, step: 0.001, value: esp, fmt: fmtPct, onInput: function (x) { esp = x; pintar(); } });
+    const lec = panel.readouts([['vp', 'Positivos enfermos'], ['fp', 'Positivos sanos'], ['post', '$P(\\text{enfermo} \\mid \\text{positivo})$']]);
+    function pintar() {
+      const vp = 100000 * prev * sens, fp = 100000 * (1 - prev) * (1 - esp);
+      lec.set('vp', Curso.fmt(vp, 5)); lec.set('fp', Curso.fmt(fp, 5));
+      lec.set('post', '<strong>' + Curso.fmt(100 * vp / (vp + fp), 4) + ' %</strong>');
+      p.setView(0.3, 2.7, 0, Math.max(vp, fp) * 1.15 + 1, false);
+    }
+    p.draw = function (q) {
+      const vp = 100000 * prev * sens, fp = 100000 * (1 - prev) * (1 - esp);
+      q.bars([1], [vp], 0.7, { color: 'rojo' });
+      q.bars([2], [fp], 0.7, { color: 'naranja' });
+      q.legend([{ label: 'enfermos (verdaderos positivos)', color: 'rojo' }, { label: 'sanos (falsos positivos)', color: 'naranja' }]);
+    };
+    pintar();
+  })();
+});
+</script>
+</body>
+</html>

@@ -1,22 +1,28 @@
 # Curso de IA: estado
 
-**Estado: diseñado, sin clases escritas.** El diseño completo del curso está en esta carpeta; empieza por [`README.md`](README.md).
+**Estado: en desarrollo, fase a fase.** El diseño completo está en esta carpeta; empieza por [`README.md`](README.md).
 
 - Visión general, mapa de fases, rutas y herramientas: [`README.md`](README.md)
 - Plantilla de clase, ficha de fórmula y convenciones de Python: [`ESTRUCTURA_DE_CLASE.md`](ESTRUCTURA_DE_CLASE.md)
-- Temario detallado, clase a clase: `TEMARIO_FASE_0.md` a `TEMARIO_FASE_7.md` (8 fases, 31 módulos, 127 clases)
+- Temario detallado, clase a clase: `TEMARIO_FASE_0.md` a `TEMARIO_FASE_8.md` (9 fases, 31 módulos, 127 clases)
+- Para escribir clases: [`GUIA_DE_AUTOR_IA.md`](GUIA_DE_AUTOR_IA.md), la plantilla de `plantilla/` y los encargos por fase (`ENCARGOS_FASE0.md`)
 
-## En la web
-
-La plataforma tiene reservado el curso: tarjeta «En diseño» en el catálogo (`public/assets/js/cursos.js`, id `ia`) y página `public/ia.html`. Esa página todavía muestra los cuatro bloques provisionales de la maqueta inicial, que corresponden a estas fases del diseño:
-
-| Bloque de la maqueta | Dónde queda en el diseño |
+| Fase | Estado |
 |---|---|
-| ia-A · Redes neuronales evolutivas | Fase 4 |
-| ia-B · Tipos de redes neuronales | Fases 2 y 3 |
-| ia-C · Modelos de lenguaje: del LM al LLM | Fase 5 |
-| ia-D · IA para juegos | Fase 6 |
+| 0 | Escrita y publicada en local (23-11-2026): 13 clases, sin revisión independiente |
+| 1–8 | Diseñadas, sin escribir |
 
-## Cómo pasarlo de maqueta a curso real
+## Reglas del contenido
 
-Ver [`../README.md`](../README.md): temario en `public/assets/js/cursos/ia-data.js`, clases en `public/ia/…` con ids con prefijo (`ia-1.1.1`), `estado: 'disponible'` en `cursos.js` y registro del curso en el servidor.
+- **Fuentes reales:** todo dato lleva una fuente de internet abierta por el autor y citada en la sección «Fuentes» de la clase.
+- **Código ejecutado:** el código de cada clase vive en `public/ia/codigo/N-M-C.py` y sus salidas las vuelca una herramienta; no se escriben a mano.
+- **Sin revisión independiente:** las clases pasan las pruebas automáticas, pero nadie distinto del autor revisa su contenido. Queda para el dueño del curso.
+
+## Herramientas
+
+- `node _dev/cursos/ia/generar_datos.mjs`: regenera el temario web (`public/assets/js/cursos/ia-data.js`) a partir de los `TEMARIO_FASE_N.md`. Conserva la lista de clases publicadas.
+- `python _dev/cursos/ia/sincronizar.py 0-1-3`: ejecuta el código de una clase y vuelca en su página el código y la salida real. Con `--todas --comprobar` verifica que ninguna página se ha desviado de la ejecución.
+- `node _dev/test/probar.mjs "ia/fase0/*.html" --interactuar --enlaces`: pruebas de las clases, incluidos los enlaces externos a las fuentes.
+- `node _dev/publicar.mjs ia-0.1`: publica un módulo.
+
+Cómo encaja el curso en la plataforma: [`../README.md`](../README.md).

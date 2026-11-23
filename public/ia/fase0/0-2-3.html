@@ -1,0 +1,548 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ia-0.2.3 La derivada · Redes neuronales e IA</title>
+<link rel="stylesheet" href="../../assets/css/curso.css">
+<script src="../../assets/js/cursos/ia-data.js"></script>
+<script src="../../assets/js/core.js"></script>
+<script src="../../assets/js/num.js"></script>
+<script src="../../assets/js/viz.js"></script>
+<script src="../../assets/js/quiz.js"></script>
+<script src="../../assets/quiz/ia/0-2-3.js"></script>
+</head>
+<body data-id="ia-0.2.3" data-root="../..">
+<main class="contenido">
+<article class="ancho leccion">
+  <header class="leccion-cabecera">
+    <h1>La derivada: cuánto cambia la salida si muevo un poco la entrada</h1>
+    <p class="subtitulo">En una frase: la derivada mide la inclinación de una curva en un punto, y esa inclinación le dice a un modelo hacia dónde mejorar.</p>
+    <div class="chips"><span class="chip">⏱ 3–4 h</span><span class="chip">Nivel: inicial</span><span class="chip">Necesitas: <a href="0-2-2.html">ia-0.2.2</a> (funciones, función lineal, exponencial)</span><span class="chip">Repaso opcional: <a href="../../fase0/0-5-1.html">rectas y pendiente</a> · <a href="../../fase0/0-5-3.html">la derivada</a></span></div>
+  </header>
+  <section class="objetivos"><h2>Al terminar sabrás</h2><ul>
+    <li>Calcular la pendiente de una recta a partir de dos puntos e interpretar su signo.</li>
+    <li>Explicar la derivada como la pendiente de una curva en un punto y como «sensibilidad» de la salida.</li>
+    <li>Aproximar una derivada con dos puntos muy cercanos (diferencias finitas) y compararla con el valor exacto.</li>
+    <li>Usar las pocas reglas de derivación del curso y dibujar la recta tangente en Python.</li>
+    <li>Encontrar el fondo de un valle siguiendo solo el signo de la pendiente.</li>
+  </ul></section>
+
+  <section class="etapa" id="para-que" data-corto="¿Para qué?"><h2>¿Para qué sirve?</h2>
+    <p>Imagina un modelo con un único ajuste, un número $w$ que puedes subir o bajar como la rueda del volumen de una radio. Para cada valor de $w$, el modelo comete un error que se puede calcular. Quieres el $w$ que da el menor error. El problema: no ves la gráfica del error entera. Solo puedes preguntar «¿cuánto error hay aquí?» en el punto en que estás, y cada pregunta cuesta tiempo (en un modelo real, recorrer miles de datos).</p>
+    <p>Es como bajar a un valle con niebla espesa: no ves el fondo, solo notas bajo los pies si el suelo se inclina hacia un lado u otro. Si sabes hacia dónde baja el terreno, das un paso en esa dirección y repites. Esa inclinación bajo los pies es la <strong>derivada</strong>. En esta clase aprenderás a medirla, y al final bajarás al fondo de un valle (el de la función de error $(w - 2)^2 + 1$, empezando en $w = -3$) sin mirar la curva.</p>
+  </section>
+
+  <section class="etapa" id="idea" data-corto="La idea"><h2>La idea, sin fórmulas</h2>
+    <p>Piensa en una carretera de montaña. En un tramo recto que sube 10 metros por cada 100 que avanzas, la inclinación es la misma en todas partes: 10 entre 100, un 10 %. Es la <strong>pendiente</strong> de una recta. Pero una carretera de verdad se curva: en unos tramos sube mucho, en otros poco, en la cima es llana y después baja. La inclinación cambia de un punto a otro.</p>
+    <p>¿Cómo medir la inclinación <em>en un punto</em> de una curva? Haz zoom. Si miras un trozo muy pequeño de cualquier curva suave, parece una recta. Así que tomas dos puntos de la curva muy cercanos, calculas la pendiente de la recta que los une y ya tienes, casi, la inclinación en ese punto. Cuanto más cerca estén los dos puntos, mejor la aproximación. La recta a la que te acercas, que «roza» la curva en ese punto, se llama <strong>recta tangente</strong>, y su pendiente es la derivada.</p>
+    <figure class="figura"><div id="fig-zoom"></div><figcaption>La curva $x^2$ cerca de $x = 3$. La recta que une $(3, 9)$ con un segundo punto (discontinua) se acerca a la tangente (continua) cuando el segundo punto se acerca al primero.</figcaption></figure>
+    <p>Ejemplo diminuto, a mano, con $f(x) = x^2$ en $x = 3$, donde $f(3) = 9$. Tomamos un segundo punto un poco a la derecha:</p>
+    <ul>
+      <li>En $x = 4$: $f(4) = 16$. Pendiente $(16 - 9)/(4 - 3) = 7$.</li>
+      <li>En $x = 3.1$: $f(3.1) = 9.61$. Pendiente $(9.61 - 9)/0.1 = 6.1$.</li>
+      <li>En $x = 3.01$: $f(3.01) = 9.0601$. Pendiente $0.0601/0.01 = 6.01$.</li>
+    </ul>
+    <p>Los números se acercan a 6. La derivada de $x^2$ en $x = 3$ vale 6: <em>cerca de $x = 3$, cada pequeño paso en la entrada produce un cambio unas 6 veces mayor en la salida.</em> Por eso se dice que la derivada mide la <strong>sensibilidad</strong> de la salida a la entrada.</p>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Derivada</span></div>
+      <p><strong>Qué es:</strong> la pendiente de una curva en un punto: cuánto cambia la salida por cada unidad que cambia la entrada, si el cambio es muy pequeño. <strong>Ejemplo:</strong> la derivada de $x^2$ en $x = 3$ es 6; si $x$ pasa de 3 a 3.001, $x^2$ pasa de 9 a unos 9.006. <strong>Por qué importa aquí:</strong> si la derivada del error de un modelo es positiva, al aumentar el ajuste el error sube; si es negativa, baja. Así sabe el modelo hacia dónde moverse.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Recta tangente</span></div>
+      <p><strong>Qué es:</strong> la recta que pasa por un punto de una curva con la misma inclinación que la curva en ese punto. <strong>Ejemplo:</strong> en la cima de una colina, la tangente es horizontal. <strong>Por qué importa aquí:</strong> es la mejor aproximación por una recta de la curva cerca de ese punto, y su pendiente es la derivada.</p></div>
+  </section>
+
+  <section class="etapa" id="paso-a-paso" data-corto="Paso a paso"><h2>Paso a paso</h2>
+    <h3 id="s31">3.1 La pendiente de una recta</h3>
+    <p><strong>La pregunta:</strong> ¿cómo se mide con un número la inclinación de una recta? Toma dos puntos de la recta, $(x_1, y_1)$ y $(x_2, y_2)$. Al ir del primero al segundo avanzas $x_2 - x_1$ en horizontal y subes $y_2 - y_1$ en vertical. La pendiente es lo que subes por cada unidad que avanzas. Es la misma $m$ de la función lineal $mx + b$ de <a href="0-2-2.html">ia-0.2.2</a>.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Pendiente de una recta</span></div>
+      <div class="ff-formula">$$m = \frac{y_2 - y_1}{x_2 - x_1}$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>La inclinación de una recta: cuánto sube (o baja) por cada unidad que avanza hacia la derecha.</dd>
+        <dt>Cada símbolo</dt><dd>$(x_1, y_1)$ y $(x_2, y_2)$ son dos puntos distintos de la recta; $y_2 - y_1$ es la subida; $x_2 - x_1$, el avance; $m$ es la pendiente. Si $x$ y $y$ tienen unidades, $m$ tiene «unidades de $y$ por unidad de $x$» (euros por km, metros por segundo).</dd>
+        <dt>Cómo trabaja</dt><dd>Taxi de <a href="0-2-2.html">ia-0.2.2</a>: de $(1, 4.2)$ a $(5, 9.0)$, $m = 4.8/4 = 1.2$ € por km. De $(0, 10)$ a $(4, 2)$: $m = -8/4 = -2$, la recta baja. De $(0, 3)$ a $(7, 3)$: $m = 0/7 = 0$, recta horizontal. Si $x_2 = x_1$ (recta vertical) habría que dividir entre 0: la pendiente no está definida.</dd>
+        <dt>En Python</dt><dd><code>(y2 - y1) / (x2 - x1)</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Es la pieza básica: la derivada será la pendiente de una recta que une dos puntos muy cercanos de una curva.</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Pendiente_(matemáticas)" target="_blank" rel="noopener">Pendiente (matemática) en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿qué pendiente tiene la recta que pasa por $(2, 3)$ y $(6, 11)$?</summary><div><p>$(11 - 3)/(6 - 2) = 8/4 = 2$.</p></div></details>
+
+    <h3 id="s32">3.2 La derivada: la pendiente de una curva en un punto</h3>
+    <p><strong>La pregunta:</strong> ¿cómo convertimos el «zoom» de la sección 2 en una definición? Llamamos $a$ al punto que nos interesa y $h$ a la pequeña distancia hasta el segundo punto, $a + h$. La pendiente entre los dos es $\frac{f(a+h) - f(a)}{h}$. La derivada es el valor al que se acerca esa pendiente cuando $h$ se hace cada vez más pequeño. A ese «valor al que se acerca» se le llama <em>límite</em>.</p>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Límite</span></div>
+      <p><strong>Qué es:</strong> el valor al que se acerca una expresión cuando una variable se acerca a otro valor, aunque no llegue a tocarlo. Se escribe $\lim_{h \to 0}$, «límite cuando $h$ tiende a 0». <strong>Ejemplo:</strong> con $h = 1, 0.1, 0.01, 0.001$ la pendiente de $x^2$ en 3 vale $7, 6.1, 6.01, 6.001$: el límite es 6. <strong>Por qué importa aquí:</strong> no podemos poner $h = 0$ (dividiríamos entre 0), pero sí ver a qué se acerca. Si quieres más detalle, está en la clase <a href="../../fase0/0-5-2.html">la idea de límite</a> del curso de Física.</p></div>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Derivada</span></div>
+      <div class="ff-formula">$$f'(a) = \lim_{h \to 0} \frac{f(a + h) - f(a)}{h}$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>La pendiente de la recta tangente a la curva $y = f(x)$ en el punto $x = a$: la rapidez con la que cambia la salida cuando cambia la entrada, justo en ese punto.</dd>
+        <dt>Cada símbolo</dt><dd>$f$ es la función; $a$ es el punto donde medimos; $h$ es un desplazamiento pequeño de la entrada; $f(a + h) - f(a)$ es el cambio de la salida; $\lim_{h \to 0}$ indica que miramos a qué se acerca el cociente cuando $h$ se acerca a 0; $f'(a)$ («f prima de a») es la derivada. También se escribe $\frac{df}{dx}$, «cambio de $f$ entre cambio de $x$».</dd>
+        <dt>Cómo trabaja</dt><dd>$f(x) = x^2$, $a = 3$: $\frac{(3+h)^2 - 9}{h} = \frac{9 + 6h + h^2 - 9}{h} = 6 + h$. Cuando $h$ se acerca a 0, $6 + h$ se acerca a 6, así que $f'(3) = 6$. Si $f'(a) \gt 0$ la curva sube en $a$; si $f'(a) \lt 0$, baja; si $f'(a) = 0$, la tangente es horizontal. Cuanto mayor es $\lvert f'(a) \rvert$, más empinada está la curva.</dd>
+        <dt>En Python</dt><dd>De forma aproximada, <code>(f(a + h) - f(a)) / h</code> con un <code>h</code> pequeño, por ejemplo <code>1e-5</code> (que significa $10^{-5} = 0.00001$)</dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para saber, en cada punto, si el error de un modelo sube o baja al mover su ajuste, y cuánto.</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Derivada" target="_blank" rel="noopener">Derivada en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <p>El cálculo diferencial, del que la derivada es la idea central, lo crearon Isaac Newton y Gottfried Leibniz en el siglo XVII.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: si la derivada de una función en $x = 5$ vale $-2$, ¿la función sube o baja ahí? Si $x$ pasa de 5 a 5.01, ¿cuánto cambia la salida, aproximadamente?</summary><div><p>Baja, porque la derivada es negativa. Cambia unas $-2 \times 0.01 = -0.02$: baja unas dos centésimas.</p></div></details>
+
+    <h3 id="s33">3.3 Calcularla con dos puntos cercanos: diferencias finitas</h3>
+    <p><strong>La pregunta:</strong> si un ordenador no puede hacer «el límite», ¿cómo calcula una derivada? Usa directamente un $h$ pequeño pero no nulo. A esto se le llama <strong>diferencia finita</strong>. Hay dos versiones habituales: la <em>hacia delante</em>, con los puntos $a$ y $a + h$, y la <em>central</em>, con un punto a cada lado, $a - h$ y $a + h$.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Diferencias finitas</span></div>
+      <div class="ff-formula">$$f'(a) \approx \frac{f(a + h) - f(a)}{h} \qquad\qquad f'(a) \approx \frac{f(a + h) - f(a - h)}{2h}$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>Dos maneras de aproximar la derivada con un $h$ pequeño fijo: la primera (hacia delante) mira un punto a la derecha; la segunda (central) mira uno a cada lado.</dd>
+        <dt>Cada símbolo</dt><dd>$a$ es el punto; $h$ es una distancia pequeña y positiva; $\approx$ significa «aproximadamente igual»; en la central, $2h$ es la distancia entre los dos puntos usados, $a - h$ y $a + h$.</dd>
+        <dt>Cómo trabaja</dt><dd>$f(x) = x^2$, $a = 3$, $h = 0.1$. Hacia delante: $(9.61 - 9)/0.1 = 6.1$, error de $0.1$. Central: $(f(3.1) - f(2.9))/0.2 = (9.61 - 8.41)/0.2 = 6$, exacto. En general, al dividir $h$ entre 10, el error de la hacia delante se divide más o menos entre 10 y el de la central entre 100: la central es mucho más precisa. Pero $h$ no puede ser diminuto: con $h$ del orden de $10^{-12}$, los redondeos del ordenador (los de <a href="0-2-2.html">ia-0.2.2</a>) estropean el resultado.</dd>
+        <dt>En Python</dt><dd><code>(f(a + h) - f(a - h)) / (2 * h)</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para calcular derivadas de cualquier función sin saber derivar, y para comprobar las derivadas exactas. Las bibliotecas de IA usan la derivada exacta, pero esta comprobación es un truco clásico para encontrar errores.</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Diferencia_finita" target="_blank" rel="noopener">Diferencia finita en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <details class="pista"><summary>Comprueba que lo has entendido: aproxima la derivada de $x^2$ en $x = 1$ con la diferencia hacia delante y $h = 0.1$.</summary><div><p>$(1.1^2 - 1^2)/0.1 = (1.21 - 1)/0.1 = 2.1$. El valor exacto es 2.</p></div></details>
+
+    <h3 id="s34">3.4 La velocidad es una derivada</h3>
+    <p><strong>La pregunta:</strong> ¿dónde aparece una derivada en la vida diaria? En el velocímetro de un coche. Si $s(t)$ es la distancia recorrida en el instante $t$, la velocidad media entre dos instantes es «distancia recorrida entre tiempo empleado», una pendiente. La velocidad <em>instantánea</em>, la que marca el velocímetro, es el límite de esa pendiente cuando el intervalo de tiempo se hace muy pequeño: la derivada de la posición respecto del tiempo.</p>
+    <p>Ejemplo inventado: un patinete que arranca recorre $s(t) = 2t + 0.5t^2$ metros en $t$ segundos. Entre $t = 2$ y $t = 2.1$ recorre $s(2.1) - s(2) = (4.2 + 2.205) - (4 + 2) = 0.405$ m en $0.1$ s: unos $4.05$ m/s. Con intervalos menores el valor se acerca a $4$ m/s, la velocidad en $t = 2$. Con las reglas de la sección siguiente verás que la velocidad en cualquier instante es $2 + t$.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: si la posición de algo no cambia con el tiempo, $s(t) = 7$, ¿cuál es su velocidad?</summary><div><p>0: la gráfica de $s$ es una recta horizontal, de pendiente 0. Está quieto.</p></div></details>
+
+    <h3 id="s35">3.5 Derivada cero: cimas y valles</h3>
+    <p><strong>La pregunta:</strong> ¿qué ocurre en lo alto de una colina o en el fondo de un valle? Justo ahí la curva deja de subir para empezar a bajar (o al revés), y la tangente es horizontal: la derivada vale 0. Por ejemplo, $g(x) = x^3 - 3x$ tiene una cima en $x = -1$ y un valle en $x = 1$, y su derivada vale 0 en los dos puntos.</p>
+    <p>Cuidado con la lógica inversa: que la derivada valga 0 no garantiza una cima o un valle. La función $x^3$ tiene derivada 0 en $x = 0$, pero allí ni sube ni baja: se aplana un instante y sigue subiendo. Para entrenar modelos lo que nos importa es esto: <strong>en el fondo de un valle del error, la derivada es 0</strong>; y a la izquierda del fondo la derivada es negativa (el error baja hacia la derecha), y a la derecha, positiva.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: estás en un punto donde la derivada del error es $+3$. ¿Hacia qué lado está el valle?</summary><div><p>Hacia la izquierda: el error sube al ir a la derecha, así que baja al ir a la izquierda. Hay que disminuir la entrada.</p></div></details>
+
+    <h3 id="s36">3.6 Las pocas reglas de derivación que usa el curso</h3>
+    <p><strong>La pregunta:</strong> ¿hay que hacer siempre el límite? No: para las funciones habituales hay reglas ya demostradas. El curso solo necesita estas. Las enunciamos sin demostrar; la demostración de cada una está en el artículo enlazado en la ficha.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Reglas de derivación</span></div>
+      <div class="ff-formula">$$\begin{aligned} (c)' &= 0 & (x^n)' &= n\,x^{n-1} & (k\,f)' &= k\,f' \\ (f + g)' &= f' + g' & (e^x)' &= e^x & (\ln x)' &= \tfrac{1}{x} \end{aligned}$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>Recetas para escribir la derivada exacta de las funciones más comunes sin calcular límites.</dd>
+        <dt>Cada símbolo</dt><dd>$c$ y $k$ son números fijos (constantes); $n$ es un exponente; $f$ y $g$ son funciones; el apóstrofo $'$ indica «derivada de»; $\ln x$ es el logaritmo natural, que solo existe para $x \gt 0$.</dd>
+        <dt>Cómo trabaja</dt><dd>Una constante no cambia: derivada 0. $(x^2)' = 2x$, que en $x = 3$ da 6, como en la sección 3.2. $(x^3)' = 3x^2$. $(5x^3)' = 5 \cdot 3x^2 = 15x^2$. Para $g(x) = x^3 - 3x$: $g'(x) = 3x^2 - 3$, que vale 0 en $x = \pm 1$ (la cima y el valle). Para el patinete, $s(t) = 2t + 0.5t^2$: $s'(t) = 2 + 0.5 \cdot 2t = 2 + t$. Y la exponencial es su propia derivada: en $x = 0$ su pendiente es $e^0 = 1$.</dd>
+        <dt>En Python</dt><dd>Se escriben a mano como funciones: <code>def dg(x): return 3 * x**2 - 3</code>, y se comprueban con la diferencia central.</dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para tener el valor exacto con el que comparar las derivadas numéricas y para dibujar tangentes.</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Reglas_de_derivación" target="_blank" rel="noopener">Reglas de derivación en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <details class="pista"><summary>Comprueba que lo has entendido: deriva $f(x) = 4x^2 + 3x + 7$.</summary><div><p>$4 \cdot 2x + 3 \cdot 1 + 0 = 8x + 3$.</p></div></details>
+
+    <h3 id="s37">3.7 Bajar al valle siguiendo el signo de la pendiente</h3>
+    <p><strong>La pregunta:</strong> ¿cómo usamos todo esto para el problema inicial? Con una receta de un solo paso que se repite: mide la derivada donde estás y muévete en sentido contrario. Si la derivada es positiva, el error sube hacia la derecha, así que vas a la izquierda; si es negativa, vas a la derecha. Además, el tamaño del paso es proporcional a la derivada: lejos del fondo, donde la cuesta es fuerte, das pasos largos; cerca del fondo, donde se aplana, pasos cortos.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Un paso cuesta abajo</span></div>
+      <div class="ff-formula">$$w_{\text{nuevo}} = w - \eta \, E'(w)$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>La regla para dar un paso hacia el fondo de un valle usando solo la derivada en el punto actual. Repetida muchas veces, es el método de <em>descenso de gradiente</em>, que estudiarás en la Fase 1.</dd>
+        <dt>Cada símbolo</dt><dd>$w$ es el valor actual del ajuste; $E(w)$ es el error; $E'(w)$ su derivada en $w$; $\eta$ (letra griega «eta») es un número positivo que fija el tamaño del paso, llamado <em>tasa de aprendizaje</em>; $w_{\text{nuevo}}$ es el valor tras el paso. El signo menos hace que nos movamos en contra de la pendiente.</dd>
+        <dt>Cómo trabaja</dt><dd>Con $E(w) = (w - 2)^2 + 1$, su derivada es $E'(w) = 2(w - 2)$. Empezamos en $w = -3$ con $\eta = 0.25$: $E'(-3) = -10$, así que $w_{\text{nuevo}} = -3 - 0.25 \cdot (-10) = -0.5$. Siguiente: $E'(-0.5) = -5$ y $w = -0.5 + 1.25 = 0.75$. Cada paso recorre la mitad de lo que falta hasta 2. Si $\eta$ es muy grande, te pasas de largo: con $\eta = 1$, $w$ salta de $-3$ a $7$ y de $7$ a $-3$ sin parar.</dd>
+        <dt>En Python</dt><dd><code>w = w - paso * derivada_central(error, w, 1e-5)</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para resolver el problema inicial: llegar al mínimo del error sin ver la curva.</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Descenso_del_gradiente" target="_blank" rel="noopener">Descenso del gradiente en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <details class="pista"><summary>Comprueba que lo has entendido: con el mismo error y $\eta = 0.25$, estás en $w = 4$. ¿Adónde vas?</summary><div><p>$E'(4) = 2 \cdot 2 = 4$, positiva: vas a la izquierda. $w_{\text{nuevo}} = 4 - 0.25 \cdot 4 = 3$.</p></div></details>
+  </section>
+
+  <section class="etapa" id="python" data-corto="Python"><h2>Hazlo en Python</h2>
+    <p>El código completo de la clase está en <a href="../codigo/0-2-3.py" download>0-2-3.py</a>. Usamos funciones de Python como en <a href="0-2-2.html">ia-0.2.2</a>; una novedad: una función puede recibir <em>otra función</em> como entrada (por ejemplo, <code>derivada_central(np.exp, 1.0, h)</code> recibe la función <code>np.exp</code>).</p>
+    <div class="bloque-py" data-bloque="1" data-titulo="La pendiente de una recta a partir de dos puntos">
+      <p>Programamos la fórmula de la pendiente y la probamos con una recta que sube, una que baja y una horizontal.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def pendiente(x1, y1, x2, y2):
+    return (y2 - y1) / (x2 - x1)       # cuánto sube y por cada unidad de x
+
+print('taxi, de (1, 4.2) a (5, 9.0):', round(pendiente(1, 4.2, 5, 9.0), 4))
+print('recta que baja, de (0, 10) a (4, 2):', pendiente(0, 10, 4, 2))
+print('recta horizontal, de (0, 3) a (7, 3):', pendiente(0, 3, 7, 3))</code></pre>
+<pre class="salida">taxi, de (1, 4.2) a (5, 9.0): 1.2
+recta que baja, de (0, 10) a (4, 2): -2.0
+recta horizontal, de (0, 3) a (7, 3): 0.0</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> 1.2 para el taxi (sube 1.20 € por km), −2 para la recta que baja y 0 para la horizontal, como en la ficha.</p>
+    </div>
+    <div class="bloque-py" data-bloque="2" data-titulo="La pendiente de una curva: acercar el segundo punto">
+      <p>Repetimos el «zoom» de la sección 2 con $h$ cada vez más pequeño. Esperamos 7, 6.1, 6.01… acercándose a 6.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def f(x):
+    return x ** 2
+
+x0 = 3.0
+for h in [1, 0.1, 0.01, 0.001, 0.0001]:
+    secante = (f(x0 + h) - f(x0)) / h  # pendiente entre x0 y x0 + h
+    print('h =', h, '-&gt; pendiente', round(secante, 6))
+print('derivada exacta 2 * x0 =', 2 * x0)</code></pre>
+<pre class="salida">h = 1 -&gt; pendiente 7.0
+h = 0.1 -&gt; pendiente 6.1
+h = 0.01 -&gt; pendiente 6.01
+h = 0.001 -&gt; pendiente 6.001
+h = 0.0001 -&gt; pendiente 6.0001
+derivada exacta 2 * x0 = 6.0</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la pendiente vale $6 + h$ en cada caso, exactamente lo que dedujimos en la ficha de la derivada, y se acerca a la derivada exacta, 6.0.</p>
+    </div>
+    <div class="bloque-py" data-bloque="3" data-titulo="Diferencia hacia delante frente a diferencia central">
+      <p>Aproximamos la derivada de $e^x$ en $x = 1$, cuyo valor exacto es $e^1 = e$ (regla $(e^x)' = e^x$), con las dos fórmulas, y medimos el error de cada una. <code>f'{e1:.2e}'</code> es una forma de imprimir un número en notación científica con dos decimales: <code>1.41e-01</code> significa $1.41 \times 10^{-1} = 0.141$.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import numpy as np
+
+def derivada_adelante(f, x, h):
+    return (f(x + h) - f(x)) / h
+
+def derivada_central(f, x, h):
+    return (f(x + h) - f(x - h)) / (2 * h)
+
+exacta = np.exp(1.0)                   # la derivada de e^x es e^x: en x = 1 vale e
+for h in [0.1, 0.01, 0.001]:
+    e1 = abs(derivada_adelante(np.exp, 1.0, h) - exacta)
+    e2 = abs(derivada_central(np.exp, 1.0, h) - exacta)
+    print(f'h = {h:&lt;6} error adelante = {e1:.2e}   error central = {e2:.2e}')</code></pre>
+<pre class="salida">h = 0.1    error adelante = 1.41e-01   error central = 4.53e-03
+h = 0.01   error adelante = 1.36e-02   error central = 4.53e-05
+h = 0.001  error adelante = 1.36e-03   error central = 4.53e-07</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> cada vez que $h$ se divide entre 10, el error hacia delante se divide entre 10 (0.141, 0.0136, 0.00136) y el central entre 100 (0.0045, 0.000045, 0.00000045). Con $h = 0.001$ la central es unas 3000 veces más precisa.</p>
+    </div>
+    <div class="bloque-py" data-bloque="4" data-titulo="Si h es demasiado pequeño, mandan los redondeos">
+      <p>Seguimos bajando $h$ con la diferencia central. Si «más pequeño es mejor» fuera siempre cierto, el error seguiría bajando.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>for h in [1e-4, 1e-6, 1e-8, 1e-10, 1e-12, 1e-14]:
+    err = abs(derivada_central(np.exp, 1.0, h) - exacta)
+    print(f'h = {h:.0e}   error central = {err:.2e}')</code></pre>
+<pre class="salida">h = 1e-04   error central = 4.53e-09
+h = 1e-06   error central = 1.63e-10
+h = 1e-08   error central = 6.60e-09
+h = 1e-10   error central = 6.73e-07
+h = 1e-12   error central = 2.10e-04
+h = 1e-14   error central = 9.34e-03</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> el error baja hasta $h = 10^{-6}$ (unas $10^{-10}$) y luego <em>sube</em>: con $h = 10^{-14}$ es casi 0.01. Al restar dos números casi iguales, $f(a + h) - f(a - h)$, se pierden casi todas las cifras exactas del ordenador. Para la central, un $h$ entre $10^{-4}$ y $10^{-6}$ funciona bien en casos como este.</p>
+    </div>
+    <div class="bloque-py" data-bloque="5" data-titulo="Dibujar la recta tangente">
+      <p>La recta tangente en $x = a$ pasa por el punto $(a, g(a))$ con pendiente $m = g'(a)$, así que su ecuación es $y = g(a) + m(x - a)$ (es una función lineal: comprueba que en $x = a$ da $g(a)$). La dibujamos para $g(x) = x^3 - 3x$ en $a = 2$ y marcamos los puntos con derivada cero.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import matplotlib.pyplot as plt
+
+def g(x):
+    return x ** 3 - 3 * x              # una curva con una cima y un valle
+
+def dg(x):
+    return 3 * x ** 2 - 3              # su derivada exacta (reglas de la sección 3.6)
+
+a = 2.0
+m = derivada_central(g, a, 1e-5)       # pendiente numérica en x = 2
+print('pendiente numérica:', round(m, 6), '  exacta:', dg(a))
+print('derivada en x = -1 y en x = 1:', dg(-1), dg(1))
+
+x = np.linspace(-2.5, 2.8, 300)        # forma: (300,)
+plt.plot(x, g(x), label='g(x) = x³ − 3x')
+plt.plot(x, g(a) + m * (x - a), '--', label='tangente en x = 2')
+plt.plot([-1, 1], [g(-1), g(1)], 'o', label='derivada cero')
+plt.ylim(-5, 8)
+plt.grid(True)
+plt.legend()
+plt.show()</code></pre>
+<pre class="salida">pendiente numérica: 9.0   exacta: 9.0
+derivada en x = -1 y en x = 1: 0 0</pre>
+<figure class="salida-fig"><img src="../img/0-2-3-b5-1.png" alt="Gráfica que produce el bloque 5: Dibujar la recta tangente" width="704" height="528" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la pendiente numérica coincide con la exacta, $g'(2) = 3 \cdot 4 - 3 = 9$. La tangente discontinua roza la curva en $x = 2$ y se separa al alejarse. En $x = -1$ (cima) y $x = 1$ (valle) la derivada exacta vale 0.</p>
+    </div>
+    <div class="bloque-py" data-bloque="6" data-titulo="La velocidad es la derivada de la posición">
+      <p>Derivamos numéricamente la posición del patinete en varios instantes y comparamos con la velocidad exacta $2 + t$.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def posicion(t):
+    return 2 * t + 0.5 * t ** 2        # metros recorridos tras t segundos (ejemplo inventado)
+
+for t in [0, 1, 2, 4]:
+    v_num = derivada_central(posicion, t, 1e-4)
+    print('t =', t, 's   velocidad numérica =', round(v_num, 6), '  exacta 2 + t =', 2 + t)</code></pre>
+<pre class="salida">t = 0 s   velocidad numérica = 2.0   exacta 2 + t = 2
+t = 1 s   velocidad numérica = 3.0   exacta 2 + t = 3
+t = 2 s   velocidad numérica = 4.0   exacta 2 + t = 4
+t = 4 s   velocidad numérica = 6.0   exacta 2 + t = 6</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> las dos columnas coinciden: 2, 3, 4 y 6 m/s. El patinete acelera: gana 1 m/s cada segundo.</p>
+    </div>
+    <div class="bloque-py" data-bloque="7" data-titulo="Bajar al valle mirando solo la pendiente">
+      <p>El problema inicial. El buscador solo puede preguntar el error en su punto; con dos preguntas cercanas calcula la pendiente y da un paso en contra. Esperamos que $w$ se acerque a 2.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def error(w):
+    return (w - 2) ** 2 + 1            # el «paisaje» que el buscador no ve entero
+
+w = -3.0                               # punto de partida
+paso = 0.25                            # cuánto nos movemos por unidad de pendiente
+for i in range(8):
+    p = derivada_central(error, w, 1e-5)
+    print(f'paso {i}: w = {w:8.5f}   pendiente = {p:9.5f}   error = {error(w):.5f}')
+    w = w - paso * p                   # pendiente positiva: a la izquierda; negativa: a la derecha
+print('w final:', round(w, 5))</code></pre>
+<pre class="salida">paso 0: w = -3.00000   pendiente = -10.00000   error = 26.00000
+paso 1: w = -0.50000   pendiente =  -5.00000   error = 7.25000
+paso 2: w =  0.75000   pendiente =  -2.50000   error = 2.56250
+paso 3: w =  1.37500   pendiente =  -1.25000   error = 1.39063
+paso 4: w =  1.68750   pendiente =  -0.62500   error = 1.09766
+paso 5: w =  1.84375   pendiente =  -0.31250   error = 1.02441
+paso 6: w =  1.92187   pendiente =  -0.15625   error = 1.00610
+paso 7: w =  1.96094   pendiente =  -0.07812   error = 1.00153
+w final: 1.98047</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> $w$ pasa de −3 a −0.5, 0.75, 1.375… y termina en 1.98, muy cerca de 2. La pendiente es negativa en todos los pasos (estamos a la izquierda del fondo) y se divide entre 2 en cada paso, igual que la distancia que falta. El error baja de 26 a 1.0015, casi el mínimo, 1.</p>
+    </div>
+    <div class="caja aplicacion"><div class="caja-titulo">Cambia esto y observa</div><ul>
+      <li>En el bloque 7, pon <code>paso = 0.5</code>: llegas a $w = 2$ en un solo paso. Con esta función concreta, $\eta = 0.5$ es justo el paso perfecto.</li>
+      <li>Pon <code>paso = 1.0</code>: $w$ salta de −3 a 7, de 7 a −3, y así siempre. Con <code>paso = 1.1</code> los saltos crecen (8, −5.2, 10.64…) y te alejas del valle. Con <code>paso = 0.05</code> avanzas muy despacio: tras 8 pasos aún estás en −0.15.</li>
+      <li>En el bloque 2, cambia <code>x0 = 3.0</code> por <code>x0 = -2.0</code>: las pendientes se acercan a −4, porque $2 \cdot (-2) = -4$.</li>
+    </ul></div>
+  </section>
+
+  <section class="etapa" id="laboratorio" data-corto="Laboratorio"><h2>Laboratorio interactivo</h2>
+    <div class="lab" id="lab-tangente">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 1</span><span class="lab-titulo">La recta tangente que se mueve</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-tangente-lienzo"></div><div class="lab-panel" id="lab-tangente-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> la recta continua es la tangente; la discontinua une $a$ con $a + h$ (diferencia hacia delante).</p><ul>
+        <li>Con $x^2$, $a = 3$ y $h = 1$, la pendiente de la secante es 7; baja $h$ hasta 0.01 y verás 6.01, como en el bloque 2.</li>
+        <li>Con $x^3 - 3x$, lleva $a$ a −1 y a 1: la tangente se pone horizontal y la derivada vale 0.</li>
+        <li>Mueve $a$ de izquierda a derecha y fíjate en el signo de la derivada: positivo donde la curva sube, negativo donde baja.</li>
+      </ul></div>
+    </div>
+    <div class="lab" id="lab-valle">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 2</span><span class="lab-titulo">Baja al valle paso a paso</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-valle-lienzo"></div><div class="lab-panel" id="lab-valle-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> la curva es $E(w) = (w - 2)^2 + 1$. Pulsa «Un paso» y mira cómo se mueve el punto. Puedes arrastrarlo para elegir otro punto de partida.</p><ul>
+        <li>Con tasa 0.25 y salida en −3, los valores de $w$ son los del bloque 7: −0.5, 0.75, 1.375…</li>
+        <li>Con tasa 1, el punto rebota entre −3 y 7; con 1.1, se escapa.</li>
+        <li>Empieza a la derecha del fondo (por ejemplo en 6): la pendiente es positiva y el punto se mueve hacia la izquierda.</li>
+      </ul></div>
+    </div>
+  </section>
+
+  <section class="etapa" id="ejemplos" data-corto="Ejemplos"><h2>Ejemplos resueltos</h2>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 1 <span class="nombre">Directo: derivar con las reglas y comprobar</span></span></div>
+      <div class="enunciado"><p>Calcula la derivada de $f(x) = 3x^2 + 2x$ en $x = 1$ con las reglas, y compruébala con la diferencia central y $h = 0.1$.</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Con reglas.</strong> $f'(x) = 3 \cdot 2x + 2 = 6x + 2$, así que $f'(1) = 8$.</p></div>
+        <div class="paso"><p><strong>Numérica.</strong> $f(1.1) = 3 \cdot 1.21 + 2.2 = 5.83$ y $f(0.9) = 3 \cdot 0.81 + 1.8 = 4.23$. Central: $(5.83 - 4.23)/0.2 = 1.6/0.2 = 8$. <span class="resultado">$f'(1) = 8$</span></p></div>
+        <div class="paso"><p><strong>Comentario.</strong> Para funciones de grado 2 (con $x^2$ como máximo), la diferencia central da el valor exacto con cualquier $h$; para otras funciones solo aproxima.</p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 2 <span class="nombre">Aplicado: el velocímetro a partir de medidas</span></span></div>
+      <div class="enunciado"><p>Sin conocer la fórmula del patinete, solo tienes dos medidas: en $t = 2.5$ s había recorrido 8.125 m y en $t = 3.5$ s, 13.125 m. Estima la velocidad en $t = 3$ s.</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> Las medidas están a cada lado de $t = 3$, a $h = 0.5$: es una diferencia central.</p></div>
+        <div class="paso"><p>$(13.125 - 8.125)/(2 \times 0.5) = 5/1 = 5$ m/s. <span class="resultado">$v(3) \approx 5$ m/s</span></p></div>
+        <div class="paso"><p><strong>Comentario.</strong> Con la fórmula, $s'(3) = 2 + 3 = 5$: la estimación es exacta porque $s$ es de grado 2. Con datos reales, que tienen errores de medida, las diferencias finitas amplifican ese ruido cuando $h$ es pequeño: por la misma razón que en el bloque 4.</p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 3 <span class="nombre">Al límite: una esquina sin derivada</span></span></div>
+      <div class="enunciado"><p>La función valor absoluto, $\lvert x \rvert$, deja los números positivos igual y quita el signo a los negativos: $\lvert 3 \rvert = 3$, $\lvert -3 \rvert = 3$. Su gráfica es una V con la punta en el origen. ¿Cuál es su derivada en $x = 0$?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Hacia delante,</strong> $h = 0.01$: $(\lvert 0.01 \rvert - 0)/0.01 = 1$. Con cualquier $h$ positivo sale 1.</p></div>
+        <div class="paso"><p><strong>Hacia atrás</strong> (un punto a la izquierda): $(0 - \lvert -0.01 \rvert)/0.01 = -1$. Con cualquier $h$ sale −1.</p></div>
+        <div class="paso"><p><strong>Central:</strong> $(\lvert 0.01 \rvert - \lvert -0.01 \rvert)/0.02 = 0$. <span class="resultado">no hay derivada en $x = 0$</span></p></div>
+        <div class="paso"><p><strong>Comentario.</strong> La pendiente por la derecha (1) y por la izquierda (−1) no coinciden: en la punta no hay una sola recta tangente, y la derivada no existe. La diferencia central da 0, un número que parece razonable pero no significa nada. Moraleja: la derivada numérica no avisa cuando la derivada no existe; las esquinas hay que conocerlas.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="etapa" id="errores" data-corto="Errores"><h2>Errores frecuentes y cómo depurarlos</h2>
+    <div class="bloque-py" data-bloque="8" data-titulo="Un error típico: listas en lugar de arrays">
+      <p>Pasamos una lista de Python a la función de derivada. Este bloque falla a propósito.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>xs = [1, 2, 3]                         # lista de Python, no array de NumPy
+print(derivada_central(f, xs, 0.001))</code></pre>
+<pre class="salida error">Traceback (most recent call last):
+  File "0-2-3.py", line 86, in &lt;module&gt;
+    print(derivada_central(f, xs, 0.001))
+          ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^
+  File "0-2-3.py", line 28, in derivada_central
+    return (f(x + h) - f(x - h)) / (2 * h)
+              ~~^~~
+TypeError: can only concatenate list (not "float") to list</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> <code>TypeError: can only concatenate list (not "float") to list</code>. Para una lista, <code>+</code> significa «pegar listas», no «sumar números», y no sabe pegar un float. El mensaje señala <code>x + h</code> dentro de <code>derivada_central</code>. El arreglo es convertir antes: <code>np.array(xs)</code>, y entonces se calcula la derivada en los tres puntos a la vez.</p>
+    </div>
+    <div class="tabla-scroll"><table class="tabla-datos tabla-errores"><thead><tr><th>Síntoma</th><th>Causa probable</th><th>Cómo comprobarlo</th><th>Arreglo</th></tr></thead><tbody>
+      <tr><td><code>TypeError: can only concatenate list (not "float") to list</code></td><td>Le pasas una lista de Python a una función que suma números</td><td><code>print(type(x))</code></td><td><code>x = np.array(x)</code></td></tr>
+      <tr><td><code>ZeroDivisionError: float division by zero</code></td><td><code>h = 0</code>, o dos puntos con la misma $x$ en la pendiente</td><td><code>print(h)</code> o <code>print(x2 - x1)</code></td><td>Usa un $h$ pequeño pero no nulo, como <code>1e-5</code></td></tr>
+      <tr><td>La derivada numérica sale con errores grandes aunque $h$ es diminuto</td><td>Redondeos: con $h$ del orden de $10^{-12}$ se pierden cifras al restar</td><td>Prueba varios $h$ (como en el bloque 4) y mira dónde se estabiliza</td><td>Usa la diferencia central con $h$ entre $10^{-4}$ y $10^{-6}$</td></tr>
+      <tr><td>La derivada numérica no coincide con la exacta ni con $h$ razonable</td><td>La derivada exacta está mal calculada (error frecuente: olvidar bajar el exponente)</td><td>Compara las dos en varios puntos</td><td>Revisa las reglas: $(x^n)' = n x^{n-1}$</td></tr>
+      <tr><td>El descenso «rebota» o se escapa: $w$ cada vez más lejos</td><td>Tasa de aprendizaje $\eta$ demasiado grande</td><td>Imprime $w$ en cada paso: si cambia de signo y crece, es eso</td><td>Divide la tasa entre 10 y repite</td></tr>
+      <tr><td>El descenso apenas se mueve</td><td>Tasa demasiado pequeña, o estás en una zona casi plana</td><td>Imprime la pendiente: si es diminuta, la zona es plana</td><td>Sube la tasa o da más pasos</td></tr>
+    </tbody></table></div>
+  </section>
+
+  <section class="etapa" id="ejercicios" data-corto="Ejercicios"><h2>Ejercicios</h2>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 1</span><span class="nivel nivel-1">básico</span></div>
+      <p>Calcula la pendiente de la recta que pasa por $(-1, 5)$ y $(3, -3)$.</p>
+      <details class="pista"><summary>Pista</summary><div><p>Subida: $-3 - 5$. Avance: $3 - (-1)$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="-2" data-tol="0.001" data-etiqueta="$m=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$(-3 - 5)/(3 + 1) = -8/4 = -2$. La recta baja.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 2</span><span class="nivel nivel-1">básico</span></div>
+      <p>Con las reglas, calcula la derivada de $f(x) = 5x^3$ en $x = 2$.</p>
+      <details class="pista"><summary>Pista</summary><div><p>$(5x^3)' = 5 \cdot 3x^2$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="60" data-tol="0.001" data-etiqueta="$f'(2)=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$f'(x) = 15x^2$ y $f'(2) = 15 \cdot 4 = 60$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 3</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Escribe la derivada de $f(x) = x^3 - 6x^2 + 4$ como expresión en $x$.</p>
+      <details class="pista"><summary>Pista</summary><div><p>Deriva cada término por separado (regla de la suma); la constante 4 da 0.</p></div></details>
+      <div class="comprobar" data-tipo="expr" data-respuesta="3*x^2-12*x" data-vars="x" data-dominio='{"x":[-3,3]}' data-etiqueta="$f'(x)=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$3x^2 - 12x$. Vale 0 en $x = 0$ y en $x = 4$: ahí la curva tiene una cima y un valle.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 4</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Predice la salida de este código sin ejecutarlo (usa la <code>derivada_central</code> del bloque 3).</p>
+      <pre class="codigo" data-lenguaje="python"><code>print(derivada_central(lambda x: x ** 2, 5, 0.5))</code></pre>
+      <p>(<code>lambda x: x ** 2</code> es una forma corta de escribir una función sin nombre que devuelve <code>x ** 2</code>.)</p>
+      <details class="pista"><summary>Pista</summary><div><p>Calcula $(5.5^2 - 4.5^2)/1$. Recuerda el comentario del ejemplo 1.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="10" data-tol="0.001" data-etiqueta="salida $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$(30.25 - 20.25)/1 = 10$, que es exactamente $2 \cdot 5$: para $x^2$ la central es exacta incluso con $h = 0.5$. Python imprime <code>10.0</code>.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 5</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Con $E(w) = (w - 2)^2 + 1$ y tasa $\eta = 0.1$, estás en $w = 7$. ¿Cuánto vale $w$ después de un paso?</p>
+      <details class="pista"><summary>Pista</summary><div><p>$E'(w) = 2(w - 2)$, así que $E'(7) = 10$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="6" data-tol="0.001" data-etiqueta="$w_{\text{nuevo}}=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$w = 7 - 0.1 \cdot 10 = 6$. La pendiente es positiva, así que $w$ baja, hacia el fondo en 2.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 6</span><span class="nivel nivel-3">avanzado</span></div>
+      <p>Un objeto recorre $s(t) = t^3$ metros en $t$ segundos. ¿Cuál es su velocidad en $t = 2$ s? Comprueba tu respuesta con la diferencia central y $h = 0.001$.</p>
+      <details class="pista"><summary>Pista</summary><div><p>La velocidad es $s'(t) = 3t^2$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="12" data-tol="0.001" data-etiqueta="$v(2)=$" data-unidad="m/s"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$s'(2) = 3 \cdot 4 = 12$ m/s. Numéricamente, $(2.001^3 - 1.999^3)/0.002 = 12.000001$: aquí la central ya no es exacta (la función es de grado 3), pero casi.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 7</span><span class="nivel nivel-3">exploración</span></div>
+      <p>Cambia en el bloque 7 la función de error por <code>(w - 2) ** 4 + 1</code>, que también tiene su fondo en 2. Con <code>paso = 0.25</code> y salida en <code>w = -3</code>, ¿qué ocurre? Prueba después con <code>paso = 0.01</code> y más pasos.</p>
+      <details class="solucion"><summary>Solución</summary><div><p>Con 0.25 la pendiente en −3 es $4 \cdot (-5)^3 = -500$ y el primer paso lleva $w$ a 122: se escapa, porque esta curva es mucho más empinada lejos del fondo. Con 0.01 el primer paso va a 2 y ahí se queda: la pendiente allí es 0. Con otros puntos de partida, la convergencia final es lenta, porque cerca del fondo esta curva es muy plana. La tasa adecuada depende de la forma del valle.</p></div></details>
+    </div>
+  </section>
+
+  <section class="etapa" id="evaluacion" data-corto="Cuestionario"><h2>Cuestionario</h2>
+    <p>Con un 70 % la clase queda aprobada.</p>
+    <div class="quiz" data-quiz="ia-0.2.3"></div>
+  </section>
+
+  <section id="resumen"><h2>Resumen y siguiente paso</h2>
+    <ul>
+      <li>La pendiente de una recta es subida entre avance; su signo dice si sube o baja.</li>
+      <li>La derivada es la pendiente de la curva en un punto: el límite de la pendiente entre dos puntos que se acercan.</li>
+      <li>Se aproxima con diferencias finitas; la central es mucho más precisa, pero $h$ no puede ser diminuto.</li>
+      <li>Derivada cero significa tangente horizontal: ahí están las cimas y los valles.</li>
+      <li>Para bajar al valle, se da un paso en contra de la pendiente: $w \leftarrow w - \eta E'(w)$.</li>
+    </ul>
+    <div class="caja definicion"><div class="caja-titulo">Chuleta</div>
+      <p>$m = \dfrac{y_2 - y_1}{x_2 - x_1}$ · $f'(a) = \lim_{h\to 0}\dfrac{f(a+h) - f(a)}{h}$ · $f'(a) \approx \dfrac{f(a+h) - f(a-h)}{2h}$ · $(x^n)' = nx^{n-1}$ · $(e^x)' = e^x$ · $(\ln x)' = 1/x$ · $w \leftarrow w - \eta E'(w)$</p>
+      <p><code>(f(a + h) - f(a - h)) / (2 * h)</code> · <code>h = 1e-5</code> · <code>y = f(a) + m * (x - a)</code> (tangente) · <code>w = w - paso * pendiente</code></p></div>
+    <p><strong>Volvemos al problema inicial:</strong> sin ver la curva, preguntando el error solo en el punto actual y en dos puntos vecinos, el buscador pasó en 8 pasos de $w = -3$ a $w = 1.98$, a dos centésimas del fondo. La derivada le dijo en cada paso hacia dónde bajaba el terreno y cuánto.</p>
+    <p><strong>Lo que viene:</strong> un modelo real no tiene un ajuste, sino miles. En <a href="0-2-4.html">ia-0.2.4</a> verás cómo se generaliza la derivada a funciones de varias entradas: derivadas parciales, el gradiente y la regla de la cadena.</p>
+  </section>
+
+  <section id="fuentes"><h2>Fuentes</h2>
+    <ul class="referencias">
+      <li><a href="https://es.wikipedia.org/wiki/Pendiente_(matemáticas)" target="_blank" rel="noopener">Wikipedia: Pendiente (matemática)</a> — la fórmula de la pendiente; pendiente 0 en rectas horizontales y no definida en verticales.</li>
+      <li><a href="https://es.wikipedia.org/wiki/Derivada" target="_blank" rel="noopener">Wikipedia: Derivada</a> — definición como límite, pendiente de la tangente, tasa de cambio instantánea; Newton y Leibniz como creadores del cálculo.</li>
+      <li><a href="https://es.wikipedia.org/wiki/Diferencia_finita" target="_blank" rel="noopener">Wikipedia: Diferencia finita</a> — diferencias hacia delante y centrales; error de orden $h$ y $h^2$.</li>
+      <li><a href="https://en.wikipedia.org/wiki/Numerical_differentiation" target="_blank" rel="noopener">Wikipedia (en inglés): Numerical differentiation</a> — el error de redondeo crece cuando $h$ es demasiado pequeño.</li>
+      <li><a href="https://es.wikipedia.org/wiki/Reglas_de_derivación" target="_blank" rel="noopener">Wikipedia: Reglas de derivación</a> — reglas de la suma, del producto por una constante, de la potencia, de la exponencial y del logaritmo.</li>
+      <li><a href="https://es.wikipedia.org/wiki/Velocidad" target="_blank" rel="noopener">Wikipedia: Velocidad</a> — la velocidad instantánea como derivada de la posición respecto del tiempo.</li>
+      <li><a href="https://en.wikipedia.org/wiki/Fermat%27s_theorem_(stationary_points)" target="_blank" rel="noopener">Wikipedia (en inglés): Fermat's theorem (stationary points)</a> — en un máximo o mínimo la derivada es cero, pero no todo punto con derivada cero es un extremo ($x^3$).</li>
+      <li><a href="https://es.wikipedia.org/wiki/Descenso_del_gradiente" target="_blank" rel="noopener">Wikipedia: Descenso del gradiente</a> — pasos en sentido contrario al gradiente para buscar un mínimo, y la tasa de aprendizaje.</li>
+    </ul>
+  </section>
+</article>
+</main>
+<script>
+Curso.alCargar(function () {
+  'use strict';
+  function cuad(x) { return x * x; }
+
+  (function () { // figura de la sección 2
+    const p = new Viz.Plot2D('#fig-zoom', { xmin: 1.5, xmax: 4.6, ymin: 0, ymax: 22, height: 260, xlabel: 'x', ylabel: 'x²' });
+    p.draw = function (q) {
+      q.fn(cuad, { color: 0, width: 2.5 });
+      q.fn(function (x) { return 9 + 6 * (x - 3); }, { color: 1, width: 2 });
+      [[1, 'gris'], [0.4, 'violeta']].forEach(function (d) {
+        const h = d[0], m = (cuad(3 + h) - 9) / h;
+        q.fn(function (x) { return 9 + m * (x - 3); }, { color: d[1], width: 1.5, dash: true });
+        q.point(3 + h, cuad(3 + h), { color: d[1] });
+      });
+      q.point(3, 9, { color: 1, label: '(3, 9)' });
+      q.legend([{ label: '$x^2$', color: 0 }, { label: 'tangente, pendiente 6', color: 1 }, { label: 'secante con $h = 1$ (pendiente 7)', color: 'gris', dash: true }, { label: 'secante con $h = 0.4$ (pendiente 6.4)', color: 'violeta', dash: true }]);
+    };
+  })();
+
+  (function () { // Lab 1
+    const funciones = {
+      cuad: { f: cuad, d: function (x) { return 2 * x; }, ymin: -2, ymax: 16, tex: 'x^2' },
+      cubo: { f: function (x) { return x * x * x - 3 * x; }, d: function (x) { return 3 * x * x - 3; }, ymin: -6, ymax: 6, tex: 'x^3 - 3x' },
+      exp: { f: Math.exp, d: Math.exp, ymin: -1, ymax: 12, tex: 'e^x' }
+    };
+    let F = funciones.cuad, a = 3, h = 1;
+    const p = new Viz.Plot2D('#lab-tangente-lienzo', { xmin: -3, xmax: 4, ymin: -2, ymax: 16, height: 320, xlabel: 'x', ylabel: 'f(x)' });
+    const panel = Viz.panel('#lab-tangente-panel');
+    panel.select({ label: 'Función', options: [['cuad', 'x²'], ['cubo', 'x³ − 3x'], ['exp', 'eˣ']], value: 'cuad', onChange: function (v) { F = funciones[v]; p.setView(-3, 4, F.ymin, F.ymax); pintar(); } });
+    const sa = panel.slider({ label: 'Punto $a$', min: -2.5, max: 3.5, step: 0.05, value: a, onInput: function (x) { a = x; pintar(); } });
+    panel.slider({ label: 'Distancia $h$', min: 0.001, max: 1.5, value: h, log: true, fmt: function (x) { return Curso.fmt(x, 3); }, onInput: function (x) { h = x; pintar(); } });
+    const lec = panel.readouts([['fa', '$f(a)$'], ['sec', 'Pendiente secante (hacia delante)'], ['der', 'Derivada exacta $f\'(a)$'], ['err', 'Diferencia entre las dos']]);
+    function pintar() {
+      const s = (F.f(a + h) - F.f(a)) / h, d = F.d(a);
+      lec.set('fa', Curso.fmt(F.f(a), 5));
+      lec.set('sec', Curso.fmt(s, 6));
+      lec.set('der', Curso.fmt(Math.abs(d) < 1e-12 ? 0 : d, 6));
+      lec.set('err', Curso.fmt(Math.abs(s - d), 3));
+      p.redraw();
+    }
+    p.draw = function (q) {
+      const fa = F.f(a), d = F.d(a), s = (F.f(a + h) - fa) / h;
+      q.fn(F.f, { color: 0, width: 2.5 });
+      q.fn(function (x) { return fa + d * (x - a); }, { color: 1, width: 2 });
+      q.fn(function (x) { return fa + s * (x - a); }, { color: 'gris', width: 1.5, dash: true });
+      q.point(a + h, F.f(a + h), { color: 'gris' });
+      q.point(a, fa, { color: 1 });
+    };
+    pintar();
+  })();
+
+  (function () { // Lab 2
+    function E(w) { return (w - 2) * (w - 2) + 1; }
+    function dE(w) { return (E(w + 1e-5) - E(w - 1e-5)) / 2e-5; }
+    let tasa = 0.25, pasos = 0, rastro = [];
+    const p = new Viz.Plot2D('#lab-valle-lienzo', { xmin: -6, xmax: 10, ymin: 0, ymax: 40, height: 300, xlabel: 'w', ylabel: 'E(w)' });
+    const hw = p.handle({ x: -3, y: E(-3), color: 1, constrain: function (x) { const w = Math.max(-6, Math.min(10, x)); return [w, E(w)]; }, onDrag: function () { pasos = 0; rastro = []; pintar(); } });
+    const panel = Viz.panel('#lab-valle-panel');
+    panel.slider({ label: 'Tasa de aprendizaje $\\eta$', min: 0.05, max: 1.1, step: 0.05, value: tasa, onInput: function (x) { tasa = x; } });
+    panel.buttons([
+      { label: 'Un paso', primary: true, onClick: function () { rastro.push([hw.x, hw.y]); let w = hw.x - tasa * dE(hw.x); w = Math.max(-1e6, Math.min(1e6, w)); hw.x = w; hw.y = E(w); pasos++; pintar(); } },
+      { label: 'Reiniciar en −3', onClick: function () { hw.x = -3; hw.y = E(-3); pasos = 0; rastro = []; pintar(); } }
+    ]);
+    const lec = panel.readouts([['n', 'Pasos dados'], ['w', '$w$'], ['p', 'Pendiente $E\'(w)$'], ['e', 'Error $E(w)$']]);
+    function pintar() {
+      lec.set('n', String(pasos));
+      lec.set('w', Curso.fmt(hw.x, 6));
+      lec.set('p', Curso.fmt(dE(hw.x), 6));
+      lec.set('e', Curso.fmt(E(hw.x), 6));
+      p.redraw();
+    }
+    p.draw = function (q) {
+      q.fn(E, { color: 0, width: 2.5 });
+      rastro.forEach(function (r) { q.point(r[0], r[1], { color: 'gris', r: 3 }); });
+      const d = dE(hw.x);
+      q.fn(function (x) { return hw.y + d * (x - hw.x); }, { color: 'gris', width: 1.2, dash: true, from: hw.x - 1.5, to: hw.x + 1.5 });
+    };
+    pintar();
+  })();
+});
+</script>
+</body>
+</html>

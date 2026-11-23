@@ -5,7 +5,14 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Mi progreso · Curso de Física</title>
 <link rel="stylesheet" href="assets/css/curso.css">
-<script src="assets/js/curso-data.js"></script>
+<script>
+/* Página compartida por todos los cursos: ?curso=ia carga el temario de ese curso; sin parámetro, el de Física. */
+(function () {
+  var c = new URLSearchParams(location.search).get('curso');
+  var ruta = c && /^[a-z]{2,12}$/.test(c) && c !== 'fisica' ? 'cursos/' + c + '-data.js' : 'curso-data.js';
+  document.write('<script src="assets/js/' + ruta + '"><\/script>');
+})();
+</script>
 <script src="assets/js/core.js"></script>
 <script src="assets/js/viz.js"></script>
 <script src="assets/js/panel-progreso.js"></script>
@@ -13,7 +20,7 @@
 <body data-root=".">
 <main class="contenido">
   <div class="ancho">
-    <div class="migas"><a href="index.html">Cursos</a><span class="sep">›</span><a href="fisica.html">Física</a><span class="sep">›</span><span>Mi progreso</span></div>
+    <div class="migas"><a href="index.html">Cursos</a><span class="sep">›</span><a href="fisica.html" id="miga-curso">Física</a><span class="sep">›</span><span>Mi progreso</span></div>
     <h1>Mi progreso</h1>
     <p class="subtitulo" id="quien">Cargando…</p>
     <div id="tarjetas"></div>
@@ -28,19 +35,23 @@
 </main>
 <script>
 Curso.alCargar(function () {
+  (function () { const a = document.getElementById('miga-curso'); if (a && Curso.enCurso) { a.textContent = Curso.data.tituloCorto; a.href = Curso.data.inicio || 'fisica.html'; document.title = document.title.replace('Curso de Física', Curso.data.tituloCorto); } })();
   const S = Curso.servidor, esc = Curso.esc;
   function cargar() {
     const quien = document.getElementById('quien');
     if (S.usuario) quien.innerHTML = 'Cuenta de <strong>' + esc(S.usuario.nombre) + '</strong> (@' + esc(S.usuario.usuario) + ') · datos guardados en la base de datos del curso. <a href="cuenta.html">Mi cuenta</a>';
-    else if (S.activo) quien.innerHTML = 'Sin sesión: estos datos están guardados solo en este navegador. <a href="cuenta.html?volver=progreso.html">Inicia sesión o crea una cuenta</a> para guardarlos en la base de datos.';
+    else if (S.activo) quien.innerHTML = 'Sin sesión: estos datos están guardados solo en este navegador. <a href="cuenta.html?volver=' + encodeURIComponent(Curso.rutaProgreso()) + '">Inicia sesión o crea una cuenta</a> para guardarlos en la base de datos.';
     else quien.innerHTML = 'Modo sin servidor: datos guardados solo en este navegador. Ejecuta <code>npm start</code> para usar cuentas y base de datos.';
-    const P = Curso.progreso.todo();
+    // Solo lo que pertenece al curso de esta página (la cuenta guarda juntos todos los cursos).
+    const todo = Curso.progreso.todo(), P = { subs: {}, examenes: {} };
+    Object.keys(todo.subs).forEach(function (k) { if (Curso.esDelCurso(k)) P.subs[k] = todo.subs[k]; });
+    Object.keys(todo.examenes).forEach(function (k) { if (Curso.esDelCurso(k)) P.examenes[k] = todo.examenes[k]; });
     const est = S.usuario ? Curso.cuenta.api('GET', '/api/estadisticas').catch(function () { return null; }) : Promise.resolve(null);
     Promise.all([Curso.progreso.intentos(), est]).then(function (r) {
-      const intentos = r[0] || [], e = r[1];
-      PanelProgreso.tarjetas(document.getElementById('tarjetas'), { progreso: P, intentos: intentos, tiempo: e ? e.tiempo_seg : undefined });
+      const intentos = (r[0] || []).filter(function (it) { return Curso.esDelCurso(it.clave); });
+      PanelProgreso.tarjetas(document.getElementById('tarjetas'), { progreso: P, intentos: intentos });
       PanelProgreso.grafica(document.getElementById('grafica'), intentos);
-      PanelProgreso.historial(document.getElementById('historial'), intentos, function (id) { return Curso.progreso.intento(id); }, { nombreArchivo: 'mis-intentos-fisica' });
+      PanelProgreso.historial(document.getElementById('historial'), intentos, function (id) { return Curso.progreso.intento(id); }, { nombreArchivo: 'mis-intentos-' + (Curso.data.id || 'fisica') });
       PanelProgreso.modulos(document.getElementById('modulos'), P);
     }).catch(function (err) {
       document.getElementById('historial').innerHTML = '<div class="caja cuidado"><p>No se pudieron cargar los intentos: ' + esc(err.message) + '</p></div>';

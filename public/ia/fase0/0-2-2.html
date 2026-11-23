@@ -1,0 +1,526 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ia-0.2.2 Funciones, exponenciales y logaritmos · Redes neuronales e IA</title>
+<link rel="stylesheet" href="../../assets/css/curso.css">
+<script src="../../assets/js/cursos/ia-data.js"></script>
+<script src="../../assets/js/core.js"></script>
+<script src="../../assets/js/num.js"></script>
+<script src="../../assets/js/viz.js"></script>
+<script src="../../assets/js/quiz.js"></script>
+<script src="../../assets/quiz/ia/0-2-2.js"></script>
+</head>
+<body data-id="ia-0.2.2" data-root="../..">
+<main class="contenido">
+<article class="ancho leccion">
+  <header class="leccion-cabecera">
+    <h1>Funciones, exponenciales y logaritmos</h1>
+    <p class="subtitulo">En una frase: un modelo es una función, y la exponencial y el logaritmo son las que más vas a encontrar.</p>
+    <div class="chips"><span class="chip">⏱ 3–4 h</span><span class="chip">Nivel: inicial</span><span class="chip">Necesitas: <a href="0-1-2.html">ia-0.1.2</a> (funciones con <code>def</code>), <a href="0-1-4.html">ia-0.1.4</a> (gráficas con Matplotlib), <a href="0-2-1.html">ia-0.2.1</a> (vectores)</span><span class="chip">Repaso opcional: <a href="../../fase0/0-3-4.html">el concepto de función</a> · <a href="../../fase0/0-4-2.html">exponenciales y logaritmos</a></span></div>
+  </header>
+  <section class="objetivos"><h2>Al terminar sabrás</h2><ul>
+    <li>Describir una función como una máquina que convierte una entrada en una salida, y distinguir una lineal de una no lineal mirando su gráfica.</li>
+    <li>Calcular un crecimiento exponencial (el interés compuesto) a mano y con NumPy.</li>
+    <li>Usar el logaritmo como operación inversa de la exponencial y aplicar la regla «el logaritmo de un producto es la suma de los logaritmos».</li>
+    <li>Explicar por qué multiplicar muchas probabilidades pequeñas da 0 en el ordenador y arreglarlo sumando logaritmos.</li>
+  </ul></section>
+
+  <section class="etapa" id="para-que" data-corto="¿Para qué?"><h2>¿Para qué sirve?</h2>
+    <p>Un modelo de lenguaje asigna a cada palabra de un texto una probabilidad: un número entre 0 y 1 que dice cómo de esperable era esa palabra. La probabilidad de que salga el texto entero se obtiene multiplicando las probabilidades de sus palabras (lo justificarás en <a href="0-2-5.html">ia-0.2.5</a>). Tienes dos textos de 120 palabras cada uno, y cada palabra tiene una probabilidad entre 0.0001 y 0.001. ¿Cuál de los dos textos es más probable según el modelo?</p>
+    <p>Parece fácil: multiplicas las 120 probabilidades de cada texto y comparas. Pero cuando lo haces en Python, <strong>los dos productos salen exactamente 0.0</strong>. El ordenador dice que los dos textos son imposibles y no puede compararlos. En esta clase verás por qué pasa y cómo lo arreglan todos los programas de IA: con el logaritmo. Al final compararemos los dos textos.</p>
+  </section>
+
+  <section class="etapa" id="idea" data-corto="La idea"><h2>La idea, sin fórmulas</h2>
+    <p>Imagina una máquina de zumos: metes fruta por arriba y sale zumo por abajo. Para la misma fruta, sale siempre el mismo zumo. Una <strong>función</strong> es eso: una máquina que recibe un número (la entrada) y devuelve otro (la salida), siempre el mismo para la misma entrada. Un modelo de IA es una función muy grande: entra una foto, sale «gato»; entran los metros de un piso, sale un precio.</p>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Función</span></div>
+      <p><strong>Qué es:</strong> una regla que asigna a cada entrada una única salida. Se escribe $f(x)$, «f de x»: $f$ es el nombre de la máquina y $x$ la entrada. <strong>Ejemplo:</strong> el precio de un taxi (inventado) con 3 € de bajada de bandera y 1.20 € por kilómetro es $f(x) = 3 + 1.2x$; para $x = 2$ km, $f(2) = 3 + 2.4 = 5.4$ €. <strong>Por qué importa aquí:</strong> entrenar un modelo es elegir la función que mejor convierte entradas en salidas.</p></div>
+    <p>La forma más rápida de conocer una función es dibujarla: en el eje horizontal pones las entradas y en el vertical las salidas. La gráfica del taxi es una recta: cada kilómetro añade lo mismo, 1.20 €. A las funciones cuya gráfica es una recta se les llama <strong>lineales</strong>. Las demás son <strong>no lineales</strong>: su gráfica se curva, porque el efecto de aumentar la entrada en 1 no es siempre el mismo.</p>
+    <figure class="figura"><div id="fig-taxi"></div><figcaption>El precio del taxi (recta) y la función $x^2$ (curva). Los puntos marcan $x = 0, 1, 2, 3$: en la recta los saltos son iguales; en la curva, cada vez mayores.</figcaption></figure>
+    <p>Ahora la idea central. Hay dos maneras muy distintas de crecer: <em>sumando</em> lo mismo cada vez o <em>multiplicando</em> por lo mismo cada vez. Si ahorras 50 € al mes, tu hucha crece sumando: es lineal. Si una cuenta te da un 5 % al año sobre lo que ya tienes, crece multiplicando por 1.05 cada año: es <strong>exponencial</strong>. Al principio las dos se parecen, pero con el tiempo la exponencial deja atrás a cualquier recta.</p>
+    <p>Ejemplo diminuto, a mano. Empiezas con 1000 €. Con un 5 % anual: el primer año tienes $1000 \times 1.05 = 1050$; el segundo, $1050 \times 1.05 = 1102.50$; el tercero, $1102.50 \times 1.05 = 1157.625$. Cada año ganas un poco más que el anterior (50, 52.50, 55.125), porque los intereses también generan intereses.</p>
+    <p>La operación contraria responde a la pregunta inversa: «¿cuántas veces he multiplicado?». Si algo se multiplica por 10 cada vez y ha pasado de 1 a 1000, se ha multiplicado tres veces, porque $10 \times 10 \times 10 = 1000$. Ese «tres» es el <strong>logaritmo</strong> en base 10 de 1000. El logaritmo convierte multiplicaciones en sumas: multiplicar por 1000 y después por 100 es multiplicar $3 + 2 = 5$ veces por 10, o sea, por 100 000. Esa propiedad es la que va a salvar los cálculos con probabilidades pequeñas.</p>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Exponencial y logaritmo</span></div>
+      <p><strong>Qué son:</strong> la exponencial cuenta cuánto se obtiene multiplicando repetidamente por un mismo número; el logaritmo, cuántas veces hay que multiplicar para llegar a un resultado. Una deshace lo que hace la otra. <strong>Ejemplo:</strong> $10^3 = 1000$ y $\log_{10} 1000 = 3$. <strong>Por qué importa aquí:</strong> la exponencial aparece en las funciones de las redes neuronales (verás la sigmoide en la Fase 1) y el logaritmo en casi todas las medidas de error con probabilidades.</p></div>
+  </section>
+
+  <section class="etapa" id="paso-a-paso" data-corto="Paso a paso"><h2>Paso a paso</h2>
+    <h3 id="s31">3.1 La función lineal</h3>
+    <p><strong>La pregunta:</strong> ¿cuál es la función más sencilla posible después de «devolver siempre lo mismo»? La que suma una cantidad fija por cada unidad de entrada. El taxi es un ejemplo: un punto de partida (3 €) y un ritmo constante (1.20 € por km).</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Función lineal</span></div>
+      <div class="ff-formula">$$f(x) = m\,x + b$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>Una función cuya gráfica es una recta: cada unidad de más en la entrada añade siempre la misma cantidad a la salida.</dd>
+        <dt>Cada símbolo</dt><dd>$x$ es la entrada; $f(x)$ la salida; $m$ es la <em>pendiente</em>, cuánto sube la salida por cada unidad que sube $x$ (si es negativa, baja); $b$ es la <em>ordenada en el origen</em>, el valor de la salida cuando $x = 0$, donde la recta corta el eje vertical.</dd>
+        <dt>Cómo trabaja</dt><dd>Taxi: $m = 1.2$, $b = 3$. Para 0 km, $f(0) = 3$; para 1 km, $f(1) = 4.2$; para 10 km, $f(10) = 15$. El salto entre 1 y 2 km es $5.4 - 4.2 = 1.2$, y entre 9 y 10 km también $15 - 13.8 = 1.2$. Si $m = 0$ la recta es horizontal: la salida no depende de la entrada.</dd>
+        <dt>En Python</dt><dd><code>def f(x): return m * x + b</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Como modelo de «crecer sumando», para compararlo con el crecimiento exponencial. En la Fase 1, la regresión lineal es exactamente esta función con $m$ y $b$ aprendidos de los datos.</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Función_lineal" target="_blank" rel="noopener">Función lineal en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <p>Un aviso de vocabulario: en álgebra a veces se reserva «lineal» para $f(x) = mx$, sin el $+b$. En este curso, como en el artículo de Wikipedia enlazado, llamamos lineal a $mx + b$.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: una tarifa de móvil cuesta 8 € al mes más 0.05 € por minuto. ¿Cuánto pagas por 120 minutos?</summary><div><p>$f(x) = 0.05x + 8$; $f(120) = 6 + 8 = 14$ €.</p></div></details>
+
+    <h3 id="s32">3.2 Las funciones no lineales</h3>
+    <p><strong>La pregunta:</strong> ¿qué cambia cuando la gráfica se curva? Toma $f(x) = x^2$. De 1 a 2 la salida pasa de 1 a 4 (sube 3); de 9 a 10, de 81 a 100 (sube 19). El efecto de añadir una unidad depende de dónde estés. Además, $x^2$ da lo mismo para 3 y para −3 (9 en los dos casos), algo que una recta inclinada nunca hace.</p>
+    <p>Esto importa mucho en IA. Una red neuronal hecha solo de piezas lineales sería, en conjunto, otra función lineal, y no podría aprender relaciones curvas. Por eso cada capa, después de la multiplicación $W\mathbf{x} + \mathbf{b}$ que viste en <a href="0-2-1.html">ia-0.2.1</a>, aplica una función no lineal.</p>
+    <p><strong>Leer una gráfica</strong> es contestar tres preguntas: ¿qué salida corresponde a esta entrada? (busca $x$ en el eje horizontal, sube hasta la curva y lee la altura); ¿dónde sube y dónde baja? (de izquierda a derecha, ¿la curva asciende?); ¿cómo de deprisa? (cuanto más empinada, más rápido cambia la salida). La tercera pregunta es la que estudiarás con la derivada en <a href="0-2-3.html">ia-0.2.3</a>.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: en la figura de la sección 2, ¿para qué valores de $x$ baja la curva $x^2$?</summary><div><p>Para los negativos: yendo de izquierda a derecha, de $x = -3$ a $x = 0$ baja de 9 a 0, y a partir de 0 sube.</p></div></details>
+
+    <h3 id="s33">3.3 Crecer multiplicando: el interés compuesto</h3>
+    <p><strong>La pregunta:</strong> si cada año multiplicas por $(1 + r)$, ¿cuánto tienes al cabo de $n$ años? Repite el ejemplo de la sección 2: tres años al 5 % son $1000 \times 1.05 \times 1.05 \times 1.05$. Multiplicar $n$ veces el mismo número se escribe con una potencia: $1.05^3$.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Interés compuesto</span></div>
+      <div class="ff-formula">$$C_n = C_0\,(1 + r)^n$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>El capital que tienes después de $n$ periodos si en cada uno ganas un porcentaje fijo sobre lo que ya tenías.</dd>
+        <dt>Cada símbolo</dt><dd>$C_0$ es el capital inicial (en euros); $r$ es el interés por periodo, en tanto por uno (5 % es $0.05$); $n$ es el número de periodos (años); $C_n$ es el capital final.</dd>
+        <dt>Cómo trabaja</dt><dd>$C_0 = 1000$, $r = 0.05$: con $n = 3$, $1000 \times 1.05^3 = 1000 \times 1.157625 = 1157.625$ €. Con $n = 30$, $1000 \times 1.05^{30} \approx 4321.94$ €. Si en lugar de eso sumaras 50 € fijos al año (lo que ganas el primer año), a los 30 años tendrías $1000 + 50 \times 30 = 2500$ €. Con $n = 0$ tienes $C_0$, porque cualquier número elevado a 0 vale 1.</dd>
+        <dt>En Python</dt><dd><code>C0 * (1 + r) ** n</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Como ejemplo cotidiano de crecimiento exponencial: la variable $n$ está en el exponente.</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Interés_compuesto" target="_blank" rel="noopener">Interés compuesto en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <details class="pista"><summary>Comprueba que lo has entendido: una población de 100 bacterias se duplica cada hora. ¿Cuántas hay a las 10 horas?</summary><div><p>Multiplicar por 2 diez veces: $100 \times 2^{10} = 100 \times 1024 = 102\,400$.</p></div></details>
+
+    <h3 id="s34">3.4 La función exponencial y el número e</h3>
+    <p><strong>La pregunta:</strong> ¿qué pasa si repartes el interés en trozos cada vez más pequeños? Supón un interés (exagerado) del 100 % al año. Si te lo pagan de golpe, multiplicas por $(1 + 1) = 2$. Si te pagan un 50 % cada medio año, multiplicas por $1.5^2 = 2.25$. Si te pagan cada mes $1/12$ del 100 %, por $(1 + 1/12)^{12} \approx 2.613$. Al repartir en $n$ trozos multiplicas por $(1 + 1/n)^n$, y cuanto mayor es $n$, más se acerca el resultado a un número concreto: $2.71828\ldots$ Ese número se llama $e$, o número de Euler. Jacob Bernoulli llegó a este límite en 1683 estudiando precisamente el interés compuesto.</p>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Número e</span></div>
+      <p><strong>Qué es:</strong> una constante matemática, $e \approx 2.71828$, como $\pi \approx 3.14159$. Tiene infinitos decimales que no se repiten. <strong>Ejemplo:</strong> $(1 + 1/1\,000\,000)^{1\,000\,000} \approx 2.71828$. <strong>Por qué importa aquí:</strong> es la base de la exponencial que usan NumPy y todas las bibliotecas de IA; en Python es <code>np.e</code>.</p></div>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Función exponencial</span></div>
+      <div class="ff-formula">$$f(x) = e^{x}$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>La función que eleva el número $e$ a la entrada. Describe todo lo que crece (o decrece) multiplicándose a un ritmo constante.</dd>
+        <dt>Cada símbolo</dt><dd>$x$ es la entrada, cualquier número real (positivo, negativo o cero); $e \approx 2.71828$ es la base; $e^x$ es la salida, que siempre es positiva. También se escribe $\exp(x)$.</dd>
+        <dt>Cómo trabaja</dt><dd>$e^0 = 1$; $e^1 \approx 2.718$; $e^2 \approx 7.389$; $e^{-2} = 1/e^2 \approx 0.135$. Sumar 1 a la entrada multiplica la salida por $e$: $e^{x+1} = e^x \cdot e$. Para $x$ muy negativo la salida se acerca a 0 sin llegar a tocarlo; para $x$ grande crece muy deprisa: $e^{709} \approx 8.2 \times 10^{307}$, y $e^{710}$ ya es demasiado grande para un número del ordenador (NumPy devuelve <code>inf</code>, infinito).</dd>
+        <dt>En Python</dt><dd><code>np.exp(x)</code> (funciona con números sueltos y con arrays enteros)</dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para modelar crecimiento que se multiplica y como la operación que el logaritmo deshace. En la Fase 1 forma parte de la función sigmoide.</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Función_exponencial" target="_blank" rel="noopener">Función exponencial en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <details class="pista"><summary>Comprueba que lo has entendido: si $e^{3} \approx 20.09$, ¿cuánto vale aproximadamente $e^{4}$?</summary><div><p>Sumar 1 al exponente multiplica por $e$: $20.09 \times 2.718 \approx 54.6$.</p></div></details>
+
+    <h3 id="s35">3.5 El logaritmo, la operación que deshace la exponencial</h3>
+    <p><strong>La pregunta:</strong> si sé el resultado de una exponencial, ¿cómo recupero el exponente? Con el logaritmo. $\log_{10} 1000 = 3$ porque $10^3 = 1000$. El logaritmo con base $e$ se llama <em>logaritmo natural</em>, se escribe $\ln$ o simplemente $\log$, y es el que calcula <code>np.log</code>: $\ln e = 1$, $\ln e^5 = 5$. El método de los logaritmos lo publicó John Napier en 1614.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Logaritmo</span></div>
+      <div class="ff-formula">$$\log_b y = x \iff b^{x} = y \qquad\qquad \log(a \cdot c) = \log a + \log c$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>El exponente al que hay que elevar la base para obtener un número: cuenta «cuántas veces se ha multiplicado». Convierte productos en sumas.</dd>
+        <dt>Cada símbolo</dt><dd>$b$ es la base (un número positivo distinto de 1: suele ser 10 o $e$); $y$ es el número del que tomas el logaritmo, que debe ser positivo; $x$ es el resultado, que puede ser cualquier número; $\iff$ se lee «equivale a»; $a$ y $c$ son dos números positivos cualesquiera.</dd>
+        <dt>Cómo trabaja</dt><dd>$\log_{10} 1000 = 3$; $\log_{10} 0.001 = -3$, porque $10^{-3} = 0.001$; $\log_b 1 = 0$ siempre. Con el natural: $\ln 20 + \ln 50 \approx 2.996 + 3.912 = 6.908$, y $\ln(20 \cdot 50) = \ln 1000 \approx 6.908$: lo mismo. Los números entre 0 y 1 tienen logaritmo negativo, y cuanto más cerca de 0, más negativo. El logaritmo de 0 no existe (habría que multiplicar «infinitas veces hacia abajo») ni el de un número negativo.</dd>
+        <dt>En Python</dt><dd><code>np.log(y)</code> (base $e$), <code>np.log10(y)</code> (base 10)</dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para sustituir el producto de muchas probabilidades por una suma de logaritmos, que el ordenador maneja sin problemas.</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Logaritmo" target="_blank" rel="noopener">Logaritmo en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿cuánto vale $\log_{10}(100 \times 10\,000)$ sin multiplicar?</summary><div><p>$\log_{10} 100 + \log_{10} 10\,000 = 2 + 4 = 6$. En efecto, $100 \times 10\,000 = 10^6$.</p></div></details>
+
+    <h3 id="s36">3.6 Por qué el ordenador convierte en cero las probabilidades pequeñas</h3>
+    <p><strong>La pregunta:</strong> ¿por qué el producto de cien probabilidades da 0.0, si ninguna es 0? Porque el ordenador no guarda números con infinitos decimales: usa un formato llamado <em>coma flotante</em>, con una cantidad fija de memoria por número.</p>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Coma flotante y desbordamiento por abajo</span></div>
+      <p><strong>Qué es:</strong> la coma flotante guarda cada número como unas cifras significativas y un exponente, como en la notación científica ($5 \times 10^{-4}$). En NumPy, los números normales (<code>float64</code>) usan 64 bits y no pueden bajar de unos $2.2 \times 10^{-308}$; hay unos pocos números aún menores, con menos precisión, hasta $5 \times 10^{-324}$. Si un resultado es más pequeño todavía, se redondea a 0: es el <em>desbordamiento por abajo</em> (en inglés, <em>underflow</em>). <strong>Ejemplo:</strong> $0.0005^{100} \approx 10^{-330.1}$, por debajo del límite: sale 0.0. <strong>Por qué importa aquí:</strong> las probabilidades de textos, imágenes o secuencias largas son productos de muchos números pequeños y caen ahí enseguida.</p></div>
+    <p>El arreglo usa la regla de la ficha: en lugar de multiplicar las probabilidades, sumamos sus logaritmos. El logaritmo de $0.0005$ es $\ln 0.0005 \approx -7.6$, un número de tamaño normal; cien de ellos suman unos $-760$, que el ordenador guarda sin problema. Y como el logaritmo nunca cambia el orden (si un número es mayor que otro, su logaritmo también lo es), para comparar dos probabilidades basta con comparar sus logaritmos.</p>
+    <div class="ec-clave"><span class="ec-nombre">Producto de probabilidades en forma de suma</span>$$\log(p_1 \cdot p_2 \cdots p_n) = \log p_1 + \log p_2 + \dots + \log p_n$$</div>
+    <details class="pista"><summary>Comprueba que lo has entendido: el texto A tiene una suma de logaritmos de −900 y el texto B de −950. ¿Cuál es más probable?</summary><div><p>El A: −900 es mayor que −950, y el logaritmo conserva el orden. De hecho, A es $e^{50}$ veces más probable que B, un número de 22 cifras.</p></div></details>
+  </section>
+
+  <section class="etapa" id="python" data-corto="Python"><h2>Hazlo en Python</h2>
+    <p>El código completo de la clase está en <a href="../codigo/0-2-2.py" download>0-2-2.py</a>. Recuerda de <a href="0-1-2.html">ia-0.1.2</a>: <code>def nombre(x):</code> define una función y <code>return</code> dice qué devuelve. Y de <a href="0-1-4.html">ia-0.1.4</a>: <code>plt.plot(x, y)</code> dibuja una línea uniendo los puntos.</p>
+    <div class="bloque-py" data-bloque="1" data-titulo="Funciones como máquinas">
+      <p>Definimos la función del taxi y la función $x^2$, y miramos cuánto suben al añadir una unidad a la entrada. Esperamos saltos iguales en el taxi y distintos en el cuadrado.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def taxi(km):
+    return 3.0 + 1.2 * km              # función lineal: 3 € de bajada + 1.20 € por km
+
+def cuadrado(x):
+    return x ** 2                      # función no lineal
+
+for km in [0, 1, 2, 10]:
+    print('taxi(', km, ') =', round(taxi(km), 2))
+print('cuadrado(3) =', cuadrado(3), '  cuadrado(-3) =', cuadrado(-3))
+print('saltos del taxi:', round(taxi(2) - taxi(1), 2), round(taxi(10) - taxi(9), 2))
+print('saltos del cuadrado:', cuadrado(2) - cuadrado(1), cuadrado(10) - cuadrado(9))</code></pre>
+<pre class="salida">taxi( 0 ) = 3.0
+taxi( 1 ) = 4.2
+taxi( 2 ) = 5.4
+taxi( 10 ) = 15.0
+cuadrado(3) = 9   cuadrado(-3) = 9
+saltos del taxi: 1.2 1.2
+saltos del cuadrado: 3 19</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> el taxi sube siempre 1.2 por kilómetro: es lineal. El cuadrado sube 3 de 1 a 2 y 19 de 9 a 10: es no lineal. Además, <code>cuadrado(3)</code> y <code>cuadrado(-3)</code> dan los dos 9.</p>
+    </div>
+    <div class="bloque-py" data-bloque="2" data-titulo="Dibujar una función lineal y una no lineal">
+      <p><code>np.linspace(-3, 3, 200)</code> crea 200 números repartidos por igual entre −3 y 3. Calculamos la función en todos a la vez, gracias a que NumPy opera con arrays enteros, y unimos los puntos.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import numpy as np
+import matplotlib.pyplot as plt
+
+x = np.linspace(-3, 3, 200)            # 200 valores de x entre -3 y 3; forma: (200,)
+plt.plot(x, 2 * x + 1, label='lineal: 2x + 1')
+plt.plot(x, x ** 2, label='no lineal: x²')
+plt.axhline(0, color='gray', linewidth=0.8)
+plt.axvline(0, color='gray', linewidth=0.8)
+plt.xlabel('x')
+plt.ylabel('f(x)')
+plt.legend()
+plt.grid(True)
+plt.show()</code></pre>
+<figure class="salida-fig"><img src="../img/0-2-2-b2-1.png" alt="Gráfica que produce el bloque 2: Dibujar una función lineal y una no lineal" width="704" height="528" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la recta $2x + 1$ sube lo mismo en todas partes y corta el eje vertical en 1 (su $b$). La parábola $x^2$ baja hasta $x = 0$ y luego sube, cada vez más empinada.</p>
+    </div>
+    <div class="bloque-py" data-bloque="3" data-titulo="Interés compuesto: año a año y con la fórmula">
+      <p>Primero multiplicamos por 1.05 en un bucle, como en el cálculo a mano; después usamos la fórmula de la ficha. Comparamos con lo que tendrías si crecieras sumando 50 € al año.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>capital = 1000.0                       # euros iniciales
+r = 0.05                               # 5 % anual, en tanto por uno
+for anio in range(1, 4):
+    capital = capital * (1 + r)        # cada año se multiplica por 1.05
+    print('año', anio, ':', round(capital, 3))
+
+print('fórmula, 3 años: ', round(1000 * (1 + r) ** 3, 3))
+print('fórmula, 30 años:', round(1000 * (1 + r) ** 30, 2))
+print('si fuera lineal (50 € al año), 30 años:', 1000 + 50 * 30)</code></pre>
+<pre class="salida">año 1 : 1050.0
+año 2 : 1102.5
+año 3 : 1157.625
+fórmula, 3 años:  1157.625
+fórmula, 30 años: 4321.94
+si fuera lineal (50 € al año), 30 años: 2500</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> el bucle y la fórmula dan 1157.625 a los tres años, como a mano. A los 30 años, el crecimiento que se multiplica da 4321.94 €, frente a los 2500 € del que suma: casi el doble.</p>
+    </div>
+    <div class="bloque-py" data-bloque="4" data-titulo="El número e aparece al repartir el interés">
+      <p>Calculamos $(1 + 1/n)^n$ con $n$ cada vez mayor y lo comparamos con <code>np.exp(1)</code>, que es $e^1 = e$. Después aplicamos <code>np.exp</code> a un array entero.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>for n in [1, 2, 12, 365, 1_000_000]:
+    print('n =', n, '-&gt;', (1 + 1 / n) ** n)   # interés del 100 % repartido en n trozos
+print('np.exp(1) =', np.exp(1))
+print('np.exp([0, 1, 2]) =', np.exp(np.array([0, 1, 2])))</code></pre>
+<pre class="salida">n = 1 -&gt; 2.0
+n = 2 -&gt; 2.25
+n = 12 -&gt; 2.613035290224676
+n = 365 -&gt; 2.7145674820219727
+n = 1000000 -&gt; 2.7182804690957534
+np.exp(1) = 2.718281828459045
+np.exp([0, 1, 2]) = [1.         2.71828183 7.3890561 ]</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> 2, 2.25, 2.613, 2.7146, 2.71828…: con un millón de trozos coinciden ya cinco decimales con $e = 2.718281828…$ <code>np.exp</code> sobre el array <code>[0, 1, 2]</code> devuelve $[1, e, e^2]$ de una vez.</p>
+    </div>
+    <div class="bloque-py" data-bloque="5" data-titulo="El logaritmo deshace la exponencial">
+      <p>Comprobamos que <code>np.log</code> deshace <code>np.exp</code>, que <code>np.log10(1000)</code> es 3 y que el logaritmo de un producto es la suma de los logaritmos. Después dibujamos las dos funciones juntas.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>print('np.log(np.e) =', np.log(np.e))
+print('np.log(np.exp(5)) =', np.log(np.exp(5)))
+print('np.log10(1000) =', np.log10(1000))
+a, b = 20.0, 50.0
+print('log(a*b) =', np.log(a * b))
+print('log(a) + log(b) =', np.log(a) + np.log(b))
+
+t = np.linspace(0.05, 3, 200)          # el logaritmo solo existe para números positivos
+plt.plot(t, np.exp(t), label='exp(x)')
+plt.plot(t, np.log(t), label='log(x)')
+plt.plot(t, t, '--', color='gray', label='y = x')
+plt.ylim(-3, 6)
+plt.legend()
+plt.grid(True)
+plt.show()</code></pre>
+<pre class="salida">np.log(np.e) = 1.0
+np.log(np.exp(5)) = 5.0
+np.log10(1000) = 3.0
+log(a*b) = 6.907755278982137
+log(a) + log(b) = 6.907755278982137</pre>
+<figure class="salida-fig"><img src="../img/0-2-2-b5-1.png" alt="Gráfica que produce el bloque 5: El logaritmo deshace la exponencial" width="704" height="528" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> $\ln e = 1$ y $\ln e^5 = 5$. $\ln(20 \cdot 50)$ y $\ln 20 + \ln 50$ dan el mismo 6.9077… En la gráfica, la exponencial y el logaritmo son simétricas respecto de la recta discontinua $y = x$: eso es lo que significa que una deshaga a la otra. El logaritmo baja hacia $-\infty$ al acercarse a 0.</p>
+    </div>
+    <div class="bloque-py" data-bloque="6" data-titulo="Cien probabilidades pequeñas: el producto se vuelve cero">
+      <p>Multiplicamos cien probabilidades de 0.0005. <code>np.full(100, 0.0005)</code> crea un array de 100 copias del mismo número y <code>np.prod</code> multiplica todos los elementos de un array. <code>np.finfo</code> nos dice los límites de <code>float64</code>.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>probs = np.full(100, 0.0005)           # 100 probabilidades de 0.0005; forma: (100,)
+producto = 1.0
+for p in probs:
+    producto = producto * p
+print('producto de las 100:', producto)
+print('producto de las 50 primeras:', np.prod(probs[:50]))
+print('número normal más pequeño de float64:', np.finfo(np.float64).smallest_normal)
+print('el más pequeño de todos (subnormal): ', np.finfo(np.float64).smallest_subnormal)</code></pre>
+<pre class="salida">producto de las 100: 0.0
+producto de las 50 primeras: 8.881784197001264e-166
+número normal más pequeño de float64: 2.2250738585072014e-308
+el más pequeño de todos (subnormal):  5e-324</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> con 50 probabilidades todavía sale un número ($8.9 \times 10^{-166}$); con 100, el resultado real ($10^{-330.1}$) está por debajo del más pequeño representable ($5 \times 10^{-324}$) y el ordenador lo redondea a 0.0. Ningún factor es cero, pero el producto lo parece.</p>
+    </div>
+    <div class="bloque-py" data-bloque="7" data-titulo="El arreglo: sumar logaritmos">
+      <p>Sumamos los logaritmos en lugar de multiplicar. Después resolvemos el problema inicial con dos textos de 120 probabilidades inventadas (generadas al azar con semilla 0 entre 0.0001 y 0.001; <code>rng.uniform</code> lo verás con detalle en <a href="0-2-5.html">ia-0.2.5</a>).</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>suma_logs = np.sum(np.log(probs))      # log del producto = suma de los logs
+print('suma de logaritmos:', suma_logs)
+print('100 * log(0.0005) =', 100 * np.log(0.0005))
+print('en base 10:', np.sum(np.log10(probs)), '-&gt; el producto real es 10 elevado a eso')
+
+rng = np.random.default_rng(0)
+texto_a = rng.uniform(0.0001, 0.001, size=120)   # probabilidades inventadas de dos textos
+texto_b = rng.uniform(0.0001, 0.001, size=120)
+print('productos:', np.prod(texto_a), np.prod(texto_b))
+print('sumas de logs:', round(np.sum(np.log(texto_a)), 2), round(np.sum(np.log(texto_b)), 2))</code></pre>
+<pre class="salida">suma de logaritmos: -760.0902459542084
+100 * log(0.0005) = -760.0902459542082
+en base 10: -330.102999566398 -&gt; el producto real es 10 elevado a eso
+productos: 0.0 0.0
+sumas de logs: -912.64 -912.93</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la suma de logaritmos vale −760.09, igual que $100 \ln 0.0005$ (la última cifra difiere por redondeo). En base 10 es −330.1: el producto real es $10^{-330.1}$. Los dos textos dan producto 0.0, pero sus sumas de logaritmos son −912.64 y −912.93: <strong>el texto A es más probable</strong>.</p>
+    </div>
+    <div class="caja aplicacion"><div class="caja-titulo">Cambia esto y observa</div><ul>
+      <li>En el bloque 6, cambia el 100 de <code>np.full(100, 0.0005)</code> por 90: el producto ya no es 0 (es del orden de $10^{-297}$). Con este valor, el producto se hace 0 a partir de 99 factores.</li>
+      <li>En el bloque 3, cambia <code>r = 0.05</code> por <code>r = 0.10</code>: a los 30 años tendrías unos 17 449 € en lugar de 4321.94. Doblar el interés hace mucho más que doblar el resultado.</li>
+      <li>Escribe <code>np.exp(710)</code>: obtienes <code>inf</code> y un aviso de <em>overflow</em>, el problema contrario (un número demasiado grande).</li>
+    </ul></div>
+  </section>
+
+  <section class="etapa" id="laboratorio" data-corto="Laboratorio"><h2>Laboratorio interactivo</h2>
+    <div class="lab" id="lab-interes">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 1</span><span class="lab-titulo">Crecer sumando frente a crecer multiplicando</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-interes-lienzo"></div><div class="lab-panel" id="lab-interes-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> se parte de 1000 €. La curva es el interés compuesto; la recta, sumar cada año lo que se gana el primero.</p><ul>
+        <li>Con 5 % y 30 años, comprueba los 4321.94 € y los 2500 € del bloque 3.</li>
+        <li>Con 5 % mira cuántos años tarda en duplicarse (unos 14). ¿Y con 10 %?</li>
+        <li>Con pocos años las dos líneas casi coinciden: la diferencia aparece con el tiempo.</li>
+      </ul></div>
+    </div>
+    <div class="lab" id="lab-logs">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 2</span><span class="lab-titulo">Multiplicar probabilidades o sumar logaritmos</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-logs-lienzo"></div><div class="lab-panel" id="lab-logs-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> el navegador usa el mismo tipo de número que <code>float64</code>, así que verás los mismos ceros que en Python. La gráfica muestra $\log_{10}$ del producto tras multiplicar 1, 2, 3… factores.</p><ul>
+        <li>Con 100 factores de 0.0005, el producto directo es 0 y la suma de logaritmos −760.09, como en los bloques 6 y 7.</li>
+        <li>Busca el número de factores a partir del cual el producto se hace 0 (la línea discontinua marca el límite de $10^{-323.3}$).</li>
+        <li>Con 0.0005, el producto se hace 0 justo en el factor 99. Con probabilidades de 0.5 aguanta los 400 factores del deslizador: en Python, <code>0.5 ** 1074</code> todavía da 5e-324 y <code>0.5 ** 1075</code> ya da 0.</li>
+      </ul></div>
+    </div>
+  </section>
+
+  <section class="etapa" id="ejemplos" data-corto="Ejemplos"><h2>Ejemplos resueltos</h2>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 1 <span class="nombre">Directo: una función lineal a partir de dos datos</span></span></div>
+      <div class="enunciado"><p>Un viaje de 2 km en taxi costó 5.40 € y uno de 7 km, 11.40 €. Si la tarifa es lineal, ¿cuánto cuesta la bajada de bandera y cuánto el kilómetro?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> Buscamos $m$ y $b$ en $f(x) = mx + b$. Entre 2 y 7 km hay 5 km más, y el precio sube $11.40 - 5.40 = 6$ €.</p></div>
+        <div class="paso"><p>El precio por km es $m = 6/5 = 1.2$. Con el primer viaje: $5.40 = 1.2 \cdot 2 + b$, así que $b = 5.40 - 2.40 = 3$. <span class="resultado">$f(x) = 1.2x + 3$</span></p></div>
+        <div class="paso"><p><strong>Comentario.</strong> Dos puntos bastan para determinar una recta. Un modelo lineal con muchos datos hace algo parecido, pero buscando la recta que pase lo más cerca posible de todos (Fase 1).</p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 2 <span class="nombre">Aplicado: ¿cuándo se duplica un ahorro?</span></span></div>
+      <div class="enunciado"><p>Inviertes a un 7 % anual compuesto. ¿Cuántos años tarda en duplicarse el capital?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> Buscamos $n$ tal que $C_0 (1.07)^n = 2C_0$, es decir, $1.07^n = 2$. La incógnita está en el exponente: es trabajo para el logaritmo.</p></div>
+        <div class="paso"><p>Tomamos logaritmos en los dos lados. El logaritmo de una potencia es el exponente por el logaritmo de la base (es la regla del producto repetida $n$ veces): $n \ln 1.07 = \ln 2$.</p></div>
+        <div class="paso"><p>$n = \ln 2 / \ln 1.07 \approx 0.6931 / 0.0677 \approx 10.24$. <span class="resultado">unos 10.2 años</span></p></div>
+        <div class="paso"><p><strong>Comentario.</strong> En Python: <code>np.log(2) / np.log(1.07)</code>. Comprobación: $1.07^{10} \approx 1.967$, todavía un poco menos que 2.</p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 3 <span class="nombre">Al límite: probabilidades que no son tan pequeñas</span></span></div>
+      <div class="enunciado"><p>Una palabra tiene probabilidad 0.9 de ser la esperada. ¿Cuál es la probabilidad de que las 100 palabras de un texto sean todas las esperadas? ¿Hay desbordamiento por abajo?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> El producto es $0.9^{100}$. Con logaritmos: $100 \ln 0.9 \approx 100 \times (-0.1054) = -10.54$.</p></div>
+        <div class="paso"><p>Deshacemos el logaritmo con la exponencial: $e^{-10.54} \approx 2.66 \times 10^{-5}$. <span class="resultado">$\approx 0.0000266$, sin desbordamiento</span></p></div>
+        <div class="paso"><p><strong>Comentario.</strong> Aunque cada factor sea alto (90 %), el producto de cien cae a 27 entre un millón: el crecimiento exponencial también funciona «hacia abajo». Aquí el ordenador no tiene problemas, pero con miles de factores (un libro) incluso 0.9 acabaría en 0: $0.9^{8000}$ está por debajo de $10^{-366}$. Por eso las bibliotecas trabajan siempre con logaritmos.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="etapa" id="errores" data-corto="Errores"><h2>Errores frecuentes y cómo depurarlos</h2>
+    <div class="bloque-py" data-bloque="8" data-titulo="Logaritmo de cero">
+      <p>El módulo <code>math</code> de Python, que trabaja con números sueltos, se niega a calcular el logaritmo de 0. Este bloque falla a propósito.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import math
+print(math.log(0))</code></pre>
+<pre class="salida error">Traceback (most recent call last):
+  File "0-2-2.py", line 89, in &lt;module&gt;
+    print(math.log(0))
+          ~~~~~~~~^^^
+ValueError: math domain error</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> <code>ValueError: math domain error</code> significa «esa entrada no está en el dominio de la función», es decir, no es una entrada válida. NumPy no lanza error: <code>np.log(0)</code> devuelve <code>-inf</code> con un aviso, y <code>np.log(-1)</code> devuelve <code>nan</code> («no es un número»).</p>
+    </div>
+    <div class="tabla-scroll"><table class="tabla-datos tabla-errores"><thead><tr><th>Síntoma</th><th>Causa probable</th><th>Cómo comprobarlo</th><th>Arreglo</th></tr></thead><tbody>
+      <tr><td>Un producto de probabilidades da exactamente <code>0.0</code></td><td>Desbordamiento por abajo: el resultado real es menor que $5 \times 10^{-324}$</td><td>Calcula <code>np.sum(np.log(p))</code>: si es menor que unos −744, el producto no cabe en <code>float64</code></td><td>Trabaja con la suma de logaritmos y compara sumas en vez de productos</td></tr>
+      <tr><td><code>ValueError: math domain error</code></td><td><code>math.log</code> de 0 o de un número negativo</td><td>Imprime el valor antes de tomar el logaritmo</td><td>Asegúrate de que la entrada es positiva; si una probabilidad puede ser 0, súmale un número diminuto o trátala aparte</td></tr>
+      <tr><td><code>RuntimeWarning: divide by zero encountered in log</code> y aparece <code>-inf</code></td><td><code>np.log(0)</code> en algún elemento de un array</td><td><code>print(np.min(p))</code> o <code>print(np.sum(p == 0))</code></td><td>Igual que arriba: localiza los ceros</td></tr>
+      <tr><td><code>RuntimeWarning: overflow encountered in exp</code> y aparece <code>inf</code></td><td><code>np.exp</code> de un número mayor que unos 709</td><td><code>print(np.max(x))</code> antes de la exponencial</td><td>Reescribe el cálculo para que la entrada sea menor (las bibliotecas lo hacen restando el máximo)</td></tr>
+      <tr><td>El interés sale disparatado (por ejemplo, millones en pocos años)</td><td>Has puesto el porcentaje (5) en lugar del tanto por uno (0.05)</td><td>Revisa que $1 + r$ esté cerca de 1</td><td><code>r = 5 / 100</code></td></tr>
+      <tr><td>El logaritmo no da lo que esperabas en la calculadora</td><td><code>np.log</code> es el logaritmo natural (base $e$), no el de base 10</td><td><code>np.log(10)</code> da 2.302…, no 1</td><td>Usa <code>np.log10</code> para base 10</td></tr>
+    </tbody></table></div>
+  </section>
+
+  <section class="etapa" id="ejercicios" data-corto="Ejercicios"><h2>Ejercicios</h2>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 1</span><span class="nivel nivel-1">básico</span></div>
+      <p>Con la tarifa de taxi $f(x) = 1.2x + 3$, ¿cuánto cuesta un viaje de 7.5 km?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Sustituye $x = 7.5$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="12" data-tol="0.001" data-etiqueta="$f(7.5)=$" data-unidad="€"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$1.2 \times 7.5 + 3 = 9 + 3 = 12$ €.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 2</span><span class="nivel nivel-1">básico</span></div>
+      <p>Calcula $\log_{10} 0.0001$.</p>
+      <details class="pista"><summary>Pista</summary><div><p>$0.0001 = 10^{?}$</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="-4" data-tol="0.001" data-etiqueta="$\log_{10} 0.0001=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$0.0001 = 1/10\,000 = 10^{-4}$, así que el logaritmo es $-4$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 3</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Inviertes 1000 € a un 5 % anual compuesto durante 10 años. ¿Cuánto tienes al final? (Redondea a céntimos.)</p>
+      <details class="pista"><summary>Pista</summary><div><p>$C_{10} = 1000 \times 1.05^{10}$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="1628.89" data-tol="0.0005" data-etiqueta="$C_{10}=$" data-unidad="€"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$1.05^{10} \approx 1.628895$, así que $C_{10} \approx 1628.89$ €.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 4</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Predice la salida: ¿qué número imprime este código? Responde con el valor entero más cercano.</p>
+      <pre class="codigo" data-lenguaje="python"><code>import numpy as np
+p = np.full(80, 0.001)        # 80 probabilidades de 0.001
+print(np.sum(np.log10(p)))</code></pre>
+      <details class="pista"><summary>Pista</summary><div><p>Cada $\log_{10} 0.001$ vale −3, y hay 80.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="-240" data-tol="0.001" data-etiqueta="salida $\approx$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$80 \times (-3) = -240$. El producto real sería $10^{-240}$, que todavía cabe en <code>float64</code>; con 110 factores ya no.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 5</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Sabiendo que $\ln 2 \approx 0.6931$ y $\ln 5 \approx 1.6094$, calcula $\ln 10$ sin calculadora.</p>
+      <details class="pista"><summary>Pista</summary><div><p>$10 = 2 \times 5$, y el logaritmo convierte productos en sumas.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="2.3025" data-tol="0.001" data-etiqueta="$\ln 10\approx$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$\ln 10 = \ln 2 + \ln 5 \approx 0.6931 + 1.6094 = 2.3025$. (<code>np.log(10)</code> da 2.302585…)</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 6</span><span class="nivel nivel-3">avanzado</span></div>
+      <p>Dos textos tienen sumas de logaritmos naturales de −500 y −503. ¿Cuántas veces más probable es el primero que el segundo? (Redondea a un entero.)</p>
+      <details class="pista"><summary>Pista</summary><div><p>La razón entre las probabilidades es $e^{-500}/e^{-503} = e^{-500 - (-503)}$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="20.0855" data-tol="0.03" data-etiqueta="razón $\approx$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>Restar logaritmos es dividir: $e^{3} \approx 20.09$. El primero es unas 20 veces más probable, aunque ninguna de las dos probabilidades cabe por separado en el ordenador ($e^{-500} \approx 7 \times 10^{-218}$ sí cabe, pero con −800 ya no).</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 7</span><span class="nivel nivel-3">exploración</span></div>
+      <p>Modifica el bloque 2 para dibujar también $f(x) = 2^x$ y $f(x) = 0.5^x$ entre −3 y 3. ¿Cuál crece y cuál decrece? ¿Por qué punto pasan las dos?</p>
+      <details class="solucion"><summary>Solución</summary><div><p>Añade <code>plt.plot(x, 2 ** x)</code> y <code>plt.plot(x, 0.5 ** x)</code>. La primera crece (multiplica por 2 cada unidad), la segunda decrece (multiplica por 0.5). Las dos pasan por $(0, 1)$, porque cualquier base elevada a 0 da 1, y son simétricas respecto del eje vertical, porque $0.5^x = 2^{-x}$.</p></div></details>
+    </div>
+  </section>
+
+  <section class="etapa" id="evaluacion" data-corto="Cuestionario"><h2>Cuestionario</h2>
+    <p>Con un 70 % la clase queda aprobada.</p>
+    <div class="quiz" data-quiz="ia-0.2.2"></div>
+  </section>
+
+  <section id="resumen"><h2>Resumen y siguiente paso</h2>
+    <ul>
+      <li>Una función es una máquina: a cada entrada le corresponde una única salida. Un modelo de IA es una función.</li>
+      <li>Las lineales ($mx + b$) suben siempre lo mismo; las no lineales, no. Las redes neuronales necesitan piezas no lineales.</li>
+      <li>La exponencial crece multiplicando a ritmo constante; su base natural es $e \approx 2.718$.</li>
+      <li>El logaritmo deshace la exponencial y convierte productos en sumas.</li>
+      <li>Los productos de muchas probabilidades se vuelven 0 en el ordenador; la suma de sus logaritmos no, y conserva el orden.</li>
+    </ul>
+    <div class="caja definicion"><div class="caja-titulo">Chuleta</div>
+      <p>$f(x) = mx + b$ · $C_n = C_0(1 + r)^n$ · $e \approx 2.71828$ · $\log_b y = x \iff b^x = y$ · $\log(ac) = \log a + \log c$</p>
+      <p><code>np.exp(x)</code> · <code>np.log(x)</code> (base $e$) · <code>np.log10(x)</code> · <code>np.prod(p)</code> · <code>np.sum(np.log(p))</code> · <code>np.linspace(a, b, n)</code> · <code>plt.plot(x, f(x))</code></p></div>
+    <p><strong>Volvemos al problema inicial:</strong> los productos de los dos textos daban 0.0 por desbordamiento por abajo. Sumando logaritmos obtuvimos −912.64 para el texto A y −912.93 para el B: el modelo considera más probable el texto A, unas $e^{0.29} \approx 1.3$ veces más.</p>
+    <p><strong>Lo que viene:</strong> ya sabes leer en una gráfica <em>dónde</em> sube una función. En <a href="0-2-3.html">ia-0.2.3</a> mediremos <em>cuánto</em> sube con la derivada, la herramienta que permite a un modelo saber hacia dónde mejorar.</p>
+  </section>
+
+  <section id="fuentes"><h2>Fuentes</h2>
+    <ul class="referencias">
+      <li><a href="https://numpy.org/doc/stable/reference/generated/numpy.exp.html" target="_blank" rel="noopener">Documentación de NumPy: numpy.exp</a> — calcula $e^x$ elemento a elemento.</li>
+      <li><a href="https://numpy.org/doc/stable/reference/generated/numpy.log.html" target="_blank" rel="noopener">Documentación de NumPy: numpy.log</a> — logaritmo natural, inverso de la exponencial; <code>-inf</code> para 0 y <code>nan</code> para negativos.</li>
+      <li><a href="https://numpy.org/doc/stable/reference/generated/numpy.finfo.html" target="_blank" rel="noopener">Documentación de NumPy: numpy.finfo</a> — significado de <code>smallest_normal</code> y <code>smallest_subnormal</code>.</li>
+      <li><a href="https://en.wikipedia.org/wiki/Arithmetic_underflow" target="_blank" rel="noopener">Wikipedia (en inglés): Arithmetic underflow</a> — qué es el desbordamiento por abajo y el redondeo a cero o a un subnormal.</li>
+      <li><a href="https://docs.python.org/es/3/tutorial/floatingpoint.html" target="_blank" rel="noopener">Tutorial de Python: aritmética de coma flotante</a> — por qué los números del ordenador tienen precisión limitada.</li>
+      <li><a href="https://es.wikipedia.org/wiki/Función_lineal" target="_blank" rel="noopener">Wikipedia: Función lineal</a> — la forma $mx + b$, pendiente y ordenada en el origen.</li>
+      <li><a href="https://es.wikipedia.org/wiki/Interés_compuesto" target="_blank" rel="noopener">Wikipedia: Interés compuesto</a> — la fórmula $C_n = C_0(1 + r)^n$.</li>
+      <li><a href="https://es.wikipedia.org/wiki/Número_e" target="_blank" rel="noopener">Wikipedia: Número e</a> — su valor y el estudio del interés compuesto de Jacob Bernoulli en 1683.</li>
+      <li><a href="https://es.wikipedia.org/wiki/Función_exponencial" target="_blank" rel="noopener">Wikipedia: Función exponencial</a> — definición y el logaritmo natural como su inversa.</li>
+      <li><a href="https://es.wikipedia.org/wiki/Logaritmo" target="_blank" rel="noopener">Wikipedia: Logaritmo</a> — logaritmo de un producto como suma; Napier y su obra de 1614.</li>
+    </ul>
+  </section>
+</article>
+</main>
+<script>
+Curso.alCargar(function () {
+  'use strict';
+  (function () { // figura de la sección 2
+    const p = new Viz.Plot2D('#fig-taxi', { xmin: -3.2, xmax: 3.4, ymin: -0.5, ymax: 9.5, height: 260, xlabel: 'x', ylabel: 'f(x)', xticks: 1 });
+    p.draw = function (q) {
+      q.fn(function (x) { return 3 + 1.2 * x; }, { color: 0, width: 2.5, from: 0, to: 3.4 });
+      q.fn(function (x) { return x * x; }, { color: 1, width: 2.5 });
+      [0, 1, 2, 3].forEach(function (x) { q.point(x, 3 + 1.2 * x, { color: 0 }); q.point(x, x * x, { color: 1 }); });
+      q.legend([{ label: 'taxi: $3 + 1.2x$', color: 0 }, { label: '$x^2$', color: 1 }]);
+    };
+  })();
+
+  (function () { // Lab 1
+    let r = 0.05, n = 30;
+    const p = new Viz.Plot2D('#lab-interes-lienzo', { xmin: 0, xmax: 50, ymin: 0, ymax: 12000, height: 300, xlabel: 'años', ylabel: 'euros' });
+    const panel = Viz.panel('#lab-interes-panel');
+    panel.slider({ label: 'Interés anual $r$ (%)', min: 1, max: 15, step: 1, value: 5, onInput: function (x) { r = x / 100; pintar(); } });
+    panel.slider({ label: 'Años $n$', min: 0, max: 50, step: 1, value: 30, onInput: function (x) { n = x; pintar(); } });
+    const lec = panel.readouts([['c', 'Compuesto $1000(1+r)^n$'], ['l', 'Lineal $1000 + 1000\\,r\\,n$'], ['d', 'Años para duplicar']]);
+    function pintar() {
+      lec.set('c', Curso.fmt(1000 * Math.pow(1 + r, n), 6) + ' €');
+      lec.set('l', Curso.fmt(1000 + 1000 * r * n, 6) + ' €');
+      lec.set('d', Curso.fmt(Math.log(2) / Math.log(1 + r), 4));
+      p.redraw();
+    }
+    p.draw = function (q) {
+      q.fn(function (t) { return 1000 * Math.pow(1 + r, t); }, { color: 0, width: 2.5 });
+      q.fn(function (t) { return 1000 + 1000 * r * t; }, { color: 1, width: 2, dash: true });
+      q.hline(2000, { color: 'gris' });
+      q.vline(n, { color: 'gris' });
+      q.point(n, 1000 * Math.pow(1 + r, n), { color: 0 });
+      q.point(n, 1000 + 1000 * r * n, { color: 1 });
+      q.legend([{ label: 'compuesto', color: 0 }, { label: 'lineal', color: 1, dash: true }]);
+    };
+    pintar();
+  })();
+
+  (function () { // Lab 2
+    let N = 100, pr = 0.0005;
+    const p = new Viz.Plot2D('#lab-logs-lienzo', { xmin: 0, xmax: 400, ymin: -400, ymax: 5, height: 300, xlabel: 'número de factores', ylabel: 'log10 del producto' });
+    const panel = Viz.panel('#lab-logs-panel');
+    panel.slider({ label: 'Número de factores', min: 1, max: 400, step: 1, value: N, onInput: function (x) { N = x; pintar(); } });
+    panel.slider({ label: 'Probabilidad de cada factor', min: 0.0001, max: 0.9, value: pr, log: true, fmt: function (x) { return Curso.fmt(x, 3); }, onInput: function (x) { pr = x; pintar(); } });
+    const lec = panel.readouts([['p', 'Producto directo'], ['s', 'Suma de logaritmos (ln)'], ['d', 'Suma de log10 (exponente real)']]);
+    function producto(k) { let x = 1; for (let i = 0; i < k; i++) x *= pr; return x; }
+    function pintar() {
+      const prod = producto(N);
+      lec.set('p', prod === 0 ? '<strong>0</strong> (desbordamiento)' : Curso.fmt(prod, 4));
+      let s = 0; for (let i = 0; i < N; i++) s += Math.log(pr);
+      lec.set('s', Curso.fmt(s, 6));
+      lec.set('d', Curso.fmt(N * Math.log10(pr), 5));
+      p.redraw();
+    }
+    p.draw = function (q) {
+      const real = [], ord = [];
+      let x = 1;
+      for (let k = 0; k <= 400; k++) {
+        real.push([k, k * Math.log10(pr)]);
+        if (k > 0) x *= pr;
+        if (x > 0) ord.push([k, Math.log10(x)]);
+      }
+      q.path(real, { color: 'gris', width: 1.5, dash: true });
+      q.path(ord, { color: 0, width: 3 });
+      q.hline(Math.log10(5e-324), { color: 1 });
+      q.vline(N, { color: 'gris' });
+      q.legend([{ label: 'lo que guarda el ordenador', color: 0 }, { label: 'valor real', color: 'gris', dash: true }, { label: 'límite $5 \\times 10^{-324}$', color: 1, dash: true }]);
+    };
+    pintar();
+  })();
+});
+</script>
+</body>
+</html>

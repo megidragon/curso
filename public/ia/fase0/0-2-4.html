@@ -1,0 +1,538 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ia-0.2.4 Gradiente y regla de la cadena · Redes neuronales e IA</title>
+<link rel="stylesheet" href="../../assets/css/curso.css">
+<script src="../../assets/js/cursos/ia-data.js"></script>
+<script src="../../assets/js/core.js"></script>
+<script src="../../assets/js/num.js"></script>
+<script src="../../assets/js/viz.js"></script>
+<script src="../../assets/js/quiz.js"></script>
+<script src="../../assets/quiz/ia/0-2-4.js"></script>
+</head>
+<body data-id="ia-0.2.4" data-root="../..">
+<main class="contenido">
+<article class="ancho leccion">
+  <header class="leccion-cabecera">
+    <h1>Varias variables: derivadas parciales, gradiente y regla de la cadena</h1>
+    <p class="subtitulo">En una frase: un modelo tiene muchos ajustes, y el gradiente dice cómo moverlos todos a la vez para mejorar.</p>
+    <div class="chips"><span class="chip">⏱ 3–4 h</span><span class="chip">Nivel: inicial</span><span class="chip">Necesitas: <a href="0-2-3.html">ia-0.2.3</a> (derivada, diferencia central, paso cuesta abajo), <a href="0-2-1.html">ia-0.2.1</a> (vectores y norma)</span></div>
+  </header>
+  <section class="objetivos"><h2>Al terminar sabrás</h2><ul>
+    <li>Leer una función de dos entradas como un paisaje y dibujarla con curvas de nivel.</li>
+    <li>Calcular derivadas parciales a mano y de forma numérica.</li>
+    <li>Reunirlas en el gradiente, interpretarlo como la flecha que apunta cuesta arriba y usarlo para bajar al fondo moviendo todas las entradas a la vez.</li>
+    <li>Aplicar la regla de la cadena a funciones encadenadas y explicar por qué es el corazón de la retropropagación.</li>
+  </ul></section>
+
+  <section class="etapa" id="para-que" data-corto="¿Para qué?"><h2>¿Para qué sirve?</h2>
+    <p>En <a href="0-2-3.html">ia-0.2.3</a> bajaste al fondo de un valle con un solo ajuste, $w$. Pero un modelo real tiene muchos: la pequeña capa de <a href="0-2-1.html">ia-0.2.1</a> ya tenía 6 pesos y 2 sesgos, y las redes grandes tienen millones. El error depende de todos a la vez. Ahora el problema es: <strong>estás en un punto de un paisaje con dos (o mil) direcciones posibles; ¿hacia dónde das el paso para que el error baje lo más deprisa posible?</strong></p>
+    <p>Lo resolveremos con un ejemplo de dos ajustes, $x$ e $y$, cuyo error es $f(x, y) = x^2 + 2y^2$, partiendo del punto $(2, 1.5)$. Y responderemos a una segunda pregunta que aparece en cuanto el modelo tiene varias capas: si un ajuste afecta a una pieza, que afecta a otra, que afecta al error, ¿cómo calculamos su efecto total?</p>
+  </section>
+
+  <section class="etapa" id="idea" data-corto="La idea"><h2>La idea, sin fórmulas</h2>
+    <p>Imagina un mapa de montaña. Cada punto del mapa tiene dos coordenadas (este-oeste y norte-sur) y una altura. La altura es una <strong>función de dos variables</strong>: entran dos números, sale uno. Los mapas topográficos no dibujan la altura con colores, sino con <strong>curvas de nivel</strong>: líneas que unen los puntos de la misma altura. Donde las curvas están juntas, el terreno es empinado; donde están separadas, es suave.</p>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Función de varias variables</span></div>
+      <p><strong>Qué es:</strong> una función que recibe varios números y devuelve uno. <strong>Ejemplo:</strong> $f(x, y) = x^2 + 2y^2$; en el punto $(1, 1)$ vale $1 + 2 = 3$, y en $(2, 1)$ vale $4 + 2 = 6$. <strong>Por qué importa aquí:</strong> el error de un modelo es una función de todos sus ajustes; los ajustes son las coordenadas del mapa y el error, la altura.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Curva de nivel</span></div>
+      <p><strong>Qué es:</strong> la línea que une todos los puntos donde la función vale lo mismo. <strong>Ejemplo:</strong> para $f(x, y) = x^2 + 2y^2$, la curva de nivel 2 pasa por $(\sqrt2, 0)$, por $(0, 1)$ y por $(-\sqrt2, 0)$: es una elipse. <strong>Por qué importa aquí:</strong> permite dibujar en un papel plano un paisaje que depende de dos variables.</p></div>
+    <figure class="figura"><div id="fig-mapa"></div><figcaption>Curvas de nivel de $f(x, y) = x^2 + 2y^2$ (niveles 0.5, 1, 2, 4, 6 y 8). El fondo del valle está en $(0, 0)$. La flecha en $(1, 1)$ es el gradiente: apunta cuesta arriba, cruzando las curvas en ángulo recto.</figcaption></figure>
+    <p>Estás en el punto $(1, 1)$, a altura 3. Puedes preguntar dos cosas sencillas. Primera: «si solo me muevo hacia el este (aumento $x$) un poquito, ¿cuánto subo?». Segunda: «si solo me muevo hacia el norte (aumento $y$), ¿cuánto subo?». Cada respuesta es una derivada de las de <a href="0-2-3.html">ia-0.2.3</a>, con la otra coordenada quieta: se llaman <strong>derivadas parciales</strong>. Aquí salen 2 y 4: hacia el norte el terreno sube el doble de rápido que hacia el este.</p>
+    <p>Ahora junta las dos respuestas en una flecha, $(2, 4)$: dos pasos al este por cada cuatro al norte. Esa flecha es el <strong>gradiente</strong>, y tiene una propiedad que lo hace imprescindible: apunta en la dirección en la que el terreno sube más deprisa. Para bajar lo más deprisa posible, basta con ir en sentido contrario.</p>
+    <p>La última idea es la de una cadena. Dos engranajes: el primero gira el doble que la manivela, el segundo el triple que el primero. Si giras la manivela una vuelta, el último gira $2 \times 3 = 6$ vueltas. Los efectos encadenados <em>se multiplican</em>. Esa es la <strong>regla de la cadena</strong>, y una red neuronal es una cadena de capas.</p>
+  </section>
+
+  <section class="etapa" id="paso-a-paso" data-corto="Paso a paso"><h2>Paso a paso</h2>
+    <h3 id="s31">3.1 Un paisaje con dos entradas</h3>
+    <p><strong>La pregunta:</strong> ¿cómo se ve una función de dos variables? Con números: calcula su valor en una rejilla de puntos. Para $f(x, y) = x^2 + 2y^2$ en los puntos con $x$ e $y$ entre −1 y 1:</p>
+    <div class="tabla-scroll"><table class="tabla-datos"><thead><tr><th></th><th>$x = -1$</th><th>$x = 0$</th><th>$x = 1$</th></tr></thead><tbody>
+      <tr><td>$y = 1$</td><td>3</td><td>2</td><td>3</td></tr>
+      <tr><td>$y = 0$</td><td>1</td><td>0</td><td>1</td></tr>
+      <tr><td>$y = -1$</td><td>3</td><td>2</td><td>3</td></tr>
+    </tbody></table></div>
+    <p>El mínimo, 0, está en el centro, y el valor crece en todas direcciones, más deprisa en vertical que en horizontal (por el 2 delante de $y^2$). Es un valle alargado: sus curvas de nivel son elipses más anchas que altas.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿cuánto vale $f(-1, 2)$?</summary><div><p>$(-1)^2 + 2 \cdot 2^2 = 1 + 8 = 9$.</p></div></details>
+
+    <h3 id="s32">3.2 La derivada parcial</h3>
+    <p><strong>La pregunta:</strong> ¿cómo se mide la pendiente si hay dos direcciones? Una dirección cada vez. Dejas quieta $y$ (la tratas como un número fijo) y derivas respecto de $x$ con las reglas de siempre. Luego al revés. Para $f = x^2 + 2y^2$: con $y$ fija, $2y^2$ es una constante y su derivada es 0, así que la parcial respecto a $x$ es $2x$. Con $x$ fija, la parcial respecto a $y$ es $2 \cdot 2y = 4y$.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Derivada parcial</span></div>
+      <div class="ff-formula">$$\frac{\partial f}{\partial x}(a, b) = \lim_{h \to 0} \frac{f(a + h, b) - f(a, b)}{h}$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>La derivada de una función de varias variables respecto de una de ellas, dejando las demás quietas: cuánto cambia la salida si mueves solo esa entrada.</dd>
+        <dt>Cada símbolo</dt><dd>$f$ es la función de dos entradas; $(a, b)$ es el punto; $h$ es el pequeño desplazamiento, aplicado solo a la primera entrada (la $b$ no cambia); $\partial$ es una «d» redondeada que indica derivada <em>parcial</em>; $\frac{\partial f}{\partial x}$ se lee «parcial de $f$ respecto a $x$». La parcial respecto a $y$ se define igual, moviendo solo la segunda entrada.</dd>
+        <dt>Cómo trabaja</dt><dd>$f(x, y) = x^2 + 2y^2$: $\frac{\partial f}{\partial x} = 2x$ y $\frac{\partial f}{\partial y} = 4y$. En $(1, 1)$ valen 2 y 4. Con números: $(f(1.001, 1) - f(1, 1))/0.001 = (1.002001 + 2 - 3)/0.001 = 2.001$. En $(0, 0)$ las dos valen 0: es el fondo. En $(2, 0)$, $\frac{\partial f}{\partial y} = 0$: moverse en vertical no cambia la altura al principio, porque estás en el «eje» del valle.</dd>
+        <dt>En Python</dt><dd><code>(f(x + h, y) - f(x - h, y)) / (2 * h)</code> para $x$, y <code>(f(x, y + h) - f(x, y - h)) / (2 * h)</code> para $y$</dd>
+        <dt>Para qué la usamos aquí</dt><dd>Son las piezas del gradiente: una por cada entrada (por cada ajuste del modelo).</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Derivada_parcial" target="_blank" rel="noopener">Derivada parcial en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <details class="pista"><summary>Comprueba que lo has entendido: para $f(x, y) = 3x + xy$, ¿cuánto vale $\frac{\partial f}{\partial x}$ en el punto $(2, 5)$?</summary><div><p>Con $y$ fija, $3x + xy = (3 + y)x$, una recta en $x$ de pendiente $3 + y$. En $y = 5$: $8$ (no depende de $x$).</p></div></details>
+
+    <h3 id="s33">3.3 El gradiente: la flecha que apunta cuesta arriba</h3>
+    <p><strong>La pregunta:</strong> ¿cómo combinamos las parciales? Poniéndolas en un vector, una componente por entrada. Ese vector se llama gradiente y se escribe $\nabla f$ (el símbolo $\nabla$ se llama «nabla»).</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Gradiente</span></div>
+      <div class="ff-formula">$$\nabla f(x, y) = \left( \frac{\partial f}{\partial x},\ \frac{\partial f}{\partial y} \right)$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>El vector de todas las derivadas parciales. Apunta en la dirección en la que la función sube más deprisa, y su longitud dice cuánto de deprisa. Es perpendicular a las curvas de nivel.</dd>
+        <dt>Cada símbolo</dt><dd>$\nabla f$ es el gradiente de $f$; cada componente es la parcial respecto de una entrada. Con $n$ entradas tiene $n$ componentes: $\left(\frac{\partial f}{\partial x_1}, \dots, \frac{\partial f}{\partial x_n}\right)$. Se calcula en un punto concreto, y en cada punto da una flecha distinta.</dd>
+        <dt>Cómo trabaja</dt><dd>$f = x^2 + 2y^2$: $\nabla f = (2x, 4y)$. En $(1, 1)$: $(2, 4)$, de longitud $\sqrt{4 + 16} = \sqrt{20} \approx 4.47$. En $(2, 1)$: $(4, 4)$. En $(-1, 0.5)$: $(-2, 2)$, que apunta hacia arriba a la izquierda, alejándose del centro. En el fondo $(0, 0)$ es $(0, 0)$: no hay ninguna dirección cuesta arriba mejor que otra… porque estás en lo más bajo y todo sube igual de poco al principio.</dd>
+        <dt>En Python</dt><dd>Una función que, para cada entrada <code>i</code>, empuja solo esa entrada y calcula la diferencia central (bloque 3); el resultado es un array de forma <code>(n,)</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para saber hacia dónde mover todos los ajustes a la vez: en sentido contrario al gradiente.</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Gradiente" target="_blank" rel="noopener">Gradiente en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <p>La regla del paso cuesta abajo de <a href="0-2-3.html">ia-0.2.3</a> sirve sin cambios, ahora con vectores: $\mathbf{p}_{\text{nuevo}} = \mathbf{p} - \eta\, \nabla f(\mathbf{p})$. Cada ajuste se mueve en contra de su propia parcial. Por ejemplo, desde $(2, 1.5)$ con $\eta = 0.1$: $\nabla f = (4, 6)$ y el nuevo punto es $(2 - 0.4,\ 1.5 - 0.6) = (1.6, 0.9)$.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿hacia dónde apunta el gradiente de $f = x^2 + 2y^2$ en el punto $(0, -1)$? ¿Y hacia dónde darías el paso para bajar?</summary><div><p>$\nabla f = (0, -4)$: apunta hacia abajo en el mapa (hacia $y$ más negativo), alejándose del centro. Para bajar vas en sentido contrario, hacia arriba en el mapa, hacia $(0, 0)$.</p></div></details>
+
+    <h3 id="s34">3.4 La regla de la cadena</h3>
+    <p><strong>La pregunta:</strong> si $y$ depende de $u$ y $u$ depende de $x$, ¿cuánto cambia $y$ cuando cambia $x$? Si $u$ cambia el doble que $x$ y $y$ cambia el triple que $u$, entonces $y$ cambia $2 \times 3 = 6$ veces lo que $x$. Las sensibilidades de cada eslabón se multiplican.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Regla de la cadena</span></div>
+      <div class="ff-formula">$$\frac{dy}{dx} = \frac{dy}{du} \cdot \frac{du}{dx}$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>La regla para derivar funciones encadenadas: la sensibilidad total es el producto de las sensibilidades de cada eslabón.</dd>
+        <dt>Cada símbolo</dt><dd>$x$ es la entrada; $u = g(x)$ es un resultado intermedio; $y = f(u)$ es la salida final; $\frac{du}{dx}$ es la derivada del primer eslabón (cuánto cambia $u$ por cada cambio de $x$); $\frac{dy}{du}$ la del segundo, calculada en el valor de $u$ que corresponde; $\frac{dy}{dx}$ es la derivada de la cadena completa.</dd>
+        <dt>Cómo trabaja</dt><dd>Engranajes: $u = 2x$, $y = 3u$, así que $\frac{dy}{dx} = 3 \cdot 2 = 6$. Una curva: $y = (3x + 1)^2$ se ve como $u = 3x + 1$ (dentro) y $y = u^2$ (fuera). $\frac{du}{dx} = 3$ y $\frac{dy}{du} = 2u$. En $x = 1$, $u = 4$, así que $\frac{dy}{dx} = 2 \cdot 4 \cdot 3 = 24$. Otro: $y = e^{2x}$, con $u = 2x$: $\frac{dy}{dx} = e^{u} \cdot 2 = 2e^{2x}$. Con más eslabones, se multiplican todos.</dd>
+        <dt>En Python</dt><dd><code>derivada_fuera(g(x)) * derivada_dentro(x)</code>, y se comprueba con la diferencia central de la cadena entera</dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para calcular cómo afecta cada ajuste de una red al error final, a través de todas las capas.</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Regla_de_la_cadena" target="_blank" rel="noopener">Regla de la cadena en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <details class="pista"><summary>Comprueba que lo has entendido: deriva $y = (x^2 + 1)^3$ en $x = 1$.</summary><div><p>Dentro, $u = x^2 + 1$, con $\frac{du}{dx} = 2x$; fuera, $y = u^3$, con $\frac{dy}{du} = 3u^2$. En $x = 1$, $u = 2$: $3 \cdot 4 \cdot 2 = 24$.</p></div></details>
+
+    <h3 id="s35">3.5 La cadena recorrida hacia atrás: la retropropagación</h3>
+    <p><strong>La pregunta:</strong> ¿por qué esta regla es «el corazón» de las redes neuronales? Una red es una cadena: la entrada pasa por la capa 1, su resultado por la capa 2… y al final se calcula el error. Para entrenar hace falta el gradiente del error respecto a <em>cada</em> peso, también los de las primeras capas, que afectan al error a través de todas las demás.</p>
+    <p>Mira una cadena de tres piezas con $x = 1$: $u = 2x + 1 = 3$, $v = u^2 = 9$ y salida $= 3v = 27$. Las derivadas de cada pieza («locales») son $\frac{d\,\text{salida}}{dv} = 3$, $\frac{dv}{du} = 2u = 6$ y $\frac{du}{dx} = 2$. La regla de la cadena da $3 \cdot 6 \cdot 2 = 36$. El truco está en el orden: se calcula todo <em>hacia delante</em> (para conocer $u$ y $v$), y luego se multiplican las derivadas locales <em>de atrás hacia delante</em>, reutilizando en cada paso el producto acumulado. Ese recorrido hacia atrás es la <strong>retropropagación</strong> (en inglés, <em>backpropagation</em>): una aplicación eficiente de la regla de la cadena a las redes neuronales, que calcula el gradiente del error respecto a todos los pesos. La programarás en la Fase 2.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: en la misma cadena, ¿cuánto vale la derivada de la salida respecto a $u$ (no a $x$)?</summary><div><p>Solo los dos últimos eslabones: $3 \cdot 2u = 3 \cdot 6 = 18$. Es justo el producto acumulado que la retropropagación guarda antes de multiplicar por el último factor, 2.</p></div></details>
+  </section>
+
+  <section class="etapa" id="python" data-corto="Python"><h2>Hazlo en Python</h2>
+    <p>El código completo de la clase está en <a href="../codigo/0-2-4.py" download>0-2-4.py</a>. Usamos la diferencia central de <a href="0-2-3.html">ia-0.2.3</a> y dos herramientas nuevas para dibujar: <code>np.meshgrid</code>, que crea una rejilla de puntos, y <code>plt.contour</code>, que dibuja curvas de nivel.</p>
+    <div class="bloque-py" data-bloque="1" data-titulo="Una función con dos entradas">
+      <p>Evaluamos $f(x, y) = x^2 + 2y^2$ en unos puntos sueltos y después en una rejilla. <code>np.meshgrid(xs, ys)</code> devuelve dos tablas: <code>X</code> con la coordenada $x$ de cada casilla y <code>Y</code> con la $y$. Esperamos la tabla de la sección 3.1.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import numpy as np
+
+def f(x, y):
+    return x ** 2 + 2 * y ** 2          # un valle con el fondo en (0, 0)
+
+for punto in [(0, 0), (1, 0), (0, 1), (1, 1), (2, 1)]:
+    print('f', punto, '=', f(*punto))  # *punto separa la pareja en x e y
+
+xs = np.array([-1, 0, 1])
+ys = np.array([-1, 0, 1])
+X, Y = np.meshgrid(xs, ys)              # todas las parejas (x, y) de la rejilla; forma: (3, 3)
+print(f(X, Y))                          # la altura en cada casilla de la rejilla</code></pre>
+<pre class="salida">f (0, 0) = 0
+f (1, 0) = 1
+f (0, 1) = 2
+f (1, 1) = 3
+f (2, 1) = 6
+[[3 2 3]
+ [1 0 1]
+ [3 2 3]]</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> $f(1, 1) = 3$ y $f(2, 1) = 6$, como a mano. La tabla 3 × 3 tiene el 0 en el centro y los valores mayores en las esquinas. La fila de arriba corresponde a $y = -1$ (la primera de <code>ys</code>), y como $f$ es simétrica da igual.</p>
+    </div>
+    <div class="bloque-py" data-bloque="2" data-titulo="Derivadas parciales: mover una entrada y dejar quieta la otra">
+      <p>Calculamos las dos parciales en $(1, 1)$ moviendo una sola coordenada cada vez. Esperamos 2 y 4.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>h = 1e-5
+x0, y0 = 1.0, 1.0
+df_dx = (f(x0 + h, y0) - f(x0 - h, y0)) / (2 * h)   # solo se mueve x
+df_dy = (f(x0, y0 + h) - f(x0, y0 - h)) / (2 * h)   # solo se mueve y
+print('parcial respecto a x:', round(df_dx, 6), '  exacta 2x =', 2 * x0)
+print('parcial respecto a y:', round(df_dy, 6), '  exacta 4y =', 4 * y0)</code></pre>
+<pre class="salida">parcial respecto a x: 2.0   exacta 2x = 2.0
+parcial respecto a y: 4.0   exacta 4y = 4.0</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> 2.0 y 4.0, iguales a las fórmulas exactas $2x$ y $4y$. Fíjate en el código: en <code>df_dx</code> la <code>h</code> se suma solo a <code>x0</code>; en <code>df_dy</code>, solo a <code>y0</code>.</p>
+    </div>
+    <div class="bloque-py" data-bloque="3" data-titulo="El gradiente numérico de cualquier función">
+      <p>Generalizamos: una función que recibe otra función <code>F</code> y un punto con cualquier número de entradas, y devuelve el vector de parciales. <code>np.zeros_like(p)</code> crea un array de ceros con la misma forma que <code>p</code>; el vector <code>e</code> tiene un <code>h</code> en la posición <code>i</code> y ceros en las demás, así que <code>p + e</code> empuja solo la entrada <code>i</code>.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def gradiente(F, p, h=1e-5):
+    p = np.array(p, dtype=float)       # el punto, como vector; forma: (n,)
+    g = np.zeros_like(p)               # un hueco por cada entrada
+    for i in range(len(p)):
+        e = np.zeros_like(p)
+        e[i] = h                       # empujamos solo la entrada i
+        g[i] = (F(p + e) - F(p - e)) / (2 * h)
+    return g
+
+def f_vec(p):
+    return p[0] ** 2 + 2 * p[1] ** 2   # la misma f, recibiendo un vector
+
+for punto in [(1, 1), (2, 1), (-1, 0.5), (0, 0)]:
+    g = gradiente(f_vec, punto)
+    print(punto, '-&gt; gradiente', np.round(g, 5), '  longitud', round(np.linalg.norm(g), 4))</code></pre>
+<pre class="salida">(1, 1) -&gt; gradiente [2. 4.]   longitud 4.4721
+(2, 1) -&gt; gradiente [4. 4.]   longitud 5.6569
+(-1, 0.5) -&gt; gradiente [-2.  2.]   longitud 2.8284
+(0, 0) -&gt; gradiente [0. 0.]   longitud 0.0</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> los gradientes coinciden con $(2x, 4y)$: $(2, 4)$ en $(1, 1)$, $(4, 4)$ en $(2, 1)$, $(-2, 2)$ en $(-1, 0.5)$ y $(0, 0)$ en el fondo. Las longitudes, con <code>np.linalg.norm</code> de <a href="0-2-1.html">ia-0.2.1</a>, dicen cómo de empinado está: 4.47, 5.66, 2.83 y 0.</p>
+    </div>
+    <div class="bloque-py" data-bloque="4" data-titulo="Curvas de nivel con las flechas del gradiente">
+      <p><code>plt.contour(X, Y, Z, levels=…)</code> dibuja las curvas donde <code>Z</code> vale cada nivel. <code>plt.quiver(X, Y, U, V)</code> dibuja una flecha en cada punto <code>(X, Y)</code> con componentes <code>(U, V)</code>; le damos el gradiente exacto $(2x, 4y)$.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import matplotlib.pyplot as plt
+
+x = np.linspace(-2.5, 2.5, 200)
+y = np.linspace(-2, 2, 200)
+X, Y = np.meshgrid(x, y)                # forma: (200, 200)
+plt.contour(X, Y, f(X, Y), levels=[0.5, 1, 2, 4, 6, 8, 10])
+
+xf = np.linspace(-2, 2, 9)
+yf = np.linspace(-1.5, 1.5, 7)
+XF, YF = np.meshgrid(xf, yf)            # una rejilla más gruesa para las flechas; forma: (7, 9)
+plt.quiver(XF, YF, 2 * XF, 4 * YF, color='crimson')   # gradiente exacto: (2x, 4y)
+plt.gca().set_aspect('equal')
+plt.xlabel('x')
+plt.ylabel('y')
+plt.show()</code></pre>
+<figure class="salida-fig"><img src="../img/0-2-4-b4-1.png" alt="Gráfica que produce el bloque 4: Curvas de nivel con las flechas del gradiente" width="704" height="528" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> las curvas son elipses alrededor del fondo. Todas las flechas apuntan hacia fuera, cuesta arriba, y cruzan las curvas en ángulo recto. Son más largas lejos del centro (terreno más empinado) y, a la misma distancia, más largas en vertical que en horizontal: el valle es más empinado en la dirección $y$. Las flechas se dibujan reescaladas para que quepan; su longitud relativa sí es la real.</p>
+    </div>
+    <div class="bloque-py" data-bloque="5" data-titulo="Bajar al fondo moviendo las dos entradas a la vez">
+      <p>El problema inicial. Desde $(2, 1.5)$, diez pasos de $\mathbf{p} \leftarrow \mathbf{p} - 0.1\,\nabla f(\mathbf{p})$. <code>p.copy()</code> guarda una copia del punto en cada paso para poder mirar el camino. Esperamos $(1.6, 0.9)$ tras el primer paso.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>p = np.array([2.0, 1.5])               # punto de partida
+tasa = 0.1
+camino = [p.copy()]
+for paso in range(10):
+    p = p - tasa * gradiente(f_vec, p) # un paso en contra del gradiente
+    camino.append(p.copy())
+camino = np.array(camino)              # forma: (11, 2)
+print('primeros puntos:')
+print(np.round(camino[:4], 4))
+print('punto final:', np.round(p, 4), '  f =', round(f_vec(p), 5))</code></pre>
+<pre class="salida">primeros puntos:
+[[2.    1.5  ]
+ [1.6   0.9  ]
+ [1.28  0.54 ]
+ [1.024 0.324]]
+punto final: [0.2147 0.0091]   f = 0.04628</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> el primer paso lleva a $(1.6, 0.9)$, como a mano. En cada paso $x$ se multiplica por 0.8 e $y$ por 0.6 (porque $x - 0.1 \cdot 2x = 0.8x$ y $y - 0.1 \cdot 4y = 0.6y$): la coordenada más empinada baja más deprisa. Tras 10 pasos estamos en $(0.2147, 0.0091)$ y el error bajó de 8.5 a 0.046.</p>
+    </div>
+    <div class="bloque-py" data-bloque="6" data-titulo="La regla de la cadena: engranajes y funciones encadenadas">
+      <p>Comprobamos la regla con los engranajes (esperamos 6) y con $(3x + 1)^2$ en $x = 1$ (esperamos 24), comparando la derivada numérica de la cadena entera con el producto de las derivadas de cada eslabón.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def engranaje_1(x):
+    return 2 * x                       # el primero gira el doble
+def engranaje_2(u):
+    return 3 * u                       # el segundo, el triple de lo que recibe
+
+def total(x):
+    return engranaje_2(engranaje_1(x))
+print('derivada de la cadena de engranajes:', round((total(1 + h) - total(1 - h)) / (2 * h), 6))
+
+def g(x):
+    return (3 * x + 1) ** 2            # por fuera «elevar al cuadrado», por dentro 3x + 1
+x0 = 1.0
+numerica = (g(x0 + h) - g(x0 - h)) / (2 * h)
+cadena = 2 * (3 * x0 + 1) * 3          # (derivada de fuera) * (derivada de dentro)
+print('(3x + 1)^2 en x = 1: numérica', round(numerica, 6), '  regla de la cadena', cadena)</code></pre>
+<pre class="salida">derivada de la cadena de engranajes: 6.0
+(3x + 1)^2 en x = 1: numérica 24.0   regla de la cadena 24.0</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> 6 para los engranajes y 24 para la curva, con los dos métodos. La regla de la cadena da el valor exacto multiplicando dos derivadas sencillas.</p>
+    </div>
+    <div class="bloque-py" data-bloque="7" data-titulo="Una cadena de tres piezas, recorrida hacia atrás">
+      <p>La cadena de la sección 3.5 con $x = 1$: primero hacia delante, guardando los valores intermedios; después, las derivadas locales y su producto. Esperamos 36.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>x = 1.0
+u = 2 * x + 1                          # pieza 1: u = 2x + 1
+v = u ** 2                             # pieza 2: v = u²
+salida = 3 * v                         # pieza 3: salida = 3v
+print('hacia delante: u =', u, ' v =', v, ' salida =', salida)
+
+d_salida_dv = 3                        # de atrás hacia delante:
+d_v_du = 2 * u
+d_u_dx = 2
+print('derivadas locales:', d_salida_dv, d_v_du, d_u_dx)
+print('regla de la cadena:', d_salida_dv * d_v_du * d_u_dx)
+
+def todo(x):
+    return 3 * (2 * x + 1) ** 2
+print('comprobación numérica:', round((todo(x + h) - todo(x - h)) / (2 * h), 6))</code></pre>
+<pre class="salida">hacia delante: u = 3.0  v = 9.0  salida = 27.0
+derivadas locales: 3 6.0 2
+regla de la cadena: 36.0
+comprobación numérica: 36.0</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> hacia delante, $u = 3$, $v = 9$ y salida 27. Las derivadas locales son 3, 6 y 2, y su producto, 36, coincide con la derivada numérica de la cadena entera. La derivada local del medio, $2u = 6$, necesitaba conocer $u$: por eso se recorre antes hacia delante.</p>
+    </div>
+    <div class="caja aplicacion"><div class="caja-titulo">Cambia esto y observa</div><ul>
+      <li>En el bloque 5, cambia <code>tasa = 0.1</code> por <code>tasa = 0.6</code>: $y$ se multiplica por $1 - 0.6 \cdot 4 = -1.4$ en cada paso, cambia de signo y crece: el descenso se escapa por la dirección más empinada, aunque en $x$ ($1 - 1.2 = -0.2$) sí converge.</li>
+      <li>En el bloque 5, empieza en <code>[2.0, 0.0]</code>: el gradiente nunca tiene componente $y$ y el camino va en línea recta por el eje del valle.</li>
+      <li>En el bloque 3, define <code>f_vec</code> con tres entradas, <code>p[0]**2 + 2*p[1]**2 + 3*p[2]**2</code>, y pide el gradiente en <code>(1, 1, 1)</code>: sale $(2, 4, 6)$ sin tocar la función <code>gradiente</code>.</li>
+    </ul></div>
+  </section>
+
+  <section class="etapa" id="laboratorio" data-corto="Laboratorio"><h2>Laboratorio interactivo</h2>
+    <div class="lab" id="lab-gradiente">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 1</span><span class="lab-titulo">Curvas de nivel y la flecha del gradiente</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-gradiente-lienzo"></div><div class="lab-panel" id="lab-gradiente-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> arrastra el punto. La flecha continua es el gradiente (dibujado a un cuarto de su tamaño); la discontinua, el sentido del paso cuesta abajo. Puedes cambiar de paisaje.</p><ul>
+        <li>En el valle, lleva el punto a $(1, 1)$: el gradiente es $(2, 4)$, como en el bloque 3.</li>
+        <li>Fíjate en que la flecha siempre cruza la curva de nivel más cercana en ángulo recto.</li>
+        <li>Con el paisaje de dos colinas, busca un punto entre las dos donde el gradiente sea casi $(0, 0)$ sin ser ni cima ni valle: un «puerto de montaña».</li>
+        <li>Pulsa «Bajar 10 pasos» desde $(2, 1.5)$ con tasa 0.1 y compara el punto final con el bloque 5.</li>
+      </ul></div>
+    </div>
+    <div class="lab" id="lab-cadena">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 2</span><span class="lab-titulo">La regla de la cadena, eslabón a eslabón</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-cadena-lienzo"></div><div class="lab-panel" id="lab-cadena-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> la cadena es $u = a\,x + 1$ y $y = u^2$. La gráfica muestra $y$ en función de $x$ con su tangente.</p><ul>
+        <li>Con $a = 3$ y $x = 1$, la derivada por la regla de la cadena es $2u \cdot a = 2 \cdot 4 \cdot 3 = 24$, como en el bloque 6.</li>
+        <li>Duplica $a$: la derivada del primer eslabón se duplica, pero la total cambia más, porque $u$ también cambia.</li>
+        <li>Busca la $x$ que hace $u = 0$: ahí el segundo eslabón tiene derivada 0 y la cadena entera también, aunque el primero siga «girando».</li>
+      </ul></div>
+    </div>
+  </section>
+
+  <section class="etapa" id="ejemplos" data-corto="Ejemplos"><h2>Ejemplos resueltos</h2>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 1 <span class="nombre">Directo: gradiente de otra función</span></span></div>
+      <div class="enunciado"><p>Calcula el gradiente de $f(x, y) = 3x^2 + xy - y^2$ en el punto $(1, 2)$.</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Parcial en $x$</strong> (con $y$ fija): $6x + y$. En $(1, 2)$: $6 + 2 = 8$.</p></div>
+        <div class="paso"><p><strong>Parcial en $y$</strong> (con $x$ fija): $x - 2y$. En $(1, 2)$: $1 - 4 = -3$. <span class="resultado">$\nabla f(1, 2) = (8, -3)$</span></p></div>
+        <div class="paso"><p><strong>Comentario.</strong> El término $xy$ aporta a las dos parciales: con $y$ fija es «$y$ veces $x$», de pendiente $y$; con $x$ fija, de pendiente $x$. Compruébalo con la función <code>gradiente</code> del bloque 3.</p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 2 <span class="nombre">Aplicado: el gradiente de una neurona</span></span></div>
+      <div class="enunciado"><p>Una neurona diminuta con un peso $w$ y un sesgo $b$ predice $w x + b$. Para un dato con $x = 2$ cuya respuesta correcta es 5, el error es $E(w, b) = (w \cdot 2 + b - 5)^2$. Con $w = 1$ y $b = 0$, ¿cuál es el gradiente del error respecto a $(w, b)$?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> Es una cadena: dentro, $u = 2w + b - 5$ (lo que se equivoca la predicción); fuera, $E = u^2$. Con $w = 1$, $b = 0$: $u = 2 + 0 - 5 = -3$ y $E = 9$.</p></div>
+        <div class="paso"><p><strong>Respecto a $w$:</strong> $\frac{\partial E}{\partial w} = \frac{dE}{du} \cdot \frac{\partial u}{\partial w} = 2u \cdot 2 = 2 \cdot (-3) \cdot 2 = -12$.</p></div>
+        <div class="paso"><p><strong>Respecto a $b$:</strong> $\frac{\partial E}{\partial b} = 2u \cdot 1 = -6$. <span class="resultado">$\nabla E = (-12, -6)$</span></p></div>
+        <div class="paso"><p><strong>Comentario.</strong> Las dos parciales son negativas: subir $w$ o $b$ reduce el error (la predicción, 2, se queda corta frente a 5). Un paso con $\eta = 0.05$ da $w = 1.6$, $b = 0.3$, y la predicción pasa a $3.5$. Esto es, en miniatura, entrenar una red.</p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 3 <span class="nombre">Al límite: gradiente cero que no es un fondo</span></span></div>
+      <div class="enunciado"><p>Para $f(x, y) = x^2 - y^2$, calcula el gradiente en $(0, 0)$. ¿Es un fondo de valle?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p>$\nabla f = (2x, -2y)$, que en $(0, 0)$ vale $(0, 0)$.</p></div>
+        <div class="paso"><p>Pero a lo largo del eje $x$ (con $y = 0$), $f = x^2$ sube hacia los dos lados: en esa dirección $(0, 0)$ es un fondo. A lo largo del eje $y$, $f = -y^2$ baja hacia los dos lados: en esa dirección es una cima. <span class="resultado">ni fondo ni cima: un punto de silla</span></p></div>
+        <div class="paso"><p><strong>Comentario.</strong> Su forma recuerda a una silla de montar (o a un puerto de montaña entre dos picos). El descenso de gradiente que empiece exactamente sobre el eje $x$ se quedará quieto en $(0, 0)$; con cualquier pequeña desviación en $y$, escapará por la dirección que baja. Que el gradiente valga 0 no garantiza haber encontrado el mínimo, igual que en una variable.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="etapa" id="errores" data-corto="Errores"><h2>Errores frecuentes y cómo depurarlos</h2>
+    <div class="bloque-py" data-bloque="8" data-titulo="math no trabaja con arrays">
+      <p>Definimos una colina con <code>math.exp</code> en lugar de <code>np.exp</code> y la evaluamos en la rejilla del bloque 4. Este bloque falla a propósito.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import math
+def colina(x, y):
+    return math.exp(-(x ** 2 + y ** 2))
+print(colina(X, Y))</code></pre>
+<pre class="salida error">Traceback (most recent call last):
+  File "0-2-4.py", line 109, in &lt;module&gt;
+    print(colina(X, Y))
+          ~~~~~~^^^^^^
+  File "0-2-4.py", line 108, in colina
+    return math.exp(-(x ** 2 + y ** 2))
+           ~~~~~~~~^^^^^^^^^^^^^^^^^^^^
+TypeError: only length-1 arrays can be converted to Python scalars</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> <code>TypeError: only length-1 arrays can be converted to Python scalars</code>: las funciones de <code>math</code> solo aceptan un número, y le hemos dado una tabla de 200 × 200. Con <code>np.exp</code> funciona, porque NumPy aplica la función a cada casilla.</p>
+    </div>
+    <div class="tabla-scroll"><table class="tabla-datos tabla-errores"><thead><tr><th>Síntoma</th><th>Causa probable</th><th>Cómo comprobarlo</th><th>Arreglo</th></tr></thead><tbody>
+      <tr><td><code>TypeError: only length-1 arrays can be converted to Python scalars</code></td><td>Funciones de <code>math</code> (<code>math.exp</code>, <code>math.sin</code>…) aplicadas a arrays</td><td>Busca <code>math.</code> en la función</td><td>Usa las de NumPy: <code>np.exp</code>, <code>np.sin</code>…</td></tr>
+      <tr><td>Las dos parciales numéricas salen iguales (y no deberían)</td><td>Has sumado <code>h</code> a la misma coordenada en las dos</td><td>Revisa cuál de las entradas lleva <code>+ h</code></td><td>Mueve solo <code>x</code> en una y solo <code>y</code> en la otra</td></tr>
+      <tr><td>El gradiente numérico sale todo ceros o con valores absurdos</td><td>El punto es un array de enteros: <code>p + e</code> con <code>h = 1e-5</code> se redondea</td><td><code>print(p.dtype)</code>: si dice <code>int64</code>, es eso</td><td><code>np.array(p, dtype=float)</code>, como en el bloque 3</td></tr>
+      <tr><td>El descenso en varias variables oscila o se escapa en una dirección</td><td>La tasa es demasiado grande para la dirección más empinada</td><td>Imprime cada componente del punto en cada paso</td><td>Baja la tasa hasta que converja en todas las direcciones</td></tr>
+      <tr><td>La regla de la cadena no coincide con la derivada numérica</td><td>Has calculado la derivada de fuera en $x$ en lugar de en $u = g(x)$</td><td>Escribe aparte el valor de $u$ y evalúa ahí la derivada de fuera</td><td>$\frac{dy}{du}$ se evalúa en $u = g(x)$</td></tr>
+      <tr><td>Las flechas de <code>quiver</code> apuntan raro o no se ven</td><td><code>U</code> y <code>V</code> no tienen la forma de <code>X</code> e <code>Y</code>, o la escala automática las encoge</td><td><code>print(X.shape, U.shape)</code></td><td>Calcula <code>U</code> y <code>V</code> sobre la misma rejilla; usa una rejilla más gruesa para las flechas</td></tr>
+    </tbody></table></div>
+  </section>
+
+  <section class="etapa" id="ejercicios" data-corto="Ejercicios"><h2>Ejercicios</h2>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 1</span><span class="nivel nivel-1">básico</span></div>
+      <p>Para $f(x, y) = x^2 + 2y^2$, calcula $\frac{\partial f}{\partial y}$ en el punto $(3, -2)$.</p>
+      <details class="pista"><summary>Pista</summary><div><p>La parcial respecto a $y$ es $4y$; la $x$ no interviene.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="-8" data-tol="0.001" data-etiqueta="$\partial f/\partial y=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$4 \cdot (-2) = -8$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 2</span><span class="nivel nivel-1">básico</span></div>
+      <p>Para la misma $f$, calcula la longitud del gradiente en $(1, 1)$.</p>
+      <details class="pista"><summary>Pista</summary><div><p>El gradiente es $(2, 4)$; su longitud es su norma.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="sqrt(20)" data-tol="0.001" data-etiqueta="$\lVert\nabla f\rVert=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$\sqrt{2^2 + 4^2} = \sqrt{20} \approx 4.472$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 3</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Con la regla de la cadena, deriva $y = (2x - 1)^3$ y escribe el resultado como expresión en $x$.</p>
+      <details class="pista"><summary>Pista</summary><div><p>Dentro $u = 2x - 1$, con derivada 2; fuera $u^3$, con derivada $3u^2$.</p></div></details>
+      <div class="comprobar" data-tipo="expr" data-respuesta="6*(2*x-1)^2" data-vars="x" data-dominio='{"x":[-2,2]}' data-etiqueta="$dy/dx=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$3(2x - 1)^2 \cdot 2 = 6(2x - 1)^2$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 4</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Predice la segunda componente que imprime este código (usa la función <code>gradiente</code> del bloque 3).</p>
+      <pre class="codigo" data-lenguaje="python"><code>def F(p):
+    return p[0] * p[1] + p[1] ** 2
+print(gradiente(F, [3, 2]))</code></pre>
+      <details class="pista"><summary>Pista</summary><div><p>La parcial respecto a la segunda entrada, $y$, de $xy + y^2$ es $x + 2y$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="7" data-tol="0.001" data-etiqueta="segunda componente $\approx$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>Primera: $\partial/\partial x = y = 2$. Segunda: $x + 2y = 3 + 4 = 7$. Imprime aproximadamente <code>[2. 7.]</code>.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 5</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Para $f(x, y) = x^2 + 2y^2$, desde $(1, 1)$ y con tasa $\eta = 0.2$, das un paso cuesta abajo. ¿Cuál es la nueva coordenada $y$?</p>
+      <details class="pista"><summary>Pista</summary><div><p>$\nabla f(1, 1) = (2, 4)$. La $y$ nueva es $1 - 0.2 \cdot 4$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="0.2" data-tol="0.001" data-etiqueta="$y_{\text{nuevo}}=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$1 - 0.8 = 0.2$. La $x$ nueva es $1 - 0.4 = 0.6$: el nuevo punto es $(0.6, 0.2)$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 6</span><span class="nivel nivel-3">avanzado</span></div>
+      <p>En la cadena $u = 3x$, $v = u^2$, $y = 2v + 1$, calcula $\frac{dy}{dx}$ en $x = 2$ recorriendo la cadena hacia atrás.</p>
+      <details class="pista"><summary>Pista</summary><div><p>Hacia delante: $u = 6$. Derivadas locales: $\frac{dy}{dv} = 2$, $\frac{dv}{du} = 2u$, $\frac{du}{dx} = 3$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="72" data-tol="0.001" data-etiqueta="$dy/dx=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$2 \cdot (2 \cdot 6) \cdot 3 = 2 \cdot 12 \cdot 3 = 72$. Comprobación: $y = 2 \cdot 9x^2 + 1 = 18x^2 + 1$, cuya derivada $36x$ vale 72 en $x = 2$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 7</span><span class="nivel nivel-3">exploración</span></div>
+      <p>Modifica el bloque 4 para dibujar las curvas de nivel y el gradiente de $f(x, y) = x^2 - y^2$ (el punto de silla del ejemplo 3). ¿Cómo son las curvas? ¿Hacia dónde apuntan las flechas cerca del eje $y$?</p>
+      <details class="solucion"><summary>Solución</summary><div><p>Cambia la función y usa <code>plt.quiver(XF, YF, 2 * XF, -2 * YF)</code>. Las curvas son hipérbolas, no elipses, y los niveles negativos aparecen arriba y abajo; usa niveles como <code>[-4, -2, -1, 0, 1, 2, 4]</code>. Cerca del eje $y$ las flechas apuntan hacia el eje $x$: cuesta arriba es hacia el centro en vertical, pero hacia fuera en horizontal.</p></div></details>
+    </div>
+  </section>
+
+  <section class="etapa" id="evaluacion" data-corto="Cuestionario"><h2>Cuestionario</h2>
+    <p>Con un 70 % la clase queda aprobada.</p>
+    <div class="quiz" data-quiz="ia-0.2.4"></div>
+  </section>
+
+  <section id="resumen"><h2>Resumen y siguiente paso</h2>
+    <ul>
+      <li>Una función de varias variables es un paisaje; las curvas de nivel unen los puntos de igual altura.</li>
+      <li>La derivada parcial mide la pendiente moviendo una sola entrada y dejando quietas las demás.</li>
+      <li>El gradiente reúne todas las parciales en un vector que apunta cuesta arriba y es perpendicular a las curvas de nivel.</li>
+      <li>Para bajar, se mueven todas las entradas a la vez en contra del gradiente: $\mathbf{p} \leftarrow \mathbf{p} - \eta \nabla f$.</li>
+      <li>La regla de la cadena multiplica las derivadas de cada eslabón; recorrida hacia atrás, es la retropropagación.</li>
+    </ul>
+    <div class="caja definicion"><div class="caja-titulo">Chuleta</div>
+      <p>$\dfrac{\partial f}{\partial x}$: derivar con las demás entradas fijas · $\nabla f = \left(\dfrac{\partial f}{\partial x}, \dfrac{\partial f}{\partial y}\right)$ · $\mathbf{p} \leftarrow \mathbf{p} - \eta\nabla f(\mathbf{p})$ · $\dfrac{dy}{dx} = \dfrac{dy}{du}\cdot\dfrac{du}{dx}$</p>
+      <p><code>(f(x + h, y) - f(x - h, y)) / (2 * h)</code> · <code>X, Y = np.meshgrid(x, y)</code> · <code>plt.contour(X, Y, Z, levels=[…])</code> · <code>plt.quiver(X, Y, U, V)</code> · <code>p = p - tasa * gradiente(F, p)</code></p></div>
+    <p><strong>Volvemos al problema inicial:</strong> desde $(2, 1.5)$, la dirección en la que el error baja más deprisa es la contraria al gradiente, $-(4, 6)$. Repitiendo diez pasos con tasa 0.1 llegamos a $(0.2147, 0.0091)$, con un error de 0.046 en lugar del 8.5 inicial. Y para un ajuste que actúa a través de varias piezas, su efecto total es el producto de los efectos de cada pieza: la regla de la cadena.</p>
+    <p><strong>Lo que viene:</strong> los modelos no dan certezas, sino probabilidades. En <a href="0-2-5.html">ia-0.2.5</a>, la última clase de matemáticas, verás la probabilidad y la estadística mínimas para entender qué significa que un modelo «esté seguro al 90 %».</p>
+  </section>
+
+  <section id="fuentes"><h2>Fuentes</h2>
+    <ul class="referencias">
+      <li><a href="https://es.wikipedia.org/wiki/Derivada_parcial" target="_blank" rel="noopener">Wikipedia: Derivada parcial</a> — derivada respecto a una variable manteniendo las otras constantes; el símbolo $\partial$.</li>
+      <li><a href="https://es.wikipedia.org/wiki/Gradiente" target="_blank" rel="noopener">Wikipedia: Gradiente</a> — componentes como derivadas parciales; dirección de máximo crecimiento; perpendicular a las curvas de nivel.</li>
+      <li><a href="https://es.wikipedia.org/wiki/Regla_de_la_cadena" target="_blank" rel="noopener">Wikipedia: Regla de la cadena</a> — la forma $\frac{dy}{dx} = \frac{dy}{du}\frac{du}{dx}$.</li>
+      <li><a href="https://es.wikipedia.org/wiki/Curva_de_nivel" target="_blank" rel="noopener">Wikipedia: Curva de nivel</a> — líneas de un mapa que unen puntos de la misma altitud.</li>
+      <li><a href="https://en.wikipedia.org/wiki/Backpropagation" target="_blank" rel="noopener">Wikipedia (en inglés): Backpropagation</a> — aplicación eficiente de la regla de la cadena a redes neuronales para calcular el gradiente del error respecto a los pesos.</li>
+      <li><a href="https://numpy.org/doc/stable/reference/generated/numpy.meshgrid.html" target="_blank" rel="noopener">Documentación de NumPy: numpy.meshgrid</a> — rejillas de coordenadas a partir de vectores.</li>
+      <li><a href="https://matplotlib.org/stable/api/_as_gen/matplotlib.pyplot.contour.html" target="_blank" rel="noopener">Documentación de Matplotlib: pyplot.contour</a> — curvas de nivel de una tabla de valores y el parámetro <code>levels</code>.</li>
+      <li><a href="https://matplotlib.org/stable/api/_as_gen/matplotlib.pyplot.quiver.html" target="_blank" rel="noopener">Documentación de Matplotlib: pyplot.quiver</a> — campo de flechas con base en <code>(X, Y)</code> y componentes <code>(U, V)</code>.</li>
+    </ul>
+  </section>
+</article>
+</main>
+<script>
+Curso.alCargar(function () {
+  'use strict';
+  const paisajes = {
+    valle: { f: function (x, y) { return x * x + 2 * y * y; }, g: function (x, y) { return [2 * x, 4 * y]; }, niveles: [0.5, 1, 2, 4, 6, 8, 10] },
+    colinas: {
+      f: function (x, y) { return Math.exp(-((x - 1.2) * (x - 1.2) + y * y)) + Math.exp(-((x + 1.2) * (x + 1.2) + y * y)); },
+      g: function (x, y) {
+        const a = Math.exp(-((x - 1.2) * (x - 1.2) + y * y)), b = Math.exp(-((x + 1.2) * (x + 1.2) + y * y));
+        return [-2 * (x - 1.2) * a - 2 * (x + 1.2) * b, -2 * y * (a + b)];
+      },
+      niveles: [0.1, 0.2, 0.3, 0.45, 0.6, 0.75, 0.9]
+    }
+  };
+
+  (function () { // figura de la sección 2
+    const P = paisajes.valle;
+    const p = new Viz.Plot2D('#fig-mapa', { xmin: -3, xmax: 3, ymin: -2.2, ymax: 2.2, equal: true, height: 300, xlabel: 'x', ylabel: 'y' });
+    p.draw = function (q) {
+      q.contour(P.f, [0.5, 1, 2, 4, 6, 8], { color: 0 });
+      q.point(0, 0, { color: 'gris', label: 'fondo' });
+      q.arrow(1, 1, 1 + 0.25 * 2, 1 + 0.25 * 4, { color: 1, width: 2.5 });
+      q.point(1, 1, { color: 1, label: '(1, 1)', ldx: -48, ldy: 12 });
+    };
+  })();
+
+  (function () { // Lab 1
+    let P = paisajes.valle, tasa = 0.1, camino = [];
+    const p = new Viz.Plot2D('#lab-gradiente-lienzo', { xmin: -3, xmax: 3, ymin: -2.2, ymax: 2.2, equal: true, height: 340, xlabel: 'x', ylabel: 'y' });
+    const hp = p.handle({ x: 1, y: 1, color: 1, snap: 0.05, onDrag: function () { camino = []; pintar(); } });
+    const panel = Viz.panel('#lab-gradiente-panel');
+    panel.select({ label: 'Paisaje', options: [['valle', 'Valle x² + 2y²'], ['colinas', 'Dos colinas']], value: 'valle', onChange: function (v) { P = paisajes[v]; camino = []; pintar(); } });
+    panel.slider({ label: 'Tasa $\\eta$', min: 0.05, max: 0.6, step: 0.05, value: tasa, onInput: function (x) { tasa = x; } });
+    panel.buttons([
+      { label: 'Bajar 10 pasos', primary: true, onClick: function () {
+        let x = hp.x, y = hp.y; camino = [[x, y]];
+        for (let i = 0; i < 10; i++) { const g = P.g(x, y); x -= tasa * g[0]; y -= tasa * g[1]; camino.push([x, y]); }
+        hp.x = Math.max(-3, Math.min(3, x)); hp.y = Math.max(-2.2, Math.min(2.2, y)); pintar();
+      } },
+      { label: 'Ir a (2, 1.5)', onClick: function () { hp.x = 2; hp.y = 1.5; camino = []; pintar(); } }
+    ]);
+    const lec = panel.readouts([['pt', 'Punto'], ['f', 'Altura $f$'], ['gx', '$\\partial f/\\partial x$'], ['gy', '$\\partial f/\\partial y$'], ['n', 'Longitud del gradiente']]);
+    function limpio(v) { return Math.abs(v) < 1e-12 ? 0 : v; }
+    function pintar() {
+      const g = P.g(hp.x, hp.y);
+      lec.set('pt', '(' + Curso.fmt(limpio(hp.x), 4) + ', ' + Curso.fmt(limpio(hp.y), 4) + ')');
+      lec.set('f', Curso.fmt(P.f(hp.x, hp.y), 5));
+      lec.set('gx', Curso.fmt(limpio(g[0]), 5)); lec.set('gy', Curso.fmt(limpio(g[1]), 5));
+      lec.set('n', Curso.fmt(Math.hypot(g[0], g[1]), 5));
+      p.redraw();
+    }
+    p.draw = function (q) {
+      q.contour(P.f, P.niveles, { color: 0 });
+      if (camino.length) q.path(camino, { color: 'verde', width: 2 });
+      camino.forEach(function (c) { q.point(c[0], c[1], { color: 'verde', r: 3 }); });
+      const g = P.g(hp.x, hp.y), k = P === paisajes.valle ? 0.25 : 1;
+      q.arrow(hp.x, hp.y, hp.x + k * g[0], hp.y + k * g[1], { color: 1, width: 2.5 });
+      q.arrow(hp.x, hp.y, hp.x - k * g[0], hp.y - k * g[1], { color: 'gris', width: 1.5, dash: true });
+    };
+    pintar();
+  })();
+
+  (function () { // Lab 2
+    let a = 3, x0 = 1;
+    const p = new Viz.Plot2D('#lab-cadena-lienzo', { xmin: -3, xmax: 3, ymin: -2, ymax: 40, height: 300, xlabel: 'x', ylabel: 'y = (a x + 1)²' });
+    const panel = Viz.panel('#lab-cadena-panel');
+    panel.slider({ label: 'Eslabón 1: $a$', min: 0.5, max: 6, step: 0.5, value: a, onInput: function (v) { a = v; pintar(); } });
+    panel.slider({ label: 'Entrada $x$', min: -2, max: 2, step: 0.05, value: x0, onInput: function (v) { x0 = v; pintar(); } });
+    const lec = panel.readouts([['u', '$u = a x + 1$'], ['y', '$y = u^2$'], ['d1', '$du/dx = a$'], ['d2', '$dy/du = 2u$'], ['c', 'Regla de la cadena'], ['num', 'Derivada numérica']]);
+    function y(x) { const u = a * x + 1; return u * u; }
+    function limpio(v) { return Math.abs(v) < 1e-9 ? 0 : v; }
+    function pintar() {
+      const u = a * x0 + 1, h = 1e-5;
+      lec.set('u', Curso.fmt(limpio(u), 5)); lec.set('y', Curso.fmt(u * u, 5));
+      lec.set('d1', Curso.fmt(a, 4)); lec.set('d2', Curso.fmt(limpio(2 * u), 5));
+      lec.set('c', Curso.fmt(limpio(2 * u * a), 6));
+      lec.set('num', Curso.fmt(limpio((y(x0 + h) - y(x0 - h)) / (2 * h)), 6));
+      p.redraw();
+    }
+    p.draw = function (q) {
+      const u = a * x0 + 1, d = 2 * u * a;
+      q.fn(y, { color: 0, width: 2.5 });
+      q.fn(function (x) { return u * u + d * (x - x0); }, { color: 1, width: 1.8, dash: true });
+      q.point(x0, u * u, { color: 1 });
+    };
+    pintar();
+  })();
+});
+</script>
+</body>
+</html>

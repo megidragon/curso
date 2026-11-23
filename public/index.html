@@ -41,29 +41,29 @@ Curso.alCargar(function () {
       (S.registroAbierto ? '<a class="btn" href="cuenta.html?modo=registro&volver=index.html">Crear una cuenta</a>' : '');
     cat.innerHTML = '<div class="panel-tarjeta"><p style="margin:0">Inicia sesión para ver los cursos disponibles. Tu progreso, tus cuestionarios y tus exámenes se guardan en tu cuenta y los recuperas desde cualquier dispositivo.</p></div>' +
       '<h2>Cursos de la plataforma</h2><ul>' + window.CURSOS.map(function (c) {
-        return '<li><strong>' + esc(c.tituloCorto) + '</strong>' + (c.estado === 'en-diseno' ? ' <span class="etq-prep">en diseño</span>' : '') + ' — ' + esc(c.resumen) + '</li>';
+        return '<li><strong>' + esc(c.tituloCorto) + '</strong>' + (c.estado === 'disponible' ? '' : ' <span class="etq-prep">' + (c.estado === 'en-diseno' ? 'en diseño' : 'en desarrollo') + '</span>') + ' — ' + esc(c.resumen) + '</li>';
       }).join('') + '</ul>';
   }
 
   function pintarCatalogo(u) {
     if (u) document.getElementById('saludo').textContent = 'Hola, ' + u.nombre;
     document.getElementById('lema').textContent = 'Elige un curso para empezar o continuar donde lo dejaste.';
-    // Progreso de Física: solo se conoce sin cargar su temario el número de clases aprobadas.
     const r = Curso.progreso.todo();
-    let aprobadasFisica = 0;
-    for (const k in r.subs) if (/^\d/.test(k) && r.subs[k] && r.subs[k].completado) aprobadasFisica++;
+    const ETQ = { 'disponible': 'Disponible', 'en-desarrollo': 'En desarrollo', 'en-diseno': 'En diseño' };
     let h = '<div class="cursos-grid">';
     window.CURSOS.forEach(function (c) {
-      const disp = c.estado === 'disponible';
+      // Clases aprobadas de este curso: sus ids empiezan por su prefijo (los de Física, por una cifra).
+      let aprobadas = 0;
+      for (const k in r.subs) if ((c.prefijo ? k.indexOf(c.prefijo) === 0 : /^\d/.test(k)) && r.subs[k] && r.subs[k].completado) aprobadas++;
       let pie;
-      if (c.id === 'fisica') {
-        const total = c.clases, pct = Math.round(100 * aprobadasFisica / total);
-        pie = '<span>' + aprobadasFisica + ' / ' + total + ' aprobadas</span><div class="barra' + (pct >= 100 ? ' ok' : '') + '"><i style="width:' + pct + '%"></i></div><span class="cc-ir">' + (aprobadasFisica ? 'Continuar →' : 'Empezar →') + '</span>';
+      if (c.clases) {
+        const pct = Math.round(100 * aprobadas / c.clases);
+        pie = '<span>' + aprobadas + ' / ' + c.clases + ' aprobadas</span><div class="barra' + (pct >= 100 ? ' ok' : '') + '"><i style="width:' + pct + '%"></i></div><span class="cc-ir">' + (aprobadas ? 'Continuar →' : 'Empezar →') + '</span>';
       } else {
         pie = '<span>' + (c.planificado ? c.planificado.length + ' bloques previstos' : '') + '</span><span class="espacio" style="flex:1"></span><span class="cc-ir">Ver el plan →</span>';
       }
       h += '<a class="curso-card" href="' + esc(c.inicio) + '" style="--curso-color:' + esc(c.color) + '">' +
-        '<span class="cc-estado' + (disp ? '' : ' diseno') + '">' + (disp ? 'Disponible' : 'En diseño') + '</span>' +
+        '<span class="cc-estado' + (c.estado === 'disponible' ? '' : ' diseno') + '">' + (ETQ[c.estado] || esc(c.estado)) + '</span>' +
         '<h3>' + esc(c.titulo) + '</h3><p>' + esc(c.resumen) + '</p>' +
         '<ul class="cc-temas">' + c.temas.map(function (t) { return '<li>' + esc(t) + '</li>'; }).join('') + '</ul>' +
         '<div class="cc-pie">' + pie + '</div></a>';

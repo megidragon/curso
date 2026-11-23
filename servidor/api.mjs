@@ -67,8 +67,9 @@ export function crearAPI({ db, curso, registroAbierto = true }) {
   function validarClaveIntento(tipo, clave) {
     if (tipo === 'quiz') return validarSub(clave);
     if (tipo === 'examen' && typeof clave === 'string') {
-      if (/^M\d+\.\d+$/.test(clave) && curso.modulos.has(clave.slice(1))) return clave;
-      if (/^F\d+$/.test(clave) && curso.fases.has(clave.slice(1))) return clave;
+      // 'M1.2' / 'F3' en Física; 'Mia-0.1' / 'Fia-0' en los cursos con prefijo.
+      if (clave.length <= 24 && clave[0] === 'M' && curso.modulos.has(clave.slice(1))) return clave;
+      if (clave.length <= 24 && clave[0] === 'F' && curso.fases.has(clave.slice(1))) return clave;
     }
     throw new ErrorHTTP(400, 'Clave de intento no válida');
   }

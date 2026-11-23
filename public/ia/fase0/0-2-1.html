@@ -1,0 +1,535 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ia-0.2.1 Vectores y matrices · Redes neuronales e IA</title>
+<link rel="stylesheet" href="../../assets/css/curso.css">
+<script src="../../assets/js/cursos/ia-data.js"></script>
+<script src="../../assets/js/core.js"></script>
+<script src="../../assets/js/num.js"></script>
+<script src="../../assets/js/viz.js"></script>
+<script src="../../assets/js/quiz.js"></script>
+<script src="../../assets/quiz/ia/0-2-1.js"></script>
+</head>
+<body data-id="ia-0.2.1" data-root="../..">
+<main class="contenido">
+<article class="ancho leccion">
+  <header class="leccion-cabecera">
+    <h1>Vectores y matrices: listas de números con significado</h1>
+    <p class="subtitulo">En una frase: los datos y los modelos son tablas de números, y aquí aprendes a operar con ellas.</p>
+    <div class="chips"><span class="chip">⏱ 3–4 h</span><span class="chip">Nivel: inicial</span><span class="chip">Necesitas: <a href="0-1-3.html">ia-0.1.3</a> (arrays de NumPy y su forma)</span><span class="chip">Repaso opcional: <a href="../../fase0/0-4-4.html">trigonometría básica</a></span></div>
+  </header>
+  <section class="objetivos"><h2>Al terminar sabrás</h2><ul>
+    <li>Representar unos datos (una compra, unos gustos, un punto del plano) como un vector y calcular su longitud.</li>
+    <li>Calcular a mano y con NumPy el producto escalar y usarlo para medir cuánto se parecen dos vectores.</li>
+    <li>Multiplicar una matriz por un vector, a mano, con un bucle y con el operador <code>@</code>, comprobando antes las formas.</li>
+    <li>Girar puntos del plano con una matriz de rotación.</li>
+    <li>Explicar por qué una capa de una red neuronal es una multiplicación de una matriz por un vector.</li>
+  </ul></section>
+
+  <section class="etapa" id="para-que" data-corto="¿Para qué?"><h2>¿Para qué sirve?</h2>
+    <p>Una plataforma de cine quiere recomendar películas. Tres usuarias y usuarios (Ana, Beto y Carla) han puntuado las mismas cuatro películas con una escala que va de −2 («la odio») a +2 («me encanta»). Ana ha visto una quinta película que Beto y Carla no han visto. ¿A quién deberíamos recomendársela? A la persona cuyos gustos se parezcan más a los de Ana.</p>
+    <div class="tabla-scroll"><table class="tabla-datos"><thead><tr><th>Persona</th><th>Película 1</th><th>Película 2</th><th>Película 3</th><th>Película 4</th></tr></thead><tbody>
+      <tr><td>Ana</td><td>2</td><td>1</td><td>−2</td><td>−2</td></tr>
+      <tr><td>Beto</td><td>1</td><td>2</td><td>−1</td><td>−2</td></tr>
+      <tr><td>Carla</td><td>−2</td><td>−1</td><td>2</td><td>1</td></tr>
+    </tbody></table></div>
+    <p>(Las valoraciones son un ejemplo inventado para la clase.) Mirando la tabla intuyes la respuesta, pero un ordenador no «intuye»: necesita una operación que tome dos filas de números y devuelva un solo número que diga «se parecen mucho» o «son opuestas». Esa operación es el <strong>producto escalar</strong>, y es, literalmente, la operación que más veces repite una red neuronal. Al final de la clase resolveremos este problema con dos líneas de NumPy.</p>
+  </section>
+
+  <section class="etapa" id="idea" data-corto="La idea"><h2>La idea, sin fórmulas</h2>
+    <p>Piensa en el tique de la compra. Compras 2 barras de pan, 1 litro de leche y 3 kilos de manzanas. Esa lista, <em>2, 1, 3</em>, solo tiene sentido si sabes qué significa cada posición: la primera es el pan, la segunda la leche y la tercera las manzanas. Si cambias el orden, cambias la compra. Eso es un <strong>vector</strong>: una lista de números <em>en un orden fijo</em>, donde cada posición tiene un significado.</p>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Vector</span></div>
+      <p><strong>Qué es:</strong> una lista ordenada de números. A cada número se le llama <em>componente</em>. <strong>Ejemplo:</strong> las cantidades de la compra $(2, 1, 3)$; las tres medidas en centímetros de una flor, $(5.1, 3.5, 1.4)$; los 784 píxeles de una imagen de 28 × 28. <strong>Por qué importa aquí:</strong> en IA cada dato (una flor, una foto, una frase) se convierte en un vector antes de entrar en un modelo.</p></div>
+    <p>Los precios también forman un vector, con el mismo orden: pan 1.20 €, leche 0.95 €, manzanas 2.50 € el kilo. ¿Cuánto pagas? Multiplicas cada cantidad por <em>su</em> precio y sumas: $2 \times 1.20 + 1 \times 0.95 + 3 \times 2.50 = 2.40 + 0.95 + 7.50 = 10.85$ euros. Has hecho, sin saberlo, un producto escalar: emparejar posición con posición, multiplicar cada pareja y sumarlo todo.</p>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Producto escalar</span></div>
+      <p><strong>Qué es:</strong> una operación entre dos vectores de la misma longitud que devuelve un solo número: se multiplican las componentes que ocupan la misma posición y se suman los resultados. <strong>Ejemplo:</strong> cantidades por precios da el total del tique, 10.85. <strong>Por qué importa aquí:</strong> sirve tanto para «sumar con pesos» (el tique) como para medir parecido (los gustos).</p></div>
+    <p>Un vector de dos componentes también se puede dibujar: es una flecha que sale del origen y llega al punto con esas coordenadas. Si quedáramos solo con las dos primeras películas, Ana sería la flecha $(2, 1)$, Beto la $(1, 2)$ y Carla la $(-2, -1)$. En el dibujo se ve lo que el producto escalar va a medir: las flechas de Ana y Beto apuntan hacia la misma zona; la de Carla, justo al lado contrario de la de Ana.</p>
+    <figure class="figura"><div id="fig-gustos"></div><figcaption>Gustos de las dos primeras películas como flechas. Ana y Beto apuntan en direcciones parecidas; Carla, en la contraria a Ana.</figcaption></figure>
+    <p>Hagamos el producto escalar con estas dos componentes. Ana con Beto: $2 \times 1 + 1 \times 2 = 4$, positivo. Ana con Carla: $2 \times (-2) + 1 \times (-1) = -5$, negativo. Cuando dos personas coinciden (las dos ponen notas positivas a la misma película, o las dos negativas), los productos salen positivos y suman. Cuando discrepan, salen negativos y restan. El signo del total ya cuenta la historia.</p>
+    <p>Falta la segunda gran idea: la <strong>matriz</strong>. Si apilas los gustos de las tres personas, uno por fila, obtienes una tabla de 3 filas y 4 columnas. Una tabla así es una matriz. Y una matriz puede «actuar» sobre un vector: haces el producto escalar de cada fila con el vector y obtienes un vector nuevo, con un número por fila. Esa es exactamente la operación que hace una capa de una red neuronal.</p>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Matriz</span></div>
+      <p><strong>Qué es:</strong> una tabla rectangular de números, con filas y columnas. Se describe por su forma, «filas × columnas». <strong>Ejemplo:</strong> la tabla de gustos es una matriz 3 × 4; una foto en blanco y negro de 28 × 28 píxeles es una matriz 28 × 28. <strong>Por qué importa aquí:</strong> los datos de entrenamiento (una fila por ejemplo) y los pesos de una red neuronal se guardan en matrices.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Forma</span></div>
+      <p><strong>Qué es:</strong> cuántas componentes tiene un vector o cuántas filas y columnas tiene una matriz. En NumPy es el atributo <code>shape</code> (lo viste en <a href="0-1-3.html">ia-0.1.3</a>). <strong>Ejemplo:</strong> un vector de 3 números tiene forma <code>(3,)</code>; una tabla de 2 filas y 3 columnas, <code>(2, 3)</code>. <strong>Por qué importa aquí:</strong> casi todas las operaciones de esta clase exigen que las formas encajen, y los errores de forma son los más frecuentes al programar IA.</p></div>
+  </section>
+
+  <section class="etapa" id="paso-a-paso" data-corto="Paso a paso"><h2>Paso a paso</h2>
+    <h3 id="s31">3.1 Un vector y su longitud</h3>
+    <p><strong>La pregunta:</strong> ¿cómo de «grande» es un vector? Para un vector de dos componentes la respuesta se ve en el dibujo: es la longitud de la flecha. La flecha $(3, 4)$ forma con los ejes un triángulo rectángulo de catetos 3 y 4, y por el teorema de Pitágoras su longitud es $\sqrt{3^2 + 4^2} = \sqrt{25} = 5$. Con más componentes, la receta se generaliza sin cambios: elevar cada componente al cuadrado, sumar y sacar la raíz cuadrada. A esa longitud se le llama <strong>norma</strong>.</p>
+    <p>Notación: escribimos los vectores con letra en negrita, $\mathbf{u}$, y sus componentes con subíndices, $u_1, u_2, \dots, u_n$, donde $n$ es cuántas componentes hay. Así, si $\mathbf{u} = (3, 4)$, entonces $u_1 = 3$, $u_2 = 4$ y $n = 2$.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Norma (longitud) de un vector</span></div>
+      <div class="ff-formula">$$\lVert \mathbf{u} \rVert = \sqrt{u_1^2 + u_2^2 + \dots + u_n^2}$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>La longitud de la flecha que representa al vector: un número que dice cómo de grande es, sin importar hacia dónde apunta.</dd>
+        <dt>Cada símbolo</dt><dd>$\mathbf{u}$ es el vector; $u_1, \dots, u_n$ son sus componentes; $n$ es el número de componentes; las dobles barras $\lVert \cdot \rVert$ se leen «norma de»; $\sqrt{\ }$ es la raíz cuadrada. El resultado es siempre mayor o igual que cero.</dd>
+        <dt>Cómo trabaja</dt><dd>Para $(3, 4)$: $3^2 + 4^2 = 9 + 16 = 25$ y $\sqrt{25} = 5$. Para el vector de gustos de Ana, $(2, 1, -2, -2)$: $4 + 1 + 4 + 4 = 13$ y $\sqrt{13} \approx 3.6056$. Los signos no importan, porque al elevar al cuadrado todo es positivo. La norma vale 0 solo si todas las componentes son 0.</dd>
+        <dt>En Python</dt><dd><code>np.sqrt(np.sum(u * u))</code>, o directamente <code>np.linalg.norm(u)</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para «quitar el tamaño» al comparar gustos: alguien que puntúa siempre con ±2 y alguien que puntúa con ±1 pueden tener los mismos gustos aunque sus vectores tengan distinta longitud.</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Norma_vectorial" target="_blank" rel="noopener">Norma vectorial en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿cuál es la norma de $(1, 2, 2)$?</summary><div><p>$1 + 4 + 4 = 9$ y $\sqrt{9} = 3$.</p></div></details>
+
+    <h3 id="s32">3.2 El producto escalar</h3>
+    <p><strong>La pregunta:</strong> ¿cómo combinamos dos vectores en un número? Ya lo hiciste con el tique: posición con posición, multiplicar y sumar. Se escribe con un punto entre los dos vectores, $\mathbf{u} \cdot \mathbf{v}$, y por eso en inglés se llama <em>dot product</em> («producto punto»). Los dos vectores deben tener el mismo número de componentes: si hay tres cantidades y solo dos precios, no hay con qué emparejar la tercera.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Producto escalar</span></div>
+      <div class="ff-formula">$$\mathbf{u} \cdot \mathbf{v} = u_1 v_1 + u_2 v_2 + \dots + u_n v_n$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>Una suma de productos por parejas. Sirve para sumar cosas con pesos (precio total) y para medir si dos vectores apuntan en direcciones parecidas.</dd>
+        <dt>Cada símbolo</dt><dd>$\mathbf{u}$ y $\mathbf{v}$ son dos vectores con el mismo número $n$ de componentes; $u_i$ y $v_i$ son las componentes que ocupan la posición $i$; el punto $\cdot$ indica la operación. El resultado es un número (no un vector), que puede ser positivo, negativo o cero.</dd>
+        <dt>Cómo trabaja</dt><dd>Compra: $(2, 1, 3) \cdot (1.20, 0.95, 2.50) = 2.40 + 0.95 + 7.50 = 10.85$. Gustos completos: Ana · Beto $= 2 \cdot 1 + 1 \cdot 2 + (-2)(-1) + (-2)(-2) = 2 + 2 + 2 + 4 = 10$; Ana · Carla $= -4 - 1 - 4 - 2 = -11$. Si el resultado es 0, los vectores son perpendiculares: por ejemplo $(1, 0) \cdot (0, 1) = 0$. El producto escalar de un vector consigo mismo es su norma al cuadrado: $(3,4)\cdot(3,4) = 25 = 5^2$.</dd>
+        <dt>En Python</dt><dd><code>np.dot(u, v)</code>, o <code>u @ v</code>, o <code>np.sum(u * v)</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para calcular el tique, para medir el parecido de los gustos y, dentro de la matriz por vector, para calcular cada salida de una capa de neuronas.</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Producto_escalar" target="_blank" rel="noopener">Producto escalar en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <p>Hay una segunda manera de ver el producto escalar, geométrica: es igual a la norma del primero, por la norma del segundo, por el <em>coseno del ángulo</em> que forman las dos flechas. No necesitas saber trigonometría para usar la idea; basta con esto:</p>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Coseno de un ángulo</span></div>
+      <p><strong>Qué es:</strong> un número entre −1 y 1 asociado a cada ángulo. Vale 1 si el ángulo es 0° (flechas en la misma dirección), 0 si es 90° (flechas perpendiculares) y −1 si es 180° (flechas opuestas). <strong>Ejemplo:</strong> el coseno de 60° es 0.5. <strong>Por qué importa aquí:</strong> nos da una medida de parecido que no depende de la longitud de las flechas. Si quieres repasarlo, está en la clase de <a href="../../fase0/0-4-4.html">trigonometría básica</a> del curso de Física.</p></div>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿cuánto vale $(1, -1, 2) \cdot (3, 3, 1)$?</summary><div><p>$1 \cdot 3 + (-1) \cdot 3 + 2 \cdot 1 = 3 - 3 + 2 = 2$.</p></div></details>
+
+    <h3 id="s33">3.3 Medir parecido sin que importe el tamaño</h3>
+    <p><strong>La pregunta:</strong> el producto escalar Ana · Beto vale 10. ¿Es mucho o poco? Depende del tamaño de los vectores: si Beto puntuara todo el doble de fuerte, el producto se duplicaría, pero sus gustos serían los mismos. Para comparar en una escala fija, dividimos entre el producto de las dos normas. El resultado es el coseno del ángulo entre las dos flechas y se llama <strong>similitud coseno</strong>.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Similitud coseno</span></div>
+      <div class="ff-formula">$$\cos\theta = \frac{\mathbf{u} \cdot \mathbf{v}}{\lVert \mathbf{u} \rVert \, \lVert \mathbf{v} \rVert}$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>Una medida de cuánto se parecen las direcciones de dos vectores, en una escala de −1 a 1.</dd>
+        <dt>Cada símbolo</dt><dd>$\theta$ (letra griega «theta») es el ángulo entre las dos flechas; $\mathbf{u} \cdot \mathbf{v}$ es su producto escalar; $\lVert \mathbf{u} \rVert$ y $\lVert \mathbf{v} \rVert$ son sus normas. Ninguno de los dos vectores puede ser todo ceros, porque dividiríamos entre 0.</dd>
+        <dt>Cómo trabaja</dt><dd>Ana y Beto: $\lVert \text{Ana} \rVert = \sqrt{13}$, $\lVert \text{Beto} \rVert = \sqrt{1 + 4 + 1 + 4} = \sqrt{10}$, así que $\cos\theta = 10 / (\sqrt{13}\sqrt{10}) = 10/\sqrt{130} \approx 10/11.40 \approx 0.877$. Ana y Carla: $\lVert \text{Carla} \rVert = \sqrt{10}$ también, y $\cos\theta = -11/\sqrt{130} \approx -0.965$. Valores extremos: 1 si apuntan igual, 0 si son perpendiculares, −1 si apuntan en direcciones opuestas.</dd>
+        <dt>En Python</dt><dd><code>(u @ v) / (np.linalg.norm(u) * np.linalg.norm(v))</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para decidir a quién recomendar la película de Ana: a la persona con la similitud más alta.</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Similitud_coseno" target="_blank" rel="noopener">Similitud coseno en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿qué similitud coseno tienen $(1, 2)$ y $(2, 4)$?</summary><div><p>El segundo es el doble del primero: apuntan exactamente igual. Producto: $2 + 8 = 10$; normas: $\sqrt5$ y $\sqrt{20}$; $10/\sqrt{100} = 10/10 = 1$.</p></div></details>
+
+    <h3 id="s34">3.4 Una matriz por un vector</h3>
+    <p><strong>La pregunta:</strong> ¿qué significa multiplicar una tabla por una lista? Toma una matriz $A$ y un vector $\mathbf{x}$. El resultado es un vector nuevo con <em>una componente por cada fila</em> de $A$: la componente $i$ es el producto escalar de la fila $i$ con $\mathbf{x}$. Para que funcione, cada fila debe tener tantos números como $\mathbf{x}$, es decir, <strong>el número de columnas de $A$ debe ser igual al número de componentes de $\mathbf{x}$</strong>.</p>
+    <p>Ejemplo con números: $A$ tiene 2 filas y 3 columnas, y $\mathbf{x} = (4, 5, 6)$.</p>
+    <p>$$\begin{pmatrix} 1 & 2 & 0 \\ 0 & 1 & 3 \end{pmatrix} \begin{pmatrix} 4 \\ 5 \\ 6 \end{pmatrix} = \begin{pmatrix} 1 \cdot 4 + 2 \cdot 5 + 0 \cdot 6 \\ 0 \cdot 4 + 1 \cdot 5 + 3 \cdot 6 \end{pmatrix} = \begin{pmatrix} 14 \\ 23 \end{pmatrix}$$</p>
+    <p>Fíjate en las formas: (2 × 3) por (3) da (2). Las «3» de en medio se emparejan y desaparecen; queda el 2 de fuera. Esta regla de las formas es la que vas a aplicar mil veces en el curso.</p>
+    <p>El mismo mecanismo, aplicado columna a columna, sirve para multiplicar dos matrices: si $A$ tiene forma $m \times n$ y $B$ tiene forma $n \times p$, el producto $AB$ tiene forma $m \times p$, y el número de la fila $i$ y la columna $j$ es el producto escalar de la fila $i$ de $A$ con la columna $j$ de $B$.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Multiplicación de matrices</span></div>
+      <div class="ff-formula">$$(AB)_{ij} = a_{i1} b_{1j} + a_{i2} b_{2j} + \dots + a_{in} b_{nj}$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>La regla para combinar dos tablas: cada casilla del resultado es el producto escalar de una fila de la primera por una columna de la segunda.</dd>
+        <dt>Cada símbolo</dt><dd>$A$ es una matriz de forma $m \times n$ y $B$ una de forma $n \times p$; $a_{ik}$ es el número de $A$ en la fila $i$ y la columna $k$; $b_{kj}$, el de $B$ en la fila $k$ y la columna $j$; $(AB)_{ij}$ es la casilla de la fila $i$ y la columna $j$ del resultado, que tiene forma $m \times p$. Un vector de $n$ componentes se trata como una matriz $n \times 1$ (una sola columna).</dd>
+        <dt>Cómo trabaja</dt><dd>Con la $A$ de arriba y $\mathbf{x} = (4, 5, 6)$ como columna: $(A\mathbf{x})_1 = 1 \cdot 4 + 2 \cdot 5 + 0 \cdot 6 = 14$ y $(A\mathbf{x})_2 = 0 \cdot 4 + 1 \cdot 5 + 3 \cdot 6 = 23$. Si las columnas de $A$ no coinciden con las filas de $B$, el producto no existe. Y el orden importa: en general $AB$ no es igual a $BA$ (a veces uno de los dos ni siquiera existe).</dd>
+        <dt>En Python</dt><dd><code>A @ B</code> o <code>np.matmul(A, B)</code>; para matriz por vector, <code>A @ x</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para girar puntos con una matriz y para calcular de una vez la salida de una capa de neuronas para muchos datos.</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Multiplicación_de_matrices" target="_blank" rel="noopener">Multiplicación de matrices en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <p>Una operación más que necesitarás: la <strong>transpuesta</strong> de una matriz, escrita $A^{T}$, que convierte las filas en columnas. Si $A$ tiene forma 2 × 3, $A^{T}$ tiene forma 3 × 2: la primera fila $(1, 2, 0)$ pasa a ser la primera columna. Sirve, sobre todo, para que las formas encajen.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿qué forma tiene el resultado de multiplicar una matriz 4 × 3 por un vector de 3 componentes? ¿Y una 4 × 3 por un vector de 4?</summary><div><p>El primero da un vector de 4 componentes (una por fila). El segundo no se puede hacer: la matriz tiene 3 columnas y el vector 4 componentes.</p></div></details>
+
+    <h3 id="s35">3.5 Una matriz que gira puntos</h3>
+    <p><strong>La pregunta:</strong> ¿para qué sirve una matriz más allá de guardar datos? Una matriz 2 × 2 transforma puntos del plano en otros puntos del plano. Algunas matrices estiran, otras reflejan y otras <em>giran</em>. La matriz de rotación gira cualquier punto un ángulo $\theta$ alrededor del origen, en sentido contrario a las agujas del reloj.</p>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Seno y coseno</span></div>
+      <p><strong>Qué es:</strong> si giras el punto $(1, 0)$ un ángulo $\theta$ alrededor del origen, llega a un punto cuya coordenada horizontal es $\cos\theta$ y cuya coordenada vertical es $\sin\theta$ (seno de theta). <strong>Ejemplo:</strong> con $\theta = 90°$ el punto $(1, 0)$ llega a $(0, 1)$, así que $\cos 90° = 0$ y $\sin 90° = 1$. <strong>Por qué importa aquí:</strong> son los números que se colocan dentro de la matriz de rotación. Python los calcula con <code>np.cos</code> y <code>np.sin</code>, que reciben el ángulo en <em>radianes</em>: <code>np.radians(90)</code> convierte 90 grados a radianes.</p></div>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Matriz de rotación en el plano</span></div>
+      <div class="ff-formula">$$R(\theta) = \begin{pmatrix} \cos\theta & -\sin\theta \\ \sin\theta & \cos\theta \end{pmatrix}$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>Una matriz que, multiplicada por un punto, lo gira un ángulo $\theta$ alrededor del origen, sin cambiar su distancia al origen.</dd>
+        <dt>Cada símbolo</dt><dd>$\theta$ es el ángulo de giro (positivo: sentido antihorario; negativo: sentido horario); $\cos\theta$ y $\sin\theta$ son su coseno y su seno; $R(\theta)$ es la matriz 2 × 2 resultante.</dd>
+        <dt>Cómo trabaja</dt><dd>Con $\theta = 90°$: $\cos 90° = 0$ y $\sin 90° = 1$, así que $R = \begin{pmatrix} 0 & -1 \\ 1 & 0 \end{pmatrix}$. Aplicada al punto $(2, 1)$: primera fila $0 \cdot 2 + (-1) \cdot 1 = -1$; segunda fila $1 \cdot 2 + 0 \cdot 1 = 2$. El punto llega a $(-1, 2)$. Su norma sigue siendo $\sqrt{5}$. Con $\theta = 0°$ la matriz es la identidad (unos en la diagonal, ceros fuera) y no mueve nada.</dd>
+        <dt>En Python</dt><dd><code>R = np.array([[np.cos(t), -np.sin(t)], [np.sin(t), np.cos(t)]])</code> y luego <code>R @ p</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para ver que «multiplicar por una matriz» es una transformación con significado geométrico, y practicar el producto matriz por vector.</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Matriz_de_rotación" target="_blank" rel="noopener">Matriz de rotación en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿adónde lleva la rotación de 90° el punto $(0, 3)$?</summary><div><p>Primera fila: $0 \cdot 0 + (-1) \cdot 3 = -3$. Segunda: $1 \cdot 0 + 0 \cdot 3 = 0$. Llega a $(-3, 0)$: estaba arriba y ahora está a la izquierda.</p></div></details>
+
+    <h3 id="s36">3.6 Una capa de red neuronal es una matriz por un vector</h3>
+    <p><strong>La pregunta:</strong> ¿qué tiene que ver todo esto con la IA? Una red neuronal está formada por capas de «neuronas». Cada neurona recibe un vector de entrada $\mathbf{x}$ y calcula una <em>suma ponderada</em> de sus componentes: multiplica cada entrada por un número propio, llamado <strong>peso</strong>, suma, y añade otro número propio, llamado <strong>sesgo</strong>. La documentación de scikit-learn describe así cada neurona de una capa oculta: una suma lineal ponderada $w_1x_1 + w_2x_2 + \dots + w_mx_m$, seguida de una función no lineal (que verás en la Fase 1).</p>
+    <p>Esa suma ponderada es un producto escalar: los pesos de la neurona por la entrada. Si la capa tiene 2 neuronas, cada una con sus pesos, apilamos los pesos en una matriz $W$, una fila por neurona, y los sesgos en un vector $\mathbf{b}$. Las dos salidas a la vez son:</p>
+    <div class="ec-clave"><span class="ec-nombre">Capa de neuronas (sin la función final)</span>$$\mathbf{z} = W\mathbf{x} + \mathbf{b}$$</div>
+    <p>Con números inventados: la entrada son tres medidas de una flor, $\mathbf{x} = (5.1, 3.5, 1.4)$; la primera neurona tiene pesos $(0.2, -0.5, 1.0)$ y sesgo $0.1$. Su salida es $0.2 \cdot 5.1 - 0.5 \cdot 3.5 + 1.0 \cdot 1.4 + 0.1 = 1.02 - 1.75 + 1.40 + 0.10 = 0.77$. La segunda neurona hace lo mismo con sus propios pesos. Lo que la red «aprende» durante el entrenamiento son, precisamente, los números de $W$ y $\mathbf{b}$.</p>
+    <p>Y si en lugar de una flor tenemos muchas, las ponemos una por fila en una matriz $X$ y calculamos todas las salidas con una sola multiplicación de matrices, $X W^{T} + \mathbf{b}$. La transpuesta está ahí para que las formas encajen: $X$ es (flores × 3) y $W^{T}$ es (3 × neuronas).</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: una capa recibe vectores de 784 componentes (los píxeles de una imagen de 28 × 28) y tiene 100 neuronas. ¿Qué forma tiene $W$?</summary><div><p>Una fila por neurona y una columna por entrada: $100 \times 784$. Así $W\mathbf{x}$ da un vector de 100 componentes, una salida por neurona.</p></div></details>
+  </section>
+
+  <section class="etapa" id="python" data-corto="Python"><h2>Hazlo en Python</h2>
+    <p>El código completo de la clase está en <a href="../codigo/0-2-1.py" download>0-2-1.py</a>. Recuerda de <a href="0-1-3.html">ia-0.1.3</a>: <code>np.array</code> crea un array a partir de una lista, <code>.shape</code> dice su forma y <code>a * b</code> multiplica elemento a elemento.</p>
+    <div class="bloque-py" data-bloque="1" data-titulo="Vectores en NumPy">
+      <p>Guardamos la compra como dos vectores. Esperamos ver dos arrays de forma <code>(3,)</code>.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import numpy as np
+
+cantidades = np.array([2, 1, 3])            # pan, leche, kilos de manzanas; forma: (3,)
+precios = np.array([1.20, 0.95, 2.50])      # euros por unidad; forma: (3,)
+print('cantidades:', cantidades, 'forma:', cantidades.shape)
+print('precios:   ', precios, 'forma:', precios.shape)
+print('número de componentes:', len(precios))
+print('primera componente:', precios[0])</code></pre>
+<pre class="salida">cantidades: [2 1 3] forma: (3,)
+precios:    [1.2  0.95 2.5 ] forma: (3,)
+número de componentes: 3
+primera componente: 1.2</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> los dos vectores tienen forma <code>(3,)</code>: tres componentes, en el mismo orden (pan, leche, manzanas). La primera componente es la de índice 0, como en las listas de Python.</p>
+    </div>
+    <div class="bloque-py" data-bloque="2" data-titulo="El producto escalar: desde cero y con NumPy">
+      <p>Primero, el producto escalar con un bucle, tal y como lo harías a mano. Después, las tres formas de NumPy. Las cuatro deben dar 10.85.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>total = 0.0
+for i in range(len(cantidades)):            # recorremos las posiciones 0, 1, 2
+    total = total + cantidades[i] * precios[i]
+print('a mano (bucle):', round(total, 2))
+
+print('np.dot:        ', round(np.dot(cantidades, precios), 2))
+print('operador @:    ', round(cantidades @ precios, 2))
+print('suma de productos:', round(np.sum(cantidades * precios), 2))</code></pre>
+<pre class="salida">a mano (bucle): 10.85
+np.dot:         10.85
+operador @:     10.85
+suma de productos: 10.85</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> las cuatro maneras dan 10.85 €, como el cálculo a mano. <code>np.dot</code> y <code>@</code> hacen exactamente la suma de productos; <code>np.sum(cantidades * precios)</code> deja ver los dos pasos: primero multiplica posición a posición y después suma. Usamos <code>round(…, 2)</code> solo para mostrar dos decimales.</p>
+    </div>
+    <div class="bloque-py" data-bloque="3" data-titulo="Norma y similitud: ¿a quién se parece Ana?">
+      <p>Programamos la norma y la similitud coseno desde cero, como en las fichas, y comparamos con <code>np.linalg.norm</code>. Esperamos 10 y −11 en los productos, y 0.877 y −0.965 en las similitudes.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code># Valoraciones inventadas de 4 películas, de -2 (la odio) a +2 (me encanta)
+ana = np.array([2, 1, -2, -2])               # forma: (4,)
+beto = np.array([1, 2, -1, -2])
+carla = np.array([-2, -1, 2, 1])
+
+def norma(v):
+    return np.sqrt(np.sum(v * v))           # raíz de la suma de cuadrados
+
+def coseno(u, v):
+    return (u @ v) / (norma(u) * norma(v))
+
+print('Ana·Beto =', ana @ beto, '  Ana·Carla =', ana @ carla)
+print('norma de Ana a mano:', round(norma(ana), 4), ' con NumPy:', round(np.linalg.norm(ana), 4))
+print('coseno Ana-Beto: ', round(coseno(ana, beto), 3))
+print('coseno Ana-Carla:', round(coseno(ana, carla), 3))</code></pre>
+<pre class="salida">Ana·Beto = 10   Ana·Carla = -11
+norma de Ana a mano: 3.6056  con NumPy: 3.6056
+coseno Ana-Beto:  0.877
+coseno Ana-Carla: -0.965</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la norma de Ana es 3.6056 con nuestra función y con NumPy ($\sqrt{13}$). La similitud con Beto es 0.877, cercana a 1: gustos muy parecidos. Con Carla es −0.965, cercana a −1: gustos casi opuestos. Ya tenemos la respuesta del problema inicial.</p>
+    </div>
+    <div class="bloque-py" data-bloque="4" data-titulo="Una matriz por un vector, desde cero y con @">
+      <p>Recorremos las filas de la matriz y hacemos el producto escalar de cada una con el vector. Después lo hacemos con <code>@</code> y miramos la transpuesta. Esperamos (14, 23), como en el apartado 3.4.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>M = np.array([[1, 2, 0],
+              [0, 1, 3]])                    # forma: (2, 3): 2 filas, 3 columnas
+v = np.array([4, 5, 6])                      # forma: (3,)
+
+resultado = np.zeros(M.shape[0])             # una casilla por fila: forma (2,)
+for fila in range(M.shape[0]):
+    resultado[fila] = np.dot(M[fila], v)    # cada fila «producto escalar» v
+print('a mano:', resultado)
+print('con @: ', M @ v, ' forma:', (M @ v).shape)
+print('M transpuesta, forma', M.T.shape)
+print(M.T)</code></pre>
+<pre class="salida">a mano: [14. 23.]
+con @:  [14 23]  forma: (2,)
+M transpuesta, forma (3, 2)
+[[1 0]
+ [2 1]
+ [0 3]]</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> el bucle y <code>@</code> dan (14, 23). El bucle crea floats (de ahí el punto, <code>14.</code>) porque <code>np.zeros</code> crea floats; <code>@</code> con enteros da enteros. El resultado tiene forma <code>(2,)</code>: una componente por fila. La transpuesta tiene forma <code>(3, 2)</code> y su primera columna es la primera fila de <code>M</code>.</p>
+    </div>
+    <div class="bloque-py" data-bloque="5" data-titulo="Girar puntos con una matriz">
+      <p>Construimos la matriz de rotación de 90° y la aplicamos al punto (2, 1) y a las seis esquinas de una casita. Esperamos (−1, 2) y una casa tumbada hacia la izquierda.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import matplotlib.pyplot as plt
+
+angulo = np.radians(90)                      # 90 grados, en radianes
+R = np.array([[np.cos(angulo), -np.sin(angulo)],
+              [np.sin(angulo),  np.cos(angulo)]])   # forma: (2, 2)
+print(np.round(R, 3))
+p = np.array([2, 1])
+print('(2, 1) girado 90°:', np.round(R @ p, 3))
+
+casa = np.array([[0, 0], [2, 0], [2, 1.5], [1, 2.5], [0, 1.5], [0, 0]])   # forma: (6, 2)
+girada = casa @ R.T                          # gira las 6 esquinas a la vez; forma: (6, 2)
+plt.plot(casa[:, 0], casa[:, 1], 'o-', label='original')
+plt.plot(girada[:, 0], girada[:, 1], 's-', label='girada 90°')
+plt.axis('equal')
+plt.grid(True)
+plt.legend()
+plt.show()</code></pre>
+<pre class="salida">[[ 0. -1.]
+ [ 1.  0.]]
+(2, 1) girado 90°: [-1.  2.]</pre>
+<figure class="salida-fig"><img src="../img/0-2-1-b5-1.png" alt="Gráfica que produce el bloque 5: Girar puntos con una matriz" width="704" height="528" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la matriz es $\begin{pmatrix} 0 & -1 \\ 1 & 0 \end{pmatrix}$ y el punto (2, 1) va a (−1, 2), igual que en la ficha. Para girar muchos puntos a la vez, guardados uno por fila en <code>casa</code> (forma <code>(6, 2)</code>), multiplicamos <code>casa @ R.T</code>: es la misma rotación aplicada a cada fila, con la transpuesta para que las formas encajen, (6 × 2) por (2 × 2). <code>np.round</code> evita que veamos números como 6e-17 en lugar de 0, que salen por los redondeos del ordenador.</p>
+    </div>
+    <div class="bloque-py" data-bloque="6" data-titulo="Una capa de red neuronal es una matriz por un vector">
+      <p>Calculamos la salida de una capa de 2 neuronas para una flor y después para tres flores a la vez. Los pesos son inventados. Esperamos 0.77 en la primera salida, como en el apartado 3.6.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>x = np.array([5.1, 3.5, 1.4])               # tres medidas de una flor (cm); forma: (3,)
+W = np.array([[0.2, -0.5, 1.0],
+              [-0.3, 0.8, 0.1]])             # pesos inventados de una capa con 2 neuronas; forma: (2, 3)
+b = np.array([0.1, -0.2])                    # un sesgo por neurona; forma: (2,)
+
+z = W @ x + b                                # forma: (2,)
+print('salida de la capa:', np.round(z, 3))
+
+X = np.array([[5.1, 3.5, 1.4],
+              [6.2, 2.9, 4.3],
+              [7.7, 3.0, 6.1]])              # tres flores, una por fila; forma: (3, 3)
+Z = X @ W.T + b                              # (3, 3) @ (3, 2) -&gt; (3, 2)
+print('forma de la salida para 3 flores:', Z.shape)
+print(np.round(Z, 3))</code></pre>
+<pre class="salida">salida de la capa: [0.77 1.21]
+forma de la salida para 3 flores: (3, 2)
+[[0.77 1.21]
+ [4.19 0.69]
+ [6.24 0.5 ]]</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> para una flor, la capa devuelve dos números, (0.77, 1.21): uno por neurona. Para tres flores, la salida tiene forma <code>(3, 2)</code>: una fila por flor y una columna por neurona; su primera fila repite el resultado de la flor sola. Una sola línea, <code>X @ W.T + b</code>, ha hecho 18 multiplicaciones. Con millones de datos y pesos, esta es la cuenta que hace una red neuronal.</p>
+    </div>
+    <div class="caja aplicacion"><div class="caja-titulo">Cambia esto y observa</div><ul>
+      <li>En el bloque 3, multiplica el vector de Beto por 2 (<code>beto = 2 * np.array([...])</code>): el producto Ana · Beto pasa de 10 a 20, pero la similitud coseno sigue siendo 0.877. La similitud no depende del tamaño.</li>
+      <li>En el bloque 5, cambia <code>np.radians(90)</code> por <code>np.radians(180)</code>: el punto (2, 1) va a (−2, −1) y la casa queda boca abajo.</li>
+      <li>En el bloque 4, prueba <code>v @ M</code> en lugar de <code>M @ v</code>: falla, porque ahora el 3 de <code>v</code> se empareja con las 2 filas de <code>M</code>. El orden importa.</li>
+    </ul></div>
+  </section>
+
+  <section class="etapa" id="laboratorio" data-corto="Laboratorio"><h2>Laboratorio interactivo</h2>
+    <div class="lab" id="lab-escalar">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 1</span><span class="lab-titulo">Arrastra dos vectores y mira su producto escalar</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-escalar-lienzo"></div><div class="lab-panel" id="lab-escalar-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> los puntos se mueven de 0.5 en 0.5.</p><ul>
+        <li>Pon $\mathbf{u} = (2, 1)$ y $\mathbf{v} = (1, 2)$: el producto escalar es 4 y la similitud 0.8.</li>
+        <li>Haz que formen un ángulo recto, por ejemplo $(2, 1)$ y $(-1, 2)$: el producto escalar es exactamente 0.</li>
+        <li>Alarga $\mathbf{v}$ sin cambiar su dirección, de $(1, 2)$ a $(2, 4)$: el producto escalar se duplica, la similitud no cambia.</li>
+      </ul></div>
+    </div>
+    <div class="lab" id="lab-rota">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 2</span><span class="lab-titulo">Una matriz que gira la casa</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-rota-lienzo"></div><div class="lab-panel" id="lab-rota-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> la casa clara es la original; la oscura, la girada. El punto marcado es la esquina (2, 1.5).</p><ul>
+        <li>Con 90°, comprueba que la matriz es $\begin{pmatrix} 0 & -1 \\ 1 & 0 \end{pmatrix}$, igual que en el bloque 5.</li>
+        <li>Con cualquier ángulo, la distancia de la esquina al origen no cambia: girar no estira.</li>
+        <li>Con 360° la matriz vuelve a ser la identidad.</li>
+      </ul></div>
+    </div>
+  </section>
+
+  <section class="etapa" id="ejemplos" data-corto="Ejemplos"><h2>Ejemplos resueltos</h2>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 1 <span class="nombre">Directo: una nota ponderada</span></span></div>
+      <div class="enunciado"><p>Una asignatura se evalúa con tres partes que pesan 0.2, 0.3 y 0.5. Sacas 6, 8 y 7. ¿Cuál es tu nota final?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> Es un producto escalar entre el vector de pesos $(0.2, 0.3, 0.5)$ y el de notas $(6, 8, 7)$: cada nota cuenta según su peso.</p></div>
+        <div class="paso"><p>$0.2 \cdot 6 + 0.3 \cdot 8 + 0.5 \cdot 7 = 1.2 + 2.4 + 3.5 = 7.1$. <span class="resultado">nota $= 7.1$</span></p></div>
+        <div class="paso"><p><strong>Comentario.</strong> Una neurona hace exactamente esto con sus entradas: una media «con pesos». La diferencia es que los pesos de la neurona no los fija un profesor, sino que se aprenden de los datos.</p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 2 <span class="nombre">Aplicado: tres precios de tres tiendas</span></span></div>
+      <div class="enunciado"><p>Quieres comprar 2 panes, 1 leche y 3 kilos de manzanas. Tres tiendas tienen estos precios (inventados): tienda A $(1.20, 0.95, 2.50)$, tienda B $(1.00, 1.10, 2.40)$ y tienda C $(1.30, 0.90, 2.20)$. ¿Dónde te sale más barato?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> Pon los precios en una matriz $P$, una fila por tienda (forma 3 × 3), y las cantidades en el vector $\mathbf{c} = (2, 1, 3)$. El producto $P\mathbf{c}$ da el total en cada tienda.</p></div>
+        <div class="paso"><p>Tienda A: $2.40 + 0.95 + 7.50 = 10.85$. Tienda B: $2.00 + 1.10 + 7.20 = 10.30$. Tienda C: $2.60 + 0.90 + 6.60 = 10.10$.</p></div>
+        <div class="paso"><p>$P\mathbf{c} = (10.85, 10.30, 10.10)$. <span class="resultado">la tienda C, 10.10 €</span></p></div>
+        <div class="paso"><p><strong>Comentario.</strong> En NumPy es <code>P @ c</code>. La matriz por vector ha hecho tres productos escalares de golpe, uno por fila. Si mañana hay 1000 tiendas, el código no cambia.</p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 3 <span class="nombre">Al límite: el producto escalar engaña si no normalizas</span></span></div>
+      <div class="enunciado"><p>Diana puntúa las cuatro películas con $(1, 0.5, -1, -1)$ y Elio con $(2, 2, 2, 2)$, porque todo le parece estupendo. Ana es $(2, 1, -2, -2)$. ¿Quién se parece más a Ana según el producto escalar? ¿Y según la similitud coseno?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Producto escalar.</strong> Ana · Diana $= 2 + 0.5 + 2 + 2 = 6.5$. Ana · Elio $= 4 + 2 - 4 - 4 = -2$. Gana Diana.</p></div>
+        <div class="paso"><p><strong>Similitud coseno.</strong> Diana es exactamente la mitad de Ana, $(1, 0.5, -1, -1) = \tfrac12 (2, 1, -2, -2)$: apuntan igual, así que la similitud es 1. Con Elio: $\lVert \text{Elio} \rVert = \sqrt{16} = 4$ y $-2/(\sqrt{13} \cdot 4) \approx -0.139$.</p></div>
+        <div class="paso"><p>Aquí los dos criterios coinciden, pero fíjate: si Diana hubiera puntuado $(0.2, 0.1, -0.2, -0.2)$, su producto escalar con Ana sería solo 1.3, aunque sus gustos son idénticos. <span class="resultado">Diana: similitud 1</span></p></div>
+        <div class="paso"><p><strong>Comentario.</strong> El producto escalar mezcla dos cosas: la dirección (los gustos) y la longitud (la intensidad con que puntúa cada uno). Para comparar solo los gustos hay que dividir entre las normas. Elio muestra otro problema: quien puntúa todo igual no da información sobre sus gustos, y su vector apenas se parece a nadie.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="etapa" id="errores" data-corto="Errores"><h2>Errores frecuentes y cómo depurarlos</h2>
+    <div class="bloque-py" data-bloque="7" data-titulo="Un error de formas">
+      <p>Multiplicamos una matriz 2 × 3 por un vector de solo 2 componentes. Este bloque falla a propósito.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>pesos = np.array([[1, 2, 3],
+                  [4, 5, 6]])                # forma: (2, 3)
+entrada = np.array([1, 2])                   # forma: (2,): ¡faltan componentes!
+print(pesos @ entrada)</code></pre>
+<pre class="salida error">Traceback (most recent call last):
+  File "0-2-1.py", line 92, in &lt;module&gt;
+    print(pesos @ entrada)
+          ~~~~~~^~~~~~~~~
+ValueError: matmul: Input operand 1 has a mismatch in its core dimension 0, with gufunc signature (n?,k),(k,m?)-&gt;(n?,m?) (size 2 is different from 3)</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la última línea es un <code>ValueError</code>. El mensaje es técnico, pero el final lo dice todo: «size 2 is different from 3», el vector tiene 2 componentes y la matriz 3 columnas. Ante este error, imprime <code>.shape</code> de los dos operandos.</p>
+    </div>
+    <div class="tabla-scroll"><table class="tabla-datos tabla-errores"><thead><tr><th>Síntoma</th><th>Causa probable</th><th>Cómo comprobarlo</th><th>Arreglo</th></tr></thead><tbody>
+      <tr><td><code>ValueError: matmul: Input operand 1 has a mismatch in its core dimension 0…</code></td><td>Las columnas de la matriz no coinciden con las componentes del vector (o con las filas de la segunda matriz)</td><td><code>print(A.shape, x.shape)</code></td><td>Revisa qué representa cada eje; a menudo basta con transponer (<code>A.T</code>) o con cambiar el orden de los factores</td></tr>
+      <tr><td><code>ValueError: operands could not be broadcast together with shapes (3,) (2,)</code></td><td>Has usado <code>*</code> entre vectores de distinta longitud</td><td><code>print(len(u), len(v))</code></td><td>Comprueba que los dos vectores describen las mismas cosas en el mismo orden</td></tr>
+      <tr><td>Esperabas un número y obtienes un vector</td><td>Has escrito <code>u * v</code> (producto elemento a elemento) en lugar de <code>u @ v</code></td><td>Mira la forma del resultado: <code>(n,)</code> en vez de un número</td><td>Usa <code>u @ v</code> o <code>np.dot(u, v)</code>; o añade <code>np.sum(...)</code></td></tr>
+      <tr><td>El resultado tiene una forma inesperada, por ejemplo <code>(3, 3)</code> en vez de <code>(3, 2)</code></td><td>Factores en el orden equivocado, o falta (o sobra) una transpuesta</td><td>Escribe las formas en papel: (filas × columnas) · (filas × columnas) y tacha las del medio</td><td>Cambia el orden o transpón hasta que las formas del medio coincidan y las de fuera sean las que quieres</td></tr>
+      <tr><td>La rotación da resultados raros (el punto «no gira» lo que esperabas)</td><td>Has pasado los grados directamente a <code>np.cos</code>, que espera radianes</td><td><code>np.cos(90)</code> da −0.448, no 0</td><td>Convierte antes: <code>np.cos(np.radians(90))</code></td></tr>
+      <tr><td><code>RuntimeWarning: invalid value encountered in divide</code> y un <code>nan</code> al calcular la similitud</td><td>Uno de los vectores es todo ceros: su norma es 0 y divides entre 0</td><td><code>print(np.linalg.norm(u))</code></td><td>Descarta o trata aparte los vectores nulos</td></tr>
+    </tbody></table></div>
+  </section>
+
+  <section class="etapa" id="ejercicios" data-corto="Ejercicios"><h2>Ejercicios</h2>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 1</span><span class="nivel nivel-1">básico</span></div>
+      <p>Calcula el producto escalar de $(3, -1, 2)$ y $(4, 5, -2)$.</p>
+      <details class="pista"><summary>Pista</summary><div><p>Multiplica posición a posición: $3 \cdot 4$, $(-1) \cdot 5$, $2 \cdot (-2)$, y suma.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="3" data-tol="0.001" data-etiqueta="$\mathbf{u}\cdot\mathbf{v}=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$12 - 5 - 4 = 3$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 2</span><span class="nivel nivel-1">básico</span></div>
+      <p>Calcula la norma del vector $(2, 3, 6)$.</p>
+      <details class="pista"><summary>Pista</summary><div><p>Suma los cuadrados: $4 + 9 + 36$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="7" data-tol="0.001" data-etiqueta="$\lVert\mathbf{u}\rVert=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$4 + 9 + 36 = 49$ y $\sqrt{49} = 7$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 3</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Multiplica la matriz $\begin{pmatrix} 2 & 0 & 1 \\ -1 & 3 & 2 \end{pmatrix}$ por el vector $(1, 2, 3)$. Escribe la <strong>segunda</strong> componente del resultado.</p>
+      <details class="pista"><summary>Pista</summary><div><p>La segunda componente es el producto escalar de la segunda fila, $(-1, 3, 2)$, con el vector.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="11" data-tol="0.001" data-etiqueta="segunda componente $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>Primera fila: $2 + 0 + 3 = 5$. Segunda fila: $-1 + 6 + 6 = 11$. El resultado es $(5, 11)$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 4</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Predice la salida sin ejecutar. ¿Qué número imprime este código?</p>
+      <pre class="codigo" data-lenguaje="python"><code>import numpy as np
+A = np.ones((4, 3))          # matriz 4 × 3 llena de unos
+x = np.array([1, 2, 3])
+print((A @ x).shape[0] + (A @ x)[0])</code></pre>
+      <details class="pista"><summary>Pista</summary><div><p><code>A @ x</code> tiene una componente por fila de <code>A</code>. Cada componente es $1 \cdot 1 + 1 \cdot 2 + 1 \cdot 3$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="10" data-tol="0.001" data-etiqueta="salida $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p><code>A @ x</code> tiene forma <code>(4,)</code>, así que <code>shape[0]</code> es 4. Cada componente vale $1 + 2 + 3 = 6$. Se imprime $4 + 6 = 10$ (NumPy lo muestra como <code>10.0</code>, porque <code>np.ones</code> crea floats).</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 5</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Una capa recibe vectores de 4 componentes y tiene 6 neuronas. Procesas un lote de 32 datos a la vez, guardados en una matriz $X$ con un dato por fila. ¿Cuántos números tiene en total la salida $XW^{T}$?</p>
+      <details class="pista"><summary>Pista</summary><div><p>$X$ es 32 × 4 y $W$ es 6 × 4, así que $W^{T}$ es 4 × 6.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="192" data-tol="0.001" data-etiqueta="números $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>(32 × 4) por (4 × 6) da 32 × 6 $= 192$ números: seis salidas para cada uno de los 32 datos.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 6</span><span class="nivel nivel-3">avanzado</span></div>
+      <p>Calcula la similitud coseno entre $(1, 2, 2)$ y $(2, 1, -2)$. ¿Qué significa el resultado?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Empieza por el producto escalar. Puede que no necesites las normas.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="0" data-tol-abs="0.001" data-etiqueta="$\cos\theta=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>Producto escalar: $2 + 2 - 4 = 0$. Las normas son 3 y 3, pero da igual: $0/9 = 0$. Los vectores son perpendiculares: ni se parecen ni son opuestos.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 7</span><span class="nivel nivel-3">exploración</span></div>
+      <p>Abre <code>0-2-1.py</code> y añade una cuarta persona con las valoraciones que tú darías a cuatro películas que conozcas. Calcula su similitud con Ana, Beto y Carla. Después prueba a multiplicar la matriz de rotación de 90° por sí misma (<code>R @ R</code>). ¿Qué matriz sale y qué giro representa?</p>
+      <details class="solucion"><summary>Solución</summary><div><p>Las similitudes dependen de tus valoraciones. <code>R @ R</code> da $\begin{pmatrix} -1 & 0 \\ 0 & -1 \end{pmatrix}$ (con redondeo): girar 90° dos veces es girar 180°, que manda cada punto $(x, y)$ a $(-x, -y)$.</p></div></details>
+    </div>
+  </section>
+
+  <section class="etapa" id="evaluacion" data-corto="Cuestionario"><h2>Cuestionario</h2>
+    <p>Con un 70 % la clase queda aprobada.</p>
+    <div class="quiz" data-quiz="ia-0.2.1"></div>
+  </section>
+
+  <section id="resumen"><h2>Resumen y siguiente paso</h2>
+    <ul>
+      <li>Un vector es una lista ordenada de números; su norma es su longitud, $\sqrt{\text{suma de cuadrados}}$.</li>
+      <li>El producto escalar multiplica posición a posición y suma: sirve para sumar con pesos y para medir parecido.</li>
+      <li>Dividido entre las dos normas da la similitud coseno, entre −1 (opuestos) y 1 (misma dirección).</li>
+      <li>Una matriz por un vector es un producto escalar por cada fila; las columnas de la matriz deben coincidir con las componentes del vector.</li>
+      <li>Una capa de una red neuronal calcula $W\mathbf{x} + \mathbf{b}$: los pesos que aprende son los números de una matriz.</li>
+    </ul>
+    <div class="caja definicion"><div class="caja-titulo">Chuleta</div>
+      <p>$\mathbf{u}\cdot\mathbf{v} = \sum_i u_i v_i$ · $\lVert\mathbf{u}\rVert = \sqrt{\mathbf{u}\cdot\mathbf{u}}$ · $\cos\theta = \dfrac{\mathbf{u}\cdot\mathbf{v}}{\lVert\mathbf{u}\rVert\lVert\mathbf{v}\rVert}$ · $(m \times n)(n \times p) \to (m \times p)$</p>
+      <p><code>u @ v</code> · <code>np.dot(u, v)</code> · <code>np.linalg.norm(u)</code> · <code>A @ x</code> · <code>A.T</code> · <code>A.shape</code> · <code>X @ W.T + b</code></p></div>
+    <p><strong>Volvemos al problema inicial:</strong> la similitud coseno de Ana con Beto es 0.877 y con Carla −0.965. La película que le gustó a Ana se recomienda a Beto. Las dos líneas de NumPy son <code>coseno(ana, beto)</code> y <code>coseno(ana, carla)</code>, con <code>coseno</code> definida como <code>(u @ v) / (np.linalg.norm(u) * np.linalg.norm(v))</code>.</p>
+    <p><strong>Lo que viene:</strong> una capa calcula $W\mathbf{x} + \mathbf{b}$ y después aplica una función. En <a href="0-2-2.html">ia-0.2.2</a> verás qué es una función y conocerás las que más aparecen en IA: la exponencial y el logaritmo.</p>
+  </section>
+
+  <section id="fuentes"><h2>Fuentes</h2>
+    <ul class="referencias">
+      <li><a href="https://numpy.org/doc/stable/reference/generated/numpy.dot.html" target="_blank" rel="noopener">Documentación de NumPy: numpy.dot</a> — producto escalar de vectores 1-D y recomendación de usar <code>matmul</code> o <code>@</code> para matrices.</li>
+      <li><a href="https://numpy.org/doc/stable/reference/generated/numpy.matmul.html" target="_blank" rel="noopener">Documentación de NumPy: numpy.matmul</a> — el operador <code>@</code> como atajo de <code>matmul</code> y el <code>ValueError</code> cuando las dimensiones no encajan.</li>
+      <li><a href="https://numpy.org/doc/stable/reference/generated/numpy.linalg.norm.html" target="_blank" rel="noopener">Documentación de NumPy: numpy.linalg.norm</a> — por defecto calcula la norma 2 (euclídea) de un vector.</li>
+      <li><a href="https://numpy.org/doc/stable/reference/generated/numpy.ndarray.T.html" target="_blank" rel="noopener">Documentación de NumPy: ndarray.T</a> — la transpuesta.</li>
+      <li><a href="https://scikit-learn.org/stable/modules/neural_networks_supervised.html" target="_blank" rel="noopener">scikit-learn: Neural network models (supervised)</a> — cada neurona de una capa oculta hace una suma lineal ponderada seguida de una función no lineal.</li>
+      <li><a href="https://es.wikipedia.org/wiki/Producto_escalar" target="_blank" rel="noopener">Wikipedia: Producto escalar</a> — definición algebraica y geométrica; producto nulo en vectores perpendiculares.</li>
+      <li><a href="https://es.wikipedia.org/wiki/Norma_vectorial" target="_blank" rel="noopener">Wikipedia: Norma vectorial</a> — la norma euclídea como raíz de la suma de cuadrados.</li>
+      <li><a href="https://es.wikipedia.org/wiki/Similitud_coseno" target="_blank" rel="noopener">Wikipedia: Similitud coseno</a> — rango de −1 a 1 y significado de los valores extremos.</li>
+      <li><a href="https://es.wikipedia.org/wiki/Multiplicación_de_matrices" target="_blank" rel="noopener">Wikipedia: Multiplicación de matrices</a> — regla de las dimensiones y no conmutatividad.</li>
+      <li><a href="https://es.wikipedia.org/wiki/Matriz_de_rotación" target="_blank" rel="noopener">Wikipedia: Matriz de rotación</a> — la matriz de rotación en el plano y su sentido antihorario.</li>
+    </ul>
+  </section>
+</article>
+</main>
+<script>
+Curso.alCargar(function () {
+  'use strict';
+  function dot(u, v) { return u[0] * v[0] + u[1] * v[1]; }
+  function nrm(u) { return Math.hypot(u[0], u[1]); }
+
+  (function () { // figura de la sección 2
+    const p = new Viz.Plot2D('#fig-gustos', { xmin: -3, xmax: 3, ymin: -2.5, ymax: 2.5, equal: true, height: 280, axes: 'center', xlabel: 'película 1', ylabel: 'película 2', xticks: 1 });
+    p.draw = function (q) {
+      q.arrow(0, 0, 2, 1, { color: 0, width: 2.5 }); q.text('Ana (2, 1)', 2, 1, { dx: 6, dy: -8, align: 'left', color: 0, bold: true });
+      q.arrow(0, 0, 1, 2, { color: 2, width: 2.5 }); q.text('Beto (1, 2)', 1, 2, { dx: 6, dy: -6, align: 'left', color: 2, bold: true });
+      q.arrow(0, 0, -2, -1, { color: 1, width: 2.5 }); q.text('Carla (−2, −1)', -2, -1, { dx: -4, dy: 14, align: 'left', color: 1, bold: true });
+    };
+  })();
+
+  (function () { // Lab 1
+    const p = new Viz.Plot2D('#lab-escalar-lienzo', { xmin: -4, xmax: 4, ymin: -4, ymax: 4, equal: true, height: 340, axes: 'center', xticks: 1 });
+    const panel = Viz.panel('#lab-escalar-panel');
+    const lec = panel.readouts([['u', '$\\mathbf{u}$'], ['v', '$\\mathbf{v}$'], ['d', '$\\mathbf{u}\\cdot\\mathbf{v}$'], ['nu', '$\\lVert\\mathbf{u}\\rVert$'], ['nv', '$\\lVert\\mathbf{v}\\rVert$'], ['c', 'Similitud coseno'], ['a', 'Ángulo']]);
+    const hu = p.handle({ x: 2, y: 1, color: 0, label: 'u', snap: 0.5, onDrag: pintar });
+    const hv = p.handle({ x: 1, y: 2, color: 1, label: 'v', snap: 0.5, onDrag: pintar });
+    function pintar() {
+      const u = [hu.x, hu.y], v = [hv.x, hv.y], d = dot(u, v), a = nrm(u), b = nrm(v);
+      lec.set('u', '(' + Curso.fmt(u[0], 3) + ', ' + Curso.fmt(u[1], 3) + ')');
+      lec.set('v', '(' + Curso.fmt(v[0], 3) + ', ' + Curso.fmt(v[1], 3) + ')');
+      lec.set('d', Curso.fmt(d, 4)); lec.set('nu', Curso.fmt(a, 4)); lec.set('nv', Curso.fmt(b, 4));
+      if (a > 0 && b > 0) { const c = Math.max(-1, Math.min(1, d / (a * b))); lec.set('c', Curso.fmt(c, 3)); lec.set('a', Curso.fmt(Math.acos(c) * 180 / Math.PI, 4) + '°'); }
+      else { lec.set('c', 'no definida (vector nulo)'); lec.set('a', '—'); }
+    }
+    p.draw = function (q) { q.arrow(0, 0, hu.x, hu.y, { color: 0, width: 2.5 }); q.arrow(0, 0, hv.x, hv.y, { color: 1, width: 2.5 }); };
+    pintar();
+  })();
+
+  (function () { // Lab 2
+    const casa = [[0, 0], [2, 0], [2, 1.5], [1, 2.5], [0, 1.5]];
+    let ang = 90;
+    const p = new Viz.Plot2D('#lab-rota-lienzo', { xmin: -3.5, xmax: 3.5, ymin: -3.5, ymax: 3.5, equal: true, height: 340, axes: 'center', xticks: 1 });
+    const panel = Viz.panel('#lab-rota-panel');
+    panel.slider({ label: 'Ángulo $\\theta$ (grados)', min: -180, max: 360, step: 15, value: ang, onInput: function (x) { ang = x; pintar(); } });
+    const lec = panel.readouts([['m', 'Matriz $R(\\theta)$'], ['p', 'Esquina (2, 1.5) girada'], ['n', 'Distancia al origen']]);
+    function R() { const t = ang * Math.PI / 180, c = Math.cos(t), s = Math.sin(t); return [[c, -s], [s, c]]; }
+    function limpio(x) { return Math.abs(x) < 1e-12 ? 0 : x; }
+    function aplicar(M, q) { return [M[0][0] * q[0] + M[0][1] * q[1], M[1][0] * q[0] + M[1][1] * q[1]]; }
+    function pintar() {
+      const M = R(), e = aplicar(M, [2, 1.5]);
+      lec.set('m', '[[' + Curso.fmt(limpio(M[0][0]), 3) + ', ' + Curso.fmt(limpio(M[0][1]), 3) + '], [' + Curso.fmt(limpio(M[1][0]), 3) + ', ' + Curso.fmt(limpio(M[1][1]), 3) + ']]');
+      lec.set('p', '(' + Curso.fmt(limpio(e[0]), 3) + ', ' + Curso.fmt(limpio(e[1]), 3) + ')');
+      lec.set('n', Curso.fmt(nrm(e), 4));
+      p.redraw();
+    }
+    p.draw = function (q) {
+      const M = R(), g = casa.map(function (c) { return aplicar(M, c); }), e = aplicar(M, [2, 1.5]);
+      q.polygon(casa, { color: 'gris', fill: 'gris', fillAlpha: 0.15 });
+      q.polygon(g, { color: 0, fill: 0, fillAlpha: 0.25, width: 2 });
+      q.point(2, 1.5, { color: 'gris' });
+      q.point(e[0], e[1], { color: 1, label: 'girada' });
+    };
+    pintar();
+  })();
+});
+</script>
+</body>
+</html>
