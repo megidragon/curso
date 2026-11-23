@@ -51,7 +51,9 @@ node _dev/test/probar.mjs --interactuar             # todas las páginas en Chro
 node _dev/test/probar.mjs --interactuar --servidor  # igual, a través del servidor con una BD temporal
 ```
 
-## Producción (fisica.morkuler.cloud)
+## Producción (cursos.morkuler.cloud)
+
+La web es una plataforma con varios cursos (ver `_dev/cursos/README.md`). El antiguo `fisica.morkuler.cloud` redirige a `https://cursos.morkuler.cloud`.
 
 - Servidor `root@2.25.0.205`, compartido con albion-gambling pero aislado: usuario `fisica`, carpeta `/opt/curso-fisica`, servicio systemd `curso-fisica` (puerto 3100, solo 127.0.0.1), sitio nginx `curso-fisica` y certificado Let's Encrypt propio (renovación automática con el temporizador `certbot-renew` del servidor).
 - La base de datos vive en `/opt/curso-fisica/datos/curso.db` y no se toca al desplegar.

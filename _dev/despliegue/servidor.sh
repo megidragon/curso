@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
-# Prepara el servidor para el curso en fisica.morkuler.cloud. Se puede repetir sin problemas.
+# Prepara el servidor para la plataforma de cursos en cursos.morkuler.cloud (el antiguo
+# fisica.morkuler.cloud redirige allí). Se puede repetir sin problemas.
 # Convive con albion-gambling sin tocar nada suyo: usuario, carpeta, puerto, servicio,
 # sitio de nginx y certificado propios. Solo reutiliza nginx, certbot y la carpeta del
 # desafío de Let's Encrypt (/var/www/acme), que el bloque :80 por defecto de Albion ya sirve.
 # Uso desde tu ordenador:  ssh root@2.25.0.205 'bash -s' < _dev/despliegue/servidor.sh
 set -euo pipefail
 
-DOMINIO=${DOMINIO:-fisica.morkuler.cloud}
+DOMINIO=${DOMINIO:-cursos.morkuler.cloud}
+ANTIGUO=fisica.morkuler.cloud   # dominio anterior: solo redirige a $DOMINIO
 APP_DIR=/opt/curso-fisica
 APP_USER=fisica
 PUERTO=3100
@@ -22,7 +24,7 @@ chmod 750 "$APP_DIR/datos"
 # 2) Servicio systemd
 cat > /etc/systemd/system/curso-fisica.service <<EOF
 [Unit]
-Description=Curso de fisica (fisica.morkuler.cloud)
+Description=Plataforma de cursos (cursos.morkuler.cloud)
 After=network-online.target
 Wants=network-online.target
 
@@ -54,6 +56,8 @@ if [ ! -f "/etc/letsencrypt/live/$DOMINIO/fullchain.pem" ]; then
   certbot certonly --non-interactive --agree-tos --register-unsafely-without-email \
     --webroot -w "$WEBROOT" -d "$DOMINIO" --cert-name "$DOMINIO"
 fi
+HAY_ANTIGUO=0
+[ -f "/etc/letsencrypt/live/$ANTIGUO/fullchain.pem" ] && HAY_ANTIGUO=1
 
 # 4) Sitio de nginx propio (solo para este nombre; los bloques por defecto siguen siendo de Albion)
 cat > "$NGINX_CONF" <<EOF
@@ -88,6 +92,30 @@ server {
     }
 }
 EOF
+if [ "$HAY_ANTIGUO" = 1 ]; then
+cat >> "$NGINX_CONF" <<EOF
+
+# Dominio anterior: redirige al nuevo conservando la ruta
+server {
+    listen 80;
+    listen [::]:80;
+    server_name $ANTIGUO;
+    location /.well-known/acme-challenge/ { root $WEBROOT; }
+    location / { return 301 https://$DOMINIO\$request_uri; }
+}
+
+server {
+    listen 443 ssl;
+    listen [::]:443 ssl;
+    http2 on;
+    server_name $ANTIGUO;
+    ssl_certificate /etc/letsencrypt/live/$ANTIGUO/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/$ANTIGUO/privkey.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    location / { return 301 https://$DOMINIO\$request_uri; }
+}
+EOF
+fi
 ln -sf "$NGINX_CONF" /etc/nginx/sites-enabled/curso-fisica
 nginx -t -q && systemctl reload nginx
 echo "Listo: https://$DOMINIO (servicio curso-fisica, puerto $PUERTO)"

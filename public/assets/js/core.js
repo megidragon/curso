@@ -446,14 +446,22 @@
   function iconoEstado(id) { return ICONOS[progreso.estado(id)].replace('<svg ', '<svg data-estado-id="' + id + '" '); }
 
   /* ---------- Construcción de la interfaz ---------- */
+  /** Páginas de la plataforma (catálogo, cuenta, cursos sin estructura) no cargan curso-data.js. */
+  const enCurso = DATA.fases.length > 0;
+  const PLATAFORMA = 'Aula Morkuler';
+  function inicioCurso() { return url(DATA.inicio || 'fisica.html'); }
+
   function construirTopbar() {
     const t = el('header', { class: 'topbar' });
     t.innerHTML =
-      '<button class="btn-icono menu-btn" aria-label="Abrir índice del curso">' + ICONOS.menu + '</button>' +
-      '<a class="marca" href="' + url('index.html') + '">' + ICONOS.logo + '<span class="txt">' + esc(DATA.tituloCorto || 'Curso') + '<small>Fundamentos → Física avanzada</small></span></a>' +
-      '<nav class="enlaces"><a href="' + url('index.html') + '">Inicio</a><a href="' + url('herramientas.html') + '">Herramientas</a><a href="' + url('examen.html') + '">Exámenes</a><a href="' + url('progreso.html') + '">Mi progreso</a></nav>' +
+      (enCurso ? '<button class="btn-icono menu-btn" aria-label="Abrir índice del curso">' + ICONOS.menu + '</button>' : '') +
+      (enCurso
+        ? '<a class="marca" href="' + inicioCurso() + '">' + ICONOS.logo + '<span class="txt">' + esc(DATA.tituloCorto || 'Curso') + '<small>' + PLATAFORMA + '</small></span></a>' +
+          '<nav class="enlaces"><a href="' + url('index.html') + '">Cursos</a><a href="' + url('herramientas.html') + '">Herramientas</a><a href="' + url('examen.html') + '">Exámenes</a><a href="' + url('progreso.html') + '">Mi progreso</a></nav>'
+        : '<a class="marca" href="' + url('index.html') + '">' + ICONOS.logo + '<span class="txt">' + PLATAFORMA + '<small>Cursos interactivos</small></span></a>' +
+          '<nav class="enlaces"><a href="' + url('index.html') + '">Cursos</a></nav>') +
       '<span class="espacio"></span>' +
-      '<div class="buscador">' + ICONOS.lupa + '<input type="search" placeholder="Buscar tema… (p. ej. «Fourier»)" aria-label="Buscar en el curso"><div class="resultados" role="listbox"></div></div>' +
+      (enCurso ? '<div class="buscador">' + ICONOS.lupa + '<input type="search" placeholder="Buscar tema… (p. ej. «Fourier»)" aria-label="Buscar en el curso"><div class="resultados" role="listbox"></div></div>' : '') +
       '<div class="usuario-zona"></div>' +
       '<button class="btn-icono tema-btn" aria-label="Cambiar tema claro/oscuro"></button>';
     document.body.insertBefore(t, document.body.firstChild);
@@ -461,8 +469,10 @@
     const pintarTema = function () { temaBtn.innerHTML = document.documentElement.getAttribute('data-tema') === 'oscuro' ? ICONOS.sol : ICONOS.luna; };
     pintarTema();
     temaBtn.addEventListener('click', function () { alternarTema(); pintarTema(); });
-    t.querySelector('.menu-btn').addEventListener('click', function () { document.body.classList.toggle('menu-abierto'); });
-    construirBuscador(t.querySelector('.buscador'));
+    if (enCurso) {
+      t.querySelector('.menu-btn').addEventListener('click', function () { document.body.classList.toggle('menu-abierto'); });
+      construirBuscador(t.querySelector('.buscador'));
+    }
     pintarUsuario();
     on('sesion', pintarUsuario);
   }
@@ -480,7 +490,8 @@
     const ini = (u.nombre || u.usuario).trim().charAt(0).toUpperCase();
     z.innerHTML = '<button class="usuario-btn" type="button" aria-haspopup="true" aria-expanded="false"><span class="avatar">' + esc(ini) + '</span><span class="u-nombre">' + esc(u.nombre) + '</span></button>' +
       '<div class="menu-usuario" role="menu"><div class="mu-cab"><strong>' + esc(u.nombre) + '</strong><span>@' + esc(u.usuario) + (u.rol === 'admin' ? ' · administrador' : '') + '</span></div>' +
-      '<a role="menuitem" href="' + url('progreso.html') + '">📈 Mi progreso e intentos</a>' +
+      '<a role="menuitem" href="' + url('index.html') + '">📚 Mis cursos</a>' +
+      '<a role="menuitem" href="' + url('progreso.html') + '">📈 Progreso en Física</a>' +
       (u.rol === 'admin' ? '<a role="menuitem" href="' + url('admin.html') + '">🛠 Administración</a>' : '') +
       '<a role="menuitem" href="' + url('cuenta.html') + '">⚙ Mi cuenta</a>' +
       '<button role="menuitem" type="button" class="mu-salir">↩ Cerrar sesión</button></div>';
@@ -609,8 +620,9 @@
     const cab = articulo.querySelector('.leccion-cabecera');
     if (cab) {
       const migas = el('div', { class: 'migas' });
-      migas.innerHTML = '<a href="' + url('index.html') + '">Inicio</a><span class="sep">›</span>' +
-        '<a href="' + url('index.html#fase-' + info.fase.n) + '">Fase ' + info.fase.n + '</a><span class="sep">›</span>' +
+      migas.innerHTML = '<a href="' + url('index.html') + '">Cursos</a><span class="sep">›</span>' +
+        '<a href="' + inicioCurso() + '">' + esc(DATA.tituloCorto || 'Curso') + '</a><span class="sep">›</span>' +
+        '<a href="' + inicioCurso() + '#fase-' + info.fase.n + '">Fase ' + info.fase.n + '</a><span class="sep">›</span>' +
         '<span>Módulo ' + info.modulo.id + ': ' + esc(info.modulo.titulo) + '</span>';
       cab.insertBefore(migas, cab.firstChild);
       if (!cab.querySelector('.etiqueta-id')) {
@@ -856,7 +868,7 @@
       if (pie && !document.querySelector('.pie-sitio')) {
         const f = el('footer', { class: 'pie-sitio' });
         const pintarPie = function () {
-          f.textContent = DATA.titulo + ' · Curso interactivo · ' + (servidor.usuario ? 'Progreso guardado en la cuenta de ' + servidor.usuario.nombre + '.' : 'Progreso guardado en este navegador' + (servidor.activo ? ' (inicia sesión para guardarlo en tu cuenta).' : '.'));
+          f.textContent = (enCurso ? DATA.titulo : PLATAFORMA) + ' · Curso interactivo · ' + (servidor.usuario ? 'Progreso guardado en la cuenta de ' + servidor.usuario.nombre + '.' : 'Progreso guardado en este navegador' + (servidor.activo ? ' (inicia sesión para guardarlo en tu cuenta).' : '.'));
         };
         pintarPie(); on('sesion', pintarPie);
         pie.appendChild(f);
@@ -890,6 +902,8 @@
     rutaQuiz: rutaQuiz,
     url: url,
     raiz: raiz,
+    enCurso: enCurso,
+    plataforma: PLATAFORMA,
     el: el,
     esc: esc,
     fmt: fmt,

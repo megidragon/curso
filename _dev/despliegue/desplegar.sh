@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Despliega el último commit en fisica.morkuler.cloud por SSH.
+# Despliega el último commit en cursos.morkuler.cloud por SSH.
 # Uso:  bash _dev/despliegue/desplegar.sh      (o DEPLOY_HOST=root@otra-ip bash …)
 # La primera vez, después de desplegar:  ssh root@2.25.0.205 'bash -s' < _dev/despliegue/servidor.sh
 set -euo pipefail
