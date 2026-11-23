@@ -9,8 +9,9 @@
 
 | Fase | Estado |
 |---|---|
-| 0 | Escrita y publicada en local (23-11-2026): 13 clases, sin revisión independiente |
-| 1–8 | Diseñadas, sin escribir |
+| 0 | Escrita y publicada (23-11-2026): 13 clases, sin revisión independiente |
+| 1 | Escrita y publicada en local (23-11-2026): 11 clases, sin revisión independiente |
+| 2–8 | Diseñadas, sin escribir |
 
 ## Reglas del contenido
 

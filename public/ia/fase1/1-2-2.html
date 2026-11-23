@@ -1,0 +1,580 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ia-1.2.2 Entropía cruzada · Redes neuronales e IA</title>
+<link rel="stylesheet" href="../../assets/css/curso.css">
+<script src="../../assets/js/cursos/ia-data.js"></script>
+<script src="../../assets/js/core.js"></script>
+<script src="../../assets/js/num.js"></script>
+<script src="../../assets/js/viz.js"></script>
+<script src="../../assets/js/quiz.js"></script>
+<script src="../../assets/quiz/ia/1-2-2.js"></script>
+</head>
+<body data-id="ia-1.2.2" data-root="../..">
+<main class="contenido">
+<article class="ancho leccion">
+  <header class="leccion-cabecera">
+    <h1>Entropía cruzada: la pérdida de los clasificadores</h1>
+    <p class="subtitulo">En una frase: cómo se castiga a un modelo que estaba muy seguro y se equivocó, y cómo esa pérdida nos deja entrenar la regresión logística con descenso de gradiente.</p>
+    <div class="chips"><span class="chip">⏱ 3 h</span><span class="chip">Nivel: medio</span><span class="chip">Necesitas: <a href="1-2-1.html">ia-1.2.1</a> (regresión logística), <a href="1-1-2.html">ia-1.1.2</a> (descenso de gradiente), <a href="../fase0/0-2-4.html">ia-0.2.4</a> (regla de la cadena), <a href="../fase0/0-2-2.html">ia-0.2.2</a> (logaritmo)</span></div>
+  </header>
+  <section class="objetivos"><h2>Al terminar sabrás</h2><ul>
+    <li>Explicar por qué el error cuadrático no es una buena pérdida para un clasificador.</li>
+    <li>Calcular a mano la verosimilitud y la entropía cruzada binaria de unos pocos ejemplos.</li>
+    <li>Deducir, paso a paso con la regla de la cadena, el gradiente de la entropía cruzada respecto a los pesos.</li>
+    <li>Programar con NumPy el entrenamiento completo de una regresión logística y comprobarlo con scikit-learn.</li>
+  </ul></section>
+
+  <section class="etapa" id="para-que" data-corto="¿Para qué?"><h2>¿Para qué sirve?</h2>
+    <p>En <a href="1-2-1.html">ia-1.2.1</a> tenías 60 alumnos (inventados) con sus horas de estudio, sus horas de sueño y si aprobaron. Elegimos a mano unos pesos que acertaban con el 83 % y dejamos que scikit-learn encontrara otros. Ahora queremos hacerlo <strong>nosotros</strong>: que el ordenador parta de unos pesos que no saben nada y los vaya corrigiendo hasta encontrar los mejores, como hizo la recta de <a href="1-1-2.html">ia-1.1.2</a>.</p>
+    <p>Para eso falta una pieza: una <strong>nota</strong> que diga lo mal que lo hace el modelo, y que se pueda bajar con el descenso de gradiente. Hay una pregunta más pequeña que nos guiará: dos hombres del tiempo anuncian la lluvia de mañana, uno con un 60 % y el otro con un 99 %. No llueve. <strong>¿Quién se ha equivocado más, y cuánto?</strong> La respuesta a esa pregunta es la pérdida que usan casi todos los clasificadores, incluidas las redes neuronales que verás después.</p>
+  </section>
+
+  <section class="etapa" id="idea" data-corto="La idea"><h2>La idea, sin fórmulas</h2>
+    <p>Imagina que cada día pagas una multa según lo que anunciaste. Si dijiste lluvia con un 99 % y llueve, la multa es casi cero. Si sale el sol, debe ser enorme: estabas muy seguro y te equivocaste. Si dijiste 60 %, la multa es moderada en los dos casos. Lo justo es que la multa dependa de <em>la probabilidad que diste a lo que ocurrió</em>: cuanto más baja, más multa, y sin límite si diste probabilidad cero a algo que pasó.</p>
+    <p>La función que hace exactamente eso es el logaritmo cambiado de signo, $-\ln q$, donde $q$ es la probabilidad que diste a lo ocurrido. Con $q = 1$ la multa es 0; con $q = 0.5$, 0.693; con $q = 0.01$, 4.6. Promediada sobre todos los ejemplos, esa multa se llama <strong>entropía cruzada</strong>.</p>
+
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Pérdida</span></div>
+      <p><strong>Qué es:</strong> un número que mide lo mal que lo hace un modelo con unos pesos dados; entrenar es buscar los pesos que la hacen mínima (lo viste con el error cuadrático medio en <a href="1-1-2.html">ia-1.1.2</a>). <strong>Ejemplo:</strong> una pérdida de 0 significa que el modelo acierta con total seguridad. <strong>Por qué importa aquí:</strong> necesitamos una pérdida pensada para probabilidades.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Verosimilitud</span></div>
+      <p><strong>Qué es:</strong> la probabilidad que daba el modelo a lo que de verdad ocurrió, multiplicada para todos los ejemplos. <strong>Ejemplo:</strong> si para dos días el modelo dio 0.9 a lo que pasó el primero y 0.8 a lo que pasó el segundo, la verosimilitud es $0.9 \cdot 0.8 = 0.72$. <strong>Por qué importa aquí:</strong> un buen modelo es el que hace más verosímiles los datos, y de ahí sale la entropía cruzada.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Logaritmo neperiano</span></div>
+      <p><strong>Qué es:</strong> el logaritmo en base $e$, $\ln$, que deshace la exponencial y convierte productos en sumas: $\ln(a \cdot b) = \ln a + \ln b$ (lo viste en <a href="../fase0/0-2-2.html">ia-0.2.2</a>). <strong>Ejemplo:</strong> $\ln 1 = 0$ y $\ln 0.5 \approx -0.693$; el logaritmo de un número entre 0 y 1 es negativo. <strong>Por qué importa aquí:</strong> la pérdida es un logaritmo cambiado de signo, y en Python es <code>np.log</code>.</p></div>
+
+    <figure class="figura"><div id="fig-multas"></div><figcaption>La «multa» por ejemplo según la probabilidad $q$ que el modelo dio a lo que ocurrió. Entropía cruzada $-\ln q$ (azul): crece sin límite cuando $q$ se acerca a 0. Error cuadrático $(1-q)^2$ (naranja): nunca pasa de 1, aunque el modelo se equivoque con total seguridad.</figcaption></figure>
+
+    <h3>Un ejemplo diminuto, a mano</h3>
+    <p>Cuatro alumnos. Lo que pasó: aprobó, suspendió, aprobó, suspendió ($y = 1, 0, 1, 0$). El modelo dio a «aprueba» las probabilidades 0.9, 0.2, 0.7 y 0.6.</p>
+    <ul>
+      <li>Probabilidad dada a lo que ocurrió: al primero 0.9 (aprobó); al segundo $1 - 0.2 = 0.8$ (suspendió); al tercero 0.7; al cuarto $1 - 0.6 = 0.4$.</li>
+      <li>Multas: $-\ln 0.9 = 0.105$, $-\ln 0.8 = 0.223$, $-\ln 0.7 = 0.357$, $-\ln 0.4 = 0.916$.</li>
+      <li>Media: $(0.105 + 0.223 + 0.357 + 0.916)/4 \approx 0.400$.</li>
+    </ul>
+    <p>El cuarto alumno, el que el modelo daba por aprobado con un 60 % y suspendió, se lleva más de la mitad de la multa total. El bloque 1 repite esta cuenta.</p>
+  </section>
+
+  <section class="etapa" id="paso-a-paso" data-corto="Paso a paso"><h2>Paso a paso</h2>
+    <h3 id="s31">3.1 Por qué el error cuadrático no es buena idea aquí</h3>
+    <p><strong>La pregunta:</strong> ¿por qué no usar el error cuadrático medio de <a href="1-1-1.html">ia-1.1.1</a>, que ya conocemos, entre la probabilidad $p$ y la etiqueta $y$ (0 o 1)? Hay dos razones.</p>
+    <p><strong>Primera: castiga poco al que se equivoca con mucha seguridad.</strong> Si la verdad es $y = 1$ y el modelo dio $p = 0.001$, el error cuadrático es $(1 - 0.001)^2 \approx 0.998$, casi lo mismo que con $p = 0.1$, que da 0.81. La entropía cruzada distingue mucho mejor: $-\ln 0.001 \approx 6.91$ frente a $-\ln 0.1 \approx 2.30$ (bloque 4).</p>
+    <p><strong>Segunda: con la sigmoide, el error cuadrático deja de empujar justo cuando más falta hace.</strong> El descenso de gradiente corrige los pesos en proporción a la pendiente de la pérdida. Por la regla de la cadena (<a href="../fase0/0-2-4.html">ia-0.2.4</a>), la pendiente del error cuadrático respecto a la puntuación $z$ es $2(p - y)\cdot p(1-p)$, donde $p(1-p)$ es la derivada de la sigmoide (la deducimos en 3.5). Si el modelo está muy equivocado, $p$ está cerca de 0 y ese factor $p(1-p)$ es diminuto. Con $z = -7$ y $y = 1$: $p \approx 0.00091$ y la pendiente es solo $-0.0018$ (bloque 5). Con la entropía cruzada, en cambio, la pendiente es $p - y \approx -0.999$: un empujón fuerte en la dirección correcta.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: si $y = 1$ y $p = 0.5$, ¿cuánto vale cada pérdida?</summary><div><p>Error cuadrático: $(1 - 0.5)^2 = 0.25$. Entropía cruzada: $-\ln 0.5 \approx 0.693$. Son los valores de la primera línea del bloque 4.</p></div></details>
+
+    <h3 id="s32">3.2 La verosimilitud: qué probabilidad daba el modelo a lo que ocurrió</h3>
+    <p><strong>La pregunta:</strong> ¿cómo medimos, con un solo número, si unas probabilidades son buenas? Una idea natural: un buen modelo es el que, mirado desde antes, consideraba <em>probable</em> lo que acabó pasando. Si suponemos que los ejemplos son independientes entre sí (lo que le pasa a un alumno no cambia lo que le pasa a otro), la probabilidad de que ocurra todo lo observado es el producto de las probabilidades de cada ejemplo (como en <a href="../fase0/0-2-5.html">ia-0.2.5</a>).</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Máxima verosimilitud</span></div>
+      <div class="ff-formula">$$\mathcal{L}(\vb{w}, b) = \prod_{i=1}^{n} p_i^{\,y_i}\,(1 - p_i)^{\,1 - y_i}$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>La verosimilitud de unos pesos: la probabilidad que el modelo con esos pesos asigna a todas las etiquetas observadas a la vez. El método de máxima verosimilitud elige los pesos que la hacen más grande.</dd>
+        <dt>Cada símbolo</dt><dd>$\mathcal{L}$ es la verosimilitud, entre 0 y 1. $\prod$ significa «multiplicar para todos los $i$». $n$ es el número de ejemplos. $y_i$ es la etiqueta del ejemplo $i$ (0 o 1). $p_i = \sigma(\vb{w}\cdot\vb{x}_i + b)$ es la probabilidad de clase 1 que da el modelo a ese ejemplo. El truco de los exponentes elige el factor correcto: si $y_i = 1$, queda $p_i^1 (1-p_i)^0 = p_i$; si $y_i = 0$, queda $1 - p_i$.</dd>
+        <dt>Cómo trabaja</dt><dd>Con los cuatro alumnos de la sección 2: $0.9 \cdot 0.8 \cdot 0.7 \cdot 0.4 = 0.2016$. Si el modelo acertara todo con total seguridad, cada factor valdría 1 y $\mathcal{L} = 1$. Si diera probabilidad 0 a una sola cosa que ocurrió, $\mathcal{L} = 0$.</dd>
+        <dt>En Python</dt><dd><code>np.prod(np.where(y == 1, p, 1 - p))</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Es el criterio del que sale la entropía cruzada: maximizar la verosimilitud equivale a minimizar la entropía cruzada (3.3).</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Máxima_verosimilitud" target="_blank" rel="noopener">Máxima verosimilitud en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <details class="pista"><summary>Comprueba que lo has entendido: dos alumnos, $y = (1, 1)$, $p = (0.5, 0.5)$. ¿Verosimilitud?</summary><div><p>$0.5 \cdot 0.5 = 0.25$.</p></div></details>
+
+    <h3 id="s33">3.3 Del producto a la suma: el logaritmo cambiado de signo</h3>
+    <p><strong>La pregunta:</strong> ¿por qué no maximizamos directamente la verosimilitud? Por dos problemas prácticos. Con muchos ejemplos, el producto de cientos de números menores que 1 se hace tan pequeño que el ordenador lo redondea a 0 (el desbordamiento por abajo de <a href="../fase0/0-2-2.html">ia-0.2.2</a>). Y derivar un producto largo es incómodo.</p>
+    <p>El logaritmo arregla las dos cosas: convierte el producto en una suma, $\ln(a\cdot b\cdot c) = \ln a + \ln b + \ln c$, y como siempre sube, los pesos que hacen máxima la verosimilitud hacen máximo también su logaritmo. Para tener algo que <em>minimizar</em>, como cualquier pérdida, le cambiamos el signo; y para que no dependa del número de ejemplos, dividimos entre $n$.</p>
+    <p><strong>Cálculo a mano.</strong> $\ln 0.2016 \approx -1.6015$; cambiado de signo y dividido entre 4: $1.6015/4 \approx 0.400$. Es exactamente la media de las cuatro multas de la sección 2 (el bloque 2 lo comprueba).</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: si la verosimilitud de dos ejemplos es 0.25, ¿cuánto vale la pérdida media?</summary><div><p>$-\ln(0.25)/2 = 1.386/2 \approx 0.693$, que es $-\ln 0.5$: cada ejemplo aporta lo mismo.</p></div></details>
+
+    <h3 id="s34">3.4 La entropía cruzada binaria</h3>
+    <p>Escribiendo el logaritmo de la verosimilitud término a término, con el truco de los exponentes ($\ln p^{y} = y \ln p$), sale la fórmula que se usa en la práctica.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Entropía cruzada binaria</span></div>
+      <div class="ff-formula">$$L(\vb{w}, b) = -\frac{1}{n}\sum_{i=1}^{n}\Big[\,y_i \ln p_i + (1 - y_i)\ln(1 - p_i)\,\Big]$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>La pérdida de un clasificador de dos clases: la media de $-\ln$(probabilidad dada a lo que ocurrió). También se llama pérdida logarítmica (<em>log loss</em>). En teoría de la información, la entropía cruzada mide el coste de describir lo que ocurre usando una distribución de probabilidad que no es la verdadera.</dd>
+        <dt>Cada símbolo</dt><dd>$L$ es la pérdida, de 0 a infinito. $n$, $y_i$ y $p_i$ como en la ficha anterior. $\ln$ es el logaritmo neperiano. De los dos sumandos del corchete solo uno sobrevive en cada ejemplo: si $y_i = 1$, el segundo se multiplica por 0; si $y_i = 0$, el primero.</dd>
+        <dt>Cómo trabaja</dt><dd>Con los cuatro alumnos: $-\frac{1}{4}[\ln 0.9 + \ln 0.8 + \ln 0.7 + \ln 0.4] = -\frac14(-0.105 - 0.223 - 0.357 - 0.916) \approx 0.400$. Un modelo que dijera 0.5 a todo tendría $-\ln 0.5 \approx 0.693$, la pérdida de «no saber nada». Si $p_i$ es exactamente 0 cuando $y_i = 1$, la pérdida es infinita.</dd>
+        <dt>En Python</dt><dd><code>-np.mean(y * np.log(p) + (1 - y) * np.log(1 - p))</code>, o <code>sklearn.metrics.log_loss(y, p)</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Es la pérdida que el descenso de gradiente hará bajar para entrenar la regresión logística.</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Entropía_cruzada" target="_blank" rel="noopener">Entropía cruzada en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <p><strong>Los dos hombres del tiempo.</strong> No llueve, así que la probabilidad que dio cada uno a lo que ocurrió es $1 - 0.6 = 0.4$ para el prudente y $1 - 0.99 = 0.01$ para el temerario. Multas: $-\ln 0.4 \approx 0.916$ y $-\ln 0.01 \approx 4.605$. El temerario paga cinco veces más. Si hubiera llovido, el temerario pagaría 0.010 y el prudente 0.511: acertar con seguridad sale barato, fallar con seguridad sale carísimo (bloque 3).</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: un ejemplo con $y = 0$ y $p = 0.9$. ¿Su pérdida?</summary><div><p>Solo cuenta el segundo término: $-\ln(1 - 0.9) = -\ln 0.1 \approx 2.303$.</p></div></details>
+
+    <h3 id="s35">3.5 El gradiente, deducido paso a paso</h3>
+    <p><strong>La pregunta:</strong> para bajar la pérdida con el descenso de gradiente necesitamos su derivada respecto a cada peso. Lo hacemos para un solo ejemplo, con pérdida $\ell = -[y \ln p + (1-y)\ln(1-p)]$, donde $p = \sigma(z)$ y $z = w_1 x_1 + \dots + w_n x_n + b$. La pérdida depende de los pesos a través de una cadena: <em>pesos → z → p → ℓ</em>. La regla de la cadena de <a href="../fase0/0-2-4.html">ia-0.2.4</a> dice que la derivada total es el producto de las derivadas de cada eslabón.</p>
+    <div class="derivacion" data-revelar>
+      <div class="der-titulo">Deducción del gradiente de la entropía cruzada</div>
+      <div class="paso"><p><strong>Eslabón 1: de $p$ a $\ell$.</strong> La derivada de $\ln p$ es $1/p$, y la de $\ln(1-p)$ es $-1/(1-p)$ (por la regla de la cadena: la derivada de $1 - p$ es $-1$). Así:$$\frac{\partial \ell}{\partial p} = -\frac{y}{p} + \frac{1-y}{1-p}.$$</p></div>
+      <div class="paso"><p><strong>Eslabón 2: de $z$ a $p$ (la derivada de la sigmoide).</strong> Escribimos $\sigma(z) = (1 + e^{-z})^{-1}$. La derivada de $u^{-1}$ es $-u^{-2}$, y la de $u = 1 + e^{-z}$ es $-e^{-z}$. Multiplicando:$$\sigma'(z) = \frac{e^{-z}}{(1+e^{-z})^2} = \frac{1}{1+e^{-z}}\cdot\frac{e^{-z}}{1+e^{-z}} = \sigma(z)\,\big(1 - \sigma(z)\big) = p\,(1-p).$$</p><p class="por-que">El segundo factor es $1 - \sigma(z)$, porque $1 - \frac{1}{1+e^{-z}} = \frac{1 + e^{-z} - 1}{1+e^{-z}} = \frac{e^{-z}}{1+e^{-z}}$.</p></div>
+      <div class="paso"><p><strong>Juntamos los dos eslabones.</strong>$$\frac{\partial \ell}{\partial z} = \left(-\frac{y}{p} + \frac{1-y}{1-p}\right) p(1-p) = -y(1-p) + (1-y)\,p = -y + yp + p - yp = p - y.$$</p><p class="por-que">Al multiplicar, el $p$ del denominador del primer término se cancela con el $p$ de $p(1-p)$, y el $1-p$ del segundo con el $1-p$. Los términos $yp$ se anulan entre sí.</p></div>
+      <div class="paso"><p><strong>Eslabón 3: de los pesos a $z$.</strong> Como $z = w_1x_1 + \dots + w_nx_n + b$, la derivada de $z$ respecto a $w_j$ es $x_j$, y respecto a $b$ es 1. Por tanto:$$\frac{\partial \ell}{\partial w_j} = (p - y)\,x_j, \qquad \frac{\partial \ell}{\partial b} = p - y.$$</p></div>
+      <div class="paso"><p><strong>Media sobre los $n$ ejemplos.</strong> La pérdida $L$ es la media de las $\ell_i$, y la derivada de una media es la media de las derivadas:$$\frac{\partial L}{\partial w_j} = \frac{1}{n}\sum_{i=1}^{n}(p_i - y_i)\,x_{ij}, \qquad \frac{\partial L}{\partial b} = \frac{1}{n}\sum_{i=1}^{n}(p_i - y_i).$$</p><p class="por-que">En forma de matrices, con $X$ la tabla de datos (una fila por ejemplo): $\nabla_{\vb{w}} L = X^{\mathsf T}(\vb{p} - \vb{y})/n$, usando la multiplicación de matrices de <a href="../fase0/0-2-1.html">ia-0.2.1</a>.</p></div>
+    </div>
+    <p>El resultado es sorprendentemente sencillo: <strong>(predicción − verdad) × entrada</strong>. Es la misma forma que el gradiente del error cuadrático medio de la regresión lineal en <a href="1-1-2.html">ia-1.1.2</a>, $\frac{2}{n}\sum(\hat y_i - y_i)x_i$, salvo el factor 2 y que aquí la «predicción» es la probabilidad $p_i$. El factor $p(1-p)$ que frenaba al error cuadrático se canceló en el paso 3.</p>
+    <p><strong>Cálculo a mano.</strong> Un solo alumno con $x = 2$ horas que aprobó ($y = 1$), y un modelo con $w = 0$, $b = 0$. Entonces $z = 0$, $p = 0.5$, y el gradiente es $\partial\ell/\partial w = (0.5 - 1)\cdot 2 = -1$ y $\partial\ell/\partial b = -0.5$. Con tasa de aprendizaje 0.1, un paso de descenso da $w = 0 - 0.1\cdot(-1) = 0.1$ y $b = 0 - 0.1 \cdot (-0.5) = 0.05$. La nueva probabilidad es $\sigma(0.1\cdot 2 + 0.05) = \sigma(0.25) \approx 0.562$: ha subido hacia el 1 correcto.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: si el modelo ya acierta con total seguridad ($p = y$), ¿cuánto vale el gradiente?</summary><div><p>$p - y = 0$, así que el gradiente es 0 y los pesos no cambian: no hay nada que corregir.</p></div></details>
+
+    <h3 id="s36">3.6 El bucle de entrenamiento</h3>
+    <p>Con el gradiente en la mano, el entrenamiento es el mismo bucle de tres pasos de <a href="1-1-2.html">ia-1.1.2</a>, repetido durante muchas épocas (una época es una pasada por todos los datos):</p>
+    <ol>
+      <li><strong>Predecir:</strong> $\vb{p} = \sigma(X\vb{w} + b)$.</li>
+      <li><strong>Medir:</strong> la entropía cruzada $L$, para vigilar que baja.</li>
+      <li><strong>Corregir:</strong> $\vb{w} \leftarrow \vb{w} - \eta\, X^{\mathsf T}(\vb{p} - \vb{y})/n$ y $b \leftarrow b - \eta\,\overline{(\vb{p}-\vb{y})}$, donde $\eta$ (eta) es la tasa de aprendizaje.</li>
+    </ol>
+    <p>Antes de fiarnos del gradiente, el bloque 6 lo comprueba con diferencias finitas (<a href="../fase0/0-2-3.html">ia-0.2.3</a>): mover un peso un poquito y ver cuánto cambia la pérdida.</p>
+  </section>
+
+  <section class="etapa" id="python" data-corto="Python"><h2>Hazlo en Python</h2>
+    <p>El código completo de la clase está en <a href="../codigo/1-2-2.py" download>1-2-2.py</a>. Los bloques comparten variables: ejecútalos en orden.</p>
+    <div class="bloque-py" data-bloque="1" data-titulo="La pérdida de cuatro ejemplos, a mano">
+      <p>Los cuatro alumnos de la sección 2. <code>np.where(y == 1, p, 1 - p)</code> elige, para cada ejemplo, <code>p</code> si la etiqueta es 1 y <code>1 - p</code> si es 0: la probabilidad dada a lo que ocurrió.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import numpy as np
+
+y = np.array([1, 0, 1, 0])                     # forma: (4,)  lo que de verdad pasó
+p = np.array([0.9, 0.2, 0.7, 0.6])             # forma: (4,)  probabilidad de «1» que dio el modelo
+prob_acierto = np.where(y == 1, p, 1 - p)      # probabilidad que dio a lo que ocurrió
+perdidas = -np.log(prob_acierto)               # una pérdida por ejemplo
+print('prob. de lo ocurrido:', prob_acierto)
+print('pérdidas:', np.round(perdidas, 4))
+print('entropía cruzada media:', round(perdidas.mean(), 4))</code></pre>
+<pre class="salida">prob. de lo ocurrido: [0.9 0.8 0.7 0.4]
+pérdidas: [0.1054 0.2231 0.3567 0.9163]
+entropía cruzada media: 0.4004</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> las cuatro multas y su media, 0.4004, coinciden con la cuenta a mano. La del cuarto alumno, 0.9163, es la mayor.</p>
+    </div>
+    <div class="bloque-py" data-bloque="2" data-titulo="La misma cuenta con la fórmula y con scikit-learn">
+      <p>Calculamos la pérdida con la fórmula de la ficha y con <code>log_loss</code> de scikit-learn, que recibe las etiquetas y las probabilidades de la clase 1. También comprobamos que $-\ln(\text{verosimilitud})/n$ da lo mismo.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>from sklearn.metrics import log_loss
+
+ec = -np.mean(y * np.log(p) + (1 - y) * np.log(1 - p))   # fórmula de la ficha
+print(round(ec, 4), round(log_loss(y, p), 4))
+print('verosimilitud:', np.prod(prob_acierto).round(4))
+print('-log(verosimilitud)/4:', round(-np.log(np.prod(prob_acierto)) / 4, 4))</code></pre>
+<pre class="salida">0.4004 0.4004
+verosimilitud: 0.2016
+-log(verosimilitud)/4: 0.4004</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> las tres formas dan 0.4004. La verosimilitud de los cuatro ejemplos es 0.2016, como en la ficha.</p>
+    </div>
+    <div class="bloque-py" data-bloque="3" data-titulo="El prudente y el temerario">
+      <p>Los dos hombres del tiempo, en los dos casos posibles.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>prudente, temerario = 0.6, 0.99                # probabilidad de lluvia que anuncia cada uno
+for llueve in [1, 0]:
+    for nombre, q in [('prudente', prudente), ('temerario', temerario)]:
+        prob = q if llueve else 1 - q
+        print('llueve' if llueve else 'no llueve', nombre, '-&gt; pérdida', round(-np.log(prob), 3))</code></pre>
+<pre class="salida">llueve prudente -&gt; pérdida 0.511
+llueve temerario -&gt; pérdida 0.01
+no llueve prudente -&gt; pérdida 0.916
+no llueve temerario -&gt; pérdida 4.605</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> si llueve, el temerario gana (0.01 frente a 0.511); si no llueve, pierde por mucho (4.605 frente a 0.916). La pérdida premia la seguridad solo cuando está justificada.</p>
+    </div>
+    <div class="bloque-py" data-bloque="4" data-titulo="Error cuadrático frente a entropía cruzada">
+      <p>Dibujamos las dos multas para un ejemplo con $y = 1$, según la probabilidad $p$ que le dio el modelo, y las evaluamos en tres puntos.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import matplotlib.pyplot as plt
+
+q = np.linspace(0.001, 0.999, 300)             # probabilidad que el modelo da a «1»
+plt.figure(figsize=(6, 3.4))
+plt.plot(q, -np.log(q), label='entropía cruzada  −log(p)')
+plt.plot(q, (1 - q) ** 2, label='error cuadrático  (1 − p)²')
+plt.xlabel('probabilidad p que el modelo da a la clase verdadera (y = 1)')
+plt.ylabel('pérdida'); plt.ylim(0, 5); plt.legend(); plt.show()
+for pv in [0.5, 0.1, 0.001]:
+    print('p =', pv, ' EC:', round(-np.log(pv), 3), ' cuadrático:', round((1 - pv) ** 2, 3))</code></pre>
+<pre class="salida">p = 0.5  EC: 0.693  cuadrático: 0.25
+p = 0.1  EC: 2.303  cuadrático: 0.81
+p = 0.001  EC: 6.908  cuadrático: 0.998</pre>
+<figure class="salida-fig"><img src="../img/1-2-2-b4-1.png" alt="Gráfica que produce el bloque 4: Error cuadrático frente a entropía cruzada" width="660" height="374" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> al pasar de $p = 0.1$ a $p = 0.001$, el error cuadrático apenas cambia (de 0.81 a 0.998), mientras que la entropía cruzada se triplica (de 2.303 a 6.908).</p>
+    </div>
+    <div class="bloque-py" data-bloque="5" data-titulo="El empujón que da cada pérdida a un modelo muy equivocado">
+      <p>Un ejemplo con $y = 1$ al que el modelo da una puntuación de −7. Calculamos la pendiente de cada pérdida respecto a $z$, con las fórmulas de las secciones 3.1 y 3.5.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def sigmoide(z):
+    return 1 / (1 + np.exp(-z))
+
+z = -7.0                                       # puntuación muy negativa, pero la verdad es y = 1
+pz = sigmoide(z)
+grad_cuad = 2 * (pz - 1) * pz * (1 - pz)       # derivada de (p − y)² respecto a z
+grad_ec = pz - 1                               # derivada de la entropía cruzada respecto a z
+print('p =', round(pz, 5))
+print('gradiente cuadrático:', round(grad_cuad, 5))
+print('gradiente entropía cruzada:', round(grad_ec, 5))</code></pre>
+<pre class="salida">p = 0.00091
+gradiente cuadrático: -0.00182
+gradiente entropía cruzada: -0.99909</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> con el error cuadrático, la pendiente es −0.00182: el descenso de gradiente apenas movería los pesos. Con la entropía cruzada es −0.99909, unas 550 veces mayor.</p>
+    </div>
+    <div class="bloque-py" data-bloque="6" data-titulo="Comprobar el gradiente deducido con diferencias finitas">
+      <p>Recreamos los 60 alumnos inventados de <a href="1-2-1.html">ia-1.2.1</a> (misma semilla, mismos datos). <code>np.column_stack</code> pone los dos arrays como columnas de una tabla de forma (60, 2). Calculamos el gradiente con la fórmula y con diferencias centrales, $(L(w+h) - L(w-h))/(2h)$, en un punto cualquiera.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>rng = np.random.default_rng(2)
+estudio = np.round(rng.uniform(0, 10, 60), 1)  # forma: (60,)
+sueno = np.round(rng.uniform(4, 9, 60), 1)     # forma: (60,)
+yv = (rng.uniform(0, 1, 60) &lt; sigmoide(1.0 * estudio + 1.5 * sueno - 14)).astype(int)
+X = np.column_stack([estudio, sueno])          # forma: (60, 2)
+
+def perdida(w, b):
+    pr = sigmoide(X @ w + b)                   # forma: (60,)
+    return -np.mean(yv * np.log(pr) + (1 - yv) * np.log(1 - pr))
+
+w0, b0 = np.array([0.5, 0.5]), -5.0
+pr = sigmoide(X @ w0 + b0)
+grad_w = X.T @ (pr - yv) / len(yv)             # forma: (2,)  fórmula deducida
+grad_b = np.mean(pr - yv)
+h = 1e-6                                       # paso pequeño de las diferencias finitas
+num_w = [(perdida(w0 + d, b0) - perdida(w0 - d, b0)) / (2 * h) for d in ([h, 0], [0, h])]
+num_b = (perdida(w0, b0 + h) - perdida(w0, b0 - h)) / (2 * h)
+print('fórmula: ', np.round(grad_w, 5), round(grad_b, 5))
+print('numérico:', np.round(num_w, 5), round(num_b, 5))</code></pre>
+<pre class="salida">fórmula:  [0.23868 0.61696] 0.10325
+numérico: [0.23868 0.61696] 0.10325</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> los tres números coinciden en cinco decimales: la deducción es correcta.</p>
+    </div>
+    <div class="bloque-py" data-bloque="7" data-titulo="Entrenar la regresión logística con descenso de gradiente">
+      <p>El bucle de la sección 3.6: pesos a cero, tasa 0.2 y 20 000 épocas (tarda menos de un segundo). Guardamos la pérdida de cada época y los pesos en cuatro momentos para dibujar luego la frontera.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>w, b = np.zeros(2), 0.0                        # el modelo empieza sin saber nada
+tasa, epocas = 0.2, 20000
+historia, fronteras = [], {}
+for epoca in range(epocas):
+    pr = sigmoide(X @ w + b)                   # 1. predecir
+    historia.append(-np.mean(yv * np.log(pr) + (1 - yv) * np.log(1 - pr)))   # 2. medir
+    w = w - tasa * X.T @ (pr - yv) / len(yv)   # 3. corregir los pesos
+    b = b - tasa * np.mean(pr - yv)
+    if epoca in (10, 100, 1000, 19999):
+        fronteras[epoca] = (w.copy(), b)
+for e in [0, 10, 100, 1000, 19999]:
+    print('época', e, ' pérdida', round(historia[e], 4))
+print('w =', np.round(w, 3), ' b =', round(b, 3))</code></pre>
+<pre class="salida">época 0  pérdida 0.6931
+época 10  pérdida 0.6828
+época 100  pérdida 0.554
+época 1000  pérdida 0.3258
+época 19999  pérdida 0.2891
+w = [1.212 0.934]  b = -11.988</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la pérdida empieza en 0.6931, que es $-\ln 0.5$ (con pesos cero el modelo dice 0.5 a todo), y baja hasta 0.2891. Los pesos finales son $w \approx (1.212, 0.934)$ y $b \approx -11.988$.</p>
+    </div>
+    <div class="bloque-py" data-bloque="8" data-titulo="Curva de pérdida y evolución de la frontera">
+      <p>A la izquierda, la pérdida frente a la época (en escala logarítmica, para ver el principio y el final a la vez). A la derecha, la frontera en las épocas 10, 100, 1 000 y 19 999.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>fig, ejes = plt.subplots(1, 2, figsize=(10, 3.8))
+ejes[0].plot(historia); ejes[0].set_xscale('log')
+ejes[0].set_xlabel('época (escala logarítmica)'); ejes[0].set_ylabel('entropía cruzada')
+ejes[1].scatter(estudio, sueno, c=yv, cmap='coolwarm', edgecolors='k')
+xs = np.array([0, 10])
+for e, (we, be) in fronteras.items():
+    ejes[1].plot(xs, -(we[0] * xs + be) / we[1], label='época ' + str(e))
+ejes[1].set_ylim(4, 9); ejes[1].set_xlabel('horas de estudio'); ejes[1].set_ylabel('horas de sueño')
+ejes[1].legend(fontsize=8); plt.show()
+print('acierto:', np.mean((sigmoide(X @ w + b) &gt;= 0.5) == yv))</code></pre>
+<pre class="salida">acierto: 0.85</pre>
+<figure class="salida-fig"><img src="../img/1-2-2-b8-1.png" alt="Gráfica que produce el bloque 8: Curva de pérdida y evolución de la frontera" width="1100" height="418" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la pérdida baja deprisa al principio y luego muy despacio. La frontera se va colocando entre aprobados y suspensos. El acierto final es 0.85, mejor que el 0.833 de los pesos a mano.</p>
+    </div>
+    <div class="bloque-py" data-bloque="9" data-titulo="Comprobación con scikit-learn">
+      <p>Entrenamos <code>LogisticRegression(C=np.inf)</code> (sin regularización, como en <a href="1-2-1.html">ia-1.2.1</a>) y comparamos pesos y pérdida.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>from sklearn.linear_model import LogisticRegression
+
+modelo = LogisticRegression(C=np.inf).fit(X, yv)   # sin regularización
+print('scikit-learn: w =', np.round(modelo.coef_[0], 3), ' b =', round(modelo.intercept_[0], 3))
+print('pérdida scikit-learn:', round(log_loss(yv, modelo.predict_proba(X)[:, 1]), 5))
+print('pérdida nuestra:     ', round(historia[-1], 5))</code></pre>
+<pre class="salida">scikit-learn: w = [1.213 0.936]  b = -12.008
+pérdida scikit-learn: 0.28907
+pérdida nuestra:      0.28907</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> scikit-learn llega a $w \approx (1.213, 0.936)$ y $b \approx -12.008$. Nuestro descenso no ha terminado de bajar del todo, pero las dos pérdidas coinciden en cinco decimales (0.28907): cerca del mínimo la pérdida es muy plana.</p>
+    </div>
+    <div class="caja aplicacion"><div class="caja-titulo">Cambia esto y observa</div><ul>
+      <li>En el bloque 7, pon <code>tasa = 0.4</code>. La pérdida final se queda en 0.346 en lugar de 0.289: el paso es demasiado grande y el descenso rebota sin asentarse. Con <code>tasa = 0.6</code> acaba en 0.581.</li>
+      <li>Pon <code>tasa = 0.1</code>. Tras 20 000 épocas la pérdida sigue en 0.2891, pero los pesos (1.187, 0.906, −11.684) aún están algo lejos de los de scikit-learn: con pasos más cortos se avanza más despacio.</li>
+      <li>En el bloque 3, cambia <code>temerario</code> a 0.9999. Si no llueve, su multa sube a $-\ln 0.0001 \approx 9.21$. No hay límite: dar probabilidad cero a algo que ocurre cuesta infinito.</li>
+    </ul></div>
+  </section>
+
+  <section class="etapa" id="laboratorio" data-corto="Laboratorio"><h2>Laboratorio interactivo</h2>
+    <div class="lab" id="lab-multa">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 1</span><span class="lab-titulo">La multa y el empujón de cada pérdida</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-multa-lienzo"></div><div class="lab-panel" id="lab-multa-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> un ejemplo de clase $y = 1$. Mueve la puntuación $z$ que le da el modelo; arriba ves $p = \sigma(z)$ y las dos pérdidas; las lecturas dan además la pendiente de cada pérdida respecto a $z$.</p><ul>
+        <li>Lleva $z$ a −7: la pendiente del error cuadrático es −0.0018 y la de la entropía cruzada, −0.999 (bloque 5).</li>
+        <li>Lleva $z$ a +5: las dos pendientes se acercan a 0. Cuando el modelo ya acierta con seguridad, ninguna pérdida empuja.</li>
+        
+      </ul></div>
+    </div>
+    <div class="lab" id="lab-entreno">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 2</span><span class="lab-titulo">Entrena la regresión logística</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo doble"><div id="lab-entreno-a"></div><div id="lab-entreno-b"></div></div><div class="lab-panel" id="lab-entreno-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> el mismo bucle del bloque 7 sobre los mismos 60 alumnos, 100 épocas por fotograma hasta 20 000. A la izquierda, los datos y la frontera; a la derecha, la pérdida frente a $\log_{10}(\text{época}+1)$. Pulsa «Entrenar».</p><ul>
+        <li>Con tasa 0.2, al llegar a la época 20 000 las lecturas deben coincidir con el bloque 7: pérdida 0.2891, $w \approx (1.212, 0.934)$, $b \approx -11.988$.</li>
+        <li>Prueba 0.4 y 0.6: la curva de pérdida se vuelve irregular y acaba más alta. El paso es demasiado grande.</li>
+        <li>Prueba 0.02: la pérdida baja tan despacio que 20 000 épocas no bastan.</li>
+      </ul></div>
+    </div>
+  </section>
+
+  <section class="etapa" id="ejemplos" data-corto="Ejemplos"><h2>Ejemplos resueltos</h2>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 1 <span class="nombre">Directo: tres ejemplos</span></span></div>
+      <div class="enunciado"><p>Etiquetas $y = (1, 1, 0)$ y probabilidades de clase 1 $p = (0.8, 0.5, 0.1)$. Calcula la entropía cruzada media.</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> Para cada ejemplo, la probabilidad dada a lo ocurrido: 0.8, 0.5 y $1 - 0.1 = 0.9$.</p></div>
+        <div class="paso"><p>Multas: $-\ln 0.8 = 0.2231$, $-\ln 0.5 = 0.6931$, $-\ln 0.9 = 0.1054$. Suma: 1.0217. <span class="resultado">$L = 1.0217/3 \approx 0.3406$</span></p></div>
+        <div class="paso"><p><strong>Comentario.</strong> El ejemplo con $p = 0.5$ aporta la mayor multa: el modelo no sabía nada de él.</p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 2 <span class="nombre">Aplicado: un paso de entrenamiento completo</span></span></div>
+      <div class="enunciado"><p>Dos alumnos: uno estudió 1 hora y suspendió, otro estudió 3 horas y aprobó ($x = (1, 3)$, $y = (0, 1)$). El modelo empieza con $w = 0$, $b = 0$. Da un paso de descenso con tasa 1 y comprueba que la pérdida baja.</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> Predecir, calcular el gradiente medio, corregir y volver a medir.</p></div>
+        <div class="paso"><p>Con pesos cero, $p = (0.5, 0.5)$ y la pérdida es $-\ln 0.5 \approx 0.6931$.</p></div>
+        <div class="paso"><p>Gradiente: $\partial L/\partial w = \frac12[(0.5 - 0)\cdot 1 + (0.5 - 1)\cdot 3] = \frac12(0.5 - 1.5) = -0.5$; $\partial L/\partial b = \frac12[(0.5 - 0) + (0.5 - 1)] = 0$.</p></div>
+        <div class="paso"><p>Paso: $w = 0 - 1\cdot(-0.5) = 0.5$; $b = 0$. Nuevas probabilidades: $\sigma(0.5) \approx 0.6225$ y $\sigma(1.5) \approx 0.8176$.</p></div>
+        <div class="paso"><p>Nueva pérdida: $-\frac12[\ln(1 - 0.6225) + \ln 0.8176] = \frac12(0.9741 + 0.2014) \approx 0.5877$. <span class="resultado">La pérdida baja de 0.6931 a 0.5877</span></p></div>
+        <div class="paso"><p><strong>Comentario.</strong> La probabilidad del primer alumno ha subido (de 0.5 a 0.62), en la dirección equivocada, porque con $b = 0$ el modelo solo puede subir todas las probabilidades a la vez. Las siguientes épocas bajarán $b$.</p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 3 <span class="nombre">Al límite: datos perfectamente separables</span></span></div>
+      <div class="enunciado"><p>Con los mismos dos alumnos, prueba los pesos $w = k$ y $b = -2k$ para $k = 1$, 5 y 10. ¿Qué le pasa a la pérdida? ¿Tiene mínimo?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> Con esos pesos la frontera está siempre en $x = 2$, entre los dos alumnos. Las puntuaciones son $z = k\cdot 1 - 2k = -k$ y $z = 3k - 2k = k$.</p></div>
+        <div class="paso"><p>Por simetría, la probabilidad dada a lo ocurrido es $\sigma(k)$ para los dos, y la pérdida es $-\ln\sigma(k)$: 0.3133 con $k = 1$; 0.0067 con $k = 5$; 0.0000454 con $k = 10$.</p></div>
+        <div class="paso"><p>Cuanto más grande $k$, menor la pérdida, pero nunca llega a 0. <span class="resultado">No hay mínimo: los pesos crecerían sin fin</span></p></div>
+        <div class="paso"><p><strong>Comentario.</strong> Cuando una recta separa perfectamente las clases, la máxima verosimilitud empuja al modelo a estar cada vez más seguro. Es una forma de sobreajuste, y la solución es la regularización de <a href="1-1-4.html">ia-1.1.4</a>: por eso scikit-learn la aplica por defecto. En nuestros 60 alumnos no pasa, porque hay mezcla cerca de la frontera.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="etapa" id="errores" data-corto="Errores"><h2>Errores frecuentes y cómo depurarlos</h2>
+    <div class="bloque-py" data-bloque="10" data-titulo="Cuando la probabilidad llega a ser exactamente 1">
+      <p>En el ordenador, la sigmoide de un número grande se redondea a 1 exactamente. Si la verdad era 0, la pérdida es $-\ln 0$. La solución habitual es recortar las probabilidades con <code>np.clip</code> para alejarlas un poquito de 0 y de 1.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>print(sigmoide(40.0) == 1.0)                   # el ordenador redondea a 1
+print(-np.log(1 - sigmoide(40.0)))             # pérdida si la verdad era y = 0
+p_rec = np.clip(sigmoide(40.0), 1e-15, 1 - 1e-15)   # recortar lejos de 0 y de 1
+print(round(-np.log(1 - p_rec), 3))</code></pre>
+<pre class="salida">True
+inf
+34.54</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> $\sigma(40)$ sale exactamente 1.0 y la pérdida, <code>inf</code> (infinito). Fuera de este cuaderno, NumPy avisa además con <code>RuntimeWarning: divide by zero encountered in log</code>. Con el recorte a $10^{-15}$, la pérdida es grande (34.54) pero finita.</p>
+    </div>
+    <div class="bloque-py" data-bloque="11" data-titulo="Un error frecuente">
+      <p>Etiquetas y probabilidades tienen que ir emparejadas, una a una. Este bloque falla a propósito.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>y_cortas = np.array([1, 0, 1])                 # forma: (3,)  tres etiquetas...
+p_cortas = np.array([0.9, 0.2])                # forma: (2,)  ...pero solo dos probabilidades
+print(-np.mean(y_cortas * np.log(p_cortas) + (1 - y_cortas) * np.log(1 - p_cortas)))</code></pre>
+<pre class="salida error">Traceback (most recent call last):
+  File "1-2-2.py", line 120, in &lt;module&gt;
+    print(-np.mean(y_cortas * np.log(p_cortas) + (1 - y_cortas) * np.log(1 - p_cortas)))
+                   ~~~~~~~~~^~~~~~~~~~~~~~~~~~
+ValueError: operands could not be broadcast together with shapes (3,) (2,)</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> NumPy no sabe multiplicar elemento a elemento un array de forma (3,) por uno de forma (2,). La última línea del mensaje dice las dos formas. <code>log_loss</code> de scikit-learn da en este caso <code>ValueError: Found input variables with inconsistent numbers of samples</code>.</p>
+    </div>
+    <div class="tabla-scroll"><table class="tabla-datos tabla-errores"><thead><tr><th>Síntoma</th><th>Causa probable</th><th>Cómo comprobarlo</th><th>Arreglo</th></tr></thead><tbody>
+      <tr><td>La pérdida sale <code>inf</code></td><td>Alguna probabilidad es exactamente 0 o 1 y la etiqueta es la contraria</td><td><code>print(p.min(), p.max())</code></td><td><code>p = np.clip(p, 1e-15, 1 - 1e-15)</code></td></tr>
+      <tr><td>La pérdida sale <code>nan</code></td><td>$0 \cdot \ln 0$: con $p = 1$ y $y = 1$, el término $(1-y)\ln(1-p)$ es $0 \cdot (-\infty)$</td><td><code>np.isnan(perdidas).any()</code></td><td>El mismo recorte con <code>np.clip</code></td></tr>
+      <tr><td><code>ValueError: operands could not be broadcast together</code> (NumPy) o <code>Found input variables with inconsistent numbers of samples</code> (<code>log_loss</code>)</td><td>Distinto número de etiquetas que de probabilidades</td><td><code>print(len(y), len(p))</code></td><td>Calcular <code>p</code> sobre los mismos ejemplos que <code>y</code></td></tr>
+      <tr><td>La pérdida sube en lugar de bajar</td><td>Se suma el gradiente en vez de restarlo, o la tasa es demasiado grande</td><td>Imprime la pérdida de las primeras épocas</td><td><code>w = w - tasa * grad</code>; probar una tasa 10 veces menor</td></tr>
+      <tr><td>La pérdida baja muy despacio y no llega a la de scikit-learn</td><td>Tasa pequeña, pocas épocas o características con escalas muy distintas</td><td>Compara con <code>LogisticRegression(C=np.inf)</code></td><td>Más épocas, otra tasa o normalizar (<a href="../fase0/0-3-2.html">ia-0.3.2</a>)</td></tr>
+      <tr><td>Los pesos no coinciden con los de <code>LogisticRegression()</code></td><td>scikit-learn regulariza por defecto</td><td>Mira el parámetro <code>C</code></td><td>Usar <code>C=np.inf</code> para comparar</td></tr>
+    </tbody></table></div>
+    <p>Un malentendido frecuente: pensar que una pérdida de 0.29 significa «acierta el 71 %». No: la entropía cruzada no es un porcentaje de aciertos. Mide la calidad de las probabilidades; el acierto (0.85 aquí) se mide aparte.</p>
+  </section>
+
+  <section class="etapa" id="ejercicios" data-corto="Ejercicios"><h2>Ejercicios</h2>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 1</span><span class="nivel nivel-1">básico</span></div>
+      <p>Un ejemplo con $y = 1$ recibe $p = 0.25$. ¿Cuál es su pérdida?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Solo cuenta $-\ln p$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="1.3863" data-tol="0.002" data-etiqueta="$\ell=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$-\ln 0.25 \approx 1.386$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 2</span><span class="nivel nivel-1">básico</span></div>
+      <p>Un ejemplo con $y = 0$ recibe $p = 0.9$. ¿Cuál es su pérdida?</p>
+      <details class="pista"><summary>Pista</summary><div><p>La probabilidad dada a lo que ocurrió es $1 - p$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="2.3026" data-tol="0.002" data-etiqueta="$\ell=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$-\ln(1 - 0.9) = -\ln 0.1 \approx 2.303$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 3</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Un alumno con $x = 3$ horas suspendió ($y = 0$). El modelo tiene $w = 0$, $b = 0$. ¿Cuánto vale $\partial \ell / \partial w$?</p>
+      <details class="pista"><summary>Pista</summary><div><p>$\partial \ell/\partial w = (p - y)\,x$, con $p = \sigma(0)$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="1.5" data-tol="0.001" data-etiqueta="$\partial\ell/\partial w=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$p = 0.5$, así que $(0.5 - 0)\cdot 3 = 1.5$. Es positivo: el descenso bajará $w$, y con ello la probabilidad de aprobar de este alumno.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 4</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Siguiendo el ejercicio 3, da un paso de descenso con tasa 0.5. ¿Cuánto vale el nuevo $w$?</p>
+      <details class="pista"><summary>Pista</summary><div><p>$w \leftarrow w - \text{tasa}\cdot\partial\ell/\partial w$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="-0.75" data-tol="0.001" data-etiqueta="$w=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$0 - 0.5 \cdot 1.5 = -0.75$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 5</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>En el bloque 7, <code>X</code> tiene forma (60, 2) y <code>pr - yv</code> forma (60,). ¿Qué forma tiene <code>X.T @ (pr - yv)</code>? Escríbela como la imprime Python.</p>
+      <details class="pista"><summary>Pista</summary><div><p><code>X.T</code> tiene forma (2, 60). Al multiplicar por un vector de 60 elementos desaparece la dimensión común.</p></div></details>
+      <div class="comprobar" data-tipo="texto" data-respuesta="(2,)" data-aceptar="(2,)|(2)|2" data-etiqueta="forma:"></div>
+      <details class="solucion"><summary>Solución</summary><div><p><code>(2,)</code>: un número por peso, como debe ser un gradiente respecto a $\vb{w}$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 6</span><span class="nivel nivel-3">avanzado</span></div>
+      <p>Un modelo da a todos los ejemplos la misma probabilidad $p = 0.7$, y el 70 % de los ejemplos son de la clase 1. ¿Cuál es su entropía cruzada media?</p>
+      <details class="pista"><summary>Pista</summary><div><p>El 70 % de los ejemplos aporta $-\ln 0.7$ y el 30 % aporta $-\ln 0.3$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="0.6109" data-tol="0.003" data-etiqueta="$L=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$-(0.7\ln 0.7 + 0.3 \ln 0.3) = 0.7\cdot 0.3567 + 0.3 \cdot 1.2040 \approx 0.611$. Menos que 0.693: saber solo la proporción de aprobados ya es algo.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 7</span><span class="nivel nivel-3">abierto</span></div>
+      <p>En el Lab 2, busca la tasa de aprendizaje más alta con la que la curva de pérdida sigue bajando de forma suave. Después, en el bloque 7 de Python, entrena con esa tasa y compara los pesos con los de scikit-learn.</p>
+      <details class="pista"><summary>Pista</summary><div><p>Entre 0.2 y 0.4 la curva cambia de comportamiento.</p></div></details>
+      <details class="solucion"><summary>Una respuesta posible</summary><div><p>Con 0.3, tras 20 000 épocas se obtiene $w \approx (1.2135, 0.9356)$ y $b \approx -12.008$, prácticamente los de scikit-learn; con 0.4 la pérdida ya no se asienta. El valor exacto del límite depende de los datos: con otras escalas sería otro.</p></div></details>
+    </div>
+  </section>
+
+  <section class="etapa" id="evaluacion" data-corto="Cuestionario"><h2>Cuestionario</h2>
+    <p>Con un 70 % la clase queda aprobada.</p>
+    <div class="quiz" data-quiz="ia-1.2.2"></div>
+  </section>
+
+  <section id="resumen"><h2>Resumen y siguiente paso</h2>
+    <ul>
+      <li>El error cuadrático castiga poco los errores seguros y, con la sigmoide, deja de empujar cuando el modelo está muy equivocado.</li>
+      <li>La verosimilitud es la probabilidad que el modelo da a todo lo que ocurrió; un buen modelo la hace grande.</li>
+      <li>Su logaritmo cambiado de signo y promediado es la entropía cruzada: la media de $-\ln$(probabilidad dada a lo ocurrido).</li>
+      <li>Su gradiente es (predicción − verdad) × entrada: la misma forma que en la regresión lineal.</li>
+      <li>Con ese gradiente, el bucle predecir–medir–corregir entrena la regresión logística y llega a lo mismo que scikit-learn.</li>
+    </ul>
+    <div class="caja definicion"><div class="caja-titulo">Chuleta</div>
+      <p>$L = -\frac1n\sum[y_i\ln p_i + (1-y_i)\ln(1-p_i)]$ · $\sigma'(z) = \sigma(z)(1-\sigma(z))$ · $\nabla_{\vb{w}}L = X^{\mathsf T}(\vb{p}-\vb{y})/n$ · $\partial L/\partial b = \overline{\vb{p}-\vb{y}}$</p>
+      <p><code>p = sigmoide(X @ w + b)</code> · <code>w = w - tasa * X.T @ (p - y) / n</code> · <code>b = b - tasa * np.mean(p - y)</code> · <code>log_loss(y, p)</code> · <code>np.clip(p, 1e-15, 1 - 1e-15)</code></p></div>
+    <p><strong>Volvemos al problema inicial:</strong> el temerario que anunció lluvia con un 99 % pierde 4.605 puntos cuando no llueve; el prudente del 60 %, solo 0.916. Y con esa misma pérdida, nuestro descenso de gradiente ha encontrado él solo unos pesos, $w \approx (1.212, 0.934)$ y $b \approx -11.988$, que aciertan con el 85 % de los 60 alumnos y coinciden con los de scikit-learn.</p>
+    <p><strong>Lo que viene:</strong> con dos clases basta una probabilidad. En <a href="1-2-3.html">ia-1.2.3</a> pasamos a diez clases (los dígitos del 0 al 9) con la función softmax y la entropía cruzada de varias clases, que son exactamente la última capa de un modelo de lenguaje.</p>
+  </section>
+
+  <section id="fuentes"><h2>Fuentes</h2>
+    <ul class="referencias">
+      <li><a href="https://es.wikipedia.org/wiki/Máxima_verosimilitud" target="_blank" rel="noopener">Wikipedia: Máxima verosimilitud</a> — el método elige los parámetros que hacen más plausibles los datos; en la práctica se maximiza el logaritmo de la verosimilitud.</li>
+      <li><a href="https://es.wikipedia.org/wiki/Entropía_cruzada" target="_blank" rel="noopener">Wikipedia: Entropía cruzada</a> — definición $H(p,q) = -\sum p(x)\log q(x)$ y su interpretación en teoría de la información.</li>
+      <li><a href="https://scikit-learn.org/stable/modules/generated/sklearn.metrics.log_loss.html" target="_blank" rel="noopener">Documentación de scikit-learn: log_loss</a> — la pérdida logarítmica o entropía cruzada, $-(y\ln p + (1-y)\ln(1-p))$, es la verosimilitud negativa de un modelo logístico; usa el logaritmo neperiano y por defecto devuelve la media; recorta las probabilidades lejos de 0 y 1.</li>
+      <li><a href="https://scikit-learn.org/stable/modules/generated/sklearn.linear_model.LogisticRegression.html" target="_blank" rel="noopener">Documentación de scikit-learn: LogisticRegression</a> — regularización por defecto y <code>C=np.inf</code> para desactivarla.</li>
+      <li><a href="https://es.wikipedia.org/wiki/Función_sigmoide" target="_blank" rel="noopener">Wikipedia: Función sigmoide</a> — la derivada de la función logística es $y' = y(1-y)$, que deducimos en la sección 3.5.</li>
+      <li><a href="https://es.wikipedia.org/wiki/Regresión_logística" target="_blank" rel="noopener">Wikipedia: Regresión logística</a> — los parámetros de la regresión logística se estiman habitualmente por máxima verosimilitud.</li>
+    </ul>
+  </section>
+</article>
+</main>
+<script>
+Curso.alCargar(function () {
+  'use strict';
+  // Los 60 alumnos inventados del bloque 6 (semilla 2), copiados de la salida de Python.
+  const E = [2.6, 3.0, 8.1, 0.9, 6.0, 7.3, 1.9, 0.6, 2.7, 6.6, 5.6, 1.5, 4.3, 6.7, 4.2, 6.3, 9.7, 6.8, 3.9, 1.9, 3.5, 5.1, 8.9, 7.8, 3.2, 9.2, 4.7, 6.9, 1.1, 1.0, 2.0, 8.8, 6.8, 8.5, 6.4, 4.1, 5.2, 5.9, 8.6, 4.4, 8.9, 6.1, 8.3, 5.0, 6.9, 3.4, 5.2, 2.2, 1.0, 0.4, 7.0, 4.6, 9.0, 8.4, 3.9, 9.7, 5.9, 7.7, 4.1, 2.0];
+  const S = [4.9, 4.9, 7.0, 4.6, 4.1, 8.2, 4.5, 6.3, 6.4, 7.1, 6.5, 8.7, 7.8, 6.9, 7.1, 6.5, 8.8, 5.1, 7.4, 6.8, 4.2, 5.5, 8.6, 7.9, 4.1, 5.5, 4.0, 8.1, 4.6, 4.3, 8.9, 6.2, 5.6, 4.2, 5.9, 5.8, 6.6, 4.0, 4.7, 5.0, 6.2, 5.5, 7.1, 5.4, 8.5, 8.8, 4.3, 5.0, 6.8, 7.9, 4.3, 4.9, 6.3, 7.3, 8.5, 8.3, 8.0, 4.3, 8.9, 7.1];
+  const Y = [0, 0, 1, 0, 0, 1, 0, 0, 0, 1, 0, 1, 0, 1, 0, 1, 1, 1, 1, 0, 0, 1, 1, 1, 0, 1, 0, 1, 0, 0, 0, 1, 1, 1, 1, 1, 1, 0, 1, 0, 1, 1, 1, 0, 1, 0, 0, 0, 0, 0, 1, 0, 1, 1, 0, 1, 1, 0, 1, 0];
+  const N = E.length;
+  function sig(z) { return 1 / (1 + Math.exp(-z)); }
+
+  (function () { // figura de la sección 2
+    const p = new Viz.Plot2D('#fig-multas', { xmin: 0, xmax: 1, ymin: 0, ymax: 5, height: 260, xlabel: 'probabilidad q dada a lo que ocurrió', ylabel: 'multa' });
+    p.draw = function (q) {
+      q.fn(function (x) { return -Math.log(x); }, { color: 'azul', width: 2.5, from: 0.006, to: 1 });
+      q.fn(function (x) { return (1 - x) * (1 - x); }, { color: 'naranja', width: 2.5 });
+    };
+    p.legend([{ label: 'entropía cruzada −ln q', color: 'azul' }, { label: 'error cuadrático (1 − q)²', color: 'naranja' }]);
+  })();
+
+  (function () { // Lab 1
+    let z = -2;
+    const p = new Viz.Plot2D('#lab-multa-lienzo', { xmin: -8, xmax: 8, ymin: 0, ymax: 5, height: 300, xlabel: 'puntuación z (la verdad es y = 1)', ylabel: 'pérdida' });
+    const panel = Viz.panel('#lab-multa-panel');
+    panel.slider({ label: 'puntuación $z$', min: -8, max: 8, step: 0.1, value: z, onInput: function (v) { z = v; pintar(); } });
+    const lec = panel.readouts([['p', '$p = \\sigma(z)$'], ['ec', 'Entropía cruzada'], ['cu', 'Error cuadrático'], ['gec', 'Pendiente de la entropía cruzada'], ['gcu', 'Pendiente del error cuadrático']]);
+    function pintar() {
+      const pr = sig(z);
+      lec.set('p', Curso.fmt(pr, 4));
+      lec.set('ec', Curso.fmt(-Math.log(pr), 4));
+      lec.set('cu', Curso.fmt((1 - pr) * (1 - pr), 4));
+      lec.set('gec', Curso.fmt(pr - 1, 4));
+      lec.set('gcu', Curso.fmt(2 * (pr - 1) * pr * (1 - pr), 4));
+      p.redraw();
+    }
+    p.draw = function (q) {
+      q.fn(function (x) { return -Math.log(sig(x)); }, { color: 'azul', width: 2.5 });
+      q.fn(function (x) { const s = sig(x); return (1 - s) * (1 - s); }, { color: 'naranja', width: 2.5 });
+      q.fn(function (x) { return sig(x); }, { color: 'tenue', width: 1.5, dash: [4, 4] });
+      q.vline(z, { color: 'gris' });
+      q.point(z, Math.min(5, -Math.log(sig(z))), { r: 5, color: 'azul' });
+      q.point(z, (1 - sig(z)) * (1 - sig(z)), { r: 5, color: 'naranja' });
+    };
+    p.legend([{ label: 'entropía cruzada', color: 'azul' }, { label: 'error cuadrático', color: 'naranja' }, { label: 'p = σ(z)', color: 'tenue', dash: [4, 4] }]);
+    pintar();
+  })();
+
+  (function () { // Lab 2
+    let tasa = 0.2, w1 = 0, w2 = 0, b = 0, epoca = 0, curva = [];
+    const MAX = 20000, POR = 100;
+    const pa = new Viz.Plot2D('#lab-entreno-a', { xmin: 0, xmax: 10, ymin: 3.5, ymax: 9.5, height: 300, xlabel: 'horas de estudio', ylabel: 'horas de sueño' });
+    const pb = new Viz.Plot2D('#lab-entreno-b', { xmin: 0, xmax: 4.4, ymin: 0, ymax: 1.4, height: 300, xlabel: 'log10(época + 1)', ylabel: 'entropía cruzada' });
+    const panel = Viz.panel('#lab-entreno-panel');
+    panel.slider({ label: 'tasa de aprendizaje $\\eta$', min: 0.01, max: 0.8, step: 0.01, value: tasa, onChange: function (v) { tasa = v; reiniciar(); } });
+    panel.buttons([{ label: 'Entrenar', primary: true, onClick: function () { if (epoca >= MAX) reiniciar(); an.play(); } }, { label: 'Pausa', onClick: function () { an.pause(); } }, { label: 'Reiniciar', onClick: function () { an.pause(); reiniciar(); } }]);
+    const lec = panel.readouts([['e', 'Época'], ['l', 'Pérdida'], ['w', '$w_1$, $w_2$'], ['b', '$b$'], ['a', 'Acierto']]);
+    function perdida() {
+      let s = 0;
+      for (let i = 0; i < N; i++) { const pr = sig(w1 * E[i] + w2 * S[i] + b); s += Y[i] ? -Math.log(pr) : -Math.log(1 - pr); }
+      return s / N;
+    }
+    function paso() {
+      let g1 = 0, g2 = 0, gb = 0;
+      for (let i = 0; i < N; i++) { const d = sig(w1 * E[i] + w2 * S[i] + b) - Y[i]; g1 += d * E[i]; g2 += d * S[i]; gb += d; }
+      w1 -= tasa * g1 / N; w2 -= tasa * g2 / N; b -= tasa * gb / N; epoca++;
+    }
+    function leer() {
+      let ac = 0;
+      for (let i = 0; i < N; i++) if ((sig(w1 * E[i] + w2 * S[i] + b) >= 0.5 ? 1 : 0) === Y[i]) ac++;
+      lec.set('e', String(epoca));
+      lec.set('l', Curso.fmt(perdida(), 4));
+      lec.set('w', Curso.fmt(w1, 4) + ', ' + Curso.fmt(w2, 4));
+      lec.set('b', Curso.fmt(b, 4));
+      lec.set('a', Curso.fmt(ac / N, 3));
+      pa.redraw(); pb.redraw();
+    }
+    function reiniciar() { w1 = 0; w2 = 0; b = 0; epoca = 0; curva = [[0, perdida()]]; leer(); }
+    const an = Viz.anim(function () {
+      for (let k = 0; k < POR && epoca < MAX; k++) {
+        paso();
+        if (epoca < 200 || epoca % 20 === 0) curva.push([Math.log10(epoca + 1), Math.min(1.4, perdida())]);
+      }
+      leer();
+      if (epoca >= MAX) an.pause();
+    }, { el: '#lab-entreno', autoplay: false });
+    pa.draw = function (q) {
+      if (Math.abs(w2) > 1e-9) q.fn(function (x) { return -(w1 * x + b) / w2; }, { color: 'texto', width: 2 });
+      E.forEach(function (e, i) { q.point(e, S[i], { r: 4, color: Y[i] ? 'rojo' : 'azul' }); });
+    };
+    pb.draw = function (q) { if (curva.length > 1) q.path(curva, { color: 'azul', width: 2 }); };
+    reiniciar();
+  })();
+});
+</script>
+</body>
+</html>

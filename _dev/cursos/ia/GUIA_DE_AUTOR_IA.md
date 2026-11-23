@@ -66,7 +66,7 @@ Los `id` de las secciones son obligatorios (los comprueban las pruebas). Las nue
 | `resumen` | Resumen y siguiente paso | Ideas en 5 líneas, chuleta (fórmulas y líneas de Python), respuesta al problema inicial, qué viene después |
 | `fuentes` | Fuentes | **≥ 4** enlaces reales, cada uno con lo que respalda |
 
-Extensión: **3 500–5 500 palabras** visibles. Español neutro, de tú, frases cortas, punto decimal (`3.14`).
+Extensión: **3 500–5 500 palabras** de texto. El recuento de la prueba incluye el código y el cuestionario, así que ahí verás entre 5 000 y 7 000; no pases de 7 000. Español neutro, de tú, frases cortas, punto decimal (`3.14`).
 
 Las clases sin código (panoramas, historia) llevan `data-sin-codigo` en el `<body>` solo si de verdad no hay nada que programar; en la Fase 0 todas tienen código.
 
@@ -93,6 +93,7 @@ print(a + np.array([1, 2]))
 - Se ejecutan con `public/ia/datos/` como carpeta de trabajo: `pd.read_csv('iris.csv')` lee `public/ia/datos/iris.csv`.
 - Reglas: toda fuente de azar con semilla fija; nada de `input()`; cada bloque termina mostrando algo (`print` o `plt.show()`); una figura se termina en el mismo bloque en que se empieza; la clase entera se ejecuta en menos de 2 minutos; comenta la forma de cada array (`# forma: (150, 4)`); nombres y comentarios en español.
 - Entorno instalado: Python 3.13, NumPy 2.3, Matplotlib 3.10, pandas 2.3, scikit-learn 1.7. No uses otras bibliotecas. No instales nada.
+- **Datos sin descargas:** el código no puede bajar nada de internet. Usa los conjuntos reales que scikit-learn trae incluidos (`load_iris`, `load_digits`, `load_wine`, `load_breast_cancer`, `load_diabetes`, `load_sample_image`) o datos generados en la clase con semilla, diciendo que son inventados. Nada de `fetch_…`.
 
 ### El hueco en la página
 
@@ -150,7 +151,7 @@ Los números de «Cómo trabaja» se comprueban con Python. Una fórmula que ya 
 - **En pocas palabras:** `<div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Vector</span></div><p>Qué es, un ejemplo y por qué importa aquí.</p></div>`
 - **Cambia esto y observa:** `<div class="caja aplicacion"><div class="caja-titulo">Cambia esto y observa</div><ul>…</ul></div>`
 - **Tabla de errores:** `<div class="tabla-scroll"><table class="tabla-datos tabla-errores">…</table></div>`
-- **Laboratorios y figuras:** JavaScript con `Viz` (apartado 6 de la guía de Física). Las opciones de un desplegable (`panel.select`) no admiten LaTeX: escribe `x²`, no `$x^2$`. El laboratorio reproduce en el navegador la idea de la clase; sus números deben coincidir con los de Python. No uses colores fijos: rompen el modo oscuro.
+- **Laboratorios y figuras:** JavaScript con `Viz` (apartado 6 de la guía de Física). Las opciones de un desplegable (`panel.select`) no admiten LaTeX: escribe `x²`, no `$x^2$`. El laboratorio reproduce en el navegador la idea de la clase; sus números deben coincidir con los de Python. Si usa azar, usa `Num.rng(semilla)` y avisa de que sus cifras no son las del generador de Python. No uses colores fijos: rompen el modo oscuro.
 - Cajas, ejemplos, ejercicios, comprobadores, pestañas y bancos de preguntas: igual que en la guía de Física (apartados 4 y 6). En cadenas de JavaScript, las barras de LaTeX se duplican (`'$\\frac{1}{2}$'`).
 - En HTML, `<` y `>` dentro de texto o de fórmulas se escriben `&lt;` y `&gt;` (o `\lt`, `\gt` en fórmulas).
 

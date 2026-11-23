@@ -1,0 +1,749 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ia-1.2.4 Árboles, bosques y SVM · Redes neuronales e IA</title>
+<link rel="stylesheet" href="../../assets/css/curso.css">
+<script src="../../assets/js/cursos/ia-data.js"></script>
+<script src="../../assets/js/core.js"></script>
+<script src="../../assets/js/num.js"></script>
+<script src="../../assets/js/viz.js"></script>
+<script src="../../assets/js/quiz.js"></script>
+<script src="../../assets/quiz/ia/1-2-4.js"></script>
+</head>
+<body data-id="ia-1.2.4" data-root="../..">
+<main class="contenido">
+<article class="ancho leccion">
+  <header class="leccion-cabecera">
+    <h1>Otros clasificadores: árboles, bosques y máquinas de vectores de soporte</h1>
+    <p class="subtitulo">En una frase: no todo son redes; para tablas de datos, un juego de preguntas bien elegidas, o muchos juegos votando, suelen ganar.</p>
+    <div class="chips"><span class="chip">⏱ 3 h</span><span class="chip">Nivel: medio</span><span class="chip">Necesitas: <a href="1-2-1.html">ia-1.2.1</a> (frontera de decisión), <a href="../fase0/0-2-2.html">ia-0.2.2</a> (logaritmo), <a href="../fase0/0-3-4.html">ia-0.3.4</a> (sobreajuste y métricas), <a href="../fase0/0-3-2.html">ia-0.3.2</a> (normalización)</span></div>
+  </header>
+  <section class="objetivos"><h2>Al terminar sabrás</h2><ul>
+    <li>Calcular a mano la entropía de un grupo y la ganancia de información de una pregunta.</li>
+    <li>Construir a mano un árbol de decisión pequeño eligiendo en cada paso la pregunta que más ordena.</li>
+    <li>Explicar por qué un bosque de árboles distintos acierta más que un solo árbol, y qué es el margen de una SVM.</li>
+    <li>Entrenar y comparar con scikit-learn un árbol, un bosque y una SVM sobre datos médicos reales, y dibujar el árbol aprendido.</li>
+  </ul></section>
+
+  <section class="etapa" id="para-que" data-corto="¿Para qué?"><h2>¿Para qué sirve?</h2>
+    <p>Cuando se encuentra un bulto en una mama, una forma de estudiarlo es extraer unas pocas células con una aguja fina y fotografiarlas al microscopio. En la Universidad de Wisconsin midieron en esas imágenes el tamaño, la forma y la textura de los núcleos de las células de 569 pacientes, y anotaron si el tumor resultó ser benigno o maligno. Ese conjunto de datos viene incluido en scikit-learn.</p>
+    <p>La pregunta: <strong>con esas 30 medidas, ¿qué clasificador acierta más con pacientes nuevos, y cuál deja sin detectar menos tumores malignos?</strong> A un médico le gustaría, además, entender <em>por qué</em> decide el modelo. Compararemos un árbol de decisión, un bosque aleatorio, una máquina de vectores de soporte y la regresión logística de <a href="1-2-1.html">ia-1.2.1</a>. Esto es un ejercicio de aprendizaje, no una herramienta de diagnóstico.</p>
+  </section>
+
+  <section class="etapa" id="idea" data-corto="La idea"><h2>La idea, sin fórmulas</h2>
+    <p>Piensa en el juego de adivinar un personaje con preguntas de sí o no («¿lleva gafas?»). Un buen jugador empieza por la pregunta que más descarta, la que deja grupos lo más <em>ordenados</em> posible. Un <strong>árbol de decisión</strong> es exactamente eso: una cadena de preguntas sobre las características de un ejemplo, que acaba en una respuesta.</p>
+    <p>La parte difícil es elegir las preguntas. Para eso mediremos el <em>desorden</em> de un grupo: un grupo donde todos tienen la misma etiqueta está ordenado; uno mitad y mitad, completamente desordenado. La mejor pregunta es la que más reduce el desorden.</p>
+
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Árbol de decisión</span></div>
+      <p><strong>Qué es:</strong> un modelo que clasifica haciendo preguntas una tras otra. Cada <em>nodo</em> hace una pregunta; cada respuesta lleva por una <em>rama</em>; al final se llega a una <em>hoja</em>, que da la clase. El primer nodo se llama <em>raíz</em>. <strong>Ejemplo:</strong> «¿cómo está el cielo?»: si hay nubes, «se juega»; si hace sol, se pregunta por la humedad. <strong>Por qué importa aquí:</strong> es el modelo central de la clase, y el ladrillo de los bosques.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Pureza e impureza</span></div>
+      <p><strong>Qué es:</strong> un grupo es <em>puro</em> si todos sus ejemplos tienen la misma etiqueta; su <em>impureza</em> mide lo mezclado que está. <strong>Ejemplo:</strong> {sí, sí, sí} es puro; {sí, no}, lo más impuro con dos clases. <strong>Por qué importa aquí:</strong> el árbol busca grupos puros.</p></div>
+
+    <h3>Un ejemplo diminuto, a mano: ¿jugamos al tenis?</h3>
+    <p>Es el ejemplo clásico de los libros de aprendizaje automático, popularizado por el libro <em>Machine Learning</em> de Tom Mitchell (1997). Durante 14 días se apuntó el tiempo (cielo, temperatura, humedad y viento) y si se jugó al tenis:</p>
+    <div class="tabla-scroll"><table class="tabla-datos"><thead><tr><th>Día</th><th>Cielo</th><th>Temperatura</th><th>Humedad</th><th>Viento</th><th>¿Juega?</th></tr></thead><tbody>
+      <tr><td>1</td><td>sol</td><td>calor</td><td>alta</td><td>débil</td><td>no</td></tr>
+      <tr><td>2</td><td>sol</td><td>calor</td><td>alta</td><td>fuerte</td><td>no</td></tr>
+      <tr><td>3</td><td>nubes</td><td>calor</td><td>alta</td><td>débil</td><td>sí</td></tr>
+      <tr><td>4</td><td>lluvia</td><td>templado</td><td>alta</td><td>débil</td><td>sí</td></tr>
+      <tr><td>5</td><td>lluvia</td><td>fresco</td><td>normal</td><td>débil</td><td>sí</td></tr>
+      <tr><td>6</td><td>lluvia</td><td>fresco</td><td>normal</td><td>fuerte</td><td>no</td></tr>
+      <tr><td>7</td><td>nubes</td><td>fresco</td><td>normal</td><td>fuerte</td><td>sí</td></tr>
+      <tr><td>8</td><td>sol</td><td>templado</td><td>alta</td><td>débil</td><td>no</td></tr>
+      <tr><td>9</td><td>sol</td><td>fresco</td><td>normal</td><td>débil</td><td>sí</td></tr>
+      <tr><td>10</td><td>lluvia</td><td>templado</td><td>normal</td><td>débil</td><td>sí</td></tr>
+      <tr><td>11</td><td>sol</td><td>templado</td><td>normal</td><td>fuerte</td><td>sí</td></tr>
+      <tr><td>12</td><td>nubes</td><td>templado</td><td>alta</td><td>fuerte</td><td>sí</td></tr>
+      <tr><td>13</td><td>nubes</td><td>calor</td><td>normal</td><td>débil</td><td>sí</td></tr>
+      <tr><td>14</td><td>lluvia</td><td>templado</td><td>alta</td><td>fuerte</td><td>no</td></tr>
+    </tbody></table></div>
+    <p>Separa los días por el <strong>cielo</strong>. Los 4 de nubes son todos «sí»: ese grupo ya es puro. Los 5 de sol tienen 2 «sí» y 3 «no»; los 5 de lluvia, 3 «sí» y 2 «no». Ahora, dentro del sol, pregunta por la <strong>humedad</strong>: los 3 días de humedad alta son «no» y los 2 de humedad normal son «sí». Dentro de la lluvia, pregunta por el <strong>viento</strong>: los 3 de viento débil son «sí» y los 2 de viento fuerte, «no». Con tres preguntas, el árbol acierta los 14 días:</p>
+    <figure class="figura"><div id="fig-arbol-tenis"></div><figcaption>El árbol del tenis. Raíz: el cielo. Con sol se pregunta por la humedad; con lluvia, por el viento; con nubes se juega siempre. Entre corchetes, días con «sí» y con «no» en cada hoja.</figcaption></figure>
+    <p>¿Por qué empezar por el cielo? Lo veremos con números en 3.2.</p>
+  </section>
+
+  <section class="etapa" id="paso-a-paso" data-corto="Paso a paso"><h2>Paso a paso</h2>
+    <h3 id="s31">3.1 Medir el desorden: la entropía</h3>
+    <p><strong>La pregunta:</strong> ¿cómo se pone un número al desorden de un grupo? Una medida clásica viene de la teoría de la información de Claude Shannon (1948): la <em>entropía</em>. Recuerda de <a href="../fase0/0-2-2.html">ia-0.2.2</a> que el logaritmo en base 2, $\log_2$, responde a «¿a qué potencia hay que elevar 2?»: $\log_2 8 = 3$, $\log_2 0.5 = -1$.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Entropía de la información</span></div>
+      <div class="ff-formula">$$H(S) = -\sum_{k=1}^{K} p_k \log_2 p_k$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>Una medida de la incertidumbre de un grupo: cuánta información, en bits, hace falta de media para saber la etiqueta de un ejemplo sacado al azar.</dd>
+        <dt>Cada símbolo</dt><dd>$S$ es el grupo de ejemplos. $K$ es el número de clases. $p_k$ es la proporción de ejemplos del grupo que son de la clase $k$ (entre 0 y 1; suman 1). $\log_2$ es el logaritmo en base 2. Por convenio, una clase con $p_k = 0$ no aporta nada. $H$ va de 0 (grupo puro) a $\log_2 K$ (todas las clases a partes iguales).</dd>
+        <dt>Cómo trabaja</dt><dd>Los 14 días del tenis: 9 «sí» y 5 «no», así que $p = (9/14, 5/14) = (0.643, 0.357)$. $\log_2 0.643 = -0.637$ y $\log_2 0.357 = -1.485$. Entonces $H = -(0.643 \cdot (-0.637) + 0.357 \cdot (-1.485)) = 0.410 + 0.530 = 0.940$ bits. Un grupo puro da $-(1 \cdot \log_2 1) = 0$. Un grupo mitad y mitad da $-(0.5\cdot(-1) + 0.5\cdot(-1)) = 1$ bit, el máximo con dos clases.</dd>
+        <dt>En Python</dt><dd><code>-np.sum(p * np.log2(p))</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para medir lo desordenado que está cada grupo antes y después de una pregunta.</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Entropía_(información)" target="_blank" rel="noopener">Entropía (información) en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿cuál es la entropía del grupo de los 4 días de nubes?</summary><div><p>Los 4 son «sí»: el grupo es puro y $H = 0$.</p></div></details>
+
+    <h3 id="s32">3.2 Elegir la pregunta: la ganancia de información</h3>
+    <p><strong>La pregunta:</strong> ¿cuánto ordena una pregunta? Calculamos la entropía de cada grupo que resulta, hacemos la media ponderada por su tamaño (un grupo de 8 días pesa más que uno de 2) y la restamos de la entropía de partida.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Árbol de decisión: ganancia de información</span></div>
+      <div class="ff-formula">$$G(S, A) = H(S) - \sum_{v} \frac{|S_v|}{|S|}\, H(S_v)$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>Cuánto baja la entropía al partir un grupo con una pregunta. El árbol (en algoritmos como ID3, de Ross Quinlan) elige en cada nodo la pregunta de mayor ganancia, y repite con cada grupo hasta que los grupos son puros o se alcanza un límite.</dd>
+        <dt>Cada símbolo</dt><dd>$S$ es el grupo del nodo. $A$ es la pregunta (una característica, como «cielo»). $v$ recorre sus respuestas posibles (sol, nubes, lluvia). $S_v$ es el subgrupo con la respuesta $v$. $|S|$ y $|S_v|$ son sus tamaños. $H$ es la entropía de la ficha anterior. $G$ va de 0 (la pregunta no ordena nada) a $H(S)$ (deja todos los grupos puros).</dd>
+        <dt>Cómo trabaja</dt><dd>Pregunta «viento»: débil, 8 días (6 sí, 2 no), $H = 0.811$; fuerte, 6 días (3 sí, 3 no), $H = 1$. Media ponderada: $\frac{8}{14}\cdot 0.811 + \frac{6}{14}\cdot 1 = 0.464 + 0.429 = 0.892$. Ganancia: $0.940 - 0.892 = 0.048$ bits. Pregunta «cielo»: sol (5 días, $H = 0.971$), nubes (4, $H = 0$), lluvia (5, $H = 0.971$). Media: $\frac{5}{14}0.971 + 0 + \frac{5}{14}0.971 = 0.694$. Ganancia: $0.940 - 0.694 = 0.247$ bits.</dd>
+        <dt>En Python</dt><dd><code>H(y) - sum(len(g) / len(y) * H(g) for g in grupos)</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para decidir qué pregunta va en la raíz del árbol del tenis y en cada rama.</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Aprendizaje_basado_en_árboles_de_decisión" target="_blank" rel="noopener">Aprendizaje basado en árboles de decisión en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <p>Las cuatro ganancias de la raíz (bloque 3) son: cielo 0.247, humedad 0.152, viento 0.048 y temperatura 0.029. Gana el cielo, y por eso va en la raíz. Después se repite dentro de cada rama impura: dentro del sol, la humedad tiene ganancia 0.971, toda la entropía del grupo, porque lo deja puro (bloque 4).</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿qué ganancia tendría una pregunta que deja todos los grupos puros en la raíz?</summary><div><p>Toda la entropía de partida, 0.940 bits, porque la media ponderada de después sería 0.</p></div></details>
+
+    <h3 id="s33">3.3 Otra medida: la impureza de Gini</h3>
+    <p>scikit-learn usa por defecto otra medida del desorden, más rápida de calcular porque no tiene logaritmos.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Impureza de Gini</span></div>
+      <div class="ff-formula">$$G_{\text{ini}}(S) = 1 - \sum_{k=1}^{K} p_k^2$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>La probabilidad de equivocarse al etiquetar un ejemplo sacado al azar del grupo con una etiqueta también sacada al azar según las proporciones del grupo.</dd>
+        <dt>Cada símbolo</dt><dd>$S$ es el grupo, $K$ el número de clases y $p_k$ la proporción de la clase $k$. Vale 0 en un grupo puro y $1 - 1/K$ con todas las clases a partes iguales (0.5 con dos).</dd>
+        <dt>Cómo trabaja</dt><dd>Tenis: $1 - (0.643^2 + 0.357^2) = 1 - (0.413 + 0.128) = 0.459$. Mitad y mitad: $1 - (0.25 + 0.25) = 0.5$. Puro: $1 - 1 = 0$. Se usa igual que la entropía: se elige la pregunta que más la reduce. En el tenis gana también el cielo (reduce el Gini en 0.116, bloque 5).</dd>
+        <dt>En Python</dt><dd><code>1 - np.sum(p ** 2)</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Es el criterio por defecto de los árboles y bosques de scikit-learn (<code>criterion='gini'</code>).</dd>
+        <dt>Saber más</dt><dd><a href="https://en.wikipedia.org/wiki/Decision_tree_learning" target="_blank" rel="noopener">Decision tree learning en Wikipedia (en inglés)</a>, apartado «Gini impurity»</dd>
+      </dl>
+    </div>
+    <p>Con características numéricas, como las 30 medidas de los tumores, las preguntas son del tipo «¿el perímetro es ≤ 106.1?». El algoritmo prueba muchos umbrales para cada característica y se queda con la pregunta que más reduce la impureza.</p>
+    <p><strong>Cálculo a mano.</strong> Gini del grupo de sol (2 sí, 3 no): $1 - (0.4^2 + 0.6^2) = 1 - 0.52 = 0.48$.</p>
+
+    <h3 id="s34">3.4 El problema de los árboles: memorizan</h3>
+    <p>Sin límite, un árbol pregunta hasta que cada hoja es pura, aunque sea con preguntas que solo sirven para un ejemplo raro. Acierta el 100 % del entrenamiento y generaliza peor: es el sobreajuste de <a href="../fase0/0-3-4.html">ia-0.3.4</a>. Con los tumores (bloque 7), el árbol sin límite acierta 1.0 en entrenamiento y 0.902 en prueba; limitado a 3 niveles de profundidad, 0.977 y 0.916. Además, los árboles son <em>inestables</em>: un pequeño cambio en los datos puede dar un árbol muy distinto.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿por qué un árbol sin límite acierta siempre el 100 % del entrenamiento (si no hay dos ejemplos idénticos con distinta etiqueta)?</summary><div><p>Porque puede seguir partiendo hasta dejar un solo ejemplo, o un grupo puro, en cada hoja.</p></div></details>
+
+    <h3 id="s35">3.5 Muchos árboles distintos votando: el bosque aleatorio</h3>
+    <p><strong>La pregunta:</strong> si un árbol es inestable y se equivoca, ¿podemos aprovechar eso? Sí: si entrenamos muchos árboles <em>distintos</em>, cada uno se equivoca en ejemplos diferentes, y al votar, los errores tienden a compensarse. Para que sean distintos, el bosque aleatorio introduce azar de dos formas:</p>
+    <ul>
+      <li>Cada árbol se entrena con una <strong>muestra con reemplazo</strong> de los datos (<em>bootstrap</em>): se sacan $n$ ejemplos al azar, pudiendo repetir, así que cada árbol ve unos datos algo distintos. Combinar modelos así se llama <em>bagging</em>.</li>
+      <li>En cada nodo, el árbol solo puede elegir entre un <strong>subconjunto al azar de las características</strong>. En scikit-learn, por defecto, $\sqrt{d}$ de las $d$: con 30 características, 5.</li>
+    </ul>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Bosque aleatorio</span></div>
+      <div class="ff-formula">$$\hat{y}(\vb x) = \arg\max_{k}\ \frac{1}{T}\sum_{t=1}^{T} P_t(k \mid \vb x)$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>La predicción de un bosque: la clase con la mayor probabilidad media entre todos sus árboles. Es un voto en el que cada árbol reparte su voto según las proporciones de su hoja.</dd>
+        <dt>Cada símbolo</dt><dd>$\vb x$ es el ejemplo. $T$ es el número de árboles. $P_t(k \mid \vb x)$ es la probabilidad de la clase $k$ que da el árbol $t$: la fracción de ejemplos de entrenamiento de esa clase en la hoja a la que llega $\vb x$. $\arg\max_k$ significa «la $k$ que hace máximo lo que sigue». $\hat y$ es la clase predicha.</dd>
+        <dt>Cómo trabaja</dt><dd>Tres árboles dan a «maligno» 1.0, 0.2 y 0.6. La media es $(1.0 + 0.2 + 0.6)/3 = 0.6$, y a «benigno» le queda 0.4: el bosque dice «maligno».</dd>
+        <dt>En Python</dt><dd><code>RandomForestClassifier(n_estimators=100).fit(X, y)</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para mejorar el acierto de un solo árbol con los tumores.</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Random_forest" target="_blank" rel="noopener">Random forest en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <p>El método lo desarrollaron Leo Breiman y Adele Cutler. Con los tumores (bloque 9), un bosque de 1 árbol acierta 0.881 en prueba; de 10, 0.951; de 100, 0.944.</p>
+
+    <h3 id="s36">3.6 La idea del margen máximo: máquinas de vectores de soporte</h3>
+    <p><strong>La pregunta:</strong> si dos clases se pueden separar con una recta, normalmente hay infinitas rectas que lo hacen. ¿Cuál elegir? La <strong>máquina de vectores de soporte</strong> (SVM, por sus siglas en inglés) elige la que deja el pasillo más ancho posible entre las dos clases: la de <strong>margen máximo</strong>. Los pocos puntos que tocan el borde del pasillo son los <strong>vectores de soporte</strong>: si quitas cualquier otro punto, la recta no cambia.</p>
+    <figure class="figura"><div id="fig-margen"></div><figcaption>Ocho puntos inventados y la recta de margen máximo que encuentra <code>SVC(kernel='linear')</code> en el bloque 10. Las líneas discontinuas son los bordes del pasillo; los puntos con anillo, los dos vectores de soporte.</figcaption></figure>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Máquina de vectores de soporte</span></div>
+      <div class="ff-formula">$$\text{clase}(\vb x) = \operatorname{signo}(\vb w \cdot \vb x + b), \qquad \text{anchura del margen} = \frac{2}{\norm{\vb w}}$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>Un clasificador que separa dos clases con la recta (o plano) que deja la mayor distancia hasta los puntos más cercanos de cada clase.</dd>
+        <dt>Cada símbolo</dt><dd>$\vb x$ es el ejemplo; $\vb w$ y $b$ son los pesos y el sesgo, como en la regresión logística. $\operatorname{signo}$ da $+1$ si su argumento es positivo y $-1$ si es negativo: las dos clases. Los bordes del pasillo son las rectas $\vb w\cdot\vb x + b = 1$ y $= -1$, y la distancia entre ellas es $2/\norm{\vb w}$, donde $\norm{\vb w}$ es la norma de <a href="../fase0/0-2-1.html">ia-0.2.1</a>. Hacer máximo el margen es hacer mínima $\norm{\vb w}$ sin dejar puntos dentro del pasillo.</dd>
+        <dt>Cómo trabaja</dt><dd>En el bloque 10, $\vb w \approx (0.990, -0.099)$, $b \approx -2.861$ y $\norm{\vb w} = \sqrt{0.990^2 + 0.099^2} \approx 0.995$, así que el margen mide $2/0.995 \approx 2.01$. El punto $(5, 2)$ da $0.990\cdot 5 - 0.099 \cdot 2 - 2.861 \approx 1.89$: positivo, así que es de la clase 1, y mayor que 1, así que está fuera del pasillo.</dd>
+        <dt>En Python</dt><dd><code>SVC(kernel='linear').fit(X, y)</code>; los vectores de soporte, en <code>modelo.support_vectors_</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Como tercer clasificador para los tumores.</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Máquinas_de_vectores_de_soporte" target="_blank" rel="noopener">Máquinas de vectores de soporte en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <p>Dos ampliaciones la hacen práctica. El <em>margen blando</em> deja que algunos puntos se metan en el pasillo, con una penalización regulada por <code>C</code>: un <code>C</code> grande castiga mucho esas violaciones. Y el <em>truco del núcleo</em> (<em>kernel</em>) hace que la SVM trabaje como si los datos tuvieran más dimensiones, donde sí se separan con un plano, lo que da fronteras curvas. El núcleo por defecto de scikit-learn es el gaussiano (<code>kernel='rbf'</code>). Como mide distancias, la SVM necesita que las características tengan escalas parecidas: hay que normalizarlas (<a href="../fase0/0-3-2.html">ia-0.3.2</a>).</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: si $\vb w = (0, 2)$, ¿cuánto mide el margen?</summary><div><p>$\norm{\vb w} = 2$, así que $2/2 = 1$.</p></div></details>
+
+    <h3 id="s37">3.7 ¿Cuándo elegir cada modelo?</h3>
+    <div class="tabla-scroll"><table class="tabla-datos"><thead><tr><th>Modelo</th><th>A favor</th><th>En contra</th></tr></thead><tbody>
+      <tr><td>Regresión logística</td><td>Rápida, da probabilidades, sus pesos se interpretan</td><td>Frontera recta</td></tr>
+      <tr><td>Árbol de decisión</td><td>Se dibuja y se explica; apenas necesita preparar los datos (no hay que normalizar)</td><td>Sobreajusta; inestable</td></tr>
+      <tr><td>Bosque aleatorio</td><td>Muy buen acierto sin apenas ajustes</td><td>Ya no se lee como un solo árbol</td></tr>
+      <tr><td>SVM</td><td>Fronteras curvas con el núcleo</td><td>Hay que normalizar; no da probabilidades directamente</td></tr>
+    </tbody></table></div>
+    <p>¿Y las redes neuronales? Con <strong>tablas de datos</strong> de tamaño medio, un estudio de 2022 sobre 45 conjuntos de datos (Grinsztajn, Oyallon y Varoquaux) encontró que los modelos basados en árboles, como los bosques aleatorios, seguían siendo los mejores con unos 10 000 ejemplos.</p>
+  </section>
+
+  <section class="etapa" id="python" data-corto="Python"><h2>Hazlo en Python</h2>
+    <p>El código completo de la clase está en <a href="../codigo/1-2-4.py" download>1-2-4.py</a>. Los bloques comparten variables: ejecútalos en orden. Primero el tenis, con entropía y ganancia programadas a mano; después los tumores, con scikit-learn.</p>
+    <div class="bloque-py" data-bloque="1" data-titulo="La tabla del tenis">
+      <p>Escribimos la tabla como un <code>DataFrame</code> de pandas (<a href="../fase0/0-1-4.html">ia-0.1.4</a>). <code>value_counts()</code> cuenta cuántas veces aparece cada valor de una columna.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import numpy as np
+import pandas as pd
+
+tenis = pd.DataFrame({
+    'cielo': ['sol', 'sol', 'nubes', 'lluvia', 'lluvia', 'lluvia', 'nubes',
+              'sol', 'sol', 'lluvia', 'sol', 'nubes', 'nubes', 'lluvia'],
+    'temperatura': ['calor', 'calor', 'calor', 'templado', 'fresco', 'fresco', 'fresco',
+                    'templado', 'fresco', 'templado', 'templado', 'templado', 'calor', 'templado'],
+    'humedad': ['alta', 'alta', 'alta', 'alta', 'normal', 'normal', 'normal',
+                'alta', 'normal', 'normal', 'normal', 'alta', 'normal', 'alta'],
+    'viento': ['débil', 'fuerte', 'débil', 'débil', 'débil', 'fuerte', 'fuerte',
+               'débil', 'débil', 'débil', 'fuerte', 'fuerte', 'débil', 'fuerte'],
+    'juega': ['no', 'no', 'sí', 'sí', 'sí', 'no', 'sí', 'no', 'sí', 'sí', 'sí', 'sí', 'sí', 'no']})
+print(tenis.shape)                             # (14, 5): 14 días, 4 preguntas y la respuesta
+print(tenis.head(3))
+print(tenis['juega'].value_counts())</code></pre>
+<pre class="salida">(14, 5)
+   cielo temperatura humedad  viento juega
+0    sol       calor    alta   débil    no
+1    sol       calor    alta  fuerte    no
+2  nubes       calor    alta   débil    sí
+juega
+sí    9
+no    5
+Name: count, dtype: int64</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> 14 días y 5 columnas (vemos los tres primeros); 9 días se jugó y 5 no.</p>
+    </div>
+    <div class="bloque-py" data-bloque="2" data-titulo="La entropía: cuánto desorden hay en un grupo">
+      <p>La ficha de 3.1 en una función. <code>value_counts(normalize=True)</code> da directamente las proporciones $p_k$, y <code>np.log2</code> es el logaritmo en base 2.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def entropia(etiquetas):
+    p = etiquetas.value_counts(normalize=True).to_numpy()   # proporción de cada clase
+    return 0.0 - np.sum(p * np.log2(p))        # en bits
+
+print('raíz (9 sí, 5 no):', round(entropia(tenis['juega']), 4))
+print('grupo puro:', entropia(pd.Series(['sí', 'sí', 'sí'])))
+print('mitad y mitad:', entropia(pd.Series(['sí', 'no'])))</code></pre>
+<pre class="salida">raíz (9 sí, 5 no): 0.9403
+grupo puro: 0.0
+mitad y mitad: 1.0</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> 0.9403 bits en la raíz, 0 para un grupo puro y 1 para mitad y mitad, como en la ficha.</p>
+    </div>
+    <div class="bloque-py" data-bloque="3" data-titulo="La ganancia de información de cada pregunta">
+      <p>La ficha de 3.2. <code>groupby(columna)</code> parte la tabla en un grupo por cada valor de la columna; recorremos los grupos sumando su entropía ponderada.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def ganancia(tabla, columna, objetivo='juega'):
+    total = entropia(tabla[objetivo])
+    despues = 0.0
+    for valor, grupo in tabla.groupby(columna):
+        peso = len(grupo) / len(tabla)         # qué parte de los días cae en esta rama
+        despues += peso * entropia(grupo[objetivo])
+    return total - despues
+
+for col in ['cielo', 'temperatura', 'humedad', 'viento']:
+    print(col.ljust(12), round(ganancia(tenis, col), 4))</code></pre>
+<pre class="salida">cielo        0.2467
+temperatura  0.0292
+humedad      0.1518
+viento       0.0481</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> el cielo gana con 0.2467 bits; el viento da 0.0481, como en la cuenta a mano. La temperatura casi no ordena nada (0.0292).</p>
+    </div>
+    <div class="bloque-py" data-bloque="4" data-titulo="El segundo nivel del árbol">
+      <p>Repetimos dentro de cada rama del cielo. La de nubes ya es pura y no necesita más preguntas.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>for rama in ['sol', 'nubes', 'lluvia']:
+    sub = tenis[tenis['cielo'] == rama]        # solo los días con ese cielo
+    print(rama, '-&gt; sí:', (sub['juega'] == 'sí').sum(), ' no:', (sub['juega'] == 'no').sum(),
+          ' entropía:', round(entropia(sub['juega']), 3))
+    if entropia(sub['juega']) &gt; 0:
+        for col in ['temperatura', 'humedad', 'viento']:
+            print('   ', col.ljust(12), round(ganancia(sub, col), 3))</code></pre>
+<pre class="salida">sol -&gt; sí: 2  no: 3  entropía: 0.971
+    temperatura  0.571
+    humedad      0.971
+    viento       0.02
+nubes -&gt; sí: 4  no: 0  entropía: 0.0
+lluvia -&gt; sí: 3  no: 2  entropía: 0.971
+    temperatura  0.02
+    humedad      0.02
+    viento       0.971</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> en el sol, la humedad tiene ganancia 0.971, toda la entropía de la rama; en la lluvia la tiene el viento. Es el árbol de la figura de la sección 2.</p>
+    </div>
+    <div class="bloque-py" data-bloque="5" data-titulo="La impureza de Gini, la otra medida del desorden">
+      <p>La ficha de 3.3, y cuánto reduce el Gini cada pregunta.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def gini(etiquetas):
+    p = etiquetas.value_counts(normalize=True).to_numpy()
+    return 1 - np.sum(p ** 2)
+
+print('Gini de la raíz:', round(gini(tenis['juega']), 4))
+for col in ['cielo', 'temperatura', 'humedad', 'viento']:
+    despues = sum(len(g) / 14 * gini(g['juega']) for _, g in tenis.groupby(col))
+    print(col.ljust(12), 'reduce el Gini en', round(gini(tenis['juega']) - despues, 4))</code></pre>
+<pre class="salida">Gini de la raíz: 0.4592
+cielo        reduce el Gini en 0.1163
+temperatura  reduce el Gini en 0.0187
+humedad      reduce el Gini en 0.0918
+viento       reduce el Gini en 0.0306</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> el Gini de la raíz es 0.4592, y el orden de las preguntas es el mismo que con la entropía: cielo, humedad, viento, temperatura.</p>
+    </div>
+    <div class="bloque-py" data-bloque="6" data-titulo="El tumor: el conjunto de Wisconsin">
+      <p><code>load_breast_cancer()</code> carga las 569 pacientes. Ojo con las etiquetas: <strong>0 es maligno y 1 es benigno</strong>, como dice <code>target_names</code>. Separamos un 25 % para la prueba, estratificado.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>from sklearn.datasets import load_breast_cancer
+from sklearn.model_selection import train_test_split
+
+cancer = load_breast_cancer()
+X, y = cancer.data, cancer.target              # X forma: (569, 30)   y forma: (569,)
+print(X.shape, cancer.target_names, np.bincount(y))
+print(cancer.feature_names[:4])
+X_ent, X_pru, y_ent, y_pru = train_test_split(X, y, test_size=0.25, random_state=0, stratify=y)
+print(X_ent.shape, X_pru.shape)</code></pre>
+<pre class="salida">(569, 30) ['malignant' 'benign'] [212 357]
+['mean radius' 'mean texture' 'mean perimeter' 'mean area']
+(426, 30) (143, 30)</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> 30 características, 212 malignos y 357 benignos. Las primeras son el radio, la textura, el perímetro y el área medios de los núcleos. Quedan 426 pacientes para entrenar y 143 para probar.</p>
+    </div>
+    <div class="bloque-py" data-bloque="7" data-titulo="Un árbol de decisión, sin límite y con límite">
+      <p><code>DecisionTreeClassifier</code> con <code>max_depth=None</code> (sin límite, el valor por defecto) y con <code>max_depth=3</code>. <code>score</code> da el acierto y <code>get_depth()</code> la profundidad real.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>from sklearn.tree import DecisionTreeClassifier
+
+for prof in [None, 3]:
+    arbol = DecisionTreeClassifier(max_depth=prof, random_state=0).fit(X_ent, y_ent)
+    print('profundidad máx.', prof, '-&gt; real', arbol.get_depth(),
+          ' acierto ent.', round(arbol.score(X_ent, y_ent), 3),
+          ' prueba', round(arbol.score(X_pru, y_pru), 3))</code></pre>
+<pre class="salida">profundidad máx. None -&gt; real 5  acierto ent. 1.0  prueba 0.902
+profundidad máx. 3 -&gt; real 3  acierto ent. 0.977  prueba 0.916</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> sin límite, el árbol crece hasta 5 niveles y acierta el 100 % del entrenamiento, pero solo 0.902 de la prueba. Con 3 niveles acierta menos en entrenamiento (0.977) y más en prueba (0.916): memoriza menos.</p>
+    </div>
+    <div class="bloque-py" data-bloque="8" data-titulo="El árbol aprendido, dibujado">
+      <p><code>plot_tree</code> dibuja el árbol de 3 niveles; con <code>filled=True</code> colorea cada nodo según su clase mayoritaria. Cada caja muestra la pregunta, el Gini, el número de ejemplos (<code>samples</code>), cuántos hay de cada clase (<code>value</code>) y la clase mayoritaria.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import matplotlib.pyplot as plt
+from sklearn.tree import plot_tree
+
+plt.figure(figsize=(13, 6))
+plot_tree(arbol, feature_names=list(cancer.feature_names),
+          class_names=list(cancer.target_names), filled=True, fontsize=8)
+plt.show()
+print('pregunta de la raíz:', cancer.feature_names[arbol.tree_.feature[0]],
+      '&lt;=', round(arbol.tree_.threshold[0], 2))</code></pre>
+<pre class="salida">pregunta de la raíz: worst perimeter &lt;= 106.1</pre>
+<figure class="salida-fig"><img src="../img/1-2-4-b8-1.png" alt="Gráfica que produce el bloque 8: El árbol aprendido, dibujado" width="1430" height="660" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la primera pregunta es «¿el peor perímetro (<em>worst perimeter</em>) es ≤ 106.1?»; las medidas «worst» son la media de los tres valores más grandes de cada imagen. Un médico puede seguir las preguntas una a una.</p>
+    </div>
+    <div class="bloque-py" data-bloque="9" data-titulo="Un bosque aleatorio: muchos árboles votando">
+      <p><code>RandomForestClassifier</code> con 1, 10 y 100 árboles (<code>n_estimators</code>), con semilla fija.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>from sklearn.ensemble import RandomForestClassifier
+
+for n in [1, 10, 100]:
+    bosque = RandomForestClassifier(n_estimators=n, random_state=0).fit(X_ent, y_ent)
+    print(n, 'árboles -&gt; acierto en prueba', round(bosque.score(X_pru, y_pru), 3))
+print('cada árbol mira', bosque.estimators_[0].max_features, '-&gt; sqrt(30) ≈', round(np.sqrt(30), 2))</code></pre>
+<pre class="salida">1 árboles -&gt; acierto en prueba 0.881
+10 árboles -&gt; acierto en prueba 0.951
+100 árboles -&gt; acierto en prueba 0.944
+cada árbol mira sqrt -&gt; sqrt(30) ≈ 5.48</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> un solo árbol con azar acierta 0.881; 10 árboles, 0.951; 100, 0.944. Votar mejora mucho sobre un árbol. Cada nodo considera unas 5 características (<code>sqrt</code> de 30).</p>
+    </div>
+    <div class="bloque-py" data-bloque="10" data-titulo="El margen máximo con ocho puntos">
+      <p>Los ocho puntos de la figura de 3.6. Con <code>kernel='linear'</code> la frontera es una recta, y con un <code>C</code> enorme no se permite ningún punto dentro del pasillo.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>from sklearn.svm import SVC
+
+P8 = np.array([[1, 3], [2, 4.5], [1, 5], [2.2, 3.2],      # clase 0
+               [4, 1], [5, 2], [4.2, 3], [5.5, 0.8]])     # clase 1;  forma: (8, 2)
+c8 = np.array([0, 0, 0, 0, 1, 1, 1, 1])
+lineal = SVC(kernel='linear', C=1e6).fit(P8, c8)          # C enorme: margen «duro»
+w8, b8 = lineal.coef_[0], lineal.intercept_[0]
+print('w =', np.round(w8, 3), ' b =', round(b8, 3))
+print('vectores de soporte:', lineal.support_vectors_.tolist())
+print('anchura del margen 2/|w| =', round(2 / np.linalg.norm(w8), 3))</code></pre>
+<pre class="salida">w = [ 0.99  -0.099]  b = -2.861
+vectores de soporte: [[2.2, 3.2], [4.2, 3.0]]
+anchura del margen 2/|w| = 2.01</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> solo dos puntos, (2.2, 3.2) y (4.2, 3.0), son vectores de soporte: los demás no influyen en la recta. El pasillo mide 2.01.</p>
+    </div>
+    <div class="bloque-py" data-bloque="11" data-titulo="Una máquina de vectores de soporte, sin escalar y escalando">
+      <p><code>SVC()</code> con sus valores por defecto (núcleo gaussiano, <code>C=1</code>), primero con los datos tal cual y después normalizados con la media y la desviación típica <strong>del entrenamiento</strong>, como en <a href="../fase0/0-3-2.html">ia-0.3.2</a>.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>media, desv = X_ent.mean(axis=0), X_ent.std(axis=0)   # solo con el entrenamiento
+Xe_n, Xp_n = (X_ent - media) / desv, (X_pru - media) / desv
+svm_bruto = SVC().fit(X_ent, y_ent)
+svm = SVC().fit(Xe_n, y_ent)
+print('SVM sin escalar: acierto en prueba', round(svm_bruto.score(X_pru, y_pru), 3))
+print('SVM escalando:   acierto en prueba', round(svm.score(Xp_n, y_pru), 3))
+print('vectores de soporte por clase:', svm.n_support_, 'de', len(y_ent), 'ejemplos')</code></pre>
+<pre class="salida">SVM sin escalar: acierto en prueba 0.916
+SVM escalando:   acierto en prueba 0.958
+vectores de soporte por clase: [56 48] de 426 ejemplos</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> sin escalar, 0.916; escalando, 0.958. Las áreas (cientos de unidades) aplastaban a las medidas pequeñas. Solo 104 de las 426 pacientes son vectores de soporte.</p>
+    </div>
+    <div class="bloque-py" data-bloque="12" data-titulo="Los cuatro modelos, lado a lado">
+      <p>Acierto y, sobre todo, malignos no detectados: tumores malignos ($y = 0$) que el modelo clasificó como benignos, el error más grave aquí. Añadimos la regresión logística con los datos normalizados.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>from sklearn.linear_model import LogisticRegression
+
+modelos = {'árbol (prof. 3)': (arbol, X_pru), 'bosque (100)': (bosque, X_pru),
+           'SVM escalada': (svm, Xp_n),
+           'reg. logística': (LogisticRegression(max_iter=5000).fit(Xe_n, y_ent), Xp_n)}
+for nombre, (m, Xp) in modelos.items():
+    pred = m.predict(Xp)
+    print(nombre.ljust(16), 'acierto', round(np.mean(pred == y_pru), 3),
+          ' malignos no detectados', np.sum((y_pru == 0) &amp; (pred == 1)))</code></pre>
+<pre class="salida">árbol (prof. 3)  acierto 0.916  malignos no detectados 5
+bosque (100)     acierto 0.944  malignos no detectados 4
+SVM escalada     acierto 0.958  malignos no detectados 3
+reg. logística   acierto 0.958  malignos no detectados 3</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la SVM escalada y la regresión logística empatan (0.958, 3 malignos sin detectar de 53); el bosque deja 4 y el árbol 5. La regla «todo es benigno» acertaría solo 90/143 = 0.629.</p>
+    </div>
+    <div class="caja aplicacion"><div class="caja-titulo">Cambia esto y observa</div><ul>
+      <li>En el bloque 7, añade <code>criterion='entropy'</code> al árbol de profundidad 3: el acierto en prueba sube a 0.923. Entropía y Gini no siempre eligen las mismas preguntas.</li>
+      <li>En el bloque 9, cambia <code>random_state=0</code> por 1, 2 o 3 con 100 árboles: el acierto pasa a 0.937, 0.951 y 0.958. Con 143 pacientes de prueba, cada una vale un 0.7 %.</li>
+      <li>En el bloque 11, prueba <code>SVC(C=0.01)</code> con los datos escalados: el acierto cae a 0.629, porque con tanta regularización el modelo dice «benigno» a todo. Con <code>C=10</code>, 0.951.</li>
+    </ul></div>
+  </section>
+
+  <section class="etapa" id="laboratorio" data-corto="Laboratorio"><h2>Laboratorio interactivo</h2>
+    <div class="lab" id="lab-tenis">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 1</span><span class="lab-titulo">Construye el árbol del tenis</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-tenis-lienzo"></div><div class="lab-panel" id="lab-tenis-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> elige la pregunta de la raíz y, si quieres, una segunda pregunta para las ramas que queden mezcladas. Las barras muestran los días con «sí» (azul) y «no» (naranja) de cada rama; las lecturas, la ganancia de información y el acierto del árbol sobre los 14 días (cada hoja predice su clase mayoritaria).</p><ul>
+        <li>Prueba las cuatro preguntas en la raíz y compara sus ganancias con el bloque 3.</li>
+        <li>Con el cielo en la raíz, prueba la humedad y el viento como segunda pregunta (aquí la misma en todas las ramas mezcladas). ¿Alguna acierta los 14 días?</li>
+        
+      </ul></div>
+    </div>
+    <div class="lab" id="lab-bosque">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 2</span><span class="lab-titulo">Un árbol frente a un bosque</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-bosque-lienzo"></div><div class="lab-panel" id="lab-bosque-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> 200 puntos de entrenamiento inventados en el navegador (con <code>Num.rng</code>; no son los de ningún bloque de Python): la clase 1 ocupa un círculo central y un 10 % de las etiquetas están cambiadas al azar, como ruido. Otros 200 puntos, generados igual, sirven de prueba. El fondo es la predicción del modelo, programado aquí con el criterio de Gini.</p><ul>
+        <li>Con un árbol, sube la profundidad de 1 a 12: el acierto en entrenamiento sube hasta casi 1, pero el de prueba empieza a bajar. Las regiones se llenan de rectángulos pequeños alrededor de los puntos con ruido.</li>
+        <li>Un árbol solo pregunta «¿$x \le$ algo?»: corta el plano en rectángulos.</li>
+        <li>Cambia a «bosque de 25 árboles» con profundidad 12: la frontera se suaviza y se parece más al círculo, y el acierto en prueba suele superar al del árbol profundo.</li>
+      </ul></div>
+    </div>
+  </section>
+
+  <section class="etapa" id="ejemplos" data-corto="Ejemplos"><h2>Ejemplos resueltos</h2>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 1 <span class="nombre">Directo: la ganancia de la humedad</span></span></div>
+      <div class="enunciado"><p>Calcula a mano la ganancia de información de la pregunta «humedad» en la raíz del tenis.</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> Contar los «sí» y «no» de cada respuesta, calcular sus entropías y restar la media ponderada de 0.940.</p></div>
+        <div class="paso"><p>Humedad alta: 7 días (3 sí, 4 no). $H = -(\frac37\log_2\frac37 + \frac47\log_2\frac47) = 0.524 + 0.461 = 0.985$. Humedad normal: 7 días (6 sí, 1 no). $H = -(\frac67\log_2\frac67 + \frac17\log_2\frac17) = 0.191 + 0.401 = 0.592$.</p></div>
+        <div class="paso"><p>Media ponderada: $\frac{7}{14}\cdot 0.985 + \frac{7}{14}\cdot 0.592 = 0.789$. Ganancia: $0.940 - 0.789 = 0.151$. <span class="resultado">$G \approx 0.152$ bits (con todos los decimales, bloque 3)</span></p></div>
+        
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 2 <span class="nombre">Aplicado: leer el árbol de los tumores</span></span></div>
+      <div class="enunciado"><p>La raíz del árbol del bloque 8 pregunta «¿worst perimeter ≤ 106.1?». Una paciente nueva tiene un peor perímetro de 120. ¿Por qué rama va? ¿Qué te dice la figura de esa rama?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> En los árboles de scikit-learn, la rama izquierda es la de «sí» (se cumple la condición) y la derecha la de «no».</p></div>
+        <div class="paso"><p>$120 \gt 106.1$, así que la condición no se cumple: va por la <strong>derecha</strong>. En la figura, esa rama está coloreada del color de la clase <em>malignant</em> (maligno): la mayoría de las pacientes de entrenamiento con perímetros grandes tenían tumores malignos.</p></div>
+        <div class="paso"><p><span class="resultado">Rama derecha, dominada por los casos malignos; las preguntas siguientes afinan la decisión</span></p></div>
+        
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 3 <span class="nombre">Al límite: la pregunta que lo ordena todo y no sirve para nada</span></span></div>
+      <div class="enunciado"><p>Añade a la tabla del tenis una columna «día» con los números 1 a 14. ¿Qué ganancia de información tiene la pregunta «¿qué día es?»? ¿La elegiría el árbol? ¿Serviría para mañana?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> La pregunta parte los 14 días en 14 grupos de un solo día.</p></div>
+        <div class="paso"><p>Cada grupo de un día es puro: entropía 0. La media ponderada es 0 y la ganancia, $0.940 - 0 = 0.940$, la máxima posible.</p></div>
+        <div class="paso"><p>El árbol la elegiría en la raíz, pero mañana será el día 15, que no aparece en ninguna rama. <span class="resultado">Ganancia máxima (0.940 bits) y ningún valor para predecir</span></p></div>
+        <div class="paso"><p><strong>Comentario.</strong> La ganancia de información premia las preguntas con muchas respuestas. Es sobreajuste extremo: nunca metas identificadores como características.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="etapa" id="errores" data-corto="Errores"><h2>Errores frecuentes y cómo depurarlos</h2>
+    <div class="bloque-py" data-bloque="13" data-titulo="Un error frecuente">
+      <p>Los árboles de scikit-learn solo aceptan números: al hacer <code>arbol.fit(tenis[['cielo', 'viento']], tenis['juega'])</code>, lo primero que intentan es convertir la tabla en números decimales. Este bloque hace esa misma conversión y falla a propósito, con el mismo mensaje que da <code>fit</code>.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>texto = tenis[['cielo', 'viento']].to_numpy()  # forma: (14, 2)  ¡son palabras!
+print(texto.astype(float))                     # lo mismo que intenta hacer fit por dentro</code></pre>
+<pre class="salida error">Traceback (most recent call last):
+  File "1-2-4.py", line 136, in &lt;module&gt;
+    print(texto.astype(float))                     # lo mismo que intenta hacer fit por dentro
+          ~~~~~~~~~~~~^^^^^^^
+ValueError: could not convert string to float: 'sol'</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la última línea dice que no puede convertir el texto «sol» en un número. Hay que codificar las categorías antes, por ejemplo en one-hot (<a href="1-2-3.html">ia-1.2.3</a>) con <code>pd.get_dummies(tenis[['cielo', 'viento']])</code>.</p>
+    </div>
+    <div class="tabla-scroll"><table class="tabla-datos tabla-errores"><thead><tr><th>Síntoma</th><th>Causa probable</th><th>Cómo comprobarlo</th><th>Arreglo</th></tr></thead><tbody>
+      <tr><td><code>ValueError: could not convert string to float</code></td><td>Columnas de texto en <code>X</code></td><td><code>print(X.dtypes)</code></td><td>Codificar en one-hot con <code>pd.get_dummies</code></td></tr>
+      <tr><td>El árbol acierta 1.0 en entrenamiento y bastante menos en prueba</td><td>Sobreajuste: el árbol creció sin límite</td><td><code>arbol.get_depth()</code> y comparar los dos aciertos</td><td><code>max_depth</code> o <code>min_samples_leaf</code>; o un bosque</td></tr>
+      <tr><td>Cada ejecución da un árbol o un acierto distinto</td><td>Sin semilla: árboles y bosques usan azar</td><td>Ejecuta dos veces y compara</td><td><code>random_state=0</code></td></tr>
+      <tr><td>La SVM acierta mucho menos que los árboles</td><td>Características sin escalar</td><td><code>print(X.std(axis=0))</code>: escalas muy distintas</td><td>Normalizar con la media y desviación del entrenamiento</td></tr>
+      <tr><td>Se confunden las clases 0 y 1 de los tumores</td><td>En <code>load_breast_cancer</code>, 0 es maligno</td><td><code>print(cancer.target_names)</code></td><td>Contar los errores con la clase correcta</td></tr>
+    </tbody></table></div>
+    <p>Un malentendido frecuente: «el bosque siempre es mejor que el árbol». Suele acertar más, pero pierde la explicación paso a paso. Y si la SVM dice siempre la misma clase, prueba un <code>C</code> mayor.</p>
+  </section>
+
+  <section class="etapa" id="ejercicios" data-corto="Ejercicios"><h2>Ejercicios</h2>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 1</span><span class="nivel nivel-1">básico</span></div>
+      <p>Calcula la entropía, en bits, de un grupo con 3 ejemplos «sí» y 1 «no».</p>
+      <details class="pista"><summary>Pista</summary><div><p>$\log_2 0.75 \approx -0.415$ y $\log_2 0.25 = -2$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="0.8113" data-tol="0.003" data-etiqueta="$H=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$-(0.75 \cdot (-0.415) + 0.25 \cdot (-2)) = 0.311 + 0.5 = 0.811$ bits.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 2</span><span class="nivel nivel-1">básico</span></div>
+      <p>Calcula la impureza de Gini del mismo grupo (3 «sí», 1 «no»).</p>
+      <details class="pista"><summary>Pista</summary><div><p>$1 - (0.75^2 + 0.25^2)$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="0.375" data-tol="0.002" data-etiqueta="Gini $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$1 - (0.5625 + 0.0625) = 0.375$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 3</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Un grupo de 8 ejemplos (4 sí, 4 no) se parte con una pregunta en dos grupos: uno de 4 (4 sí, 0 no) y otro de 4 (0 sí, 4 no). ¿Qué ganancia de información tiene?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Los dos grupos son puros.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="1" data-tol="0.001" data-etiqueta="$G=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>Antes: 1 bit (mitad y mitad). Después: 0. Ganancia: 1 bit, la máxima.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 4</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Dentro de la rama «lluvia» del tenis (días 4, 5, 6, 10 y 14), calcula la ganancia de la pregunta «humedad».</p>
+      <details class="pista"><summary>Pista 1</summary><div><p>Humedad alta: días 4 (sí) y 14 (no). Normal: días 5 (sí), 6 (no) y 10 (sí).</p></div></details>
+      <details class="pista"><summary>Pista 2</summary><div><p>La entropía de la rama es 0.971; la de {sí, no} es 1; la de {sí, no, sí} es 0.918.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="0.02" data-tol-abs="0.003" data-etiqueta="$G=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$0.971 - (\frac25\cdot 1 + \frac35 \cdot 0.918) = 0.971 - 0.951 = 0.020$, como en el bloque 4. En cambio, el viento deja la rama pura (ganancia 0.971).</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 5</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>En el bloque 2, ¿qué imprimiría <code>print(entropia(pd.Series(['a', 'b', 'c', 'd'])))</code>?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Cuatro clases a partes iguales: la entropía máxima con 4 clases es $\log_2 4$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="2" data-tol="0.001" data-etiqueta="salida:"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$-4 \cdot (0.25 \log_2 0.25) = -4 \cdot 0.25 \cdot (-2) = 2.0$ bits.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 6</span><span class="nivel nivel-3">abierto</span></div>
+      <p>En el Lab 2, busca la profundidad con la que el árbol acierta más en prueba. ¿Coincide con la que más acierta en entrenamiento? Después cambia al bosque y repite. Escribe en dos frases qué has aprendido sobre el sobreajuste.</p>
+      <details class="pista"><summary>Pista</summary><div><p>Mira las dos lecturas a la vez mientras mueves el deslizador.</p></div></details>
+      <details class="solucion"><summary>Qué deberías encontrar</summary><div><p>El mejor acierto de prueba del árbol está en una profundidad intermedia, mientras que el de entrenamiento no deja de subir. El bosque soporta mejor la profundidad: el voto compensa parte del sobreajuste.</p></div></details>
+    </div>
+  </section>
+
+  <section class="etapa" id="evaluacion" data-corto="Cuestionario"><h2>Cuestionario</h2>
+    <p>Con un 70 % la clase queda aprobada.</p>
+    <div class="quiz" data-quiz="ia-1.2.4"></div>
+  </section>
+
+  <section id="resumen"><h2>Resumen y siguiente paso</h2>
+    <ul>
+      <li>Un árbol de decisión clasifica con una cadena de preguntas; elige cada una por la ganancia de información (o la reducción de Gini).</li>
+      <li>La entropía mide el desorden en bits: 0 en un grupo puro, 1 en uno mitad y mitad.</li>
+      <li>Los árboles se explican bien pero sobreajustan; se limitan con la profundidad.</li>
+      <li>Un bosque aleatorio entrena muchos árboles distintos (muestras y características al azar) y promedia sus votos.</li>
+      <li>La SVM busca la frontera de margen máximo; con el núcleo hace fronteras curvas, y necesita datos normalizados.</li>
+    </ul>
+    <div class="caja definicion"><div class="caja-titulo">Chuleta</div>
+      <p>$H = -\sum p_k\log_2 p_k$ · $G(S,A) = H(S) - \sum_v \frac{|S_v|}{|S|}H(S_v)$ · Gini $= 1 - \sum p_k^2$ · margen $= 2/\norm{\vb w}$</p>
+      <p><code>DecisionTreeClassifier(max_depth=3, random_state=0)</code> · <code>RandomForestClassifier(n_estimators=100, random_state=0)</code> · <code>SVC()</code> con datos normalizados · <code>plot_tree(arbol, filled=True)</code> · <code>modelo.score(X_pru, y_pru)</code></p></div>
+    <p><strong>Volvemos al problema inicial:</strong> en nuestra partición de las pacientes de Wisconsin, la SVM con datos normalizados y la regresión logística aciertan el 95.8 % de los casos de prueba y dejan sin detectar 3 de los 53 tumores malignos; el bosque, el 94.4 % (4 sin detectar), y el árbol de 3 niveles, el 91.6 % (5), pero es el único que se lee pregunta a pregunta. Con 143 pacientes de prueba, para elegir de verdad haría falta la validación cruzada de <a href="1-1-4.html">ia-1.1.4</a>.</p>
+    <p><strong>Lo que viene:</strong> hasta aquí todos los datos traían etiqueta. En <a href="1-3-1.html">ia-1.3.1</a> aprenderás a encontrar grupos en datos que nadie ha clasificado, con k-medias.</p>
+  </section>
+
+  <section id="fuentes"><h2>Fuentes</h2>
+    <ul class="referencias">
+      <li><a href="https://www.uvm.edu/~cbcafier/cs2510/content/05_dtrf/decision_tree_ii.html" target="_blank" rel="noopener">Universidad de Vermont, CS 2510: «Decision trees: Mitchell's tennis example»</a> — la tabla del tenis y su origen en el libro <em>Machine Learning</em> de Tom Mitchell (1997).</li>
+      <li><a href="https://link.springer.com/article/10.1007/BF00116251" target="_blank" rel="noopener">J. R. Quinlan, «Induction of decision trees», <em>Machine Learning</em> 1, 81–106 (1986)</a> — el algoritmo ID3.</li>
+      <li><a href="https://es.wikipedia.org/wiki/Entropía_(información)" target="_blank" rel="noopener">Wikipedia: Entropía (información)</a> — $H = -\sum p_i\log_2 p_i$ en bits; introducida por Claude Shannon en 1948.</li>
+      <li><a href="https://es.wikipedia.org/wiki/Aprendizaje_basado_en_árboles_de_decisión" target="_blank" rel="noopener">Wikipedia: Aprendizaje basado en árboles de decisión</a> — ganancia de información (ID3, C4.5) e impureza de Gini.</li>
+      <li><a href="https://en.wikipedia.org/wiki/Decision_tree_learning" target="_blank" rel="noopener">Wikipedia (en inglés): Decision tree learning</a> — impureza de Gini, ganancia de información y sobreajuste de los árboles.</li>
+      <li><a href="https://es.wikipedia.org/wiki/Random_forest" target="_blank" rel="noopener">Wikipedia: Random forest</a> — desarrollado por Leo Breiman y Adele Cutler; combina el <em>bagging</em> con la selección aleatoria de características.</li>
+      <li><a href="https://es.wikipedia.org/wiki/Máquinas_de_vectores_de_soporte" target="_blank" rel="noopener">Wikipedia: Máquinas de vectores de soporte</a> — margen máximo, vectores de soporte y núcleos.</li>
+      <li><a href="https://en.wikipedia.org/wiki/Support_vector_machine" target="_blank" rel="noopener">Wikipedia (en inglés): Support vector machine</a> — margen $2/\norm{\vb w}$, margen blando con $C$ y truco del núcleo.</li>
+      <li><a href="https://scikit-learn.org/stable/modules/tree.html" target="_blank" rel="noopener">scikit-learn: Decision Trees (guía de usuario)</a> — ventajas e inconvenientes de los árboles, fórmulas de Gini y entropía, CART y <code>plot_tree</code>.</li>
+      <li><a href="https://scikit-learn.org/stable/modules/generated/sklearn.ensemble.RandomForestClassifier.html" target="_blank" rel="noopener">Documentación de scikit-learn: RandomForestClassifier</a> — valores por defecto (100 árboles, <code>max_features='sqrt'</code>, <em>bootstrap</em>) y predicción por probabilidad media.</li>
+      <li><a href="https://scikit-learn.org/stable/modules/generated/sklearn.svm.SVC.html" target="_blank" rel="noopener">Documentación de scikit-learn: SVC</a> — <code>C=1.0</code> y <code>kernel='rbf'</code> por defecto; papel de <code>C</code>; <code>support_vectors_</code> y <code>n_support_</code>.</li>
+      <li><a href="https://scikit-learn.org/stable/modules/generated/sklearn.tree.DecisionTreeClassifier.html" target="_blank" rel="noopener">Documentación de scikit-learn: DecisionTreeClassifier</a> — valores por defecto y uso de <code>random_state</code>.</li>
+      <li><a href="https://scikit-learn.org/stable/datasets/toy_dataset.html" target="_blank" rel="noopener">scikit-learn: Toy datasets (load_breast_cancer)</a> — 569 casos (212 malignos, 357 benignos) y 30 características (media, error típico y «peor» de 10 medidas de los núcleos) de imágenes de punción con aguja fina.</li>
+      <li><a href="https://arxiv.org/abs/2207.08815" target="_blank" rel="noopener">Grinsztajn, Oyallon y Varoquaux (2022), «Why do tree-based models still outperform deep learning on tabular data?»</a> — los modelos de árboles siguen siendo los mejores con tablas de tamaño medio.</li>
+    </ul>
+  </section>
+</article>
+</main>
+<script>
+Curso.alCargar(function () {
+  'use strict';
+  const TENIS = {
+    cielo: ['sol', 'sol', 'nubes', 'lluvia', 'lluvia', 'lluvia', 'nubes', 'sol', 'sol', 'lluvia', 'sol', 'nubes', 'nubes', 'lluvia'],
+    temperatura: ['calor', 'calor', 'calor', 'templado', 'fresco', 'fresco', 'fresco', 'templado', 'fresco', 'templado', 'templado', 'templado', 'calor', 'templado'],
+    humedad: ['alta', 'alta', 'alta', 'alta', 'normal', 'normal', 'normal', 'alta', 'normal', 'normal', 'normal', 'alta', 'normal', 'alta'],
+    viento: ['débil', 'fuerte', 'débil', 'débil', 'débil', 'fuerte', 'fuerte', 'débil', 'débil', 'débil', 'fuerte', 'fuerte', 'débil', 'fuerte']
+  };
+  const JUEGA = [0, 0, 1, 1, 1, 0, 1, 0, 1, 1, 1, 1, 1, 0];
+  function entropia(ys) {
+    if (!ys.length) return 0;
+    const p = ys.reduce(function (a, b) { return a + b; }, 0) / ys.length;
+    let h = 0; [p, 1 - p].forEach(function (q) { if (q > 0) h -= q * Math.log2(q); });
+    return h;
+  }
+  function partir(idx, col) {
+    const g = {};
+    idx.forEach(function (i) { const v = TENIS[col][i]; (g[v] = g[v] || []).push(i); });
+    return g;
+  }
+  function ganancia(idx, col) {
+    const ys = idx.map(function (i) { return JUEGA[i]; });
+    let d = 0; const g = partir(idx, col);
+    Object.keys(g).forEach(function (v) { d += g[v].length / idx.length * entropia(g[v].map(function (i) { return JUEGA[i]; })); });
+    return entropia(ys) - d;
+  }
+
+  (function () { // figura: el árbol del tenis
+    const p = new Viz.Plot2D('#fig-arbol-tenis', { xmin: 0, xmax: 10, ymin: 0, ymax: 6, height: 260, axes: false, grid: false });
+    p.draw = function (q) {
+      function caja(x, y, txt, color) { q.rect(x - 1.1, y - 0.35, 2.2, 0.7, { color: color || 'texto', width: 1.5 }); q.text(txt, x, y, { size: 12, bold: true, color: color || 'texto' }); }
+      function arista(x1, y1, x2, y2, txt) { q.line(x1, y1 - 0.35, x2, y2 + 0.35, { color: 'tenue', width: 1.5 }); q.text(txt, (x1 + x2) / 2 + (x2 >= x1 ? 0.35 : -0.35), (y1 + y2) / 2, { size: 11, color: 'gris' }); }
+      caja(5, 5.3, '¿cielo?');
+      arista(5, 5.3, 2, 3.5, 'sol'); arista(5, 5.3, 5, 3.5, 'nubes'); arista(5, 5.3, 8, 3.5, 'lluvia');
+      caja(2, 3.5, '¿humedad?'); caja(5, 3.5, 'sí [4, 0]', 'azul'); caja(8, 3.5, '¿viento?');
+      arista(2, 3.5, 1, 1.2, 'alta'); arista(2, 3.5, 3, 1.2, 'normal'); arista(8, 3.5, 7, 1.2, 'débil'); arista(8, 3.5, 9, 1.2, 'fuerte');
+      caja(1, 1.2, 'no [0, 3]', 'naranja'); caja(3, 1.2, 'sí [2, 0]', 'azul'); caja(7, 1.2, 'sí [3, 0]', 'azul'); caja(9, 1.2, 'no [0, 2]', 'naranja');
+    };
+  })();
+
+  (function () { // figura: margen máximo (valores del bloque 10)
+    const P8 = [[1, 3, 0], [2, 4.5, 0], [1, 5, 0], [2.2, 3.2, 0], [4, 1, 1], [5, 2, 1], [4.2, 3, 1], [5.5, 0.8, 1]];
+    const w = [0.99009908, -0.09900991], b = -2.861386222566377, SV = [3, 6];
+    const p = new Viz.Plot2D('#fig-margen', { xmin: 0, xmax: 6.5, ymin: 0, ymax: 6, height: 280, equal: true, xticks: 1 });
+    function xDe(y, nivel) { return (nivel - b - w[1] * y) / w[0]; }
+    p.draw = function (q) {
+      [-1, 0, 1].forEach(function (n) { q.line(xDe(0, n), 0, xDe(6, n), 6, { color: n === 0 ? 'texto' : 'gris', width: n === 0 ? 2.5 : 1.5, dash: n === 0 ? null : [6, 4] }); });
+      P8.forEach(function (a, i) {
+        q.point(a[0], a[1], { r: 6, color: a[2] ? 'naranja' : 'azul' });
+        if (SV.indexOf(i) >= 0) q.circle(a[0], a[1], 0.22, { color: 'texto', width: 2 });
+      });
+    };
+    p.legend([{ label: 'clase 0', color: 'azul', punto: true }, { label: 'clase 1', color: 'naranja', punto: true }, { label: 'frontera', color: 'texto' }, { label: 'bordes del margen', color: 'gris', dash: [6, 4] }]);
+  })();
+
+  (function () { // Lab 1: el árbol del tenis
+    const COLS = ['cielo', 'temperatura', 'humedad', 'viento'];
+    let raiz = 'cielo', segunda = 'ninguna';
+    const p = new Viz.Plot2D('#lab-tenis-lienzo', { xmin: 0, xmax: 10, ymin: 0, ymax: 10, height: 300, axes: false, grid: false });
+    const panel = Viz.panel('#lab-tenis-panel');
+    panel.select({ label: 'Pregunta de la raíz', options: COLS.map(function (c) { return [c, c]; }), value: raiz, onChange: function (v) { raiz = v; pintar(); } });
+    panel.select({ label: 'Segunda pregunta (ramas mezcladas)', options: [['ninguna', 'ninguna']].concat(COLS.map(function (c) { return [c, c]; })), value: segunda, onChange: function (v) { segunda = v; pintar(); } });
+    const lec = panel.readouts([['h', 'Entropía de la raíz'], ['g', 'Ganancia de la raíz'], ['a', 'Acierto del árbol (14 días)']]);
+    let hojas = [];
+    function mayoria(idx) { const s = idx.reduce(function (a, i) { return a + JUEGA[i]; }, 0); return s * 2 >= idx.length ? 1 : 0; }
+    function pintar() {
+      const todos = JUEGA.map(function (_, i) { return i; });
+      const g1 = partir(todos, raiz);
+      hojas = []; let ac = 0;
+      Object.keys(g1).forEach(function (v) {
+        const idx = g1[v], puro = entropia(idx.map(function (i) { return JUEGA[i]; })) === 0;
+        if (segunda === 'ninguna' || puro || segunda === raiz) {
+          hojas.push({ nombre: v, idx: idx });
+        } else {
+          const g2 = partir(idx, segunda);
+          Object.keys(g2).forEach(function (u) { hojas.push({ nombre: v + ' · ' + u, idx: g2[u] }); });
+        }
+      });
+      hojas.forEach(function (h) { const m = mayoria(h.idx); h.idx.forEach(function (i) { if (JUEGA[i] === m) ac++; }); });
+      lec.set('h', entropia(JUEGA).toFixed(4) + ' bits');
+      lec.set('g', ganancia(todos, raiz).toFixed(4) + ' bits');
+      lec.set('a', ac + ' de 14 (' + (ac / 14).toFixed(3) + ')');
+      p.redraw();
+    }
+    p.draw = function (q) {
+      const n = hojas.length, alto = 9.4 / n;
+      hojas.forEach(function (h, k) {
+        const y = 9.6 - (k + 1) * alto + alto * 0.2;
+        const si = h.idx.filter(function (i) { return JUEGA[i] === 1; }).length, no = h.idx.length - si;
+        q.text(h.nombre, 2, y + alto * 0.3, { size: 11, align: 'right' });
+        q.rect(2.3, y, si * 1.1, alto * 0.6, { color: 'azul', fill: 'azul', fillAlpha: 0.6, width: 0 });
+        q.rect(2.3 + si * 1.1, y, no * 1.1, alto * 0.6, { color: 'naranja', fill: 'naranja', fillAlpha: 0.6, width: 0 });
+        q.text(si + ' sí · ' + no + ' no', 2.4 + (si + no) * 1.1 + 0.9, y + alto * 0.3, { size: 11 });
+      });
+    };
+    pintar();
+  })();
+
+  (function () { // Lab 2: árbol frente a bosque (CART con Gini, programado aquí)
+    const r = Num.rng(7);
+    function generar(n) {
+      const X = [], Y = [];
+      for (let i = 0; i < n; i++) {
+        const x = r.uniform(-1, 1), y = r.uniform(-1, 1);
+        let c = x * x + y * y < 0.45 ? 1 : 0;
+        if (r() < 0.1) c = 1 - c;
+        X.push([x, y]); Y.push(c);
+      }
+      return { X: X, Y: Y };
+    }
+    const ENT = generar(200), PRU = generar(200);
+    function gini(n1, n) { if (!n) return 0; const p = n1 / n; return 1 - p * p - (1 - p) * (1 - p); }
+    function construir(idx, prof, maxProf, feats, rr) {
+      const n1 = idx.reduce(function (a, i) { return a + ENT.Y[i]; }, 0);
+      const hoja = { hoja: true, p: n1 / idx.length };
+      if (prof >= maxProf || n1 === 0 || n1 === idx.length || idx.length < 2) return hoja;
+      let mejor = null;
+      const fs = feats === 2 ? [0, 1] : [Math.floor(rr() * 2)];
+      fs.forEach(function (f) {
+        const ord = idx.slice().sort(function (a, b) { return ENT.X[a][f] - ENT.X[b][f]; });
+        let izq1 = 0;
+        for (let k = 0; k < ord.length - 1; k++) {
+          izq1 += ENT.Y[ord[k]];
+          const a = ENT.X[ord[k]][f], b = ENT.X[ord[k + 1]][f];
+          if (a === b) continue;
+          const ni = k + 1, nd = ord.length - ni;
+          const imp = (ni * gini(izq1, ni) + nd * gini(n1 - izq1, nd)) / ord.length;
+          if (!mejor || imp < mejor.imp) mejor = { imp: imp, f: f, u: (a + b) / 2, k: k, ord: ord };
+        }
+      });
+      if (!mejor) return hoja;
+      return { hoja: false, f: mejor.f, u: mejor.u,
+        izq: construir(mejor.ord.slice(0, mejor.k + 1), prof + 1, maxProf, feats, rr),
+        der: construir(mejor.ord.slice(mejor.k + 1), prof + 1, maxProf, feats, rr) };
+    }
+    function prob(nodo, x) { while (!nodo.hoja) nodo = x[nodo.f] <= nodo.u ? nodo.izq : nodo.der; return nodo.p; }
+    let prof = 3, modo = 'arbol', modelo = [];
+    function entrenar() {
+      const todos = ENT.X.map(function (_, i) { return i; });
+      if (modo === 'arbol') modelo = [construir(todos, 0, prof, 2, null)];
+      else {
+        const rb = Num.rng(11); modelo = [];
+        for (let t = 0; t < 25; t++) {
+          const muestra = []; for (let i = 0; i < todos.length; i++) muestra.push(Math.floor(rb() * todos.length));
+          modelo.push(construir(muestra, 0, prof, 1, rb));
+        }
+      }
+    }
+    function predecir(x) { let s = 0; modelo.forEach(function (m) { s += prob(m, x); }); return s / modelo.length; }
+    function acierto(D) { let a = 0; D.X.forEach(function (x, i) { if ((predecir(x) >= 0.5 ? 1 : 0) === D.Y[i]) a++; }); return a / D.X.length; }
+    const p = new Viz.Plot2D('#lab-bosque-lienzo', { xmin: -1, xmax: 1, ymin: -1, ymax: 1, height: 340, equal: true });
+    const panel = Viz.panel('#lab-bosque-panel');
+    panel.radio({ label: 'Modelo', options: [['arbol', 'un árbol'], ['bosque', 'bosque de 25 árboles']], value: modo, onChange: function (v) { modo = v; pintar(); } });
+    panel.slider({ label: 'profundidad máxima', min: 1, max: 12, step: 1, value: prof, onChange: function (v) { prof = Math.round(v); pintar(); } });
+    panel.checkbox({ label: 'Mostrar puntos de prueba', value: false, onChange: function (v) { verPrueba = v; p.redraw(); } });
+    const lec = panel.readouts([['e', 'Acierto en entrenamiento'], ['t', 'Acierto en prueba']]);
+    let verPrueba = false, zona = [];
+    const NG = 50;
+    function pintar() {
+      entrenar();
+      zona = [];
+      const d = 2 / NG;
+      for (let j = 0; j < NG; j++) for (let i = 0; i < NG; i++) zona.push([-1 + i * d, -1 + j * d, d, predecir([-1 + (i + 0.5) * d, -1 + (j + 0.5) * d])]);
+      lec.set('e', acierto(ENT).toFixed(3));
+      lec.set('t', acierto(PRU).toFixed(3));
+      p.redraw();
+    }
+    p.draw = function (q) {
+      zona.forEach(function (z) { const c = z[3] >= 0.5 ? 'naranja' : 'azul'; q.rect(z[0], z[1], z[2], z[2], { color: c, fill: c, fillAlpha: 0.1 + 0.3 * Math.abs(z[3] - 0.5) * 2, width: 0 }); });
+      const D = verPrueba ? PRU : ENT;
+      D.X.forEach(function (x, i) { q.point(x[0], x[1], { r: 3.5, color: D.Y[i] ? 'naranja' : 'azul', hueco: verPrueba }); });
+    };
+    p.legend([{ label: 'clase 0', color: 'azul', punto: true }, { label: 'clase 1', color: 'naranja', punto: true }]);
+    pintar();
+  })();
+});
+</script>
+</body>
+</html>

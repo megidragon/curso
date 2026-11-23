@@ -1,0 +1,649 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ia-1.3.3 Proyecto: un problema real de principio a fin con scikit-learn · Redes neuronales e IA</title>
+<link rel="stylesheet" href="../../assets/css/curso.css">
+<script src="../../assets/js/cursos/ia-data.js"></script>
+<script src="../../assets/js/core.js"></script>
+<script src="../../assets/js/num.js"></script>
+<script src="../../assets/js/viz.js"></script>
+<script src="../../assets/js/quiz.js"></script>
+<script src="../../assets/quiz/ia/1-3-3.js"></script>
+<script src="../datos/1-3-3-lab.js"></script>
+</head>
+<body data-id="ia-1.3.3" data-root="../..">
+<main class="contenido">
+<article class="ancho leccion">
+  <header class="leccion-cabecera">
+    <h1>Proyecto: un problema real de principio a fin con scikit-learn</h1>
+    <p class="subtitulo">En una frase: todo lo aprendido en la fase, en el orden en que se hace en la práctica, con datos médicos reales.</p>
+    <div class="chips"><span class="chip">⏱ 3 h</span><span class="chip">Nivel: medio</span><span class="chip">Necesitas: <a href="../fase0/0-3-2.html">ia-0.3.2</a> (entrenamiento y prueba), <a href="1-1-1.html">ia-1.1.1</a> (regresión lineal y error cuadrático medio), <a href="1-1-4.html">ia-1.1.4</a> (regularización y validación cruzada), <a href="1-2-4.html">ia-1.2.4</a> (bosques aleatorios)</span></div>
+  </header>
+  <section class="objetivos"><h2>Al terminar sabrás</h2><ul>
+    <li>Seguir el flujo de trabajo completo: entender, explorar, preparar, línea base, comparar, ajustar, evaluar e informar.</li>
+    <li>Calcular e interpretar el coeficiente de determinación $R^2$ y la raíz del error cuadrático medio.</li>
+    <li>Encadenar preparación y modelo con <code>Pipeline</code> para evitar fugas de información.</li>
+    <li>Comparar modelos con <code>cross_val_score</code> y ajustar hiperparámetros con <code>GridSearchCV</code>.</li>
+    <li>Explicar por qué los datos de prueba se usan una sola vez y redactar un informe con sus limitaciones.</li>
+  </ul></section>
+
+  <section class="etapa" id="para-que" data-corto="¿Para qué?"><h2>¿Para qué sirve?</h2>
+    <p>scikit-learn incluye un conjunto de datos médicos reales: 442 pacientes con diabetes. De cada uno se midieron, al empezar el estudio, diez cosas (edad, sexo, índice de masa corporal, tensión arterial media y seis análisis de sangre), y un año después se registró una medida numérica de cuánto había avanzado la enfermedad. Los datos proceden del artículo «Least Angle Regression» de Efron, Hastie, Johnstone y Tibshirani (2004).</p>
+    <p>Imagina que un equipo médico te pregunta: <strong>con las medidas de hoy, ¿cuánto podemos anticipar de la evolución de un paciente dentro de un año? ¿Y cuánto nos podemos fiar de esa predicción?</strong> No basta con entrenar un modelo y dar un número: hay que elegir bien, medir con honestidad y decir dónde falla. Al final de la clase tendrás un modelo elegido con método, su nota en datos que nunca vio y un informe con sus limitaciones.</p>
+  </section>
+
+  <section class="etapa" id="idea" data-corto="La idea"><h2>La idea, sin fórmulas</h2>
+    <p>Piensa en un concurso de cocina con un jurado final. Los cocineros ensayan muchas veces en su cocina, prueban recetas, ajustan la sal y comparan versiones con catadores de confianza. Cuando han decidido su plato, lo presentan <em>una vez</em> al jurado, que no ha probado nada antes. Si el cocinero pudiera presentar diez platos al jurado y quedarse con la mejor nota, esa nota ya no diría cuánto sabe cocinar, sino cuánta suerte ha tenido.</p>
+    <p>En aprendizaje automático, los <strong>datos de prueba</strong> son el jurado. Todo lo demás (explorar, preparar, comparar modelos, ajustar hiperparámetros) se hace con los datos de entrenamiento, usando la validación cruzada como «catadores de confianza». Al final, el modelo elegido se evalúa una sola vez en prueba. El flujo completo tiene ocho pasos:</p>
+    <figure class="figura"><div id="fig-flujo"></div><figcaption>El flujo de trabajo de esta clase. Los pasos 2 a 6 solo usan el entrenamiento; la prueba (en rojo) se toca una vez, en el paso 7.</figcaption></figure>
+
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Línea base</span></div>
+      <p><strong>Qué es:</strong> el modelo más tonto posible, con el que comparar. <strong>Ejemplo:</strong> predecir siempre la media de los pacientes de entrenamiento, sin mirar sus medidas. <strong>Por qué importa aquí:</strong> un modelo que no supera a la línea base no ha aprendido nada útil, por bonito que sea.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Tubería (pipeline)</span></div>
+      <p><strong>Qué es:</strong> una cadena de pasos que se entrena y se usa como si fuera un solo modelo; por ejemplo, «normalizar y después ajustar una regresión». <strong>Ejemplo:</strong> <code>Pipeline([('escalar', StandardScaler()), ('modelo', Ridge())])</code>. <strong>Por qué importa aquí:</strong> garantiza que la normalización se aprende solo de los datos de entrenamiento de cada pliegue.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Fuga de información</span></div>
+      <p><strong>Qué es:</strong> que algo de los datos de validación o de prueba se cuele en el entrenamiento. <strong>Ejemplo:</strong> calcular la media para normalizar con <em>todos</em> los pacientes antes de partir (lo viste en <a href="../fase0/0-3-2.html">ia-0.3.2</a>). <strong>Por qué importa aquí:</strong> las notas salen más optimistas de lo que el modelo merece.</p></div>
+
+    <p><strong>Un ejemplo diminuto hecho a mano.</strong> Cuatro pacientes inventados con progresión real 3, 5, 7 y 9. La línea base predice siempre la media, 6: sus errores son $-3, -1, 1, 3$. Un modelo predice 4, 5, 6 y 10: sus errores son $1, 0, -1, 1$. Sumando cuadrados, la línea base acumula $9 + 1 + 1 + 9 = 20$ y el modelo, $1 + 0 + 1 + 1 = 3$. El modelo deja sin explicar 3 de los 20 «puntos de variación»: explica el $1 - 3/20 = 85\,\%$. Ese número es el $R^2$ del apartado 3.4.</p>
+  </section>
+
+  <section class="etapa" id="paso-a-paso" data-corto="Paso a paso"><h2>Paso a paso</h2>
+    <h3 id="s31">3.1 Entender el problema</h3>
+    <p>Antes de escribir código hay que contestar cuatro preguntas. <strong>¿Qué se predice?</strong> Un número (la progresión al cabo de un año): es un problema de <em>regresión</em>, como el de los pisos de <a href="1-1-1.html">ia-1.1.1</a>. <strong>¿Con qué?</strong> Diez medidas tomadas al inicio. <strong>¿Cómo se medirá el éxito?</strong> Con el $R^2$ (qué parte de la variación explica el modelo) y con la raíz del error cuadrático medio (cuánto se equivoca, en las unidades de la progresión). <strong>¿Qué sería útil?</strong> Al menos, mejorar claramente a la línea base.</p>
+    <p>La documentación de scikit-learn describe las columnas: <code>age</code> (edad en años), <code>sex</code>, <code>bmi</code> (índice de masa corporal), <code>bp</code> (tensión arterial media) y seis medidas en sangre, <code>s1</code> a <code>s6</code> (colesterol total, LDL, HDL, cociente colesterol total/HDL, «posiblemente el logaritmo» de los triglicéridos y glucosa). El objetivo toma valores enteros entre 25 y 346. La documentación no dice en qué unidad está; lo trataremos como una escala numérica.</p>
+    <details class="pista"><summary>Comprueba: si en lugar de un número quisieras predecir «empeora» o «no empeora», ¿qué tipo de problema sería?</summary><div><p>De clasificación, como los de <a href="1-2-1.html">ia-1.2.1</a>. Cambiarían los modelos y las métricas (exactitud, precisión, exhaustividad…).</p></div></details>
+
+    <h3 id="s32">3.2 Apartar la prueba y explorar</h3>
+    <p>La partición en entrenamiento y prueba de <a href="../fase0/0-3-2.html">ia-0.3.2</a> se hace <em>antes</em> de explorar a fondo, para que nada de lo que veamos en la prueba influya en nuestras decisiones. Con un 20 % para prueba: $442 \times 0.2 = 88.4$, que scikit-learn redondea hacia arriba a 89 pacientes de prueba, y quedan 353 de entrenamiento.</p>
+    <p>Explorar es mirar la tabla: rangos de cada columna, valores raros y qué columnas parecen relacionadas con el objetivo. Para lo último usamos la correlación.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Coeficiente de correlación de Pearson</span></div>
+      <div class="ff-formula">$$r = \frac{\operatorname{cov}(a, b)}{s_a\, s_b}$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>La covarianza puesta en una escala de $-1$ a $1$: mide cuánto se parece la relación entre dos columnas a una recta.</dd>
+        <dt>Cada símbolo</dt><dd>$a$ y $b$ son dos columnas; $\operatorname{cov}(a, b)$ es su covarianza (ficha en <a href="1-3-2.html">ia-1.3.2</a>); $s_a$ y $s_b$, sus desviaciones típicas (<a href="../fase0/0-2-5.html">ia-0.2.5</a>); $r$ es el coeficiente, sin unidades.</dd>
+        <dt>Cómo trabaja</dt><dd>Columnas $a = (1, 2, 3)$ y $b = (2, 4, 7)$. Centradas: $(-1, 0, 1)$ y $(-2.33, -0.33, 2.67)$. Covarianza: $(2.33 + 0 + 2.67)/2 = 2.5$. Desviaciones: $s_a = 1$, $s_b = \sqrt{(5.44 + 0.11 + 7.11)/2} = 2.52$. $r = 2.5/(1 \times 2.52) = 0.99$: casi una recta creciente. $r = 1$ o $r = -1$: los puntos están exactamente sobre una recta (creciente o decreciente). $r = 0$: no hay relación <em>lineal</em>, aunque puede haber otra.</dd>
+        <dt>En Python</dt><dd><code>np.corrcoef(a, b)[0, 1]</code>; con pandas, <code>X.corrwith(y)</code> la calcula entre cada columna de <code>X</code> y <code>y</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para ver qué medidas van más ligadas a la progresión de la diabetes.</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Coeficiente_de_correlación_de_Pearson" target="_blank" rel="noopener">Coeficiente de correlación de Pearson en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <details class="pista"><summary>Comprueba: dos columnas tienen covarianza $-6$ y desviaciones típicas 2 y 3. ¿Cuánto vale $r$?</summary><div><p>$-6/(2 \times 3) = -1$: están sobre una recta decreciente.</p></div></details>
+
+    <h3 id="s33">3.3 Fijar una línea base</h3>
+    <p>scikit-learn tiene un modelo pensado para esto, <code>DummyRegressor</code>, que su documentación describe como «una línea base sencilla con la que comparar otros regresores (reales)». Por defecto predice siempre la media del entrenamiento. Su $R^2$ en validación cruzada debería salir cerca de 0: cualquier modelo serio tiene que superarlo con claridad.</p>
+    <p><strong>A mano.</strong> Si en entrenamiento la progresión media es 151.6, la línea base dice «151.6» para todos los pacientes, tenga el $bmi$ que tenga.</p>
+    <details class="pista"><summary>Comprueba: ¿qué predice la línea base entrenada con los valores 2, 3, 5 y 10?</summary><div><p>La media: $(2 + 3 + 5 + 10)/4 = 5$, para cualquier paciente.</p></div></details>
+
+    <h3 id="s34">3.4 Las dos notas: $R^2$ y la raíz del error cuadrático medio</h3>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Coeficiente de determinación R²</span></div>
+      <div class="ff-formula">$$R^2 = 1 - \frac{\sum_i (y_i - \hat y_i)^2}{\sum_i (y_i - \bar y)^2}$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>La proporción de la variación del objetivo que explica el modelo: compara sus errores con los de predecir siempre la media.</dd>
+        <dt>Cada símbolo</dt><dd>$y_i$ es el valor real del ejemplo $i$; $\hat y_i$ («y gorro»), la predicción del modelo; $\bar y$, la media de los valores reales. El numerador es la suma de los errores al cuadrado del modelo; el denominador, la de la media. $R^2$ no tiene unidades.</dd>
+        <dt>Cómo trabaja</dt><dd>Reales 3, 5, 7, 9 y predicciones 4, 5, 6, 10: numerador $1 + 0 + 1 + 1 = 3$; media 6; denominador $9 + 1 + 1 + 9 = 20$; $R^2 = 1 - 3/20 = 0.85$. Casos extremos: predicción perfecta, numerador 0 y $R^2 = 1$; predecir siempre la media da $R^2 = 0$; un modelo peor que la media da $R^2$ <em>negativo</em>, sin límite inferior.</dd>
+        <dt>En Python</dt><dd><code>1 - np.sum((y - pred)**2) / np.sum((y - y.mean())**2)</code>, o <code>r2_score(y, pred)</code>; además, el método <code>score</code> de los regresores de scikit-learn devuelve el $R^2$</dd>
+        <dt>Para qué la usamos aquí</dt><dd>Es la nota que dan <code>cross_val_score</code> y <code>GridSearchCV</code> a nuestros modelos, y la nota final en prueba.</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Coeficiente_de_determinación" target="_blank" rel="noopener">Coeficiente de determinación en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <p>El $R^2$ no dice cuánto se equivoca el modelo en unidades que un médico entienda. Para eso usamos la raíz cuadrada del error cuadrático medio (ECM) de <a href="1-1-1.html">ia-1.1.1</a>.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Raíz del error cuadrático medio</span></div>
+      <div class="ff-formula">$$\mathrm{RECM} = \sqrt{\frac{1}{n}\sum_{i=1}^{n} (y_i - \hat y_i)^2}$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>El tamaño típico del error del modelo, en las mismas unidades que lo que se predice.</dd>
+        <dt>Cada símbolo</dt><dd>$n$ es el número de ejemplos; $y_i$ y $\hat y_i$, el valor real y la predicción. Dentro de la raíz está el ECM de <a href="1-1-1.html">ia-1.1.1</a>.</dd>
+        <dt>Cómo trabaja</dt><dd>Errores $1, 0, -1, 1$: cuadrados $1, 0, 1, 1$, media $3/4 = 0.75$, raíz $0.87$. Como la raíz deshace el cuadrado, el resultado vuelve a las unidades de $y$. Si todos los errores fueran 0, la RECM sería 0; un solo error enorme la sube mucho, porque se eleva al cuadrado.</dd>
+        <dt>En Python</dt><dd><code>np.sqrt(np.mean((y - pred) ** 2))</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para decir en el informe «el modelo se equivoca típicamente en unos tantos puntos de progresión».</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Raíz_del_error_cuadrático_medio" target="_blank" rel="noopener">Raíz del error cuadrático medio en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <details class="pista"><summary>Comprueba: un modelo tiene suma de errores al cuadrado 30 y la media tendría 20. ¿Cuánto vale $R^2$?</summary><div><p>$1 - 30/20 = -0.5$. Negativo: el modelo es peor que predecir la media.</p></div></details>
+
+    <h3 id="s35">3.5 Preparar sin fugas: la tubería</h3>
+    <p>Las diez columnas tienen escalas muy distintas (la edad va de 19 a 79; <code>s5</code>, de 3.3 a 6.1). La regresión regularizada (<a href="1-1-4.html">ia-1.1.4</a>) castiga igual a todos los pesos, así que conviene normalizarlas. <code>StandardScaler</code> hace la normalización de <a href="../fase0/0-3-2.html">ia-0.3.2</a>: en <code>fit</code> calcula la media y la desviación de cada columna con los datos de entrenamiento, y en <code>transform</code> las aplica a cualquier dato nuevo.</p>
+    <p>El peligro está en la validación cruzada: si normalizas los 353 pacientes y después partes en pliegues, la media usada ya incluye a los pacientes de validación. <code>Pipeline</code> lo evita. Su documentación explica que encadena transformaciones y un modelo final «que se pueden validar en cruzado juntos», y la guía de validación cruzada recomienda justo esto: la preparación se aprende del entrenamiento y se aplica a los datos apartados. En cada pliegue, la tubería entera se reentrena.</p>
+    <p>Cada paso tiene un nombre (<code>'escalar'</code>, <code>'modelo'</code>). Para referirte a un parámetro de un paso se escriben el nombre del paso, dos guiones bajos y el parámetro: <code>modelo__alpha</code>.</p>
+    <details class="pista"><summary>Comprueba: en una tubería con pasos <code>'escalar'</code> y <code>'bosque'</code>, ¿cómo se llama el parámetro <code>max_depth</code> del bosque?</summary><div><p><code>bosque__max_depth</code>.</p></div></details>
+
+    <h3 id="s36">3.6 Comparar modelos con validación cruzada</h3>
+    <p>Recuerda de <a href="1-1-4.html">ia-1.1.4</a>: la validación cruzada con 5 pliegues parte el entrenamiento en 5 trozos, entrena 5 veces dejando fuera uno distinto cada vez y puntúa en el que quedó fuera. <code>cross_val_score(modelo, X, y, cv=5)</code> devuelve esas 5 notas (para un regresor, $R^2$). Su media estima la nota del modelo; su dispersión dice cuánto se fía uno de esa media.</p>
+    <p>Compararemos tres modelos de la fase: la regresión lineal (<a href="1-1-1.html">ia-1.1.1</a>), la regresión con regularización L2, que scikit-learn llama <code>Ridge</code> (<a href="1-1-4.html">ia-1.1.4</a>), y el bosque aleatorio (<a href="1-2-4.html">ia-1.2.4</a>), aquí en su versión para predecir números, <code>RandomForestRegressor</code>, que promedia las predicciones de muchos árboles.</p>
+    <p><strong>A mano.</strong> Notas de los 5 pliegues: 0.48, 0.54, 0.50, 0.54, 0.57. Media: $2.63/5 = 0.526$. Si otro modelo tiene media 0.527, la diferencia (0.001) es mucho menor que lo que varían las notas entre pliegues: en la práctica, empatan.</p>
+    <details class="pista"><summary>Comprueba: con <code>cv=10</code>, ¿cuántas veces se entrena el modelo?</summary><div><p>10, una por pliegue.</p></div></details>
+
+    <h3 id="s37">3.7 Ajustar hiperparámetros con GridSearchCV</h3>
+    <p>Cada modelo tiene hiperparámetros: la fuerza de la regularización $\alpha$ en <code>Ridge</code>, la profundidad máxima de los árboles en el bosque… <code>GridSearchCV</code> hace una búsqueda exhaustiva: le das una «rejilla», un diccionario con los valores a probar de cada hiperparámetro, prueba <em>todas</em> las combinaciones con validación cruzada y se queda con la mejor. Después (opción <code>refit=True</code>, la de defecto) reentrena esa mejor combinación con todo el entrenamiento. Resultados: <code>best_params_</code> (la combinación ganadora), <code>best_score_</code> (su nota media en validación) y <code>best_estimator_</code> (el modelo ya reentrenado).</p>
+    <p><strong>A mano.</strong> Una rejilla con 3 profundidades y 3 tamaños mínimos de hoja tiene $3 \times 3 = 9$ combinaciones. Con 5 pliegues, $9 \times 5 = 45$ entrenamientos, más 1 final: 46.</p>
+    <details class="pista"><summary>Comprueba: rejilla con 6 valores de $\alpha$ y <code>cv=5</code>. ¿Cuántos entrenamientos, contando el final?</summary><div><p>$6 \times 5 + 1 = 31$.</p></div></details>
+
+    <h3 id="s38">3.8 Evaluar una vez e informar</h3>
+    <p>Con el modelo elegido, se predicen los pacientes de prueba y se calculan $R^2$ y RECM. <strong>Una sola vez.</strong> La guía de scikit-learn lo advierte: si se ajustan cosas mirando la prueba, el conocimiento de la prueba «se filtra» al modelo y las métricas dejan de medir cómo generaliza. Si la nota de prueba decepciona, no se vuelve atrás a retocar: se informa tal cual.</p>
+    <p>El <strong>informe</strong> final dice qué se predijo, con qué datos, qué modelo se eligió y por qué, sus notas en validación y en prueba con la línea base al lado, y sus <strong>limitaciones</strong>: tamaño de la muestra, de dónde vienen los datos, qué no puede hacer el modelo. Lo redactamos al final de la sección de Python.</p>
+    <details class="pista"><summary>Comprueba: tu modelo saca $R^2 = 0.30$ en prueba y pruebas otros cinco hasta que uno saca 0.38. ¿Puedes informar de 0.38?</summary><div><p>No como estimación honesta: has elegido mirando la prueba, y 0.38 es optimista. Lo correcto es elegir con validación cruzada y evaluar una vez.</p></div></details>
+  </section>
+
+  <section class="etapa" id="python" data-corto="Python"><h2>Hazlo en Python</h2>
+    <p>El código completo está en <a href="../codigo/1-3-3.py" download>1-3-3.py</a>. Tarda unos 15 segundos, casi todos en la búsqueda del bosque. En esta clase scikit-learn es la herramienta principal: todo lo que usa lo programaste a mano en las clases anteriores.</p>
+    <div class="bloque-py" data-bloque="1" data-titulo="Cargar la tabla">
+      <p><code>load_diabetes</code> trae por defecto las columnas ya normalizadas por scikit-learn; con <code>scaled=False</code> las pedimos en sus unidades originales, para entenderlas y normalizar nosotros. Con <code>as_frame=True</code> llega como tabla de pandas (<a href="../fase0/0-1-4.html">ia-0.1.4</a>); <code>frame</code> junta las diez columnas y el objetivo, <code>target</code>.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import numpy as np
+import pandas as pd
+from sklearn.datasets import load_diabetes
+
+datos = load_diabetes(scaled=False, as_frame=True)   # valores en sus unidades originales
+tabla = datos.frame                                  # 10 columnas + 'target'
+print(tabla.shape)
+print(tabla.head(3))</code></pre>
+<pre class="salida">(442, 11)
+    age  sex   bmi     bp     s1     s2    s3   s4      s5    s6  target
+0  59.0  2.0  32.1  101.0  157.0   93.2  38.0  4.0  4.8598  87.0   151.0
+1  48.0  1.0  21.6   87.0  183.0  103.2  70.0  3.0  3.8918  69.0    75.0
+2  72.0  2.0  30.5   93.0  156.0   93.6  41.0  4.0  4.6728  85.0   141.0</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> 442 filas y 11 columnas. El primer paciente tiene 59 años, $bmi$ 32.1, tensión 101 y una progresión de 151. La columna <code>sex</code> vale 1 o 2.</p>
+    </div>
+    <div class="bloque-py" data-bloque="2" data-titulo="Apartar la prueba antes de mirar nada más">
+      <p><code>train_test_split</code> baraja y parte; con <code>test_size=0.2</code> deja un 20 % para prueba y con <code>random_state=0</code> la partición es siempre la misma. Devuelve, en este orden, entrenamiento y prueba de <code>X</code> y después de <code>y</code>.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>from sklearn.model_selection import train_test_split
+
+X = tabla.drop(columns='target')                     # forma: (442, 10)
+y = tabla['target']                                  # forma: (442,)
+X_ent, X_prueba, y_ent, y_prueba = train_test_split(X, y, test_size=0.2, random_state=0)
+print('entrenamiento:', X_ent.shape, ' prueba:', X_prueba.shape)</code></pre>
+<pre class="salida">entrenamiento: (353, 10)  prueba: (89, 10)</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> 353 pacientes para todo el trabajo y 89 guardados para el final. A partir de aquí, <code>X_prueba</code> e <code>y_prueba</code> no se tocan hasta el bloque 11.</p>
+    </div>
+    <div class="bloque-py" data-bloque="3" data-titulo="Explorar (solo el entrenamiento)">
+      <p><code>describe()</code> resume cada columna; nos quedamos con media, desviación, mínimo y máximo. <code>corrwith</code> calcula la correlación de cada columna con el objetivo.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>resumen = X_ent.describe().loc[['mean', 'std', 'min', 'max']]
+print(resumen.round(1).to_string())
+print()
+print('objetivo: media', round(y_ent.mean(), 1), ' desviación', round(y_ent.std(), 1),
+      ' mínimo', y_ent.min(), ' máximo', y_ent.max())
+correlaciones = X_ent.corrwith(y_ent).sort_values(ascending=False)
+print('correlación de cada columna con el objetivo:')
+print(correlaciones.round(2).to_string())</code></pre>
+<pre class="salida">       age  sex   bmi     bp     s1     s2    s3   s4   s5     s6
+mean  48.7  1.5  26.3   94.5  188.8  114.9  49.7  4.1  4.6   91.2
+std   13.3  0.5   4.5   13.7   34.3   30.1  12.8  1.3  0.5   11.9
+min   19.0  1.0  18.0   62.0  110.0   41.6  22.0  2.0  3.3   58.0
+max   79.0  2.0  42.2  133.0  301.0  242.4  99.0  9.1  6.1  124.0
+
+objetivo: media 151.6  desviación 78.4  mínimo 25.0  máximo 346.0
+correlación de cada columna con el objetivo:
+bmi    0.61
+s5     0.59
+s4     0.45
+bp     0.44
+s6     0.38
+s1     0.21
+age    0.19
+s2     0.16
+sex    0.04
+s3    -0.43</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> escalas muy distintas: desviación 34.3 en <code>s1</code> y 0.5 en <code>s5</code>. No hay valores imposibles (edades de 19 a 79, $bmi$ de 18 a 42.2). La progresión media es 151.6, con desviación 78.4. Las columnas más ligadas a ella son el $bmi$ (0.61) y <code>s5</code> (0.59); <code>s3</code> (el colesterol HDL) va al revés (−0.43), y el sexo apenas se relaciona (0.04). Ninguna llega a 0.7: ninguna sola columna basta.</p>
+    </div>
+    <div class="bloque-py" data-bloque="4" data-titulo="Dos gráficas de exploración">
+      <p>Un histograma del objetivo y la relación entre el $bmi$, la columna más correlacionada, y la progresión.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import matplotlib.pyplot as plt
+
+fig, ejes = plt.subplots(1, 2, figsize=(10, 3.8))
+ejes[0].hist(y_ent, bins=20)
+ejes[0].set_xlabel('progresión al cabo de un año'); ejes[0].set_ylabel('pacientes')
+ejes[1].scatter(X_ent['bmi'], y_ent, s=10)
+ejes[1].set_xlabel('índice de masa corporal (bmi)'); ejes[1].set_ylabel('progresión')
+plt.show()</code></pre>
+<figure class="salida-fig"><img src="../img/1-3-3-b4-1.png" alt="Gráfica que produce el bloque 4: Dos gráficas de exploración" width="1100" height="418" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la progresión se reparte desde 25 hasta 346, con más pacientes en valores bajos. En la nube de la derecha, a más $bmi$, más progresión en promedio, pero con muchísima dispersión: pacientes con el mismo $bmi$ tienen progresiones muy distintas. Esto ya anuncia que ningún modelo será muy preciso.</p>
+    </div>
+    <div class="bloque-py" data-bloque="5" data-titulo="R² a mano y con scikit-learn">
+      <p>El ejemplo diminuto del apartado 2, con la fórmula de la ficha y con <code>r2_score</code>. <code>np.full(4, valor)</code> crea un array de 4 copias de ese valor.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>from sklearn.metrics import r2_score
+
+real = np.array([3.0, 5.0, 7.0, 9.0])
+pred = np.array([4.0, 5.0, 6.0, 10.0])
+ss_res = np.sum((real - pred) ** 2)                  # lo que el modelo no explica
+ss_tot = np.sum((real - real.mean()) ** 2)           # la variación total
+print(ss_res, ss_tot, 1 - ss_res / ss_tot)
+print('r2_score:', r2_score(real, pred))
+print('prediciendo siempre la media:', r2_score(real, np.full(4, real.mean())))</code></pre>
+<pre class="salida">3.0 20.0 0.85
+r2_score: 0.85
+prediciendo siempre la media: 0.0</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> 3, 20 y 0.85, como a mano, y <code>r2_score</code> coincide. Predecir siempre la media da exactamente 0.</p>
+    </div>
+    <div class="bloque-py" data-bloque="6" data-titulo="La línea base">
+      <p><code>cross_val_score</code> entrena y puntúa la línea base en 5 pliegues del entrenamiento.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>from sklearn.dummy import DummyRegressor
+from sklearn.model_selection import cross_val_score
+
+base = DummyRegressor()                              # predice siempre la media del entrenamiento
+notas_base = cross_val_score(base, X_ent, y_ent, cv=5)   # R² en cada uno de los 5 pliegues
+print('R² por pliegue:', notas_base.round(3))
+print('media:', notas_base.mean().round(3))</code></pre>
+<pre class="salida">R² por pliegue: [-0.    -0.003 -0.003 -0.03  -0.005]
+media: -0.008</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> todas las notas rondan 0 (algo por debajo, porque la media de los pliegues de entrenamiento no coincide exactamente con la del pliegue de validación). Media −0.008. Es el listón.</p>
+    </div>
+    <div class="bloque-py" data-bloque="7" data-titulo="Una tubería: escalar y después ajustar">
+      <p>La tubería normaliza y ajusta una regresión lineal. Se pasa a <code>cross_val_score</code> como un modelo cualquiera, y en cada pliegue se reentrena entera.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import StandardScaler
+from sklearn.linear_model import LinearRegression
+
+tuberia = Pipeline([('escalar', StandardScaler()),
+                    ('modelo', LinearRegression())])
+notas = cross_val_score(tuberia, X_ent, y_ent, cv=5)
+print('R² por pliegue:', notas.round(3))
+print(f'media {notas.mean():.3f}  ±  {notas.std():.3f}')</code></pre>
+<pre class="salida">R² por pliegue: [0.476 0.537 0.498 0.544 0.574]
+media 0.526  ±  0.035</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> $R^2$ entre 0.476 y 0.574 según el pliegue, media 0.526 con una desviación de 0.035. La regresión lineal explica algo más de la mitad de la variación, muy por encima de la línea base.</p>
+    </div>
+    <div class="bloque-py" data-bloque="8" data-titulo="Comparar tres modelos con validación cruzada">
+      <p>La misma tubería con tres modelos distintos, con sus hiperparámetros por defecto (el bosque, con semilla fija).</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>from sklearn.linear_model import Ridge
+from sklearn.ensemble import RandomForestRegressor
+
+candidatos = {
+    'lineal': LinearRegression(),
+    'ridge (alfa=1)': Ridge(alpha=1.0),
+    'bosque aleatorio': RandomForestRegressor(random_state=0),
+}
+for nombre, modelo in candidatos.items():
+    tub = Pipeline([('escalar', StandardScaler()), ('modelo', modelo)])
+    r2 = cross_val_score(tub, X_ent, y_ent, cv=5)
+    print(f'{nombre:17s} R² = {r2.mean():.3f} ± {r2.std():.3f}')</code></pre>
+<pre class="salida">lineal            R² = 0.526 ± 0.035
+ridge (alfa=1)    R² = 0.526 ± 0.036
+bosque aleatorio  R² = 0.451 ± 0.065</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> lineal y <code>Ridge</code> empatan (0.526); el bosque queda por debajo (0.451) y con más dispersión. En tablas pequeñas como esta, un modelo sencillo puede ganar a uno más flexible: con 353 pacientes, el bosque tiene poco con lo que aprender sus muchas preguntas.</p>
+    </div>
+    <div class="bloque-py" data-bloque="9" data-titulo="Ajustar hiperparámetros con GridSearchCV">
+      <p>Buscamos el mejor $\alpha$ de <code>Ridge</code> entre seis valores y, para el bosque, la mejor combinación de profundidad máxima (<code>max_depth</code>) y número mínimo de pacientes por hoja (<code>min_samples_leaf</code>). Fíjate en los nombres <code>modelo__…</code>.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>from sklearn.model_selection import GridSearchCV
+
+tub_ridge = Pipeline([('escalar', StandardScaler()), ('modelo', Ridge())])
+rejilla_ridge = {'modelo__alpha': [0.01, 0.1, 1, 10, 100, 1000]}
+busca_ridge = GridSearchCV(tub_ridge, rejilla_ridge, cv=5).fit(X_ent, y_ent)
+print('ridge:  ', busca_ridge.best_params_, round(busca_ridge.best_score_, 3))
+
+tub_bosque = Pipeline([('escalar', StandardScaler()), ('modelo', RandomForestRegressor(random_state=0))])
+rejilla_bosque = {'modelo__max_depth': [3, 5, None], 'modelo__min_samples_leaf': [1, 5, 20]}
+busca_bosque = GridSearchCV(tub_bosque, rejilla_bosque, cv=5).fit(X_ent, y_ent)
+print('bosque: ', busca_bosque.best_params_, round(busca_bosque.best_score_, 3))</code></pre>
+<pre class="salida">ridge:   {'modelo__alpha': 10} 0.527
+bosque:  {'modelo__max_depth': 3, 'modelo__min_samples_leaf': 5} 0.478</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> el mejor <code>Ridge</code> usa $\alpha = 10$ y saca 0.527; el mejor bosque, árboles de profundidad 3 con al menos 5 pacientes por hoja, 0.478. Ajustar mejora al bosque (de 0.451 a 0.478) porque limitar los árboles reduce el sobreajuste, pero no le basta. Elegimos <code>Ridge</code> con $\alpha = 10$.</p>
+    </div>
+    <div class="bloque-py" data-bloque="11" data-titulo="La evaluación final, una sola vez">
+      <p><code>final</code> es la búsqueda con mejor nota de validación. Como <code>GridSearchCV</code> reentrena el ganador con todo el entrenamiento, <code>final.predict</code> ya usa ese modelo. Ahora, y solo ahora, miramos la prueba.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>final = busca_ridge if busca_ridge.best_score_ &gt;= busca_bosque.best_score_ else busca_bosque
+pred_prueba = final.predict(X_prueba)                # el mejor, ya reentrenado con todo el entrenamiento
+r2_prueba = r2_score(y_prueba, pred_prueba)
+recm = np.sqrt(np.mean((y_prueba - pred_prueba) ** 2))
+print('modelo elegido:', final.best_estimator_.named_steps['modelo'])
+print(f'R² en prueba: {r2_prueba:.3f}')
+print(f'raíz del error cuadrático medio: {recm:.1f}')</code></pre>
+<pre class="salida">modelo elegido: Ridge(alpha=10)
+R² en prueba: 0.331
+raíz del error cuadrático medio: 58.6</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> $R^2 = 0.331$ en prueba, por debajo del 0.527 de validación cruzada y del peor pliegue (0.476). La RECM es 58.6 puntos de progresión, cuando la desviación típica del objetivo era 78.4. No retocamos nada: es la nota y se informa tal cual. Con solo 89 pacientes de prueba, la nota depende mucho de qué pacientes tocaron (lo verás en «Cambia esto y observa»).</p>
+    </div>
+    <div class="bloque-py" data-bloque="12" data-titulo="Predicho frente a real">
+      <p>Cada punto es un paciente de prueba: su progresión real en horizontal y la predicha en vertical. Si el modelo fuera perfecto, todos estarían sobre la diagonal roja.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>plt.figure(figsize=(5, 5))
+plt.scatter(y_prueba, pred_prueba, s=14)
+plt.plot([25, 346], [25, 346], 'r--', label='predicción perfecta')
+plt.xlabel('progresión real'); plt.ylabel('progresión predicha')
+plt.title(f'89 pacientes de prueba, R² = {r2_prueba:.2f}')
+plt.legend()
+plt.show()</code></pre>
+<figure class="salida-fig"><img src="../img/1-3-3-b12-1.png" alt="Gráfica que produce el bloque 12: Predicho frente a real" width="550" height="550" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la nube sigue la diagonal, pero ancha. El modelo es prudente en los extremos: a los pacientes con progresión real muy alta les predice bastante menos, y a los muy bajos, algo más. Es lo esperable con un modelo que explica solo parte de la variación.</p>
+    </div>
+    <div class="caja definicion"><div class="caja-titulo">El informe final</div>
+      <p><strong>Objetivo.</strong> Predecir la progresión de la diabetes al cabo de un año a partir de 10 medidas iniciales (442 pacientes, conjunto <code>load_diabetes</code> de scikit-learn).</p>
+      <p><strong>Método.</strong> 20 % de pacientes (89) apartados para prueba. Con los 353 restantes: normalización dentro de una tubería, comparación con validación cruzada de 5 pliegues de una línea base (media), regresión lineal, <code>Ridge</code> y bosque aleatorio, y búsqueda de hiperparámetros con <code>GridSearchCV</code>.</p>
+      <p><strong>Resultado.</strong> Modelo elegido: <code>Ridge</code> con $\alpha = 10$. $R^2$ en validación cruzada 0.527 (línea base −0.008). En prueba, evaluado una sola vez: $R^2 = 0.331$ y RECM = 58.6.</p>
+      <p><strong>Limitaciones.</strong> (1) Muestra pequeña: con 89 pacientes de prueba la nota final es poco estable, y está claramente por debajo de la de validación. (2) El modelo explica en torno a un tercio o la mitad de la variación: sirve para ordenar a los pacientes por riesgo a grandes rasgos, no para predecir con precisión a uno concreto. (3) Los datos proceden de un único estudio; no sabemos si valdrían para otra población. (4) La documentación no detalla la unidad del objetivo ni la codificación de <code>sex</code>. (5) Un modelo que encuentra asociaciones no dice qué las causa: que el $bmi$ pese mucho no prueba que bajarlo frene la enfermedad.</p>
+    </div>
+    <div class="caja aplicacion"><div class="caja-titulo">Cambia esto y observa</div><ul>
+      <li>Cambia <code>random_state=0</code> por 1, 2, 3 o 4 en el bloque 2. Con <code>Ridge(alpha=10)</code>, el $R^2$ en prueba pasa a 0.432, 0.446, 0.418 y 0.468: el 0.331 de la partición 0 fue una prueba especialmente difícil.</li>
+      <li>En el bloque 8 quita el paso <code>'escalar'</code> de la tubería de <code>Ridge</code>. Como la regularización castiga igual a todos los pesos, las columnas con números grandes quedan favorecidas y la nota cambia.</li>
+      <li>En el bloque 9 añade <code>0.001</code> y <code>10000</code> a la rejilla de $\alpha$: los extremos no ganan. El laboratorio 2 muestra la curva completa.</li>
+    </ul></div>
+  </section>
+
+  <section class="etapa" id="laboratorio" data-corto="Laboratorio"><h2>Laboratorio interactivo</h2>
+    <div class="lab" id="lab-r2">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 1</span><span class="lab-titulo">De la línea base al modelo: cómo se mueve R²</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-r2-lienzo"></div><div class="lab-panel" id="lab-r2-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> los puntos son los 89 pacientes de prueba con las predicciones del bloque 11 (calculadas por el código de la clase). La predicción mostrada es $\text{media} + t\,(\text{modelo} - \text{media}) + \text{desplazamiento}$: con $t = 0$ es la línea base; con $t = 1$, el modelo.</p><ul>
+        <li>Con $t = 1$ y desplazamiento 0 lees $R^2 = 0.331$ y RECM 58.6, como en el bloque 11.</li>
+        <li>Con $t = 0$ el $R^2$ es ligeramente negativo: la media del entrenamiento no es exactamente la de la prueba.</li>
+        <li>Desplaza todas las predicciones 50 puntos: el $R^2$ cae por debajo de 0. Un error sistemático se castiga mucho.</li>
+        <li>Sube $t$ por encima de 1 (predicciones más «atrevidas»): el $R^2$ baja. La prudencia del modelo no es un defecto.</li>
+      </ul></div>
+    </div>
+    <div class="lab" id="lab-alfa">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 2</span><span class="lab-titulo">La curva de α de Ridge</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-alfa-lienzo"></div><div class="lab-panel" id="lab-alfa-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> el $R^2$ medio de <code>Ridge</code> en entrenamiento y en validación cruzada de 5 pliegues para 25 valores de $\alpha$ entre 0.01 y 10 000 (eje horizontal en escala logarítmica). Los valores los calculó <code>GridSearchCV</code> en el código de la clase.</p><ul>
+        <li>Con $\alpha$ pequeño, entrenamiento y validación casi no cambian: es la regresión lineal sin regularizar.</li>
+        <li>Busca el máximo de la curva de validación: está hacia $\alpha = 10$, el valor que eligió el bloque 9.</li>
+        <li>Con $\alpha$ muy grande los pesos se aplastan hacia 0 y las dos curvas caen hacia el 0 de la línea base: el modelo es demasiado simple.</li>
+      </ul></div>
+    </div>
+  </section>
+
+  <section class="etapa" id="ejemplos" data-corto="Ejemplos"><h2>Ejemplos resueltos</h2>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 1 <span class="nombre">Directo: R² y RECM a mano</span></span></div>
+      <div class="enunciado"><p>Tres pacientes con progresión real 10, 20 y 30 (inventados); el modelo predice 12, 18 y 33. Calcula $R^2$ y RECM.</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Errores.</strong> $10 - 12 = -2$, $20 - 18 = 2$, $30 - 33 = -3$. Cuadrados: 4, 4, 9. Suma: 17.</p></div>
+        <div class="paso"><p><strong>Variación total.</strong> Media 20; cuadrados $100, 0, 100$; suma 200.</p></div>
+        <div class="paso"><p>$R^2 = 1 - 17/200 = 0.915$. $\mathrm{RECM} = \sqrt{17/3} = \sqrt{5.67} = 2.38$. <span class="resultado">$R^2 = 0.915$; RECM $= 2.38$</span></p></div>
+        <div class="paso"><p><strong>Comentario.</strong> El modelo deja sin explicar el 8.5 % de la variación y se equivoca típicamente en unos 2.4 puntos.</p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 2 <span class="nombre">Aplicado: qué columnas pesan más</span></span></div>
+      <div class="enunciado"><p>Como las columnas entran normalizadas en <code>Ridge</code>, cada peso dice cuánto cambia la predicción si esa medida sube una desviación típica y las demás se quedan igual. ¿Qué medidas pesan más en el modelo final?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso">
+          <div class="bloque-py" data-bloque="13" data-titulo="Qué columnas pesan más">
+            <p><code>named_steps['modelo']</code> saca el paso <code>'modelo'</code> de la tubería; <code>coef_</code> son sus pesos. Los ordenamos por valor absoluto.</p>
+            <!-- py:inicio -->
+<pre class="codigo"><code>pesos = pd.Series(busca_ridge.best_estimator_.named_steps['modelo'].coef_, index=X.columns)
+print(pesos.round(1).sort_values(key=abs, ascending=False).to_string())</code></pre>
+<pre class="salida">bmi    27.2
+s5     26.4
+bp     13.9
+sex   -11.1
+s1     -9.2
+s3     -8.5
+s4      5.5
+s6      2.6
+s2     -1.9
+age    -1.4</pre>
+<!-- py:fin -->
+            <p><strong>Lectura:</strong> $bmi$ (+27.2) y <code>s5</code> (+26.4) dominan, seguidos de la tensión (+13.9). Edad y <code>s2</code> casi no aportan una vez se conocen las demás.</p>
+          </div>
+        </div>
+        <div class="paso"><p><strong>Traducción.</strong> La desviación del $bmi$ en entrenamiento era 4.5 (bloque 3). Un paciente con 4.5 puntos más de $bmi$, igual en todo lo demás, recibe unos 27 puntos más de progresión predicha. <span class="resultado">$bmi$ y <code>s5</code>, con unos 27 puntos por desviación típica</span></p></div>
+        <div class="paso"><p><strong>Comentario.</strong> La edad tiene correlación 0.19 con el objetivo y aun así un peso casi nulo: lo que aporta ya lo cuentan otras columnas relacionadas con ella. Y de nuevo: un peso grande es una asociación, no una causa.</p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 3 <span class="nombre">Al límite: elegir mirando la prueba</span></span></div>
+      <div class="enunciado"><p>¿De verdad es tan grave mirar la prueba para elegir? Fabricamos 200 columnas de puro azar, que no pueden tener ninguna relación con la diabetes. Elegimos las 10 que mejor $R^2$ dan en prueba y entrenamos con ellas. ¿Qué nota sale?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso">
+          <div class="bloque-py" data-bloque="14" data-titulo="Al límite: elegir mirando la prueba">
+            <p>Para cada columna de azar, un modelo lineal entrenado con ella y puntuado en prueba. <code>np.argsort(r2s)[::-1][:10]</code> da las posiciones de los 10 mejores. Luego medimos esas 10 columnas de dos formas.</p>
+            <!-- py:inicio -->
+<pre class="codigo"><code>rng = np.random.default_rng(0)
+ruido_ent = rng.normal(size=(len(X_ent), 200))       # 200 columnas de puro azar   forma: (353, 200)
+ruido_prueba = rng.normal(size=(len(X_prueba), 200)) # forma: (89, 200)
+r2s = []
+for j in range(200):                                 # un modelo con cada columna, puntuado en prueba
+    m = LinearRegression().fit(ruido_ent[:, [j]], y_ent)
+    r2s.append(r2_score(y_prueba, m.predict(ruido_prueba[:, [j]])))
+elegidas = np.argsort(r2s)[::-1][:10]                # las 10 que mejor «funcionan» en prueba
+trampa = LinearRegression().fit(ruido_ent[:, elegidas], y_ent)
+print(f'R² en prueba con 10 columnas de azar: {r2_score(y_prueba, trampa.predict(ruido_prueba[:, elegidas])):.3f}')
+cv = cross_val_score(LinearRegression(), ruido_ent[:, elegidas], y_ent, cv=5).mean()
+print(f'las mismas columnas con validación cruzada: {cv:.3f}')</code></pre>
+<pre class="salida">R² en prueba con 10 columnas de azar: 0.199
+las mismas columnas con validación cruzada: -0.023</pre>
+<!-- py:fin -->
+            <p><strong>Lectura:</strong> con columnas de azar, el $R^2$ en prueba sale 0.199, casi un 20 % de variación «explicada» por nada. La validación cruzada, que no participó en la elección, da −0.023: la verdad, que no explican nada.</p>
+          </div>
+        </div>
+        <div class="paso"><p><strong>Por qué.</strong> Entre 200 columnas de azar, algunas coinciden por casualidad con los 89 pacientes de prueba. Al elegirlas mirando la prueba, la prueba deja de ser un jurado imparcial. <span class="resultado">nota de 0.199 con datos sin ninguna información</span></p></div>
+        <div class="paso"><p><strong>Comentario.</strong> Con 89 pacientes, el azar fabrica fácilmente resultados aparentes. Por eso se elige con validación cruzada y la prueba se usa una sola vez.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="etapa" id="errores" data-corto="Errores"><h2>Errores frecuentes y cómo depurarlos</h2>
+    <div class="bloque-py" data-bloque="10" data-titulo="Un nombre de parámetro mal escrito">
+      <p>El error más típico con tuberías: escribir <code>alpha</code> en la rejilla en lugar de <code>modelo__alpha</code>. La tubería no tiene ningún parámetro llamado <code>alpha</code>. Este bloque falla a propósito.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>GridSearchCV(tub_ridge, {'alpha': [0.1, 1, 10]}, cv=5).fit(X_ent, y_ent)</code></pre>
+<pre class="salida error">Traceback (most recent call last):
+  File "1-3-3.py", line 100, in &lt;module&gt;
+    GridSearchCV(tub_ridge, {'alpha': [0.1, 1, 10]}, cv=5).fit(X_ent, y_ent)
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^
+  File "C:\Users\Agustin\anaconda3\Lib\site-packages\sklearn\base.py", line 1365, in wrapper
+    return fit_method(estimator, *args, **kwargs)
+  File "C:\Users\Agustin\anaconda3\Lib\site-packages\sklearn\model_selection\_search.py", line 1051, in fit
+    self._run_search(evaluate_candidates)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\Agustin\anaconda3\Lib\site-packages\sklearn\model_selection\_search.py", line 1605, in _run_search
+    evaluate_candidates(ParameterGrid(self.param_grid))
+    ~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\Agustin\anaconda3\Lib\site-packages\sklearn\model_selection\_search.py", line 997, in evaluate_candidates
+    out = parallel(
+        delayed(_fit_and_score)(
+    ...&lt;13 lines&gt;...
+        )
+    )
+  File "C:\Users\Agustin\anaconda3\Lib\site-packages\sklearn\utils\parallel.py", line 82, in __call__
+    return super().__call__(iterable_with_config_and_warning_filters)
+           ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\Agustin\anaconda3\Lib\site-packages\joblib\parallel.py", line 1986, in __call__
+    return output if self.return_generator else list(output)
+                                                ~~~~^^^^^^^^
+  File "C:\Users\Agustin\anaconda3\Lib\site-packages\joblib\parallel.py", line 1914, in _get_sequential_output
+    res = func(*args, **kwargs)
+  File "C:\Users\Agustin\anaconda3\Lib\site-packages\sklearn\utils\parallel.py", line 147, in __call__
+    return self.function(*args, **kwargs)
+           ~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^
+  File "C:\Users\Agustin\anaconda3\Lib\site-packages\sklearn\model_selection\_validation.py", line 847, in _fit_and_score
+    estimator = estimator.set_params(**clone(parameters, safe=False))
+  File "C:\Users\Agustin\anaconda3\Lib\site-packages\sklearn\pipeline.py", line 319, in set_params
+    self._set_params("steps", **kwargs)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\Agustin\anaconda3\Lib\site-packages\sklearn\utils\metaestimators.py", line 69, in _set_params
+    super().set_params(**params)
+    ~~~~~~~~~~~~~~~~~~^^^^^^^^^^
+  File "C:\Users\Agustin\anaconda3\Lib\site-packages\sklearn\base.py", line 345, in set_params
+    raise ValueError(
+    ...&lt;2 lines&gt;...
+    )
+ValueError: Invalid parameter 'alpha' for estimator Pipeline(steps=[('escalar', StandardScaler()), ('modelo', Ridge())]). Valid parameters are: ['memory', 'steps', 'transform_input', 'verbose'].</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la última línea dice que <code>alpha</code> no es un parámetro válido de la tubería y enumera los que sí tiene (<code>memory</code>, <code>steps</code>…). <code>alpha</code> es de su paso <code>'modelo'</code>, así que hay que escribir <code>modelo__alpha</code>.</p>
+    </div>
+    <div class="tabla-scroll"><table class="tabla-datos tabla-errores"><thead><tr><th>Síntoma</th><th>Causa probable</th><th>Cómo comprobarlo</th><th>Arreglo</th></tr></thead><tbody>
+      <tr><td><code>ValueError: Invalid parameter 'alpha' for estimator Pipeline</code></td><td>Falta el nombre del paso</td><td><code>tuberia.get_params().keys()</code></td><td>Escribir <code>modelo__alpha</code></td></tr>
+      <tr><td>La validación sale algo mejor de lo esperado</td><td>Normalizaste todo antes de la validación cruzada (fuga)</td><td>¿Hay un <code>fit</code> o <code>fit_transform</code> fuera de la tubería?</td><td>Meter la preparación en el <code>Pipeline</code></td></tr>
+      <tr><td>La nota en prueba es mucho peor que en validación</td><td>Prueba pequeña y difícil, o sobreajuste al elegir</td><td>Mira la dispersión entre pliegues; prueba otras particiones</td><td>Informar tal cual; no retocar mirando la prueba</td></tr>
+      <tr><td>$R^2$ negativo</td><td>El modelo es peor que predecir la media</td><td>Compara con <code>DummyRegressor</code></td><td>Revisar datos y modelo; a veces no hay nada que aprender</td></tr>
+      <tr><td>Las notas cambian en cada ejecución</td><td>Falta una semilla en la partición o en el bosque</td><td>Ejecuta dos veces</td><td><code>random_state=0</code> en ambos</td></tr>
+      <tr><td>«Elegí el modelo con menor nota»</td><td>Los <em>scores</em> de scikit-learn son «más es mejor»</td><td>Lee qué métrica devuelve <code>cross_val_score</code></td><td>Con $R^2$, el mayor gana</td></tr>
+    </tbody></table></div>
+  </section>
+
+  <section class="etapa" id="ejercicios" data-corto="Ejercicios"><h2>Ejercicios</h2>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 1</span><span class="nivel nivel-1">básico</span></div>
+      <p>Valores reales 2, 4 y 6; predicciones 3, 4 y 5. Calcula $R^2$.</p>
+      <details class="pista"><summary>Pista</summary><div><p>Suma de errores al cuadrado: $1 + 0 + 1$. Media de los reales: 4.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="0.75" data-tol="0.001" data-etiqueta="$R^2 =$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>Numerador 2; denominador $4 + 0 + 4 = 8$; $R^2 = 1 - 2/8 = 0.75$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 2</span><span class="nivel nivel-1">básico</span></div>
+      <p>Un modelo comete los errores 3, −4, 0 y 5. ¿Cuál es su RECM?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Cuadrados: 9, 16, 0, 25.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="sqrt(12.5)" data-tol="0.01" data-etiqueta="RECM $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>Media de los cuadrados: $50/4 = 12.5$; raíz: $3.54$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 3</span><span class="nivel nivel-2">intermedio · código</span></div>
+      <p>¿Cuántos entrenamientos hace <code>GridSearchCV(tub, {'modelo__alpha': [0.1, 1, 10, 100], 'modelo__fit_intercept': [True, False]}, cv=5)</code> al llamar a <code>fit</code>, contando el reentrenamiento final?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Combinaciones: $4 \times 2$. Cada una, 5 veces.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="41" data-tol="0.001" data-etiqueta="entrenamientos $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$8 \times 5 = 40$, más 1 con la mejor combinación sobre todo el entrenamiento: 41.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 4</span><span class="nivel nivel-2">intermedio · código</span></div>
+      <p>Completa la clave de la rejilla para buscar el número mínimo de pacientes por hoja del bosque en esta tubería: <code>Pipeline([('escalar', StandardScaler()), ('bosque', RandomForestRegressor())])</code>.</p>
+      <details class="pista"><summary>Pista</summary><div><p>Nombre del paso, dos guiones bajos, parámetro.</p></div></details>
+      <div class="comprobar" data-tipo="texto" data-respuesta="bosque__min_samples_leaf" data-aceptar="bosque__min_samples_leaf|'bosque__min_samples_leaf'" data-etiqueta="clave:"></div>
+      <details class="solucion"><summary>Solución</summary><div><p><code>bosque__min_samples_leaf</code>.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 5</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>En prueba, un modelo acumula 500 de errores al cuadrado, y la variación total de los valores reales (respecto a su media) es 400. ¿Cuánto vale su $R^2$? ¿Qué significa?</p>
+      <details class="pista"><summary>Pista</summary><div><p>$1 - 500/400$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="-0.25" data-tol="0.001" data-etiqueta="$R^2 =$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$-0.25$: el modelo se equivoca más que si predijera siempre la media. Es peor que la línea base.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 6</span><span class="nivel nivel-3">avanzado · abierto</span></div>
+      <p>Añade a la comparación del bloque 8 la regresión con regularización L1 de <a href="1-1-4.html">ia-1.1.4</a> (<code>Lasso</code>, en <code>sklearn.linear_model</code>) y búscale el mejor <code>alpha</code> con <code>GridSearchCV</code>. ¿Supera a <code>Ridge</code> en validación? ¿Qué pesos lleva a cero? Respeta la regla: no mires la prueba para decidir.</p>
+      <details class="pista"><summary>Pista</summary><div><p>Una rejilla como <code>{'modelo__alpha': [0.01, 0.1, 1, 10]}</code>; mira <code>best_estimator_.named_steps['modelo'].coef_</code>.</p></div></details>
+      <details class="solucion"><summary>Solución</summary><div><p>No hay una única respuesta: ejecútalo. Lo importante es el método: si <code>Lasso</code> empata con <code>Ridge</code> (diferencias menores que la dispersión entre pliegues), cualquiera de los dos es defendible, y uno con menos columnas es más fácil de explicar.</p></div></details>
+    </div>
+  </section>
+
+  <section class="etapa" id="evaluacion" data-corto="Cuestionario"><h2>Cuestionario</h2>
+    <p>Con un 70 % la clase queda aprobada.</p>
+    <div class="quiz" data-quiz="ia-1.3.3"></div>
+  </section>
+
+  <section id="resumen"><h2>Resumen y siguiente paso</h2>
+    <ul>
+      <li>El orden importa: entender, apartar la prueba, explorar, línea base, comparar, ajustar, evaluar una vez e informar.</li>
+      <li>$R^2$ compara al modelo con la media (1 es perfecto, 0 es la línea base, negativo es peor); la RECM da el error en unidades reales.</li>
+      <li><code>Pipeline</code> mete la preparación dentro de la validación cruzada y evita fugas.</li>
+      <li><code>cross_val_score</code> compara modelos; <code>GridSearchCV</code> prueba todas las combinaciones de una rejilla y reentrena la mejor.</li>
+      <li>La prueba se usa una vez, y el informe incluye siempre las limitaciones.</li>
+    </ul>
+    <div class="caja definicion"><div class="caja-titulo">Chuleta</div>
+      <p>$R^2 = 1 - \dfrac{\sum (y_i - \hat y_i)^2}{\sum (y_i - \bar y)^2}$ · $\mathrm{RECM} = \sqrt{\tfrac{1}{n}\sum (y_i - \hat y_i)^2}$ · $r = \dfrac{\operatorname{cov}(a, b)}{s_a s_b}$</p>
+      <p><code>X_ent, X_prueba, y_ent, y_prueba = train_test_split(X, y, test_size=0.2, random_state=0)</code></p>
+      <p><code>tub = Pipeline([('escalar', StandardScaler()), ('modelo', Ridge())])</code> · <code>cross_val_score(tub, X_ent, y_ent, cv=5)</code></p>
+      <p><code>GridSearchCV(tub, {'modelo__alpha': [0.1, 1, 10]}, cv=5).fit(X_ent, y_ent)</code> · <code>.best_params_</code> · <code>.best_score_</code> · <code>.predict(X_prueba)</code></p>
+    </div>
+    <p><strong>Volvemos al problema inicial:</strong> con las diez medidas de hoy se puede anticipar una parte de la evolución, no toda. El modelo elegido (<code>Ridge</code> con $\alpha = 10$) explica alrededor de la mitad de la variación en validación cruzada y un tercio en los 89 pacientes de prueba, con un error típico de unos 59 puntos en una escala de 25 a 346. Sirve para separar pacientes de riesgo alto y bajo a grandes rasgos, y el informe dice por qué no sirve para más.</p>
+    <p><strong>Lo que viene:</strong> con esta clase termina la Fase 1. Ya sabes qué es entrenar, cómo medir y cómo evitar engañarte. En la <a href="../fase2/2-1-1.html">Fase 2</a> estas piezas (pesos, pérdida, descenso de gradiente, regularización, validación) se juntan en el modelo central del curso: la red neuronal.</p>
+  </section>
+
+  <section id="fuentes"><h2>Fuentes</h2>
+    <ul class="referencias">
+      <li><a href="https://scikit-learn.org/stable/datasets/toy_dataset.html" target="_blank" rel="noopener">scikit-learn: conjuntos de datos de juguete, Diabetes</a> — 442 pacientes, las 10 columnas y su significado, el objetivo (medida de la progresión un año después), la normalización que trae por defecto y la referencia a Efron, Hastie, Johnstone y Tibshirani (2004).</li>
+      <li><a href="https://scikit-learn.org/stable/modules/generated/sklearn.datasets.load_diabetes.html" target="_blank" rel="noopener">scikit-learn: load_diabetes</a> — parámetros <code>scaled</code> y <code>as_frame</code>; objetivo entero entre 25 y 346.</li>
+      <li><a href="https://scikit-learn.org/stable/modules/cross_validation.html" target="_blank" rel="noopener">scikit-learn: guía de usuario, validación cruzada</a> — apartar la prueba para la evaluación final, el riesgo de que el conocimiento de la prueba se filtre al ajustar, y aprender la preparación solo del entrenamiento con un <code>Pipeline</code>.</li>
+      <li><a href="https://scikit-learn.org/stable/modules/generated/sklearn.pipeline.Pipeline.html" target="_blank" rel="noopener">scikit-learn: Pipeline</a> — pasos como pares (nombre, estimador), validación cruzada conjunta y la sintaxis <code>paso__parámetro</code>.</li>
+      <li><a href="https://scikit-learn.org/stable/modules/generated/sklearn.model_selection.cross_val_score.html" target="_blank" rel="noopener">scikit-learn: cross_val_score</a> — 5 pliegues por defecto, <code>KFold</code> sin barajar para regresores, una nota por pliegue.</li>
+      <li><a href="https://scikit-learn.org/stable/modules/generated/sklearn.model_selection.GridSearchCV.html" target="_blank" rel="noopener">scikit-learn: GridSearchCV</a> — búsqueda exhaustiva en la rejilla, <code>refit=True</code> por defecto, <code>best_params_</code>, <code>best_score_</code>, <code>best_estimator_</code> y <code>cv_results_</code>.</li>
+      <li><a href="https://scikit-learn.org/stable/modules/generated/sklearn.model_selection.train_test_split.html" target="_blank" rel="noopener">scikit-learn: train_test_split</a> — baraja por defecto, <code>test_size</code>, <code>random_state</code> y orden de lo que devuelve.</li>
+      <li><a href="https://scikit-learn.org/stable/modules/generated/sklearn.preprocessing.StandardScaler.html" target="_blank" rel="noopener">scikit-learn: StandardScaler</a> — $z = (x - u)/s$ con media y desviación del entrenamiento, guardadas para <code>transform</code>.</li>
+      <li><a href="https://scikit-learn.org/stable/modules/generated/sklearn.dummy.DummyRegressor.html" target="_blank" rel="noopener">scikit-learn: DummyRegressor</a> — línea base que por defecto predice la media del entrenamiento.</li>
+      <li><a href="https://scikit-learn.org/stable/modules/generated/sklearn.linear_model.Ridge.html" target="_blank" rel="noopener">scikit-learn: Ridge</a> — función que minimiza (L2), <code>alpha=1.0</code> por defecto y método <code>score</code> que devuelve el $R^2$ (0 para la media, puede ser negativo). Lo mismo dicen <a href="https://scikit-learn.org/stable/modules/generated/sklearn.linear_model.LinearRegression.html" target="_blank" rel="noopener">LinearRegression</a> y <a href="https://scikit-learn.org/stable/modules/generated/sklearn.ensemble.RandomForestRegressor.html" target="_blank" rel="noopener">RandomForestRegressor</a> (este, además: promedia muchos árboles; <code>n_estimators=100</code>, <code>max_depth</code>, <code>min_samples_leaf</code>).</li>
+      <li><a href="https://scikit-learn.org/stable/modules/generated/sklearn.metrics.r2_score.html" target="_blank" rel="noopener">scikit-learn: r2_score</a> — mejor valor 1, puede ser negativo, 0 para un modelo constante que predice la media.</li>
+      <li><a href="https://pandas.pydata.org/docs/reference/api/pandas.DataFrame.corrwith.html" target="_blank" rel="noopener">pandas: DataFrame.corrwith</a> — correlación de Pearson entre cada columna y otra serie.</li>
+      <li><a href="https://es.wikipedia.org/wiki/Coeficiente_de_determinación" target="_blank" rel="noopener">Wikipedia: Coeficiente de determinación</a>, <a href="https://es.wikipedia.org/wiki/Raíz_del_error_cuadrático_medio" target="_blank" rel="noopener">Raíz del error cuadrático medio</a> y <a href="https://es.wikipedia.org/wiki/Coeficiente_de_correlación_de_Pearson" target="_blank" rel="noopener">Coeficiente de correlación de Pearson</a> — definiciones e interpretación de las tres fórmulas con ficha.</li>
+    </ul>
+  </section>
+</article>
+</main>
+<script>
+Curso.alCargar(function () {
+  'use strict';
+  (function () { // figura del flujo de trabajo
+    const pasos = ['1 Entender', '2 Apartar prueba', '3 Explorar', '4 Línea base', '5 Comparar (VC)', '6 Ajustar (rejilla)', '7 Evaluar 1 vez', '8 Informar'];
+    const p = new Viz.Plot2D('#fig-flujo', { xmin: 0, xmax: 4, ymin: 0, ymax: 2.2, height: 200, axes: false, grid: false });
+    p.draw = function (q) {
+      pasos.forEach(function (t, i) {
+        const x = (i % 4) + 0.08, y = i < 4 ? 1.25 : 0.2, rojo = i === 6;
+        q.rect(x, y, 0.84, 0.7, { color: rojo ? 'rojo' : 'azul', fill: rojo ? 'rojo' : 'azul', fillAlpha: 0.15, width: 1.5 });
+        q.text(t, x + 0.42, y + 0.35, { size: 12, bold: rojo });
+        if (i % 4 !== 3) q.arrow(x + 0.84, y + 0.35, x + 1.0, y + 0.35, { color: 'gris' });
+      });
+      q.arrow(3.5, 1.25, 0.5, 0.92, { color: 'gris', dash: true });
+    };
+  })();
+
+  const D = window.DATOS_1_3_3;
+  if (!D) return;
+  function r2(y, p) { let m = 0; y.forEach(function (v) { m += v; }); m /= y.length; let a = 0, b = 0; y.forEach(function (v, i) { a += (v - p[i]) * (v - p[i]); b += (v - m) * (v - m); }); return 1 - a / b; }
+  function recm(y, p) { let a = 0; y.forEach(function (v, i) { a += (v - p[i]) * (v - p[i]); }); return Math.sqrt(a / y.length); }
+
+  (function () { // Lab 1: R²
+    let t = 1, desp = 0, P = [];
+    const p = new Viz.Plot2D('#lab-r2-lienzo', { xmin: 0, xmax: 360, ymin: 0, ymax: 360, height: 340, equal: true, xlabel: 'progresión real', ylabel: 'progresión predicha' });
+    const panel = Viz.panel('#lab-r2-panel');
+    panel.slider({ label: '$t$ (0 = línea base, 1 = modelo)', min: 0, max: 2, step: 0.05, value: t, onInput: function (v) { t = v; pintar(); } });
+    panel.slider({ label: 'Desplazamiento', min: -80, max: 80, step: 5, value: desp, onInput: function (v) { desp = v; pintar(); } });
+    const lec = panel.readouts([['r', '$R^2$ en prueba'], ['e', 'RECM']]);
+    function pintar() {
+      P = D.pred.map(function (v) { return D.media_ent + t * (v - D.media_ent) + desp; });
+      lec.set('r', Curso.fmt(r2(D.real, P), 3)); lec.set('e', Curso.fmt(recm(D.real, P), 3));
+      p.redraw();
+    }
+    p.draw = function (q) {
+      q.line(0, 0, 360, 360, { color: 'rojo', dash: true });
+      q.hline(D.media_ent, { color: 'gris' });
+      D.real.forEach(function (v, i) { q.point(v, P[i], { r: 3.5, color: 0 }); });
+    };
+    pintar();
+  })();
+
+  (function () { // Lab 2: curva de alfa
+    let k = 12;
+    const la = D.alfas.map(function (a) { return Math.log10(a); });
+    const p = new Viz.Plot2D('#lab-alfa-lienzo', { xmin: -2.2, xmax: 4.2, ymin: -0.05, ymax: 0.65, height: 320, xlabel: 'log₁₀ α', ylabel: 'R² medio', xticks: 1 });
+    const panel = Viz.panel('#lab-alfa-panel');
+    panel.slider({ label: 'Índice de α en la rejilla', min: 0, max: D.alfas.length - 1, step: 1, value: k, onInput: function (v) { k = Math.round(v); pintar(); } });
+    const lec = panel.readouts([['a', 'α'], ['v', '$R^2$ validación'], ['n', '$R^2$ entrenamiento']]);
+    function pintar() {
+      lec.set('a', Curso.fmt(D.alfas[k], 3)); lec.set('v', Curso.fmt(D.cv[k], 3)); lec.set('n', Curso.fmt(D.ent[k], 3));
+      p.redraw();
+    }
+    p.draw = function (q) {
+      q.path(la.map(function (x, i) { return [x, D.ent[i]]; }), { color: 1, width: 2 });
+      q.path(la.map(function (x, i) { return [x, D.cv[i]]; }), { color: 0, width: 2 });
+      q.vline(la[k], { color: 'gris' });
+      q.point(la[k], D.cv[k], { r: 5, color: 0 }); q.point(la[k], D.ent[k], { r: 5, color: 1 });
+    };
+    p.legend([{ label: 'entrenamiento', color: 1 }, { label: 'validación cruzada', color: 0 }]);
+    pintar();
+  })();
+});
+</script>
+</body>
+</html>

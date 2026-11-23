@@ -15,7 +15,7 @@ window.CURSO_DATA = {
   glosario: null,          // sin glosario emergente por ahora
   ejemploBusqueda: 'gradiente',
   version: '1.0',
-  listos: ['ia-0.1.1', 'ia-0.1.2', 'ia-0.1.3', 'ia-0.1.4', 'ia-0.2.1', 'ia-0.2.2', 'ia-0.2.3', 'ia-0.2.4', 'ia-0.2.5', 'ia-0.3.1', 'ia-0.3.2', 'ia-0.3.3', 'ia-0.3.4'],
+  listos: ['ia-0.1.1', 'ia-0.1.2', 'ia-0.1.3', 'ia-0.1.4', 'ia-0.2.1', 'ia-0.2.2', 'ia-0.2.3', 'ia-0.2.4', 'ia-0.2.5', 'ia-0.3.1', 'ia-0.3.2', 'ia-0.3.3', 'ia-0.3.4', 'ia-1.1.1', 'ia-1.1.2', 'ia-1.1.3', 'ia-1.1.4', 'ia-1.2.1', 'ia-1.2.2', 'ia-1.2.3', 'ia-1.2.4', 'ia-1.3.1', 'ia-1.3.2', 'ia-1.3.3'],
   fases: [
     {
       n: 0, titulo: 'Punto de partida: Python, matemáticas mínimas y primer contacto con la IA', color: '#0891b2',

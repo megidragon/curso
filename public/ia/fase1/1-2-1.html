@@ -1,0 +1,520 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ia-1.2.1 Regresión logística · Redes neuronales e IA</title>
+<link rel="stylesheet" href="../../assets/css/curso.css">
+<script src="../../assets/js/cursos/ia-data.js"></script>
+<script src="../../assets/js/core.js"></script>
+<script src="../../assets/js/num.js"></script>
+<script src="../../assets/js/viz.js"></script>
+<script src="../../assets/js/quiz.js"></script>
+<script src="../../assets/quiz/ia/1-2-1.js"></script>
+</head>
+<body data-id="ia-1.2.1" data-root="../..">
+<main class="contenido">
+<article class="ancho leccion">
+  <header class="leccion-cabecera">
+    <h1>Regresión logística: de una puntuación a una probabilidad</h1>
+    <p class="subtitulo">En una frase: el clasificador más simple, que convierte una suma con pesos en una probabilidad entre 0 y 1 y decide «sí» o «no» con un umbral. Es también una neurona.</p>
+    <div class="chips"><span class="chip">⏱ 2–3 h</span><span class="chip">Nivel: inicial</span><span class="chip">Necesitas: <a href="../fase0/0-2-2.html">ia-0.2.2</a> (exponencial), <a href="../fase0/0-3-3.html">ia-0.3.3</a> (clasificar y frontera de decisión), <a href="1-1-1.html">ia-1.1.1</a> (la recta de regresión)</span></div>
+  </header>
+  <section class="objetivos"><h2>Al terminar sabrás</h2><ul>
+    <li>Explicar por qué una recta de regresión no sirve para responder «sí o no».</li>
+    <li>Calcular a mano la sigmoide de una puntuación y leerla como una probabilidad.</li>
+    <li>Decidir la clase de un ejemplo con unos pesos dados y un umbral de decisión.</li>
+    <li>Dibujar la frontera de decisión de una regresión logística y explicar por qué es una recta.</li>
+    <li>Programar la predicción con NumPy y comprobarla con <code>LogisticRegression</code> de scikit-learn.</li>
+  </ul></section>
+
+  <section class="etapa" id="para-que" data-corto="¿Para qué?"><h2>¿Para qué sirve?</h2>
+    <p>Una profesora ha apuntado, para 40 alumnos, cuántas horas estudiaron para un examen y si lo aprobaron o no. Son datos <strong>inventados</strong> para esta clase (los genera el bloque 1 con una semilla fija), pero el problema es real: un alumno nuevo le dice que va a estudiar 7 horas. <strong>¿Qué probabilidad tiene de aprobar?</strong> ¿Y cuántas horas haría falta estudiar para que la probabilidad llegue al 90 %?</p>
+    <p>Fíjate en que la respuesta que buscamos no es un número cualquiera, como el precio de un piso en <a href="1-1-1.html">ia-1.1.1</a>. Es una <em>categoría</em> («aprueba» o «suspende») y, mejor todavía, una <em>probabilidad</em> de cada categoría. Los problemas de este tipo son el pan de cada día del aprendizaje automático: ¿este correo es spam?, ¿esta radiografía muestra una fractura?, ¿este cliente devolverá el préstamo? Al final de la clase responderemos a la pregunta de la profesora con un modelo entrenado.</p>
+  </section>
+
+  <section class="etapa" id="idea" data-corto="La idea"><h2>La idea, sin fórmulas</h2>
+    <p>En <a href="../fase0/0-3-3.html">ia-0.3.3</a> clasificaste flores contando los votos de sus vecinos. Ahora vamos a hacerlo de otra manera, con una <strong>puntuación</strong>. Piensa en un termómetro de confianza: cada hora de estudio sube la aguja un poco; no estudiar nada la deja muy abajo. La aguja puede ir de menos infinito a más infinito, pero nosotros queremos una probabilidad, que siempre está entre 0 y 1. Así que ponemos, detrás de la aguja, una «escala» que la aplasta: las puntuaciones muy negativas se convierten en casi 0, las muy positivas en casi 1, y la puntuación 0 queda justo en la mitad, 0.5.</p>
+    <p>Esa escala con forma de S se llama <strong>sigmoide</strong>, y el modelo completo, <strong>regresión logística</strong>. El nombre despista: aunque diga «regresión», sirve para clasificar.</p>
+
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Clasificación</span></div>
+      <p><strong>Qué es:</strong> predecir a qué categoría (o <em>clase</em>) pertenece un ejemplo, en lugar de predecir un número. <strong>Ejemplo:</strong> «aprueba» o «suspende»; «spam» o «no spam». Cuando hay solo dos clases se llama <em>clasificación binaria</em> y se suelen numerar 0 y 1. <strong>Por qué importa aquí:</strong> todo este módulo trata de clasificar.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Puntuación</span></div>
+      <p><strong>Qué es:</strong> un número que resume cuánto «apuntan» los datos hacia la clase 1, calculado como en la regresión lineal: un peso por cada característica más un término independiente. La escribiremos $z$. <strong>Ejemplo:</strong> con peso 1.2 por hora y término −6, un alumno que estudia 7 horas puntúa $1.2 \cdot 7 - 6 = 2.4$. <strong>Por qué importa aquí:</strong> la regresión logística calcula primero la puntuación y después la convierte en probabilidad.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Umbral de decisión</span></div>
+      <p><strong>Qué es:</strong> la probabilidad a partir de la cual decimos «clase 1». <strong>Ejemplo:</strong> con umbral 0.5, una probabilidad de 0.917 se decide «aprueba» y una de 0.083, «suspende». <strong>Por qué importa aquí:</strong> el modelo da una probabilidad; la decisión final la tomamos nosotros eligiendo el umbral.</p></div>
+
+    <figure class="figura"><div id="fig-recta-s"></div><figcaption>Los 40 alumnos inventados (0 = suspende, 1 = aprueba) frente a sus horas de estudio. La recta de regresión (gris, discontinua) se sale por debajo de 0 y por encima de 1; la curva en S de la regresión logística (azul) se queda siempre entre 0 y 1.</figcaption></figure>
+
+    <h3>Un ejemplo diminuto, a mano</h3>
+    <p>Supón que alguien nos da los pesos ya elegidos: <strong>1.2 puntos por hora</strong> y un término independiente de <strong>−6</strong>. Tres alumnos estudian 3, 5 y 7 horas:</p>
+    <ul>
+      <li>3 horas: puntuación $1.2 \cdot 3 - 6 = -2.4$. Es negativa, así que la probabilidad queda por debajo de 0.5: la sigmoide da 0.083. Con umbral 0.5, <strong>suspende</strong>.</li>
+      <li>5 horas: puntuación $1.2 \cdot 5 - 6 = 0$. Justo en la mitad: probabilidad 0.5. Con la regla «0.5 o más es aprobado», <strong>aprueba</strong> por los pelos.</li>
+      <li>7 horas: puntuación $1.2 \cdot 7 - 6 = 2.4$. Probabilidad 0.917: <strong>aprueba</strong>.</li>
+    </ul>
+    <p>Ese es el mecanismo completo: <em>sumar con pesos, aplastar con la sigmoide, comparar con el umbral</em>. En la sección siguiente vemos cada pieza con su fórmula, y en el bloque 4 de Python comprobamos los tres números.</p>
+  </section>
+
+  <section class="etapa" id="paso-a-paso" data-corto="Paso a paso"><h2>Paso a paso</h2>
+    <h3 id="s31">3.1 Por qué una recta no sirve para «sí o no»</h3>
+    <p><strong>La pregunta:</strong> ¿no podríamos usar la regresión lineal de <a href="1-1-1.html">ia-1.1.1</a>, que ya sabemos ajustar, y leer su salida como probabilidad? Recuerda: allí el modelo era $y = w\,x + b$, y la recta «mejor» era la que hacía mínimo el error cuadrático medio.</p>
+    <p>Si ajustamos esa recta a los 40 alumnos, poniendo 0 para los suspensos y 1 para los aprobados, sale (bloque 2) aproximadamente $y = 0.132\,x - 0.209$. Calculemos a mano lo que predice:</p>
+    <ul>
+      <li>0 horas: $0.132 \cdot 0 - 0.209 = -0.209$. ¿Una probabilidad negativa?</li>
+      <li>10 horas: $0.132 \cdot 10 - 0.209 = 1.111$ (el bloque 2 da 1.107, porque usa todos los decimales). ¿Más de un 100 %?</li>
+    </ul>
+    <p>Una recta sube sin parar, así que tarde o temprano se sale del intervalo de 0 a 1. Además, a la recta le afectan mucho los alumnos que están lejos: uno que estudie 30 horas, y que por supuesto aprueba, inclinaría la recta y cambiaría las predicciones de todos los demás. Necesitamos una curva que se aplane al llegar a 0 y a 1.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿qué predice esa recta para 15 horas? ¿Tiene sentido?</summary><div><p>$0.132 \cdot 15 - 0.209 = 1.771$ (el bloque 2 da 1.765 con todos los decimales). No tiene sentido como probabilidad: ninguna probabilidad pasa de 1.</p></div></details>
+
+    <h3 id="s32">3.2 La sigmoide: aplastar cualquier número entre 0 y 1</h3>
+    <p><strong>La pregunta:</strong> ¿qué función convierte una puntuación cualquiera en un número entre 0 y 1? Recuerda de <a href="../fase0/0-2-2.html">ia-0.2.2</a> que $e \approx 2.718$ y que $e^{x}$ es siempre positiva: muy grande si $x$ es grande, casi 0 si $x$ es muy negativo.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Función sigmoide</span></div>
+      <div class="ff-formula">$$\sigma(z) = \frac{1}{1 + e^{-z}}$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>Una función con forma de S que toma cualquier número y lo convierte en otro entre 0 y 1. También se llama <em>función logística</em>.</dd>
+        <dt>Cada símbolo</dt><dd>$z$ es la puntuación de entrada, cualquier número real. $e \approx 2.718$ es el número de Euler. $e^{-z}$ es la exponencial de $-z$, siempre positiva. $\sigma(z)$, «sigma de z», es el resultado, siempre entre 0 y 1 sin tocarlos nunca.</dd>
+        <dt>Cómo trabaja</dt><dd>Con $z = 0$: $e^{0} = 1$, así que $\sigma(0) = 1/(1+1) = 0.5$. Con $z = 2$: $e^{-2} \approx 0.135$, y $1/1.135 \approx 0.881$. Con $z = -2$: $e^{2} \approx 7.389$, y $1/8.389 \approx 0.119$. Con $z = 5$ sale 0.9933 y con $z = -5$, 0.0067. Si $z$ crece mucho, $e^{-z}$ se acerca a 0 y $\sigma$ se acerca a 1; si $z$ es muy negativo, $e^{-z}$ se hace enorme y $\sigma$ se acerca a 0. Fíjate en la simetría: $\sigma(-2) = 1 - \sigma(2)$.</dd>
+        <dt>En Python</dt><dd><code>1 / (1 + np.exp(-z))</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para convertir la puntuación de cada alumno en su probabilidad de aprobar.</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Función_sigmoide" target="_blank" rel="noopener">Función sigmoide en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <p><strong>Cálculo a mano.</strong> Con $z = 1$: $e^{-1} \approx 0.368$; $1 + 0.368 = 1.368$; $1/1.368 \approx 0.731$. Un alumno con puntuación 1 tiene, según el modelo, un 73 % de probabilidad de aprobar.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: sin calcular nada, ¿cuánto vale $\sigma(-1)$?</summary><div><p>Por la simetría, $\sigma(-1) = 1 - \sigma(1) \approx 1 - 0.731 = 0.269$.</p></div></details>
+
+    <h3 id="s33">3.3 El modelo: puntuación lineal más sigmoide</h3>
+    <p><strong>La pregunta:</strong> ¿cómo juntamos las horas de estudio y la sigmoide? Calculamos la puntuación exactamente como la predicción de la regresión lineal, $z = w\,x + b$, y en lugar de quedarnos con $z$, la pasamos por la sigmoide.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Regresión logística</span></div>
+      <div class="ff-formula">$$p = \sigma(w_1 x_1 + w_2 x_2 + \dots + w_n x_n + b) = \frac{1}{1 + e^{-(\vb{w}\cdot\vb{x} + b)}}$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>Un modelo que estima la probabilidad de que un ejemplo pertenezca a la clase 1 a partir de sus características.</dd>
+        <dt>Cada símbolo</dt><dd>$x_1, \dots, x_n$ son las características del ejemplo (horas de estudio, horas de sueño…), agrupadas en el vector $\vb{x}$. $w_1, \dots, w_n$ son los <em>pesos</em>, uno por característica, agrupados en $\vb{w}$: dicen cuánto sube la puntuación por cada unidad de esa característica. $b$ es el <em>sesgo</em> o término independiente: la puntuación cuando todas las características valen 0. $\vb{w}\cdot\vb{x}$ es el producto escalar de <a href="../fase0/0-2-1.html">ia-0.2.1</a>. $p$ es la probabilidad estimada de la clase 1, entre 0 y 1; la de la clase 0 es $1 - p$.</dd>
+        <dt>Cómo trabaja</dt><dd>Con una sola característica, $w = 1.2$ y $b = -6$: para 3 horas, $z = 3.6 - 6 = -2.4$ y $p = 1/(1 + e^{2.4}) = 1/(1 + 11.02) \approx 0.083$. Para 7 horas, $z = 2.4$ y $p \approx 0.917$. Si $w = 0$, la probabilidad es la misma para todos: las horas no influyen. Si $w$ es negativo, estudiar más <em>baja</em> la probabilidad.</dd>
+        <dt>En Python</dt><dd><code>p = 1 / (1 + np.exp(-(X @ w + b)))</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Es el clasificador de toda la clase: predice la probabilidad de aprobar.</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Regresión_logística" target="_blank" rel="noopener">Regresión logística en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <p>Una curiosidad que importa mucho en este curso: una suma con pesos más un sesgo, seguida de una función que la transforma, es exactamente lo que se llama una <strong>neurona artificial</strong>, y la sigmoide fue durante años una de las funciones más usadas para transformarla. La regresión logística es, por tanto, una red neuronal de una sola neurona. Lo retomaremos en la Fase 2.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: con $w = 2$ y $b = -8$, ¿qué probabilidad da a un alumno que estudia 4 horas?</summary><div><p>$z = 2 \cdot 4 - 8 = 0$, así que $p = \sigma(0) = 0.5$.</p></div></details>
+
+    <h3 id="s34">3.4 Del número a la decisión: el umbral</h3>
+    <p><strong>La pregunta:</strong> el modelo dice 0.917; ¿qué hacemos con eso? Si hay que tomar una decisión («aprueba» o «suspende»), elegimos un umbral $u$ y decidimos clase 1 cuando $p \ge u$. El umbral habitual es 0.5: elegir la clase que el modelo considera más probable.</p>
+    <p>Pero el umbral es una elección nuestra, no del modelo. Si un falso negativo es muy grave (no detectar a un enfermo), conviene bajarlo para que el modelo diga «sí» más a menudo, aunque se equivoque más veces al revés. Es el equilibrio entre precisión y exhaustividad que viste en <a href="../fase0/0-3-4.html">ia-0.3.4</a>. En el bloque 5, con los pesos $w = 1.2$, $b = -6$, el acierto sobre los 40 alumnos es 0.825 con umbral 0.3 y 0.85 con umbrales 0.5 y 0.7.</p>
+    <p><strong>Cálculo a mano.</strong> Con umbral 0.7, ¿qué decide el modelo para el alumno de 5 horas, que tiene $p = 0.5$? Como $0.5 \lt 0.7$, decide «suspende». Con umbral 0.5 decidía «aprueba». La probabilidad no ha cambiado; ha cambiado nuestra regla.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: si pones el umbral en 0, ¿qué decide el modelo?</summary><div><p>Como $p$ siempre es mayor que 0, todos los alumnos quedan como «aprueba». El modelo no se equivoca con ningún aprobado, pero acierta con muy pocos suspensos.</p></div></details>
+
+    <h3 id="s35">3.5 La frontera de decisión es una recta</h3>
+    <p><strong>La pregunta:</strong> ¿dónde cambia la decisión? Con umbral 0.5, el modelo dice «sí» cuando $p \ge 0.5$, y eso ocurre exactamente cuando la puntuación es $z \ge 0$, porque $\sigma(0) = 0.5$ y la sigmoide siempre sube. Así que la frontera está donde $z = 0$.</p>
+    <ul>
+      <li><strong>Con una característica:</strong> $w\,x + b = 0$ da $x = -b/w$. Con $w = 1.2$ y $b = -6$, la frontera está en $x = 6/1.2 = 5$ horas.</li>
+      <li><strong>Con dos características</strong> (horas de estudio $x_1$ y de sueño $x_2$): $w_1 x_1 + w_2 x_2 + b = 0$. Despejando, $x_2 = -(w_1 x_1 + b)/w_2$: es la ecuación de una <strong>recta</strong> en el plano. A un lado, el modelo dice «aprueba»; al otro, «suspende».</li>
+    </ul>
+    <p>Recuerda que en <a href="../fase0/0-3-3.html">ia-0.3.3</a> la frontera del k-NN era una línea quebrada. La de la regresión logística siempre es recta (con tres características, un plano). Eso la hace sencilla y fácil de interpretar, pero también limitada: si las clases no se pueden separar con una recta, el modelo no podrá separarlas (lo verás en el ejemplo 3).</p>
+    <p><strong>Cálculo a mano: decidir tres puntos.</strong> Con $w_1 = 1$, $w_2 = 1.5$ y $b = -14$:</p>
+    <ul>
+      <li>Alumno A, 2 h de estudio y 6 de sueño: $z = 2 + 9 - 14 = -3$, $p = \sigma(-3) \approx 0.047$: <strong>suspende</strong>.</li>
+      <li>Alumno B, 6 h y 7 h: $z = 6 + 10.5 - 14 = 2.5$, $p \approx 0.924$: <strong>aprueba</strong>.</li>
+      <li>Alumno C, 5 h y 6 h: $z = 5 + 9 - 14 = 0$, $p = 0.5$: está <strong>sobre la frontera</strong>; con la regla «$\ge 0.5$», aprueba.</li>
+    </ul>
+    <p>La frontera de este modelo pasa por $x_2 = (14 - x_1)/1.5$: por ejemplo, por los puntos (2, 8) y (8, 4).</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: con esos pesos, ¿en qué lado de la frontera está un alumno con 8 h de estudio y 4 h de sueño?</summary><div><p>$z = 8 + 6 - 14 = 0$: está justo sobre la frontera, $p = 0.5$. Es uno de los dos puntos que usamos para dibujarla.</p></div></details>
+
+    <h3 id="s36">3.6 ¿Y de dónde salen los pesos?</h3>
+    <p>Hasta aquí los pesos nos los han dado. En la práctica hay que <strong>aprenderlos</strong> de los datos, igual que la recta de <a href="1-1-2.html">ia-1.1.2</a> se aprendía bajando por el error con el descenso de gradiente. Para eso hace falta una medida de lo mal que lo hace el modelo, una <em>función de pérdida</em> adecuada para probabilidades: es el tema de la clase siguiente, <a href="1-2-2.html">ia-1.2.2</a>. Por ahora, en el bloque 7 dejamos que scikit-learn la entrene y comparamos.</p>
+  </section>
+
+  <section class="etapa" id="python" data-corto="Python"><h2>Hazlo en Python</h2>
+    <p>El código completo de la clase está en <a href="../codigo/1-2-1.py" download>1-2-1.py</a>. Los bloques comparten variables: ejecútalos en orden.</p>
+    <div class="bloque-py" data-bloque="1" data-titulo="Los datos: horas de estudio y aprobado">
+      <p>Generamos 40 alumnos inventados. Las horas salen al azar entre 0 y 10; para decidir si cada uno aprueba usamos una regla oculta (una sigmoide centrada en 5 horas) y un poco de azar, con semilla fija para que obtengas lo mismo. <code>astype(int)</code> convierte <code>True</code>/<code>False</code> en 1/0.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import numpy as np
+
+rng = np.random.default_rng(1)                 # semilla fija: siempre los mismos datos
+horas = np.round(rng.uniform(0, 10, 40), 1)    # forma: (40,)  horas de estudio
+prob_real = 1 / (1 + np.exp(-1.2 * (horas - 5)))   # regla oculta que inventamos
+aprobado = (rng.uniform(0, 1, 40) &lt; prob_real).astype(int)   # forma: (40,)  1 = aprueba
+print('primeras horas:   ', horas[:8])
+print('primeros aprobados:', aprobado[:8])
+print('aprueban', aprobado.sum(), 'de', len(aprobado))</code></pre>
+<pre class="salida">primeras horas:    [5.1 9.5 1.4 9.5 3.1 4.2 8.3 4.1]
+primeros aprobados: [0 1 0 1 0 0 1 0]
+aprueban 18 de 40</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> aprueban 18 de los 40. Fíjate en que hay mezcla: el alumno de 5.1 horas suspende y el de 5.5 aprueba. La frontera entre aprobar y suspender no es nítida, y por eso tiene sentido hablar de probabilidad.</p>
+    </div>
+    <div class="bloque-py" data-bloque="2" data-titulo="Una recta no sirve para responder «sí o no»">
+      <p>Ajustamos la recta de mínimos cuadrados de <a href="1-1-1.html">ia-1.1.1</a> con <code>np.polyfit(x, y, 1)</code>, que devuelve la pendiente y la ordenada en el origen, y miramos qué predice.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>w_r, b_r = np.polyfit(horas, aprobado, 1)      # la recta de mínimos cuadrados (clase 1.1.1)
+print('recta: y =', round(w_r, 3), '* horas +', round(b_r, 3))
+for h in [0, 5, 10, 15]:
+    print(h, 'horas -&gt;', round(w_r * h + b_r, 3))</code></pre>
+<pre class="salida">recta: y = 0.132 * horas + -0.209
+0 horas -&gt; -0.209
+5 horas -&gt; 0.449
+10 horas -&gt; 1.107
+15 horas -&gt; 1.765</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la recta predice −0.209 para 0 horas y 1.107 para 10 horas: valores imposibles para una probabilidad. Es el problema de la sección 3.1.</p>
+    </div>
+    <div class="bloque-py" data-bloque="3" data-titulo="La sigmoide y su gráfica">
+      <p>Programamos la sigmoide en una línea y la evaluamos en −2, 0 y 2, los valores de la ficha. <code>np.linspace(-8, 8, 200)</code> crea 200 valores equiespaciados para dibujar la curva.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import matplotlib.pyplot as plt
+
+def sigmoide(z):
+    return 1 / (1 + np.exp(-z))                # aplasta cualquier número entre 0 y 1
+
+print(sigmoide(np.array([-2.0, 0.0, 2.0])))    # forma: (3,)
+z = np.linspace(-8, 8, 200)                    # forma: (200,)
+plt.figure(figsize=(6, 3.2))
+plt.plot(z, sigmoide(z))
+plt.axhline(0.5, color='gray', linestyle='--')
+plt.xlabel('puntuación z')
+plt.ylabel('sigmoide(z)')
+plt.show()</code></pre>
+<pre class="salida">[0.11920292 0.5        0.88079708]</pre>
+<figure class="salida-fig"><img src="../img/1-2-1-b3-1.png" alt="Gráfica que produce el bloque 3: La sigmoide y su gráfica" width="660" height="352" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> 0.119, 0.5 y 0.881, como en la ficha. La gráfica muestra la S: plana cerca de 0 a la izquierda, plana cerca de 1 a la derecha, y la subida concentrada alrededor de $z = 0$.</p>
+    </div>
+    <div class="bloque-py" data-bloque="4" data-titulo="Predecir con pesos elegidos a mano">
+      <p>El ejemplo diminuto de la sección 2: pesos $w = 1.2$ y $b = -6$, tres alumnos de 3, 5 y 7 horas, umbral 0.5.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>w, b = 1.2, -6.0                               # pesos fijados a mano (no entrenados)
+nuevos = np.array([3.0, 5.0, 7.0])             # forma: (3,)  horas de tres alumnos
+z = w * nuevos + b                             # puntuación de cada uno
+p = sigmoide(z)                                # probabilidad de aprobar
+clase = (p &gt;= 0.5).astype(int)                 # umbral de decisión 0.5
+print('puntuación:', z)
+print('probabilidad:', np.round(p, 3))
+print('clase:', clase)</code></pre>
+<pre class="salida">puntuación: [-2.4  0.   2.4]
+probabilidad: [0.083 0.5   0.917]
+clase: [0 1 1]</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> puntuaciones −2.4, 0 y 2.4; probabilidades 0.083, 0.5 y 0.917; clases 0, 1 y 1. Coincide con la cuenta a mano. El alumno de 5 horas, con $p$ exactamente 0.5, queda como aprobado por la regla <code>&gt;=</code>.</p>
+    </div>
+    <div class="bloque-py" data-bloque="5" data-titulo="El umbral y el acierto sobre los 40 alumnos">
+      <p>Calculamos la probabilidad de los 40 alumnos de una vez (NumPy aplica la operación a todo el array) y medimos el acierto, la fracción de alumnos bien clasificados, con tres umbrales.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>p_todos = sigmoide(w * horas + b)              # forma: (40,)
+for umbral in [0.3, 0.5, 0.7]:
+    pred = (p_todos &gt;= umbral).astype(int)
+    print('umbral', umbral, '-&gt; acierto', np.mean(pred == aprobado))
+print('frontera: horas =', -b / w)</code></pre>
+<pre class="salida">umbral 0.3 -&gt; acierto 0.825
+umbral 0.5 -&gt; acierto 0.85
+umbral 0.7 -&gt; acierto 0.85
+frontera: horas = 5.0</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> con umbral 0.3 el acierto baja a 0.825; con 0.5 y 0.7 es 0.85. La frontera, con umbral 0.5, está en $-b/w = 5$ horas.</p>
+    </div>
+    <div class="bloque-py" data-bloque="6" data-titulo="Dos características: la frontera es una recta">
+      <p>Otros 60 alumnos inventados, ahora con dos características: horas de estudio y horas de sueño. Con los pesos de la sección 3.5 dibujamos los alumnos (rojo, aprueba; azul, suspende) y la recta $x_2 = -(w_1 x_1 + b)/w_2$.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>rng = np.random.default_rng(2)
+estudio = np.round(rng.uniform(0, 10, 60), 1)  # forma: (60,)
+sueno = np.round(rng.uniform(4, 9, 60), 1)     # forma: (60,)  horas de sueño
+p_real = sigmoide(1.0 * estudio + 1.5 * sueno - 14)
+apr2 = (rng.uniform(0, 1, 60) &lt; p_real).astype(int)
+w1, w2, b2 = 1.0, 1.5, -14.0                   # pesos a mano
+pred2 = (sigmoide(w1 * estudio + w2 * sueno + b2) &gt;= 0.5).astype(int)
+print('acierto:', np.mean(pred2 == apr2))
+xs = np.linspace(0, 10, 2)
+plt.figure(figsize=(6, 4))
+plt.scatter(estudio, sueno, c=apr2, cmap='coolwarm', edgecolors='k')
+plt.plot(xs, -(w1 * xs + b2) / w2, 'k-', label='frontera z = 0')
+plt.xlabel('horas de estudio'); plt.ylabel('horas de sueño')
+plt.ylim(4, 9); plt.legend(); plt.show()</code></pre>
+<pre class="salida">acierto: 0.8333333333333334</pre>
+<figure class="salida-fig"><img src="../img/1-2-1-b6-1.png" alt="Gráfica que produce el bloque 6: Dos características: la frontera es una recta" width="660" height="440" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la recta deja la mayoría de los aprobados arriba a la derecha (mucho estudio y mucho sueño) y acierta con el 83 % de los alumnos. Los que quedan en el lado equivocado están cerca de la recta: son los casos dudosos.</p>
+    </div>
+    <div class="bloque-py" data-bloque="7" data-titulo="Comprobación con scikit-learn">
+      <p><code>LogisticRegression</code> de scikit-learn aprende los pesos por sí sola. Por defecto añade una regularización (la penalización de pesos grandes de <a href="1-1-4.html">ia-1.1.4</a>); con <code>C=np.inf</code> la desactivamos. Sus datos de entrada deben ser una tabla de dos dimensiones, una fila por alumno: por eso <code>reshape(-1, 1)</code> convierte el array de forma (40,) en uno de forma (40, 1). <code>coef_</code> guarda los pesos, <code>intercept_</code> el sesgo y <code>predict_proba</code> las probabilidades de cada clase (la columna 1 es la de «aprueba»).</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>from sklearn.linear_model import LogisticRegression
+
+modelo = LogisticRegression(C=np.inf)          # C=np.inf: sin regularización
+modelo.fit(horas.reshape(-1, 1), aprobado)     # X debe tener forma (40, 1)
+print('w =', modelo.coef_[0, 0].round(3), ' b =', modelo.intercept_[0].round(3))
+print('frontera: horas =', round(-modelo.intercept_[0] / modelo.coef_[0, 0], 2))
+print('P(aprobar | 5 h) =', modelo.predict_proba([[5.0]])[0, 1].round(3))</code></pre>
+<pre class="salida">w = 1.139  b = -6.065
+frontera: horas = 5.32
+P(aprobar | 5 h) = 0.409</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> scikit-learn encuentra $w \approx 1.139$ y $b \approx -6.065$, muy cerca de los pesos 1.2 y −6 que elegimos a mano (que, de hecho, son los de la regla oculta que generó los datos). Su frontera está en 5.32 horas y, para 5 horas, da una probabilidad de 0.409.</p>
+    </div>
+    <div class="caja aplicacion"><div class="caja-titulo">Cambia esto y observa</div><ul>
+      <li>En el bloque 4, cambia <code>w</code> a 3.0 sin tocar <code>b</code>. La frontera $-b/w$ se mueve a 2 horas y las probabilidades se vuelven más extremas: los tres alumnos aprueban, el de 3 horas con $\sigma(3) \approx 0.953$.</li>
+      <li>En el bloque 4, cambia los signos: <code>w = -1.2</code> y <code>b = 6.0</code>. Ahora estudiar más baja la probabilidad: el alumno de 7 horas pasa a 0.083 y el de 3 horas a 0.917. Un peso negativo invierte el sentido de la influencia.</li>
+      <li>En el bloque 5, añade el umbral 0.2 a la lista: el acierto baja a 0.75, porque el modelo se conforma con tan poca seguridad que varios suspensos pasan a «aprueba». Con 0.9 sigue en 0.85: en estos datos, los aprobados que se pierden y los suspensos que se ganan se compensan.</li>
+    </ul></div>
+  </section>
+
+  <section class="etapa" id="laboratorio" data-corto="Laboratorio"><h2>Laboratorio interactivo</h2>
+    <div class="lab" id="lab-curva">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 1</span><span class="lab-titulo">Mueve los pesos y el umbral</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-curva-lienzo"></div><div class="lab-panel" id="lab-curva-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> los puntos son los 40 alumnos del bloque 1; la curva es $p = \sigma(w\,x + b)$; la línea vertical, la frontera, y la horizontal, el umbral. Empieza en $w = 1.2$, $b = -6$: el acierto es 0.85, como en el bloque 5.</p><ul>
+        <li>Sube $w$ hasta 3: la S se vuelve casi un escalón. El modelo está «muy seguro» a cada lado de la frontera.</li>
+        <li>Pon $w = 0.2$ sin tocar $b$: la S se aplana y se va a la derecha (la frontera pasa a 30 horas). Todos los alumnos reciben probabilidades casi iguales y cercanas a 0, y el acierto baja a 0.55: el modelo apenas distingue a unos de otros.</li>
+        <li>Deja $w$ fijo y mueve $b$: la curva se desplaza a izquierda y derecha sin cambiar de forma. La frontera está en $-b/w$.</li>
+        <li>Mueve el umbral y mira cómo se desplaza la frontera aunque la curva no cambie.</li>
+        <li>Prueba $w = 1.14$, $b = -6.07$ (los pesos de scikit-learn): el acierto sube a 0.875. Los pesos que mejor ajustan las probabilidades no tienen por qué coincidir con los de la regla que generó los datos.</li>
+      </ul></div>
+    </div>
+    <div class="lab" id="lab-plano">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 2</span><span class="lab-titulo">La frontera recta con dos características</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-plano-lienzo"></div><div class="lab-panel" id="lab-plano-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> los 60 alumnos del bloque 6 (horas de estudio en horizontal, de sueño en vertical). El color de fondo es la probabilidad de aprobar que da el modelo; la línea, la frontera $z = 0$. Arrastra el punto rojo para ver la puntuación y la probabilidad de un alumno cualquiera.</p><ul>
+        <li>Con los valores iniciales ($w_1 = 1$, $w_2 = 1.5$, $b = -14$) el acierto es 0.833, como en el bloque 6.</li>
+        <li>Pon $w_2 = 0$: la frontera se vuelve vertical. El sueño deja de importar y solo cuentan las horas de estudio.</li>
+        <li>Multiplica los tres pesos por 2 (2, 3, −28): la frontera no se mueve, pero el fondo pasa de rojo a azul mucho más bruscamente. La frontera depende de las proporciones entre los pesos; la seguridad del modelo, de su tamaño.</li>
+      </ul></div>
+    </div>
+  </section>
+
+  <section class="etapa" id="ejemplos" data-corto="Ejemplos"><h2>Ejemplos resueltos</h2>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 1 <span class="nombre">Directo: otros pesos</span></span></div>
+      <div class="enunciado"><p>Un modelo tiene $w = 0.8$ y $b = -4$. ¿Qué probabilidad de aprobar da a un alumno que estudia 6 horas? ¿Dónde está su frontera?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> Calcular la puntuación, aplicar la sigmoide y despejar $z = 0$.</p></div>
+        <div class="paso"><p>Puntuación: $z = 0.8 \cdot 6 - 4 = 0.8$. Exponencial: $e^{-0.8} \approx 0.449$. Sigmoide: $1/1.449 \approx 0.690$.</p></div>
+        <div class="paso"><p>Frontera: $0.8\,x - 4 = 0 \Rightarrow x = 5$ horas. <span class="resultado">$p \approx 0.690$; frontera en 5 h</span></p></div>
+        <div class="paso"><p><strong>Comentario.</strong> Este modelo tiene la misma frontera que el de $w = 1.2$, $b = -6$, pero su S es más suave: a 6 horas da 0.690, mientras que el otro da $\sigma(1.2) \approx 0.769$.</p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 2 <span class="nombre">Aplicado: la pregunta de la profesora</span></span></div>
+      <div class="enunciado"><p>Con el modelo que entrenó scikit-learn en el bloque 7 ($w \approx 1.1391$, $b \approx -6.0646$), ¿qué probabilidad tiene de aprobar quien estudia 7 horas? ¿Cuántas horas hacen falta para llegar al 90 %?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> La primera pregunta es una predicción directa. La segunda va al revés: buscamos la puntuación $z$ con $\sigma(z) = 0.9$ y luego las horas.</p></div>
+        <div class="paso"><p>7 horas: $z = 1.1391 \cdot 7 - 6.0646 = 1.9091$; $p = 1/(1 + e^{-1.9091}) \approx 0.871$.</p></div>
+        <div class="paso"><p>Al revés: $\dfrac{1}{1+e^{-z}} = 0.9 \Rightarrow 1 + e^{-z} = \dfrac{1}{0.9} \Rightarrow e^{-z} = \dfrac{1}{9} \Rightarrow z = \ln 9 \approx 2.197$ (el logaritmo neperiano de <a href="../fase0/0-2-2.html">ia-0.2.2</a> deshace la exponencial).</p></div>
+        <div class="paso"><p>Horas: $1.1391\,x - 6.0646 = 2.197 \Rightarrow x = 8.262/1.1391 \approx 7.25$. <span class="resultado">$p(7\ \text{h}) \approx 0.871$; 90 % a partir de unas 7.25 h</span></p></div>
+        <div class="paso"><p><strong>Comentario.</strong> Recuerda que los datos son inventados: el resultado vale para este ejemplo, no para tu próximo examen.</p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 3 <span class="nombre">Al límite: lo que una recta no puede separar</span></span></div>
+      <div class="enunciado"><p>Cuatro puntos: (0, 0) y (1, 1) son de la clase 0; (0, 1) y (1, 0) son de la clase 1. ¿Hay algún $w_1$, $w_2$, $b$ con el que una regresión logística los clasifique todos bien con umbral 0.5?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> Clasificar bien significa $z \lt 0$ para la clase 0 y $z \ge 0$ para la clase 1. Escribimos las cuatro condiciones.</p></div>
+        <div class="paso"><p>(0, 0): $b \lt 0$. (1, 1): $w_1 + w_2 + b \lt 0$. (0, 1): $w_2 + b \ge 0$. (1, 0): $w_1 + b \ge 0$.</p></div>
+        <div class="paso"><p>Sumamos las dos últimas: $w_1 + w_2 + 2b \ge 0$. Sumamos las dos primeras: $w_1 + w_2 + 2b \lt 0$. Las dos cosas no pueden ser ciertas a la vez. <span class="resultado">No existe: ninguna recta separa esos cuatro puntos</span></p></div>
+        <div class="paso"><p><strong>Comentario.</strong> Este patrón se llama XOR («o exclusivo»). Es el límite de un clasificador con frontera recta, y por tanto de una sola neurona. Superarlo es lo que motiva las redes con varias neuronas de <a href="../fase2/2-1-2.html">ia-2.1.2</a>.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="etapa" id="errores" data-corto="Errores"><h2>Errores frecuentes y cómo depurarlos</h2>
+    <div class="bloque-py" data-bloque="8" data-titulo="Un error frecuente">
+      <p>¿Qué pasa si aplicamos la sigmoide a una lista de Python en lugar de a un array de NumPy? Este bloque falla a propósito.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>puntuaciones = [-2.0, 0.0, 2.0]                # una lista de Python, no un array
+print(1 / (1 + np.exp(-puntuaciones)))</code></pre>
+<pre class="salida error">Traceback (most recent call last):
+  File "1-2-1.py", line 80, in &lt;module&gt;
+    print(1 / (1 + np.exp(-puntuaciones)))
+                          ^^^^^^^^^^^^^
+TypeError: bad operand type for unary -: 'list'</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> Python no sabe cambiar de signo una lista (<code>bad operand type for unary -: 'list'</code>). El signo menos funciona con arrays, no con listas: hay que convertirla antes con <code>np.array(puntuaciones)</code>.</p>
+    </div>
+    <div class="tabla-scroll"><table class="tabla-datos tabla-errores"><thead><tr><th>Síntoma</th><th>Causa probable</th><th>Cómo comprobarlo</th><th>Arreglo</th></tr></thead><tbody>
+      <tr><td><code>TypeError: bad operand type for unary -: 'list'</code></td><td>Se pasó una lista a <code>np.exp(-z)</code></td><td><code>print(type(z))</code></td><td><code>z = np.array(z)</code></td></tr>
+      <tr><td>«Probabilidades» negativas o mayores que 1</td><td>Se usó la puntuación $z$ (o una recta) sin pasarla por la sigmoide</td><td><code>print(p.min(), p.max())</code></td><td>Aplicar <code>sigmoide(z)</code> antes de interpretar</td></tr>
+      <tr><td><code>ValueError: Expected 2D array, got 1D array instead</code> al llamar a <code>fit</code> o <code>predict</code></td><td>scikit-learn espera una tabla con una fila por ejemplo</td><td><code>print(X.shape)</code>: sale <code>(40,)</code></td><td><code>X.reshape(-1, 1)</code> con una característica; <code>[[5.0]]</code> para un solo ejemplo</td></tr>
+      <tr><td>Todas las predicciones son 1 (o todas 0)</td><td>Umbral extremo, o el sesgo $b$ con el signo cambiado</td><td>Mira <code>p.min()</code>, <code>p.max()</code> y la frontera <code>-b/w</code></td><td>Usar umbral 0.5 y revisar el signo de <code>b</code></td></tr>
+      <tr><td><code>RuntimeWarning: overflow encountered in exp</code></td><td>Puntuaciones muy negativas: $e^{1000}$ no cabe en un número de coma flotante</td><td><code>print(z.min())</code></td><td>Es solo un aviso: el resultado, 0, es correcto. Puedes recortar <code>z</code> con <code>np.clip(z, -500, 500)</code></td></tr>
+      <tr><td>Se confunde la probabilidad con la clase</td><td>Se compara <code>p == y</code> en lugar de <code>(p &gt;= 0.5) == y</code></td><td>El acierto sale 0 o absurdo</td><td>Aplicar el umbral antes de comparar</td></tr>
+    </tbody></table></div>
+    <p>Un malentendido conceptual frecuente: pensar que la regresión logística predice números porque se llama «regresión». Predice la probabilidad de una clase; el nombre viene de que por dentro hay una regresión lineal (la puntuación).</p>
+  </section>
+
+  <section class="etapa" id="ejercicios" data-corto="Ejercicios"><h2>Ejercicios</h2>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 1</span><span class="nivel nivel-1">básico</span></div>
+      <p>Calcula $\sigma(1)$ con tres decimales.</p>
+      <details class="pista"><summary>Pista</summary><div><p>$e^{-1} \approx 0.368$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="0.731" data-tol="0.002" data-etiqueta="$\sigma(1)=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$1/(1 + 0.368) = 1/1.368 \approx 0.731$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 2</span><span class="nivel nivel-1">básico</span></div>
+      <p>Un modelo tiene $w = 0.5$ y $b = -2$. ¿Qué probabilidad da a un alumno que estudia 8 horas?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Primero la puntuación: $z = 0.5 \cdot 8 - 2$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="0.881" data-tol="0.003" data-etiqueta="$p=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$z = 2$ y $\sigma(2) \approx 0.881$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 3</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Con $w = 1.5$ y $b = -9$, ¿a partir de cuántas horas predice el modelo «aprueba» con umbral 0.5?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Con umbral 0.5 la frontera está donde $z = 0$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="6" data-tol="0.001" data-etiqueta="horas $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$1.5\,x - 9 = 0 \Rightarrow x = 6$ horas.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 4</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Con dos características, $w_1 = 2$, $w_2 = -1$ y $b = 1$, ¿qué probabilidad de clase 1 da el modelo al punto $(1, 4)$? ¿Qué clase decide con umbral 0.5?</p>
+      <details class="pista"><summary>Pista</summary><div><p>$z = 2 \cdot 1 + (-1) \cdot 4 + 1$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="0.269" data-tol="0.004" data-etiqueta="$p=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$z = 2 - 4 + 1 = -1$ y $\sigma(-1) \approx 0.269$. Como es menor que 0.5, decide la clase 0.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 5</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Predice la salida, sin ejecutarlo, de <code>print((sigmoide(np.array([-0.1, 0.0, 3.0])) &gt;= 0.5).astype(int))</code>. Escríbela tal como la imprimiría NumPy.</p>
+      <details class="pista"><summary>Pista</summary><div><p>Una puntuación negativa da una probabilidad menor que 0.5; una puntuación 0 da exactamente 0.5.</p></div></details>
+      <div class="comprobar" data-tipo="texto" data-respuesta="[0 1 1]" data-aceptar="[0 1 1]|[0, 1, 1]|0 1 1" data-etiqueta="salida:"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$\sigma(-0.1) \approx 0.475$, $\sigma(0) = 0.5$ y $\sigma(3) \approx 0.953$. Con <code>&gt;=</code>, el 0.5 cuenta como 1: <code>[0 1 1]</code>.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 6</span><span class="nivel nivel-3">avanzado</span></div>
+      <p>Con el modelo $w = 1.2$, $b = -6$, ¿cuántas horas hay que estudiar para que la probabilidad sea 0.75?</p>
+      <details class="pista"><summary>Pista 1</summary><div><p>Busca primero la puntuación $z$ con $\sigma(z) = 0.75$: $e^{-z} = 1/0.75 - 1 = 1/3$.</p></div></details>
+      <details class="pista"><summary>Pista 2</summary><div><p>$z = \ln 3 \approx 1.0986$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="5.9155" data-tol="0.002" data-etiqueta="horas $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$z = \ln 3 \approx 1.0986$. Entonces $1.2\,x - 6 = 1.0986 \Rightarrow x = 7.0986/1.2 \approx 5.92$ horas.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 7</span><span class="nivel nivel-3">abierto</span></div>
+      <p>Un hospital usa una regresión logística para decidir a qué pacientes hacer una prueba más cara. ¿Pondrías el umbral por encima o por debajo de 0.5? Usa el Lab 1 para ver qué pasa con el acierto al mover el umbral y razona qué error es más grave en ese caso.</p>
+      <details class="pista"><summary>Pista</summary><div><p>Piensa en qué cuesta más: hacer una prueba de más a alguien sano o no hacérsela a alguien enfermo.</p></div></details>
+      <details class="solucion"><summary>Una respuesta posible</summary><div><p>Si no detectar a un enfermo es mucho más grave que hacer una prueba innecesaria, conviene bajar el umbral (por ejemplo a 0.2): el modelo dirá «sí» más veces, la exhaustividad sube y la precisión baja. El acierto total puede empeorar algo; no es la única medida que importa (<a href="../fase0/0-3-4.html">ia-0.3.4</a>).</p></div></details>
+    </div>
+  </section>
+
+  <section class="etapa" id="evaluacion" data-corto="Cuestionario"><h2>Cuestionario</h2>
+    <p>Con un 70 % la clase queda aprobada.</p>
+    <div class="quiz" data-quiz="ia-1.2.1"></div>
+  </section>
+
+  <section id="resumen"><h2>Resumen y siguiente paso</h2>
+    <ul>
+      <li>Para responder «sí o no» una recta no sirve: se sale del intervalo de 0 a 1.</li>
+      <li>La regresión logística calcula una puntuación lineal $z = \vb{w}\cdot\vb{x} + b$ y la aplasta con la sigmoide.</li>
+      <li>El resultado se lee como la probabilidad de la clase 1; la de la clase 0 es $1 - p$.</li>
+      <li>Un umbral convierte la probabilidad en decisión; con 0.5, la frontera está donde $z = 0$.</li>
+      <li>Esa frontera es una recta (un plano con tres características): sencilla, pero no separa patrones como el XOR.</li>
+    </ul>
+    <div class="caja definicion"><div class="caja-titulo">Chuleta</div>
+      <p>$\sigma(z) = \dfrac{1}{1+e^{-z}}$ · $p = \sigma(\vb{w}\cdot\vb{x} + b)$ · frontera: $\vb{w}\cdot\vb{x} + b = 0$ (con una característica, $x = -b/w$)</p>
+      <p><code>p = 1 / (1 + np.exp(-(X @ w + b)))</code> · <code>clase = (p &gt;= 0.5).astype(int)</code> · <code>LogisticRegression(C=np.inf).fit(X, y)</code> · <code>modelo.predict_proba(X)[:, 1]</code></p></div>
+    <p><strong>Volvemos al problema inicial:</strong> con el modelo entrenado por scikit-learn sobre los 40 alumnos inventados, quien estudia 7 horas tiene una probabilidad de aprobar de aproximadamente 0.871, y hacen falta unas 7.25 horas para llegar al 90 % (ejemplo 2).</p>
+    <p><strong>Lo que viene:</strong> hemos usado pesos dados o entrenados por una biblioteca. En <a href="1-2-2.html">ia-1.2.2</a> construimos la pérdida adecuada para clasificadores, la entropía cruzada, deducimos su gradiente y entrenamos la regresión logística desde cero con descenso de gradiente.</p>
+  </section>
+
+  <section id="fuentes"><h2>Fuentes</h2>
+    <ul class="referencias">
+      <li><a href="https://es.wikipedia.org/wiki/Función_sigmoide" target="_blank" rel="noopener">Wikipedia: Función sigmoide</a> — forma de S, fórmula $1/(1+e^{-x})$ y su caso particular, la función logística; uso en redes neuronales.</li>
+      <li><a href="https://es.wikipedia.org/wiki/Regresión_logística" target="_blank" rel="noopener">Wikipedia: Regresión logística</a> — modelo de clasificación que estima la probabilidad de un evento como $1/(1+e^{-(\beta_0+\beta_1 x_1+\dots)})$; los parámetros se estiman por máxima verosimilitud.</li>
+      <li><a href="https://en.wikipedia.org/wiki/Artificial_neuron" target="_blank" rel="noopener">Wikipedia (en inglés): Artificial neuron</a> — una neurona artificial suma sus entradas con pesos y un sesgo y aplica una función de activación; la sigmoide logística fue una activación muy usada y está ligada a la regresión logística.</li>
+      <li><a href="https://scikit-learn.org/stable/modules/generated/sklearn.linear_model.LogisticRegression.html" target="_blank" rel="noopener">Documentación de scikit-learn: LogisticRegression</a> — la regularización se aplica por defecto (<code>C=1.0</code>); <code>C=np.inf</code> la desactiva; significado de <code>coef_</code>, <code>intercept_</code> y <code>predict_proba</code>.</li>
+      <li><a href="https://numpy.org/doc/stable/reference/generated/numpy.exp.html" target="_blank" rel="noopener">Documentación de NumPy: numpy.exp</a> — exponencial elemento a elemento de un array.</li>
+    </ul>
+  </section>
+</article>
+</main>
+<script>
+Curso.alCargar(function () {
+  'use strict';
+  // Datos inventados del bloque 1 (semilla 1) y del bloque 6 (semilla 2), copiados de la salida de Python.
+  const H = [5.1, 9.5, 1.4, 9.5, 3.1, 4.2, 8.3, 4.1, 5.5, 0.3, 7.5, 5.4, 3.3, 7.9, 3.0, 4.5, 1.3, 4.0, 2.0, 2.6, 7.5, 2.8, 4.9, 9.8, 9.6, 7.2, 5.4, 2.8, 1.6, 9.7, 5.2, 1.2, 6.2, 7.8, 6.1, 9.2, 0.4, 5.3, 4.6, 0.6];
+  const A = [0, 1, 0, 1, 0, 0, 1, 0, 1, 0, 1, 0, 0, 1, 0, 1, 0, 0, 0, 0, 1, 1, 0, 1, 1, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 1, 0, 0, 0, 0];
+  const E = [2.6, 3.0, 8.1, 0.9, 6.0, 7.3, 1.9, 0.6, 2.7, 6.6, 5.6, 1.5, 4.3, 6.7, 4.2, 6.3, 9.7, 6.8, 3.9, 1.9, 3.5, 5.1, 8.9, 7.8, 3.2, 9.2, 4.7, 6.9, 1.1, 1.0, 2.0, 8.8, 6.8, 8.5, 6.4, 4.1, 5.2, 5.9, 8.6, 4.4, 8.9, 6.1, 8.3, 5.0, 6.9, 3.4, 5.2, 2.2, 1.0, 0.4, 7.0, 4.6, 9.0, 8.4, 3.9, 9.7, 5.9, 7.7, 4.1, 2.0];
+  const S = [4.9, 4.9, 7.0, 4.6, 4.1, 8.2, 4.5, 6.3, 6.4, 7.1, 6.5, 8.7, 7.8, 6.9, 7.1, 6.5, 8.8, 5.1, 7.4, 6.8, 4.2, 5.5, 8.6, 7.9, 4.1, 5.5, 4.0, 8.1, 4.6, 4.3, 8.9, 6.2, 5.6, 4.2, 5.9, 5.8, 6.6, 4.0, 4.7, 5.0, 6.2, 5.5, 7.1, 5.4, 8.5, 8.8, 4.3, 5.0, 6.8, 7.9, 4.3, 4.9, 6.3, 7.3, 8.5, 8.3, 8.0, 4.3, 8.9, 7.1];
+  const Y = [0, 0, 1, 0, 0, 1, 0, 0, 0, 1, 0, 1, 0, 1, 0, 1, 1, 1, 1, 0, 0, 1, 1, 1, 0, 1, 0, 1, 0, 0, 0, 1, 1, 1, 1, 1, 1, 0, 1, 0, 1, 1, 1, 0, 1, 0, 0, 0, 0, 0, 1, 0, 1, 1, 0, 1, 1, 0, 1, 0];
+  function sig(z) { return 1 / (1 + Math.exp(-z)); }
+
+  (function () { // figura de la sección 2: recta frente a S
+    const n = H.length;
+    const mx = H.reduce(function (a, b) { return a + b; }, 0) / n, my = A.reduce(function (a, b) { return a + b; }, 0) / n;
+    let sxy = 0, sxx = 0;
+    for (let i = 0; i < n; i++) { sxy += (H[i] - mx) * (A[i] - my); sxx += (H[i] - mx) * (H[i] - mx); }
+    const wr = sxy / sxx, br = my - wr * mx;   // recta de mínimos cuadrados, como np.polyfit
+    const p = new Viz.Plot2D('#fig-recta-s', { xmin: -1, xmax: 12, ymin: -0.4, ymax: 1.4, height: 260, xlabel: 'horas de estudio', ylabel: 'aprobado' });
+    p.draw = function (q) {
+      q.hline(0, { color: 'tenue' }); q.hline(1, { color: 'tenue' });
+      q.fn(function (x) { return wr * x + br; }, { color: 'gris', width: 2, dash: [6, 4] });
+      q.fn(function (x) { return sig(1.139 * x - 6.065); }, { color: 'azul', width: 2.5 });
+      H.forEach(function (h, i) { q.point(h, A[i], { r: 4, color: A[i] ? 'rojo' : 'azul' }); });
+    };
+    p.legend([{ label: 'recta de regresión', color: 'gris', dash: [6, 4] }, { label: 'regresión logística', color: 'azul' }]);
+  })();
+
+  (function () { // Lab 1
+    let w = 1.2, b = -6, u = 0.5;
+    const p = new Viz.Plot2D('#lab-curva-lienzo', { xmin: 0, xmax: 10.5, ymin: -0.1, ymax: 1.1, height: 300, xlabel: 'horas de estudio', ylabel: 'probabilidad de aprobar' });
+    const panel = Viz.panel('#lab-curva-panel');
+    panel.slider({ label: 'peso $w$', min: -1, max: 3, step: 0.01, value: w, onInput: function (v) { w = v; pintar(); } });
+    panel.slider({ label: 'sesgo $b$', min: -15, max: 3, step: 0.01, value: b, onInput: function (v) { b = v; pintar(); } });
+    panel.slider({ label: 'umbral', min: 0.05, max: 0.95, step: 0.05, value: u, onInput: function (v) { u = v; pintar(); } });
+    const lec = panel.readouts([['f', 'Frontera (horas)'], ['a', 'Acierto en los 40'], ['p5', 'P(aprobar | 5 h)'], ['p7', 'P(aprobar | 7 h)']]);
+    let frontera = null;
+    function pintar() {
+      const logit = Math.log(u / (1 - u));
+      frontera = Math.abs(w) > 1e-9 ? (logit - b) / w : null;
+      let ac = 0;
+      H.forEach(function (h, i) { if ((sig(w * h + b) >= u ? 1 : 0) === A[i]) ac++; });
+      lec.set('f', frontera === null ? 'no hay (w = 0)' : Curso.fmt(frontera, 3));
+      lec.set('a', Curso.fmt(ac / H.length, 3));
+      lec.set('p5', Curso.fmt(sig(5 * w + b), 3));
+      lec.set('p7', Curso.fmt(sig(7 * w + b), 3));
+      p.redraw();
+    }
+    p.draw = function (q) {
+      q.hline(u, { color: 'tenue', dash: [4, 4] });
+      if (frontera !== null && frontera > 0 && frontera < 10.5) q.vline(frontera, { color: 'verde', width: 2 });
+      q.fn(function (x) { return sig(w * x + b); }, { color: 'azul', width: 2.5 });
+      H.forEach(function (h, i) { q.point(h, A[i], { r: 4, color: A[i] ? 'rojo' : 'azul' }); });
+    };
+    pintar();
+  })();
+
+  (function () { // Lab 2
+    let w1 = 1, w2 = 1.5, b = -14;
+    const x0 = 0, x1 = 10, y0 = 3.5, y1 = 9.5, NX = 40, NY = 24;
+    const p = new Viz.Plot2D('#lab-plano-lienzo', { xmin: x0, xmax: x1, ymin: y0, ymax: y1, height: 320, xlabel: 'horas de estudio', ylabel: 'horas de sueño' });
+    const panel = Viz.panel('#lab-plano-panel');
+    panel.slider({ label: '$w_1$ (estudio)', min: -2, max: 4, step: 0.05, value: w1, onInput: function (v) { w1 = v; pintar(); } });
+    panel.slider({ label: '$w_2$ (sueño)', min: -2, max: 4, step: 0.05, value: w2, onInput: function (v) { w2 = v; pintar(); } });
+    panel.slider({ label: 'sesgo $b$', min: -30, max: 5, step: 0.1, value: b, onInput: function (v) { b = v; pintar(); } });
+    const lec = panel.readouts([['a', 'Acierto en los 60'], ['pt', 'Alumno rojo (estudio, sueño)'], ['z', 'Puntuación z'], ['pp', 'Probabilidad de aprobar']]);
+    const h = p.handle({ x: 5, y: 6, color: 'rojo', onDrag: function (x, y) { h.x = Math.round(x * 10) / 10; h.y = Math.round(y * 10) / 10; pintar(); } });
+    function pintar() {
+      let ac = 0;
+      E.forEach(function (e, i) { if ((sig(w1 * e + w2 * S[i] + b) >= 0.5 ? 1 : 0) === Y[i]) ac++; });
+      const z = w1 * h.x + w2 * h.y + b;
+      lec.set('a', Curso.fmt(ac / E.length, 3));
+      lec.set('pt', '(' + h.x.toFixed(1) + ', ' + h.y.toFixed(1) + ')');
+      lec.set('z', Curso.fmt(z, 3));
+      lec.set('pp', Curso.fmt(sig(z), 3));
+      p.redraw();
+    }
+    p.draw = function (q) {
+      const dx = (x1 - x0) / NX, dy = (y1 - y0) / NY;
+      for (let j = 0; j < NY; j++) for (let i = 0; i < NX; i++) {
+        const pr = sig(w1 * (x0 + (i + 0.5) * dx) + w2 * (y0 + (j + 0.5) * dy) + b);
+        q.rect(x0 + i * dx, y0 + j * dy, dx, dy, { color: pr >= 0.5 ? 'rojo' : 'azul', fill: pr >= 0.5 ? 'rojo' : 'azul', fillAlpha: 0.35 * Math.abs(pr - 0.5) * 2, width: 0 });
+      }
+      if (Math.abs(w2) > 1e-9) q.fn(function (x) { return -(w1 * x + b) / w2; }, { color: 'texto', width: 2 });
+      else if (Math.abs(w1) > 1e-9) q.vline(-b / w1, { color: 'texto', width: 2 });
+      E.forEach(function (e, i) { q.point(e, S[i], { r: 4, color: Y[i] ? 'rojo' : 'azul' }); });
+    };
+    p.legend([{ label: 'aprueba', color: 'rojo', punto: true }, { label: 'suspende', color: 'azul', punto: true }]);
+    pintar();
+  })();
+});
+</script>
+</body>
+</html>

@@ -1,0 +1,588 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ia-1.3.2 Reducir dimensiones: análisis de componentes principales · Redes neuronales e IA</title>
+<link rel="stylesheet" href="../../assets/css/curso.css">
+<script src="../../assets/js/cursos/ia-data.js"></script>
+<script src="../../assets/js/core.js"></script>
+<script src="../../assets/js/num.js"></script>
+<script src="../../assets/js/viz.js"></script>
+<script src="../../assets/js/quiz.js"></script>
+<script src="../../assets/quiz/ia/1-3-2.js"></script>
+<script src="../datos/1-3-2-lab.js"></script>
+</head>
+<body data-id="ia-1.3.2" data-root="../..">
+<main class="contenido">
+<article class="ancho leccion">
+  <header class="leccion-cabecera">
+    <h1>Reducir dimensiones: análisis de componentes principales</h1>
+    <p class="subtitulo">En una frase: resumir muchas columnas en unas pocas, quedándote con las direcciones en las que los datos más cambian.</p>
+    <div class="chips"><span class="chip">⏱ 2–3 h</span><span class="chip">Nivel: medio</span><span class="chip">Necesitas: <a href="../fase0/0-2-1.html">ia-0.2.1</a> (vectores, producto escalar, matrices), <a href="../fase0/0-2-5.html">ia-0.2.5</a> (media y varianza), <a href="1-3-1.html">ia-1.3.1</a> (aprender sin etiquetas)</span></div>
+  </header>
+  <section class="objetivos"><h2>Al terminar sabrás</h2><ul>
+    <li>Explicar por qué muchas columnas de una tabla repiten información.</li>
+    <li>Calcular a mano una matriz de covarianza 2 × 2 y la varianza de los datos en una dirección.</li>
+    <li>Programar el análisis de componentes principales con NumPy (centrar, covarianza, vectores propios, proyectar) y comprobarlo con scikit-learn.</li>
+    <li>Decidir cuántas componentes conservar mirando la varianza explicada.</li>
+    <li>Dibujar 1 797 dígitos de 64 píxeles en un mapa de dos dimensiones y reconstruirlos con pocas componentes.</li>
+  </ul></section>
+
+  <section class="etapa" id="para-que" data-corto="¿Para qué?"><h2>¿Para qué sirve?</h2>
+    <p>scikit-learn trae 1 797 dígitos escritos a mano, cada uno como una imagen de 8 × 8 píxeles. Para el ordenador, cada dígito es una fila de 64 números. Quieres <strong>verlos</strong>: saber si los «0» se parecen entre sí y se distinguen de los «1», qué dígitos se confunden… Pero una gráfica tiene dos ejes, no 64. ¿Qué dos números pones en los ejes?</p>
+    <p>Podrías elegir dos píxeles cualesquiera, pero dos píxeles dicen muy poco de un dígito. Lo que buscas son <strong>dos números que resuman los 64</strong> perdiendo lo menos posible. Al final de la clase tendrás ese mapa y sabrás cuánta información conserva.</p>
+  </section>
+
+  <section class="etapa" id="idea" data-corto="La idea"><h2>La idea, sin fórmulas</h2>
+    <p>Piensa en la sombra de una botella. Iluminada desde arriba proyecta un círculo: no sabrías qué es. Iluminada de lado, su sombra es su silueta y la reconoces al instante. La sombra tiene una dimensión menos que el objeto, pero según desde dónde mires conserva más o menos de su forma.</p>
+    <p>Con datos pasa lo mismo. Una nube de puntos en tres dimensiones casi siempre está más estirada en unas direcciones que en otras. Si la nube es casi plana, como una hoja de papel inclinada, puedes describir cada punto con dos números (dónde está sobre la hoja) y perder solo el pequeño grosor. El <strong>análisis de componentes principales</strong> (ACP, o PCA por sus siglas en inglés) busca esas direcciones: primero la de mayor estiramiento, después la siguiente perpendicular a ella, etc.</p>
+
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Dimensión</span></div>
+      <p><strong>Qué es:</strong> cada columna de una tabla de datos; un punto con 64 columnas vive en un espacio de 64 dimensiones. <strong>Ejemplo:</strong> un cliente con gasto y visitas es un punto en 2 dimensiones. <strong>Por qué importa aquí:</strong> «reducir dimensiones» es pasar de muchas columnas a pocas.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Columnas redundantes</span></div>
+      <p><strong>Qué es:</strong> columnas que dicen casi lo mismo, porque cuando una sube la otra también. <strong>Ejemplo:</strong> la altura en centímetros y la altura en pulgadas; o, menos exagerado, la nota de matemáticas y la de física de una clase. En los dígitos, dos píxeles vecinos suelen estar a la vez encendidos o apagados. <strong>Por qué importa aquí:</strong> si dos columnas van juntas, un solo número puede resumir las dos.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Proyectar</span></div>
+      <p><strong>Qué es:</strong> quedarse con la «sombra» de un punto sobre una recta (o un plano): el punto de la recta más cercano a él. Se describe con un solo número, su posición a lo largo de la recta. <strong>Ejemplo:</strong> el punto $(3, 4)$ proyectado sobre el eje horizontal es el 3. <strong>Por qué importa aquí:</strong> el mapa de los dígitos son sus proyecciones sobre dos direcciones bien elegidas.</p></div>
+
+    <p><strong>Un ejemplo diminuto hecho a mano.</strong> Cuatro alumnos y sus notas de matemáticas y de física, escritas como diferencia con la media de la clase (datos inventados): $(-2, -1)$, $(-1, -2)$, $(1, 2)$ y $(2, 1)$. Quien va bien en una va bien en la otra: los puntos se alinean a lo largo de la diagonal. Si en lugar de dos notas damos una sola, «nivel general», calculada como posición sobre la diagonal, los dos primeros alumnos quedan en $-2.12$ y los dos últimos en $+2.12$. Lo que se pierde es la pequeña diferencia entre sus dos notas (el primero va algo mejor en matemáticas, el segundo en física). En el apartado 3 veremos que ese único número conserva el 90 % de la variación de los datos.</p>
+    <figure class="figura"><div id="fig-alumnos"></div><figcaption>Los cuatro alumnos (puntos). La recta es la diagonal; los segmentos grises llevan cada alumno a su proyección (cuadrado hueco). Las proyecciones se reparten mucho a lo largo de la recta: por eso un solo número los distingue bien.</figcaption></figure>
+  </section>
+
+  <section class="etapa" id="paso-a-paso" data-corto="Paso a paso"><h2>Paso a paso</h2>
+    <h3 id="s31">3.1 Centrar los datos</h3>
+    <p>Lo primero es restar a cada columna su media, para que la nube quede alrededor del origen $(0, 0)$. Así, las direcciones que buscamos pasan por el centro de los datos, y «estirado» significa «lejos del centro». Es la primera mitad de la normalización de <a href="../fase0/0-3-2.html">ia-0.3.2</a>, sin dividir por la desviación típica.</p>
+    <p><strong>A mano.</strong> Notas de matemáticas 5, 6, 8 y 9: media 7. Centradas: $-2, -1, 1, 2$. Son las del ejemplo. Física: 6, 5, 9, 8, media 7, centradas: $-1, -2, 2, 1$.</p>
+    <details class="pista"><summary>Comprueba: centra la columna 10, 20, 30.</summary><div><p>La media es 20, así que queda $-10, 0, 10$.</p></div></details>
+
+    <h3 id="s32">3.2 Proyectar sobre una dirección y medir cuánto se reparte</h3>
+    <p>Una dirección se describe con un <strong>vector unitario</strong> $u$: un vector de longitud 1 (su norma, de <a href="../fase0/0-2-1.html">ia-0.2.1</a>, vale 1). La posición de un punto $x$ a lo largo de esa dirección es el producto escalar $z = x \cdot u$, también de <a href="../fase0/0-2-1.html">ia-0.2.1</a>. Si los puntos están centrados, sus proyecciones tienen media 0, y su <strong>varianza</strong> (<a href="../fase0/0-2-5.html">ia-0.2.5</a>) mide cuánto se reparten a lo largo de esa recta. Cuanto más se repartan, más diferencias entre los puntos conserva esa sombra.</p>
+    <p><strong>A mano</strong>, con los cuatro alumnos y la varianza con $n - 1$ en el denominador (la que usan NumPy con <code>ddof=1</code> y scikit-learn):</p>
+    <ul>
+      <li><strong>Horizontal,</strong> $u = (1, 0)$: las proyecciones son las notas de matemáticas, $-2, -1, 1, 2$. Varianza: $(4 + 1 + 1 + 4)/3 = 10/3 \approx 3.33$.</li>
+      <li><strong>Diagonal,</strong> $u = (1, 1)/\sqrt{2} \approx (0.707, 0.707)$: el primer alumno da $(-2)(0.707) + (-1)(0.707) = -2.12$; los demás, $-2.12$, $2.12$ y $2.12$. Varianza: $4 \times 4.5 / 3 = 6$.</li>
+      <li><strong>Antidiagonal,</strong> $u = (1, -1)/\sqrt{2}$: proyecciones $-0.71, 0.71, -0.71, 0.71$. Varianza: $4 \times 0.5/3 \approx 0.67$.</li>
+    </ul>
+    <p>La diagonal gana con mucho. ¿Hay alguna dirección todavía mejor? Probar todas a mano es imposible; los dos apartados siguientes dan la respuesta exacta.</p>
+    <details class="pista"><summary>Comprueba: ¿cuál es la proyección del punto $(3, 4)$ sobre la dirección vertical $u = (0, 1)$?</summary><div><p>$3 \cdot 0 + 4 \cdot 1 = 4$: su segunda coordenada.</p></div></details>
+
+    <h3 id="s33">3.3 La matriz de covarianza</h3>
+    <p>La varianza mide cuánto varía una columna. La <strong>covarianza</strong> mide si dos columnas varían juntas: positiva si cuando una está por encima de su media la otra también suele estarlo; negativa si van al revés; cerca de cero si no hay relación lineal.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Covarianza y matriz de covarianza</span></div>
+      <div class="ff-formula">$$\operatorname{cov}(a, b) = \frac{1}{n-1}\sum_{i=1}^{n} (a_i - \bar a)(b_i - \bar b), \qquad C = \frac{1}{n-1} X_c^{\top} X_c$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>Un número que dice si dos columnas suben y bajan a la vez. La matriz $C$ reúne la covarianza de cada pareja de columnas.</dd>
+        <dt>Cada símbolo</dt><dd>$a$ y $b$ son dos columnas con $n$ valores cada una; $a_i$ es el valor de la fila $i$; $\bar a$ y $\bar b$ son sus medias. $X_c$ es la tabla centrada, con $n$ filas y $d$ columnas; $X_c^{\top}$ es su traspuesta (filas y columnas intercambiadas). $C$ es una matriz $d \times d$: en la casilla $(j, k)$ está la covarianza de las columnas $j$ y $k$, y en la diagonal, la varianza de cada columna. Es simétrica: la casilla $(j, k)$ es igual que la $(k, j)$.</dd>
+        <dt>Cómo trabaja</dt><dd>Alumnos: matemáticas $-2, -1, 1, 2$ y física $-1, -2, 2, 1$ (ya centradas). Productos: $2, 2, 2, 2$; suma $8$; entre $n - 1 = 3$: $\operatorname{cov} = 8/3 \approx 2.67$, positiva porque van juntas. Las varianzas son $10/3 \approx 3.33$ cada una. Así que $C = \begin{pmatrix} 3.33 &amp; 2.67 \\ 2.67 &amp; 3.33 \end{pmatrix}$. Si la física fuera $1, 2, -2, -1$ (al revés), la covarianza sería $-8/3$.</dd>
+        <dt>En Python</dt><dd><code>Xc.T @ Xc / (len(Xc) - 1)</code>, o <code>np.cov(X, rowvar=False)</code> (con <code>rowvar=False</code> cada columna es una variable)</dd>
+        <dt>Para qué la usamos aquí</dt><dd>Con $C$ se calcula la varianza en cualquier dirección: $\operatorname{var}(z) = u^{\top} C\, u$. Y sus vectores propios son las componentes principales.</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Covarianza" target="_blank" rel="noopener">Covarianza en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <p>Comprueba la fórmula $u^{\top} C\, u$ con la diagonal $u = (0.707, 0.707)$: $C u = (3.33 \cdot 0.707 + 2.67 \cdot 0.707,\ \ldots) = (4.24, 4.24)$, y $u \cdot (4.24, 4.24) = 0.707 \cdot 4.24 \cdot 2 = 6$. La misma varianza que calculamos proyectando punto a punto.</p>
+    <details class="pista"><summary>Comprueba: dos columnas $1, 2, 3$ y $3, 2, 1$. ¿Su covarianza es positiva o negativa?</summary><div><p>Negativa. Centradas: $-1, 0, 1$ y $1, 0, -1$. Productos $-1, 0, -1$; suma $-2$; entre 2: $-1$.</p></div></details>
+
+    <h3 id="s34">3.4 Direcciones que la matriz solo estira: vectores propios</h3>
+    <p>Multiplicar una matriz por un vector suele cambiarle la dirección. Pero hay vectores especiales a los que la matriz solo los <em>estira</em> (o encoge): el resultado apunta hacia el mismo sitio, multiplicado por un número. Se llaman <strong>vectores propios</strong>, y ese número, <strong>valor propio</strong>.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Vector propio y valor propio</span></div>
+      <div class="ff-formula">$$C\, v = \lambda\, v$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>La condición para que la matriz $C$, al actuar sobre $v$, no le cambie la dirección, solo la longitud.</dd>
+        <dt>Cada símbolo</dt><dd>$C$ es una matriz cuadrada (aquí, la de covarianza). $v$ es un vector distinto de cero: el vector propio. $\lambda$ («lambda») es un número: el valor propio, el factor por el que se estira $v$.</dd>
+        <dt>Cómo trabaja</dt><dd>Con $C = \begin{pmatrix} 10/3 &amp; 8/3 \\ 8/3 &amp; 10/3 \end{pmatrix}$ y $v = (1, 1)$: $C v = (10/3 + 8/3,\ 8/3 + 10/3) = (6, 6) = 6\,(1, 1)$. Es propio con $\lambda = 6$. Con $v = (1, -1)$: $C v = (2/3, -2/3) = \tfrac{2}{3}(1, -1)$, propio con $\lambda = 2/3$. Con $v = (1, 0)$: $C v = (10/3, 8/3)$, que no es múltiplo de $(1, 0)$: no es propio. Si $v$ es propio, también lo es $-v$ (y cualquier múltiplo): $C(-v) = -C v = \lambda(-v)$.</dd>
+        <dt>En Python</dt><dd><code>valores, vectores = np.linalg.eigh(C)</code>: valores en orden creciente y cada vector propio en una <em>columna</em>, <code>vectores[:, i]</code>, de longitud 1</dd>
+        <dt>Para qué la usamos aquí</dt><dd>En una matriz de covarianza, el vector propio del mayor valor propio es la dirección de máxima varianza, y ese valor propio es la varianza en esa dirección.</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Vector_propio_y_valor_propio" target="_blank" rel="noopener">Vector propio y valor propio en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <p>El resultado clave, que damos sin deducir (está en el artículo de Wikipedia sobre el análisis de componentes principales, enlazado en la ficha siguiente): <strong>las direcciones principales son los vectores propios de la matriz de covarianza, y cada valor propio es la varianza de los datos en su dirección</strong>. Con los alumnos: el valor propio mayor es 6, con dirección $(1, 1)/\sqrt 2$, justo la diagonal y la varianza que encontramos en 3.2. El otro, $2/3 \approx 0.67$, corresponde a la antidiagonal. Ninguna dirección supera el 6. Además, las dos direcciones son perpendiculares: $(1,1) \cdot (1,-1) = 1 - 1 = 0$. Así ocurre siempre con las componentes principales: cada una es perpendicular a las anteriores.</p>
+    <details class="pista"><summary>Comprueba: ¿es $(2, 2)$ un vector propio de la $C$ de los alumnos? ¿Con qué valor propio?</summary><div><p>Sí: $C(2, 2) = (12, 12) = 6\,(2, 2)$. Valor propio 6. Es la misma dirección que $(1, 1)$, más larga.</p></div></details>
+
+    <h3 id="s35">3.5 El algoritmo completo y la varianza explicada</h3>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Análisis de componentes principales</span></div>
+      <div class="ff-formula">$$Z = X_c\, W_m, \qquad \text{fracción explicada}_i = \frac{\lambda_i}{\lambda_1 + \lambda_2 + \dots + \lambda_d}, \qquad \hat X = Z\, W_m^{\top} + \mu$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>La receta para pasar de $d$ columnas a $m$ (con $m$ menor que $d$): proyectar los datos centrados sobre los $m$ vectores propios de mayor valor propio. La segunda fórmula dice qué parte de la varianza total conserva cada componente; la tercera, cómo volver de $m$ columnas a $d$ de forma aproximada.</dd>
+        <dt>Cada símbolo</dt><dd>$X_c$ es la tabla centrada ($n \times d$). $W_m$ es una matriz $d \times m$ cuyas columnas son los $m$ primeros vectores propios, ordenados de mayor a menor valor propio: las <em>componentes principales</em>. $Z$ ($n \times m$) son las nuevas coordenadas de cada fila. $\lambda_1 \ge \lambda_2 \ge \dots \ge \lambda_d$ son los valores propios; su suma es la varianza total (la suma de las varianzas de todas las columnas). $\mu$ es el vector de medias que restamos al centrar y $\hat X$ («equis gorro») es la reconstrucción.</dd>
+        <dt>Cómo trabaja</dt><dd>Alumnos: $\lambda_1 = 6$, $\lambda_2 = 0.67$, total $6.67$. La primera componente explica $6/6.67 = 0.90$, el 90 %. Con $m = 1$, el alumno $(-2, -1)$ pasa a $z = -2.12$, y al reconstruir, $\hat x = -2.12 \cdot (0.707, 0.707) = (-1.5, -1.5)$: conserva lo común y pierde la diferencia entre sus notas. Casos extremos: con $m = d$ se conserva el 100 % y la reconstrucción es exacta; si todas las columnas fueran copias de una, la primera componente explicaría el 100 %.</dd>
+        <dt>En Python</dt><dd><code>Z = Xc @ W[:, :m]</code> · <code>val / val.sum()</code> · <code>Z @ W[:, :m].T + media</code>; en scikit-learn, <code>PCA(n_components=m).fit_transform(X)</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para pasar los dígitos de 64 columnas a 2 y dibujarlos, y para ver cuántas componentes hacen falta para reconstruirlos bien.</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Análisis_de_componentes_principales" target="_blank" rel="noopener">Análisis de componentes principales en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <p>En resumen, el ACP son cuatro pasos: <strong>1)</strong> centrar, <strong>2)</strong> calcular la covarianza, <strong>3)</strong> sacar sus valores y vectores propios y ordenarlos de mayor a menor, <strong>4)</strong> proyectar sobre los $m$ primeros. Lo inventó Karl Pearson en 1901 y Harold Hotelling lo desarrolló y le dio nombre en los años treinta. Es aprendizaje no supervisado, como k-medias (<a href="1-3-1.html">ia-1.3.1</a>): no usa ninguna etiqueta, solo las columnas.</p>
+    <p><strong>¿Cuántas componentes?</strong> Una regla habitual es quedarse con las necesarias para conservar un porcentaje de la varianza, por ejemplo el 90 %. scikit-learn lo admite directamente: con <code>PCA(n_components=0.9)</code> elige el número de componentes para superar ese porcentaje. Para dibujar, en cambio, se usan 2 (o 3) aunque conserven poco.</p>
+    <details class="pista"><summary>Comprueba: valores propios 5, 3, 1.5 y 0.5. ¿Qué fracción explican las dos primeras componentes?</summary><div><p>Total $10$; las dos primeras suman $8$: el 80 %.</p></div></details>
+
+    <h3 id="s36">3.6 El signo no importa (y las unidades sí)</h3>
+    <p>Como $v$ y $-v$ son vectores propios a la vez, dos programas pueden devolver la misma componente con el signo cambiado. El mapa saldría reflejado (el eje dado la vuelta), pero con la misma información. Por eso, al comparar nuestro ACP con el de scikit-learn, compararemos los valores absolutos o el producto escalar entre componentes, que valdrá $+1$ o $-1$.</p>
+    <p>Las unidades, en cambio, sí importan: el ACP busca varianza, y una columna en euros con valores de cientos tiene muchísima más varianza que una de visitas con valores de unidades. Si las columnas están en escalas distintas, se normalizan antes (<a href="../fase0/0-3-2.html">ia-0.3.2</a>). En los dígitos no hace falta: todas las columnas son píxeles de 0 a 16. Ojo también con otra cosa: <code>PCA</code> de scikit-learn centra los datos, pero <strong>no</strong> los escala.</p>
+    <details class="pista"><summary>Comprueba: tu ACP da como primera componente $(0.6, 0.8)$ y el de un compañero, $(-0.6, -0.8)$. ¿Alguno se ha equivocado?</summary><div><p>No: son la misma dirección con el sentido contrario. Las proyecciones de uno serán las del otro cambiadas de signo.</p></div></details>
+  </section>
+
+  <section class="etapa" id="python" data-corto="Python"><h2>Hazlo en Python</h2>
+    <p>El código completo de la clase está en <a href="../codigo/1-3-2.py" download>1-3-2.py</a>. Empezamos comprobando el ejemplo a mano y luego pasamos a los dígitos.</p>
+    <div class="bloque-py" data-bloque="1" data-titulo="El ejemplo a mano: cuatro alumnos">
+      <p>Escribimos los cuatro alumnos ya centrados y calculamos la covarianza de dos maneras: con la fórmula de la ficha (<code>X.T</code> es la traspuesta y <code>@</code>, el producto de matrices) y con <code>np.cov</code>. Esperamos 3.33 en la diagonal y 2.67 fuera.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import numpy as np
+
+# desviación de cada alumno respecto a la media de la clase (datos inventados)
+# columna 0: matemáticas, columna 1: física
+X = np.array([[-2.0, -1.0],
+              [-1.0, -2.0],
+              [ 1.0,  2.0],
+              [ 2.0,  1.0]])                    # forma: (4, 2)
+print('medias:', X.mean(axis=0))               # ya están centrados
+
+C = X.T @ X / (len(X) - 1)                      # matriz de covarianza   forma: (2, 2)
+print('covarianza a mano:\n', C)
+print('con np.cov:\n', np.cov(X, rowvar=False))</code></pre>
+<pre class="salida">medias: [0. 0.]
+covarianza a mano:
+ [[3.33333333 2.66666667]
+ [2.66666667 3.33333333]]
+con np.cov:
+ [[3.33333333 2.66666667]
+ [2.66666667 3.33333333]]</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> las medias son 0 (ya centrados) y las dos matrices coinciden con la del cálculo a mano.</p>
+    </div>
+    <div class="bloque-py" data-bloque="2" data-titulo="Varianza en tres direcciones">
+      <p>Para cada una de las tres direcciones del apartado 3.2 la dividimos por su norma (para que mida 1), proyectamos (<code>X @ u</code>) y calculamos la varianza de las proyecciones de dos formas: directamente (<code>z.var(ddof=1)</code>) y con $u^{\top} C u$ (<code>u @ C @ u</code>).</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>for nombre, u in [('horizontal', [1, 0]), ('diagonal', [1, 1]), ('antidiagonal', [1, -1])]:
+    u = np.array(u) / np.linalg.norm(u)         # vector de longitud 1
+    z = X @ u                                   # proyección de cada alumno   forma: (4,)
+    print(f'{nombre:13s} proyecciones {z.round(3)}  varianza {z.var(ddof=1):.3f}  uCu {u @ C @ u:.3f}')</code></pre>
+<pre class="salida">horizontal    proyecciones [-2. -1.  1.  2.]  varianza 3.333  uCu 3.333
+diagonal      proyecciones [-2.121 -2.121  2.121  2.121]  varianza 6.000  uCu 6.000
+antidiagonal  proyecciones [-0.707  0.707 -0.707  0.707]  varianza 0.667  uCu 0.667</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> 3.333, 6.000 y 0.667, como a mano, y las dos formas de calcular coinciden. La diagonal reparte a los alumnos en $\pm 2.121$.</p>
+    </div>
+    <div class="bloque-py" data-bloque="3" data-titulo="Valores y vectores propios">
+      <p><code>np.linalg.eigh</code> calcula valores y vectores propios de una matriz simétrica. Los valores salen en orden creciente, así que el mayor es el último. Comprobamos que $C v = \lambda v$ y que $-v$ también vale.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>valores, vectores = np.linalg.eigh(C)           # orden creciente; vectores en columnas
+print('valores propios:', valores.round(4))
+print('vectores propios (columnas):\n', vectores.round(4))
+v = vectores[:, 1]                              # el del valor propio mayor
+print('C @ v      =', (C @ v).round(4))
+print('lambda * v =', (valores[1] * v).round(4))
+print('C @ (-v)   =', (C @ -v).round(4), '  también es propio')
+print('fracción de varianza de la 1.ª componente:', round(valores[1] / valores.sum(), 3))</code></pre>
+<pre class="salida">valores propios: [0.6667 6.    ]
+vectores propios (columnas):
+ [[-0.7071  0.7071]
+ [ 0.7071  0.7071]]
+C @ v      = [4.2426 4.2426]
+lambda * v = [4.2426 4.2426]
+C @ (-v)   = [-4.2426 -4.2426]   también es propio
+fracción de varianza de la 1.ª componente: 0.9</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> valores propios 0.6667 y 6, los de la ficha. La segunda columna, $(0.7071, 0.7071)$, es la diagonal. $C v$ y $\lambda v$ dan el mismo vector, y $C(-v)$ da ese vector cambiado de signo, que es $\lambda(-v)$. La primera componente explica el 90 % de la varianza.</p>
+    </div>
+    <div class="bloque-py" data-bloque="4" data-titulo="Aplastar una nube 3D sobre un plano">
+      <p>Fabricamos 300 puntos inventados que viven casi en un plano inclinado dentro del espacio de tres dimensiones: combinamos dos direcciones (<code>base</code>) con coeficientes al azar y añadimos un ruido pequeño. Esperamos dos componentes grandes y una casi nula. <code>lam[::-1]</code> invierte el orden para tener los valores de mayor a menor, y <code>W[:, ::-1]</code> hace lo mismo con las columnas.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import matplotlib.pyplot as plt
+
+rng = np.random.default_rng(0)
+t = rng.normal(size=(300, 2))                   # dos coordenadas «de verdad»   forma: (300, 2)
+base = np.array([[3.0, 1.0, 1.0],               # dos direcciones de un plano inclinado
+                 [-1.0, 2.0, 0.5]])
+nube = t @ base + rng.normal(scale=0.2, size=(300, 3))   # más un poco de ruido   forma: (300, 3)
+centrada = nube - nube.mean(axis=0)
+lam, W = np.linalg.eigh(np.cov(centrada, rowvar=False))
+lam, W = lam[::-1], W[:, ::-1]                  # de mayor a menor
+print('varianza explicada:', (lam / lam.sum()).round(4))
+plano = centrada @ W[:, :2]                     # coordenadas en el plano   forma: (300, 2)
+
+fig = plt.figure(figsize=(10, 4))
+ax = fig.add_subplot(1, 2, 1, projection='3d')
+ax.scatter(*nube.T, s=6)
+ax.set_title('nube original (3 columnas)')
+ax2 = fig.add_subplot(1, 2, 2)
+ax2.scatter(plano[:, 0], plano[:, 1], s=6)
+ax2.set_xlabel('componente 1'); ax2.set_ylabel('componente 2')
+ax2.set_title('la misma nube en 2 columnas')
+plt.show()</code></pre>
+<pre class="salida">varianza explicada: [0.6839 0.3135 0.0025]</pre>
+<figure class="salida-fig"><img src="../img/1-3-2-b4-1.png" alt="Gráfica que produce el bloque 4: Aplastar una nube 3D sobre un plano" width="1100" height="440" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> las dos primeras componentes explican el 68.4 % y el 31.4 %; la tercera, el 0.25 %: es el grosor del ruido. A la derecha, la misma nube descrita con dos números por punto, sin apenas pérdida.</p>
+    </div>
+    <div class="bloque-py" data-bloque="5" data-titulo="Los dígitos: 64 columnas">
+      <p>Cargamos <code>load_digits()</code>. En <code>data</code> cada imagen de 8 × 8 está aplanada en una fila de 64 números; en <code>images</code> están las mismas en forma de cuadrícula y en <code>target</code>, qué dígito es cada una. El ACP no usará <code>target</code>; solo lo usaremos para colorear el mapa.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>from sklearn.datasets import load_digits
+
+digitos = load_digits()
+D = digitos.data                                # forma: (1797, 64)
+y = digitos.target                              # forma: (1797,)
+print(D.shape, y.shape, D.min(), D.max())
+
+fig, ejes = plt.subplots(1, 6, figsize=(9, 1.8))
+for i, e in enumerate(ejes):
+    e.imshow(digitos.images[i], cmap='gray_r')  # cada imagen: forma (8, 8)
+    e.set_title(str(y[i])); e.axis('off')
+plt.show()</code></pre>
+<pre class="salida">(1797, 64) (1797,) 0.0 16.0</pre>
+<figure class="salida-fig"><img src="../img/1-3-2-b5-1.png" alt="Gráfica que produce el bloque 5: Los dígitos: 64 columnas" width="990" height="198" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> 1 797 filas de 64 columnas, con valores de 0 a 16. Cada píxel cuenta cuántos puntos estaban encendidos en un bloque de 4 × 4 de la imagen original de 32 × 32 (lo explica la documentación del conjunto).</p>
+    </div>
+    <div class="bloque-py" data-bloque="6" data-titulo="PCA paso a paso con NumPy">
+      <p>Los cuatro pasos del apartado 3.5, ahora con una covarianza de 64 × 64. <code>np.argsort(val)[::-1]</code> da las posiciones de los valores propios de mayor a menor, y con ellas reordenamos valores y columnas.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>media = D.mean(axis=0)                          # forma: (64,)
+Dc = D - media                                  # 1) centrar
+Cd = Dc.T @ Dc / (len(Dc) - 1)                  # 2) covarianza   forma: (64, 64)
+val, vec = np.linalg.eigh(Cd)                   # 3) valores y vectores propios
+orden = np.argsort(val)[::-1]                   # de mayor a menor
+val, vec = val[orden], vec[:, orden]
+explicada = val / val.sum()
+print('varianza explicada por las 5 primeras:', explicada[:5].round(4))
+print('acumulada con 2:', explicada[:2].sum().round(4))
+Z = Dc @ vec[:, :2]                             # 4) proyectar   forma: (1797, 2)
+print('forma del mapa:', Z.shape)</code></pre>
+<pre class="salida">varianza explicada por las 5 primeras: [0.1489 0.1362 0.1179 0.0841 0.0578]
+acumulada con 2: 0.2851
+forma del mapa: (1797, 2)</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la primera componente explica el 14.9 % de la varianza y la segunda, el 13.6 %: juntas, el 28.5 %. Es poco comparado con la nube casi plana, porque los dígitos son variados de verdad. Aun así, veremos que estos dos números separan bastante bien varios dígitos.</p>
+    </div>
+    <div class="bloque-py" data-bloque="7" data-titulo="El mapa de los dígitos">
+      <p>Dibujamos los 1 797 puntos con su color según el dígito real, y escribimos cada dígito en el centro de su nube.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>plt.figure(figsize=(7, 6))
+puntos = plt.scatter(Z[:, 0], Z[:, 1], c=y, cmap='tab10', s=8)
+plt.colorbar(puntos, label='dígito real')
+for d in range(10):                             # escribimos cada dígito en el centro de su nube
+    cx, cy = Z[y == d].mean(axis=0)
+    plt.text(cx, cy, str(d), fontsize=16, weight='bold')
+plt.xlabel('componente 1'); plt.ylabel('componente 2')
+plt.title('1797 dígitos de 64 píxeles, en 2 números')
+plt.show()</code></pre>
+<figure class="salida-fig"><img src="../img/1-3-2-b7-1.png" alt="Gráfica que produce el bloque 7: El mapa de los dígitos" width="770" height="660" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> sin haber visto nunca las etiquetas, el ACP coloca juntos los dígitos iguales. Los 0 (abajo), los 4 (derecha), los 6 y los 3 forman nubes bastante separadas; otros, como el 1, el 5, el 7 y el 8, se mezclan en el centro. Dos números no bastan para separar todo, pero ya muestran la estructura de 64 columnas.</p>
+    </div>
+    <div class="bloque-py" data-bloque="8" data-titulo="Lo mismo con scikit-learn">
+      <p><code>PCA</code> está en <code>sklearn.decomposition</code>. <code>fit_transform</code> centra, calcula las componentes y proyecta, todo en uno. <code>components_</code> guarda las componentes en <em>filas</em> (forma (2, 64)), no en columnas como <code>eigh</code>. Comparamos la varianza explicada y el producto escalar entre nuestras componentes y las suyas: $+1$ si apuntan igual, $-1$ si al revés.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>from sklearn.decomposition import PCA
+
+pca = PCA(n_components=2)
+Z_sk = pca.fit_transform(D)                     # centra y proyecta   forma: (1797, 2)
+print('varianza explicada (sklearn):', pca.explained_variance_ratio_.round(4))
+print('varianza explicada (nuestra):', explicada[:2].round(4))
+productos = np.sum(pca.components_ * vec[:, :2].T, axis=1)
+print('producto escalar entre componentes:', productos.round(4))
+print('¿mismo mapa salvo el signo?', np.allclose(np.abs(Z_sk), np.abs(Z)))</code></pre>
+<pre class="salida">varianza explicada (sklearn): [0.1489 0.1362]
+varianza explicada (nuestra): [0.1489 0.1362]
+producto escalar entre componentes: [1. 1.]
+¿mismo mapa salvo el signo? True</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la varianza explicada es idéntica y los productos escalares valen 1: esta vez los signos coinciden. Podrían haber salido $-1$, y no sería un error (apartado 3.6). Por eso la última comprobación compara valores absolutos.</p>
+    </div>
+    <div class="bloque-py" data-bloque="9" data-titulo="¿Cuántas componentes hacen falta?">
+      <p><code>np.cumsum</code> va sumando: la posición $m$ es la varianza conservada con $m$ componentes. <code>np.argmax(acumulada &gt;= umbral)</code> da la primera posición donde se supera el umbral (sumamos 1 porque las posiciones empiezan en 0).</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>acumulada = np.cumsum(explicada)
+for umbral in [0.5, 0.8, 0.9, 0.95]:
+    print(f'para conservar el {umbral:.0%}: {np.argmax(acumulada &gt;= umbral) + 1} componentes')
+
+plt.plot(range(1, 65), acumulada, '.-')
+plt.axhline(0.9, color='red', linestyle='--')
+plt.xlabel('número de componentes'); plt.ylabel('varianza acumulada')
+plt.show()</code></pre>
+<pre class="salida">para conservar el 50%: 5 componentes
+para conservar el 80%: 13 componentes
+para conservar el 90%: 21 componentes
+para conservar el 95%: 29 componentes</pre>
+<figure class="salida-fig"><img src="../img/1-3-2-b9-1.png" alt="Gráfica que produce el bloque 9: ¿Cuántas componentes hacen falta?" width="704" height="528" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> con 5 componentes ya se conserva la mitad; con 21, el 90 %; con 29, el 95 %. De 64 columnas, menos de la mitad guardan casi todo. La curva sube rápido al principio y luego se aplana: las últimas componentes apenas aportan.</p>
+    </div>
+    <div class="bloque-py" data-bloque="10" data-titulo="Reconstruir con pocas componentes">
+      <p>Llevamos el primer dígito (un 0) a $m$ números y lo devolvemos a 64 con la tercera fórmula de la ficha. El error es la raíz del error cuadrático medio entre la reconstrucción y el original, en las mismas unidades que los píxeles (de 0 a 16).</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>fig, ejes = plt.subplots(1, 5, figsize=(9, 2))
+for e, m in zip(ejes, [2, 5, 10, 20, 64]):
+    W = vec[:, :m]                              # forma: (64, m)
+    rec = (Dc[0] @ W) @ W.T + media             # ida y vuelta del primer dígito   forma: (64,)
+    error = np.sqrt(np.mean((rec - D[0]) ** 2))
+    e.imshow(rec.reshape(8, 8), cmap='gray_r')
+    e.set_title(f'{m} comp.\nerror {error:.2f}'); e.axis('off')
+plt.show()</code></pre>
+<figure class="salida-fig"><img src="../img/1-3-2-b10-1.png" alt="Gráfica que produce el bloque 10: Reconstruir con pocas componentes" width="990" height="220" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> con 2 componentes la imagen es una mancha que apenas recuerda un 0 (error 2.90); con 5 ya se reconoce (1.89); con 10 y 20 se parece cada vez más (1.49 y 1.01); con las 64, el error es 0: reconstrucción exacta.</p>
+    </div>
+    <div class="caja aplicacion"><div class="caja-titulo">Cambia esto y observa</div><ul>
+      <li>En el bloque 4 sube el ruido a <code>scale=1.0</code>: la tercera componente crece y la nube deja de ser «plana».</li>
+      <li>En el bloque 7 usa las componentes 3 y 4 (<code>vec[:, 2:4]</code>) en lugar de las dos primeras: el mapa separa otros dígitos.</li>
+      <li>En el bloque 8 prueba <code>PCA(n_components=0.9)</code> y mira <code>pca.n_components_</code>: debería darte las 21 del bloque 9.</li>
+    </ul></div>
+  </section>
+
+  <section class="etapa" id="laboratorio" data-corto="Laboratorio"><h2>Laboratorio interactivo</h2>
+    <div class="lab" id="lab-dir">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 1</span><span class="lab-titulo">Gira la dirección y mide la varianza</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-dir-lienzo"></div><div class="lab-panel" id="lab-dir-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> la recta es la dirección $u$; los segmentos grises llevan cada punto a su proyección. La varianza de las proyecciones cambia al girar. La nube se genera en el navegador con su propio generador de azar.</p><ul>
+        <li>Con «Cuatro alumnos», ve a 0°, 45° y 135°: deberías leer 3.33, 6 y 0.67, como en el bloque 2.</li>
+        <li>Pulsa «Ir a la primera componente» y compara la varianza con el valor propio mayor: son el mismo número.</li>
+        <li>Con la nube, sube la correlación hasta casi 1: la fracción explicada por la mejor dirección se acerca al 100 %. Bájala a 0: todas las direcciones dan casi lo mismo y el ACP no puede resumir nada.</li>
+      </ul></div>
+    </div>
+    <div class="lab" id="lab-rec">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 2</span><span class="lab-titulo">Reconstruir un dígito con m componentes</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo doble"><div id="lab-rec-a"></div><div id="lab-rec-b"></div></div><div class="lab-panel" id="lab-rec-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> a la izquierda, el dígito original; a la derecha, su reconstrucción con las $m$ primeras componentes calculadas en el bloque 6 (los datos los genera el código de la clase). Con $m = 0$ solo queda la media de todos los dígitos.</p><ul>
+        <li>Con el 0 y $m$ = 2, 5, 10 y 20, el error coincide con el del bloque 10 (salvo redondeos en la última cifra).</li>
+        <li>¿Con qué $m$ reconoces cada dígito? ¿Hay dígitos que necesitan más componentes que otros?</li>
+      </ul></div>
+    </div>
+  </section>
+
+  <section class="etapa" id="ejemplos" data-corto="Ejemplos"><h2>Ejemplos resueltos</h2>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 1 <span class="nombre">Directo: otra matriz 2 × 2</span></span></div>
+      <div class="enunciado"><p>La covarianza de dos columnas es $C = \begin{pmatrix} 5 &amp; 3 \\ 3 &amp; 5 \end{pmatrix}$. Comprueba que $(1, 1)$ y $(1, -1)$ son vectores propios, da sus valores propios y la fracción de varianza que explica la primera componente.</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Primer vector.</strong> $C(1, 1) = (5 + 3, 3 + 5) = (8, 8) = 8\,(1, 1)$. Propio con $\lambda_1 = 8$.</p></div>
+        <div class="paso"><p><strong>Segundo vector.</strong> $C(1, -1) = (5 - 3, 3 - 5) = (2, -2) = 2\,(1, -1)$. Propio con $\lambda_2 = 2$.</p></div>
+        <div class="paso"><p><strong>Fracción.</strong> $8/(8 + 2) = 0.8$. <span class="resultado">$\lambda = 8$ y $2$; la 1.ª componente explica el 80 %</span></p></div>
+        <div class="paso"><p><strong>Comentario.</strong> La suma $8 + 2 = 10$ coincide con la suma de la diagonal, $5 + 5$: la varianza total no cambia al girar los ejes, solo se reparte de otra forma.</p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 2 <span class="nombre">Aplicado: comprimir los dígitos</span></span></div>
+      <div class="enunciado"><p>Quieres guardar los 1 797 dígitos conservando el 90 % de la varianza. ¿Cuántos números hay que guardar con ACP y cuántos sin él?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Sin ACP.</strong> $1797 \times 64 = 115\,008$ números.</p></div>
+        <div class="paso"><p><strong>Con ACP.</strong> El bloque 9 dice que hacen falta 21 componentes. Hay que guardar las coordenadas de cada dígito ($1797 \times 21 = 37\,737$), las 21 componentes ($21 \times 64 = 1\,344$) y la media ($64$): en total $39\,145$.</p></div>
+        <div class="paso"><p><strong>Cociente.</strong> $115\,008 / 39\,145 \approx 2.9$. <span class="resultado">unas 3 veces menos números</span></p></div>
+        <div class="paso"><p><strong>Comentario.</strong> Además, cualquier modelo que entrenes después trabaja más rápido con 21 columnas que con 64.</p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 3 <span class="nombre">Al límite: cuando no hay nada que resumir</span></span></div>
+      <div class="enunciado"><p>Dos columnas sin ninguna relación y con la misma varianza: $C = \begin{pmatrix} 4 &amp; 0 \\ 0 &amp; 4 \end{pmatrix}$. ¿Qué dirección elige el ACP? ¿Cuánto explica?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Varianza en cualquier dirección.</strong> Para un $u = (a, b)$ de longitud 1, $u^{\top} C u = 4a^2 + 4b^2 = 4(a^2 + b^2) = 4$. Todas las direcciones dan lo mismo.</p></div>
+        <div class="paso"><p><strong>Vectores propios.</strong> $C v = 4 v$ para cualquier $v$: todos son propios, con $\lambda = 4$. El programa devolverá dos perpendiculares cualesquiera, y la primera explicará $4/8 = 50\,\%$. <span class="resultado">ninguna dirección privilegiada; 50 %</span></p></div>
+        <div class="paso"><p><strong>Comentario.</strong> El ACP solo resume bien cuando las columnas están relacionadas (son redundantes). Una nube redonda no tiene una «mejor sombra». Y otro límite: el ACP solo ve relaciones <em>lineales</em>, rectas. Si los datos están sobre una curva (un arco, una espiral), la mejor recta o el mejor plano pueden perder justo lo importante.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="etapa" id="errores" data-corto="Errores"><h2>Errores frecuentes y cómo depurarlos</h2>
+    <div class="bloque-py" data-bloque="11" data-titulo="Proyectar con la matriz sin trasponer">
+      <p>Un error de formas muy común: <code>pca.components_</code> tiene las componentes en filas, forma (2, 64), y <code>Dc</code> tiene forma (1797, 64). Para multiplicar, las columnas de la primera deben coincidir con las filas de la segunda (<a href="../fase0/0-2-1.html">ia-0.2.1</a>). Este bloque falla a propósito.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>Z_mal = Dc @ pca.components_                    # components_ tiene forma (2, 64)</code></pre>
+<pre class="salida error">Traceback (most recent call last):
+  File "1-3-2.py", line 128, in &lt;module&gt;
+    Z_mal = Dc @ pca.components_                    # components_ tiene forma (2, 64)
+            ~~~^~~~~~~~~~~~~~~~~
+ValueError: matmul: Input operand 1 has a mismatch in its core dimension 0, with gufunc signature (n?,k),(k,m?)-&gt;(n?,m?) (size 2 is different from 64)</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> el mensaje dice que la dimensión 0 del segundo operando (2) no coincide con la dimensión del primero que se multiplica (64). El arreglo es trasponer: <code>Dc @ pca.components_.T</code>, de forma (1797, 2).</p>
+    </div>
+    <div class="tabla-scroll"><table class="tabla-datos tabla-errores"><thead><tr><th>Síntoma</th><th>Causa probable</th><th>Cómo comprobarlo</th><th>Arreglo</th></tr></thead><tbody>
+      <tr><td><code>ValueError: matmul: Input operand 1 has a mismatch…</code></td><td>Componentes en filas usadas como columnas, o al revés</td><td><code>print(A.shape, B.shape)</code></td><td>Trasponer con <code>.T</code></td></tr>
+      <tr><td>La covarianza sale de 1797 × 1797</td><td><code>np.cov</code> toma por defecto cada <em>fila</em> como variable</td><td><code>np.cov(X).shape</code></td><td><code>np.cov(X, rowvar=False)</code></td></tr>
+      <tr><td>La primera componente es casi una sola columna</td><td>Columnas en escalas distintas sin normalizar</td><td><code>X.std(axis=0)</code></td><td>Normalizar antes del ACP</td></tr>
+      <tr><td>Tus componentes no coinciden con las de scikit-learn</td><td>Signo opuesto, o no las ordenaste de mayor a menor</td><td>Producto escalar ($\pm 1$); mira el orden de <code>val</code></td><td>Comparar valores absolutos; ordenar con <code>argsort(...)[::-1]</code></td></tr>
+      <tr><td>La reconstrucción está desplazada</td><td>Olvidaste sumar la media al volver</td><td>Compara <code>rec.mean()</code> y <code>X.mean()</code></td><td><code>Z @ W.T + media</code></td></tr>
+    </tbody></table></div>
+  </section>
+
+  <section class="etapa" id="ejercicios" data-corto="Ejercicios"><h2>Ejercicios</h2>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 1</span><span class="nivel nivel-1">básico</span></div>
+      <p>Columnas ya centradas: $a = (-1, 0, 1)$ y $b = (-2, 0, 2)$. Calcula su covarianza (con $n - 1$).</p>
+      <details class="pista"><summary>Pista</summary><div><p>Suma los productos $a_i b_i$ y divide entre 2.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="2" data-tol="0.001" data-etiqueta="cov $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$(-1)(-2) + 0 + (1)(2) = 4$; $4/2 = 2$. Positiva: van juntas (de hecho $b = 2a$).</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 2</span><span class="nivel nivel-1">básico</span></div>
+      <p>Con $C = \begin{pmatrix} 2 &amp; 1 \\ 1 &amp; 2 \end{pmatrix}$, calcula $C\,(1, 1)$. ¿Cuál es el valor propio de $(1, 1)$?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Multiplica fila por vector: $(2 + 1, 1 + 2)$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="3" data-tol="0.001" data-etiqueta="$\lambda =$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$C(1,1) = (3, 3) = 3\,(1, 1)$: valor propio 3.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 3</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Un ACP de 5 columnas da valores propios 6, 2, 1, 0.6 y 0.4. ¿Qué fracción de la varianza conservas con 2 componentes?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Suma total: 10.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="0.8" data-tol="0.001" data-etiqueta="fracción $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$(6 + 2)/10 = 0.8$, el 80 %.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 4</span><span class="nivel nivel-2">intermedio · código</span></div>
+      <p>Tienes <code>X</code> de forma (500, 30) y <code>W</code> con los vectores propios en columnas, forma (30, 30). ¿Cuántas columnas tiene <code>X @ W[:, :4]</code>?</p>
+      <details class="pista"><summary>Pista</summary><div><p><code>W[:, :4]</code> tiene forma (30, 4). (500, 30) por (30, 4) da…</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="4" data-tol="0.001" data-etiqueta="columnas $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>(500, 30) @ (30, 4) = (500, 4): cuatro columnas, las coordenadas de cada fila en las cuatro primeras componentes.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 5</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Con los alumnos y la primera componente $u = (0.7071, 0.7071)$, el alumno $(1, 2)$ se proyecta en $z = 2.121$. ¿Cuál es la primera coordenada de su reconstrucción $\hat x = z\,u$?</p>
+      <details class="pista"><summary>Pista</summary><div><p>$2.121 \times 0.7071$. Los datos ya estaban centrados (media 0), así que no hay que sumar nada.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="1.5" data-tol="0.01" data-etiqueta="$\hat x_1 =$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$2.121 \times 0.7071 \approx 1.5$. La reconstrucción es $(1.5, 1.5)$: la media de sus dos notas en las dos columnas. Se pierde la diferencia entre ellas.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 6</span><span class="nivel nivel-3">avanzado · abierto</span></div>
+      <p>Aplica el ACP a <code>load_wine()</code> (13 medidas químicas de 178 vinos de tres tipos) con y sin normalizar antes (<code>StandardScaler</code> o la fórmula de <a href="../fase0/0-3-2.html">ia-0.3.2</a>). Dibuja los dos mapas coloreados por tipo de vino. ¿En cuál se separan mejor? ¿Qué columna domina la primera componente sin normalizar?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Mira <code>X.std(axis=0)</code>: hay una columna con valores de cientos. Busca su posición en <code>np.abs(pca.components_[0])</code>.</p></div></details>
+      <details class="solucion"><summary>Solución</summary><div><p>No damos los números: ejecútalo. Lo esperable, por el apartado 3.6, es que sin normalizar la primera componente casi coincida con la columna de mayor varianza, y que normalizando el mapa separe mejor los tres tipos, porque todas las medidas cuentan.</p></div></details>
+    </div>
+  </section>
+
+  <section class="etapa" id="evaluacion" data-corto="Cuestionario"><h2>Cuestionario</h2>
+    <p>Con un 70 % la clase queda aprobada.</p>
+    <div class="quiz" data-quiz="ia-1.3.2"></div>
+  </section>
+
+  <section id="resumen"><h2>Resumen y siguiente paso</h2>
+    <ul>
+      <li>Muchas columnas suelen ser redundantes: varían juntas, y unas pocas direcciones resumen casi todo.</li>
+      <li>El ACP centra los datos y busca la dirección en la que sus proyecciones tienen más varianza; después, la siguiente perpendicular, etc.</li>
+      <li>Esas direcciones son los vectores propios de la matriz de covarianza, y cada valor propio es la varianza en su dirección.</li>
+      <li>La fracción $\lambda_i / \sum \lambda$ dice cuánto conserva cada componente; con ella se decide cuántas guardar.</li>
+      <li>El signo de una componente es arbitrario; las escalas de las columnas, no: normaliza si son distintas.</li>
+    </ul>
+    <div class="caja definicion"><div class="caja-titulo">Chuleta</div>
+      <p>$C = \frac{1}{n-1} X_c^{\top} X_c$ · $C v = \lambda v$ · $Z = X_c W_m$ · $\hat X = Z W_m^{\top} + \mu$ · fracción $= \lambda_i/\sum_j \lambda_j$</p>
+      <p><code>Xc = X - X.mean(axis=0)</code> · <code>val, vec = np.linalg.eigh(np.cov(Xc, rowvar=False))</code> · <code>orden = np.argsort(val)[::-1]</code></p>
+      <p><code>PCA(n_components=2).fit_transform(X)</code> · <code>.components_</code> (en filas) · <code>.explained_variance_ratio_</code> · <code>.inverse_transform(Z)</code></p>
+    </div>
+    <p><strong>Volvemos al problema inicial:</strong> con dos componentes principales, cada dígito de 64 píxeles se convierte en dos números, y el mapa (bloque 7) muestra que los dígitos iguales caen juntos aunque el método no ha visto ninguna etiqueta. Esos dos números conservan el 28.5 % de la varianza; para conservar el 90 % harían falta 21.</p>
+    <p><strong>Lo que viene:</strong> en <a href="1-3-3.html">ia-1.3.3</a> juntamos todo lo de la fase en un proyecto completo con datos reales: explorar, preparar, comparar modelos con validación cruzada, ajustar y evaluar una sola vez.</p>
+  </section>
+
+  <section id="fuentes"><h2>Fuentes</h2>
+    <ul class="referencias">
+      <li><a href="https://es.wikipedia.org/wiki/Análisis_de_componentes_principales" target="_blank" rel="noopener">Wikipedia: Análisis de componentes principales</a> — definición, primera componente como dirección de máxima varianza, componentes perpendiculares, cálculo con los vectores propios de la covarianza, valores propios como varianza, centrar los datos, Pearson (1901) y Hotelling.</li>
+      <li><a href="https://es.wikipedia.org/wiki/Covarianza" target="_blank" rel="noopener">Wikipedia: Covarianza</a> — fórmula muestral con $n - 1$, interpretación del signo, $\operatorname{cov}(X, X) = \operatorname{var}(X)$ y matriz de covarianza.</li>
+      <li><a href="https://es.wikipedia.org/wiki/Vector_propio_y_valor_propio" target="_blank" rel="noopener">Wikipedia: Vector propio y valor propio</a> — definición $Av = \lambda v$ y la idea de dirección que la transformación no cambia.</li>
+      <li><a href="https://numpy.org/doc/stable/reference/generated/numpy.linalg.eigh.html" target="_blank" rel="noopener">NumPy: numpy.linalg.eigh</a> — para matrices simétricas; valores en orden creciente; vector propio <code>i</code> en la columna <code>[:, i]</code>, normalizado.</li>
+      <li><a href="https://scikit-learn.org/stable/modules/generated/sklearn.decomposition.PCA.html" target="_blank" rel="noopener">scikit-learn: sklearn.decomposition.PCA</a> — centra pero no escala; <code>components_</code> en filas ordenadas por varianza; <code>explained_variance_ratio_</code>; <code>n_components</code> entre 0 y 1; <code>fit_transform</code> e <code>inverse_transform</code>.</li>
+      <li><a href="https://scikit-learn.org/stable/modules/generated/sklearn.datasets.load_digits.html" target="_blank" rel="noopener">scikit-learn: load_digits</a> — 1 797 imágenes, 10 clases, 64 columnas con enteros de 0 a 16; claves <code>data</code>, <code>images</code> y <code>target</code>.</li>
+      <li><a href="https://scikit-learn.org/stable/datasets/toy_dataset.html" target="_blank" rel="noopener">scikit-learn: conjuntos de datos de juguete</a> — origen de los dígitos (copia del conjunto de prueba de UCI; mapas de 32 × 32 divididos en bloques de 4 × 4 cuyos píxeles encendidos se cuentan) y descripción del conjunto de vinos del ejercicio 6 (178 vinos, 13 medidas de un análisis químico, 3 tipos).</li>
+      <li><a href="https://scikit-learn.org/stable/modules/clustering.html#k-means" target="_blank" rel="noopener">scikit-learn: guía de usuario, K-means</a> — la sugerencia de aplicar ACP antes de k-medias cuando hay muchas dimensiones.</li>
+    </ul>
+  </section>
+</article>
+</main>
+<script>
+Curso.alCargar(function () {
+  'use strict';
+  const ALUMNOS = [[-2, -1], [-1, -2], [1, 2], [2, 1]];
+  function cov2(P) {   // matriz de covarianza 2 × 2 con n − 1 (datos centrados aquí dentro)
+    const n = P.length; let mx = 0, my = 0;
+    P.forEach(function (p) { mx += p[0]; my += p[1]; }); mx /= n; my /= n;
+    let a = 0, b = 0, c = 0;
+    P.forEach(function (p) { const x = p[0] - mx, y = p[1] - my; a += x * x; b += x * y; c += y * y; });
+    return { a: a / (n - 1), b: b / (n - 1), c: c / (n - 1), mx: mx, my: my };
+  }
+
+  (function () { // figura del apartado 2
+    const p = new Viz.Plot2D('#fig-alumnos', { xmin: -3.2, xmax: 3.2, ymin: -3.2, ymax: 3.2, height: 300, equal: true, xlabel: 'matemáticas (centrada)', ylabel: 'física (centrada)', xticks: 1 });
+    p.draw = function (q) {
+      q.line(-3.2, -3.2, 3.2, 3.2, { color: 'azul', width: 2 });
+      ALUMNOS.forEach(function (a) {
+        const z = (a[0] + a[1]) / 2;
+        q.line(a[0], a[1], z, z, { color: 'gris', dash: true });
+        q.rect(z - 0.09, z - 0.09, 0.18, 0.18, { color: 'azul', width: 2 });
+        q.point(a[0], a[1], { r: 6, color: 'naranja' });
+      });
+    };
+  })();
+
+  (function () { // Lab 1: girar la dirección
+    let datos = 'alumnos', ang = 0, rho = 0.8, P = ALUMNOS;
+    const p = new Viz.Plot2D('#lab-dir-lienzo', { xmin: -4, xmax: 4, ymin: -4, ymax: 4, height: 340, equal: true });
+    const panel = Viz.panel('#lab-dir-panel');
+    panel.select({ label: 'Datos', options: [['alumnos', 'Cuatro alumnos'], ['nube', 'Nube de 60 puntos']], value: datos, onChange: function (v) { datos = v; generar(); } });
+    const sa = panel.slider({ label: 'Ángulo de la dirección', min: 0, max: 180, step: 1, value: ang, unit: '°', onInput: function (v) { ang = v; pintar(); } });
+    panel.slider({ label: 'Correlación de la nube', min: 0, max: 0.98, step: 0.02, value: rho, onInput: function (v) { rho = v; if (datos === 'nube') generar(); } });
+    panel.buttons([{ label: 'Ir a la primera componente', primary: true, onClick: function () { const C = cov2(P); let t = 0.5 * Math.atan2(2 * C.b, C.a - C.c) * 180 / Math.PI; if (t < 0) t += 180; ang = Math.round(t * 10) / 10; sa.set(ang); pintar(); } }]);
+    const lec = panel.readouts([['v', 'Varianza en esta dirección'], ['t', 'Varianza total'], ['f', 'Fracción en esta dirección'], ['l', 'Valor propio mayor (λ₁)']]);
+    function generar() {
+      if (datos === 'alumnos') P = ALUMNOS;
+      else {
+        const r = Num.rng(4); P = [];
+        for (let i = 0; i < 60; i++) { const u = r.gauss(), w = r.gauss(); P.push([1.4 * u, 1.4 * (rho * u + Math.sqrt(1 - rho * rho) * w)]); }
+      }
+      pintar();
+    }
+    function pintar() {
+      const C = cov2(P), th = ang * Math.PI / 180, u = [Math.cos(th), Math.sin(th)];
+      const v = u[0] * u[0] * C.a + 2 * u[0] * u[1] * C.b + u[1] * u[1] * C.c;
+      const tot = C.a + C.c, l1 = (C.a + C.c) / 2 + Math.sqrt((C.a - C.c) * (C.a - C.c) / 4 + C.b * C.b);
+      lec.set('v', Curso.fmt(v, 4)); lec.set('t', Curso.fmt(tot, 4)); lec.set('f', Curso.fmt(100 * v / tot, 3) + ' %'); lec.set('l', Curso.fmt(l1, 4));
+      p.redraw();
+    }
+    p.draw = function (q) {
+      const C = cov2(P), th = ang * Math.PI / 180, u = [Math.cos(th), Math.sin(th)];
+      q.line(-6 * u[0], -6 * u[1], 6 * u[0], 6 * u[1], { color: 'azul', width: 2 });
+      P.forEach(function (a) {
+        const x = a[0] - C.mx, y = a[1] - C.my, z = x * u[0] + y * u[1];
+        q.line(x, y, z * u[0], z * u[1], { color: 'gris', width: 1 });
+        q.point(z * u[0], z * u[1], { r: 3, color: 'azul' });
+        q.point(x, y, { r: datos === 'alumnos' ? 6 : 3.5, color: 'naranja' });
+      });
+    };
+    generar();
+  })();
+
+  (function () { // Lab 2: reconstrucción de dígitos
+    const D = window.DATOS_1_3_2;
+    if (!D) return;
+    let dig = 0, m = 5;
+    const pa = new Viz.Plot2D('#lab-rec-a', { xmin: 0, xmax: 8, ymin: 0, ymax: 8, height: 240, equal: true, axes: false, grid: false, title: 'original' });
+    const pb = new Viz.Plot2D('#lab-rec-b', { xmin: 0, xmax: 8, ymin: 0, ymax: 8, height: 240, equal: true, axes: false, grid: false, title: 'reconstrucción' });
+    const panel = Viz.panel('#lab-rec-panel');
+    panel.select({ label: 'Dígito', options: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map(function (d) { return [String(d), 'Un ' + d]; }), value: '0', onChange: function (v) { dig = +v; pintar(); } });
+    panel.slider({ label: 'Componentes m', min: 0, max: 30, step: 1, value: m, onInput: function (v) { m = Math.round(v); pintar(); } });
+    const lec = panel.readouts([['c', 'Varianza conservada'], ['e', 'Error (raíz del ECM)']]);
+    let rec = [];
+    function pintar() {
+      const x = D.muestras[dig], xc = x.map(function (v, i) { return v - D.media[i]; });
+      rec = D.media.slice();
+      for (let k = 0; k < m; k++) {
+        const w = D.comp[k]; let z = 0;
+        for (let i = 0; i < 64; i++) z += xc[i] * w[i];
+        for (let i = 0; i < 64; i++) rec[i] += z * w[i];
+      }
+      let s = 0; for (let i = 0; i < 64; i++) s += (rec[i] - x[i]) * (rec[i] - x[i]);
+      let c = 0; for (let k = 0; k < m; k++) c += D.explicada[k];
+      lec.set('c', Curso.fmt(100 * c, 3) + ' %'); lec.set('e', Curso.fmt(Math.sqrt(s / 64), 3));
+      pa.redraw(); pb.redraw();
+    }
+    function imagen(q, v) {
+      for (let f = 0; f < 8; f++) for (let c = 0; c < 8; c++) {
+        const t = 1 - Math.max(0, Math.min(16, v[8 * f + c])) / 16, col = Viz.colormap('gris', t);
+        q.rect(c, 7 - f, 1, 1, { color: col, fill: col, fillAlpha: 1, width: 0 });
+      }
+    }
+    pa.draw = function (q) { imagen(q, D.muestras[dig]); };
+    pb.draw = function (q) { imagen(q, rec); };
+    pintar();
+  })();
+});
+</script>
+</body>
+</html>

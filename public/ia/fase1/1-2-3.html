@@ -1,0 +1,595 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ia-1.2.3 La función softmax · Redes neuronales e IA</title>
+<link rel="stylesheet" href="../../assets/css/curso.css">
+<script src="../../assets/js/cursos/ia-data.js"></script>
+<script src="../../assets/js/core.js"></script>
+<script src="../../assets/js/num.js"></script>
+<script src="../../assets/js/viz.js"></script>
+<script src="../../assets/js/quiz.js"></script>
+<script src="../../assets/quiz/ia/1-2-3.js"></script>
+</head>
+<body data-id="ia-1.2.3" data-root="../..">
+<main class="contenido">
+<article class="ancho leccion">
+  <header class="leccion-cabecera">
+    <h1>Más de dos clases: la función softmax</h1>
+    <p class="subtitulo">En una frase: repartir el 100 % de la probabilidad entre varias opciones, y entrenar con eso un clasificador que reconoce dígitos escritos a mano.</p>
+    <div class="chips"><span class="chip">⏱ 3 h</span><span class="chip">Nivel: medio</span><span class="chip">Necesitas: <a href="1-2-2.html">ia-1.2.2</a> (entropía cruzada y su gradiente), <a href="../fase0/0-2-1.html">ia-0.2.1</a> (matrices), <a href="../fase0/0-3-4.html">ia-0.3.4</a> (matriz de confusión)</span></div>
+  </header>
+  <section class="objetivos"><h2>Al terminar sabrás</h2><ul>
+    <li>Convertir a mano un grupo de puntuaciones en probabilidades con la softmax.</li>
+    <li>Explicar por qué la versión ingenua de la softmax se rompe con números grandes y programar la versión estable.</li>
+    <li>Codificar etiquetas en <em>one-hot</em> y calcular la entropía cruzada con varias clases.</li>
+    <li>Entrenar desde cero con NumPy un clasificador de dígitos de 8×8 píxeles y leer qué dígitos confunde.</li>
+  </ul></section>
+
+  <section class="etapa" id="para-que" data-corto="¿Para qué?"><h2>¿Para qué sirve?</h2>
+    <p>Una oficina de correos recibe sobres con códigos postales escritos a mano. Para clasificarlos sin que nadie los lea, una máquina tiene que mirar cada cifra y decidir cuál de los <strong>diez</strong> dígitos es. Ya no basta con «sí o no»: hay diez respuestas posibles y queremos una probabilidad para cada una, para saber si la máquina está segura o si conviene que lo mire una persona.</p>
+    <p>Trabajaremos con un conjunto real: 1 797 dígitos escritos a mano y reducidos a imágenes de 8×8 píxeles, que vienen incluidos en scikit-learn. La pregunta concreta es: <strong>¿qué fracción de dígitos nuevos acierta un clasificador entrenado desde cero, y cuáles confunde?</strong> Lo responderemos al final con nuestro propio código.</p>
+  </section>
+
+  <section class="etapa" id="idea" data-corto="La idea"><h2>La idea, sin fórmulas</h2>
+    <p>Piensa en una votación por puntos entre tres candidatos. Cada uno recibe una puntuación, que puede ser cualquier número, incluso negativo. Queremos repartir una tarta (el 100 % de la probabilidad) entre ellos, de forma que el que más puntúa se lleve el trozo más grande, nadie se quede con un trozo negativo y los trozos sumen exactamente la tarta entera.</p>
+    <p>La receta es: primero pasar cada puntuación por la exponencial (que convierte cualquier número en uno positivo y exagera las diferencias), y después dividir cada resultado entre la suma de todos (para que sumen 1). Esa receta se llama <strong>softmax</strong>. Es la generalización de la sigmoide de <a href="1-2-1.html">ia-1.2.1</a> a más de dos clases.</p>
+
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Clasificación multiclase</span></div>
+      <p><strong>Qué es:</strong> clasificar entre más de dos categorías. <strong>Ejemplo:</strong> decidir qué dígito, del 0 al 9, hay en una imagen; o qué especie de flor de Iris es (<a href="../fase0/0-3-3.html">ia-0.3.3</a>). <strong>Por qué importa aquí:</strong> la regresión logística da una sola probabilidad; ahora necesitamos una por clase.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Una puntuación por clase</span></div>
+      <p><strong>Qué es:</strong> en lugar de una puntuación $z$, el modelo calcula una para cada clase, $z_1, z_2, \dots, z_K$, cada una con sus propios pesos. <strong>Ejemplo:</strong> para una imagen, «puntuación del 0» = 2, «del 1» = 1, «del 2» = 0. <strong>Por qué importa aquí:</strong> la softmax convierte esas $K$ puntuaciones en $K$ probabilidades.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Píxel</span></div>
+      <p><strong>Qué es:</strong> cada cuadradito de una imagen digital, con un número que dice lo oscuro que es (lo viste en <a href="../fase0/0-1-3.html">ia-0.1.3</a>). <strong>Ejemplo:</strong> una imagen de 8×8 tiene 64 píxeles; aquí valen de 0 (blanco) a 16 (negro). <strong>Por qué importa aquí:</strong> los 64 píxeles son las 64 características de cada dígito.</p></div>
+
+    <figure class="figura"><div id="fig-tarta"></div><figcaption>De puntuaciones a probabilidades. Gris: las puntuaciones $[2, 1, 0]$. Azul: sus exponenciales $[7.39, 2.72, 1]$. Naranja: las probabilidades, cada exponencial dividida entre la suma 11.11: $[0.665, 0.245, 0.090]$, que suman 1.</figcaption></figure>
+
+    <h3>Un ejemplo diminuto, a mano</h3>
+    <p>Un modelo mira una imagen y da tres puntuaciones: 2 para «gato», 1 para «perro» y 0 para «pájaro».</p>
+    <ol>
+      <li>Exponenciales: $e^2 \approx 7.389$, $e^1 \approx 2.718$, $e^0 = 1$.</li>
+      <li>Suma: $7.389 + 2.718 + 1 = 11.107$.</li>
+      <li>Probabilidades: $7.389/11.107 \approx 0.665$, $2.718/11.107 \approx 0.245$ y $1/11.107 \approx 0.090$.</li>
+    </ol>
+    <p>Suman 1. El gato se lleva dos tercios de la tarta. Fíjate en que la diferencia entre puntuaciones era de 1 punto cada vez, pero la exponencial hace que el gato tenga casi el triple de probabilidad que el perro: $e^1 \approx 2.718$ veces más.</p>
+  </section>
+
+  <section class="etapa" id="paso-a-paso" data-corto="Paso a paso"><h2>Paso a paso</h2>
+    <h3 id="s31">3.1 Una puntuación por clase</h3>
+    <p><strong>La pregunta:</strong> ¿cómo calcula el modelo una puntuación para cada clase? Igual que la regresión logística, pero con una columna de pesos por clase. Si cada ejemplo tiene $d$ características y hay $K$ clases, los pesos forman una matriz $W$ de forma $(d, K)$ y los sesgos un vector $\vb{b}$ de $K$ elementos. Para un ejemplo $\vb{x}$, la puntuación de la clase $k$ es $z_k = \vb{x}\cdot W_{:,k} + b_k$, el producto escalar con la columna $k$.</p>
+    <p>Para muchos ejemplos a la vez, la tabla de datos $X$, de forma $(n, d)$, se multiplica por $W$ (la multiplicación de matrices de <a href="../fase0/0-2-1.html">ia-0.2.1</a>) y da una tabla de puntuaciones $Z = XW + \vb{b}$ de forma $(n, K)$: una fila por ejemplo, una columna por clase. Con los dígitos: $X$ es $(1347, 64)$, $W$ es $(64, 10)$ y $Z$ sale $(1347, 10)$.</p>
+    <p><strong>Cálculo a mano.</strong> Dos características y dos clases: $\vb{x} = (1, 2)$, $W = \begin{pmatrix} 1 & 0 \\ 0.5 & 1 \end{pmatrix}$, $\vb{b} = (0, -1)$. Clase 1: $1\cdot 1 + 2\cdot 0.5 + 0 = 2$. Clase 2: $1 \cdot 0 + 2\cdot 1 - 1 = 1$.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿cuántos pesos (sin contar sesgos) tiene el clasificador de dígitos?</summary><div><p>$64 \times 10 = 640$: uno por cada píxel y cada dígito. Con los 10 sesgos, 650 números en total.</p></div></details>
+
+    <h3 id="s32">3.2 La softmax</h3>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Función softmax</span></div>
+      <div class="ff-formula">$$\operatorname{softmax}(\vb{z})_k = \frac{e^{z_k}}{\sum_{j=1}^{K} e^{z_j}}, \qquad k = 1, \dots, K$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>Una función que convierte un grupo de $K$ puntuaciones en $K$ probabilidades positivas que suman 1, dando más a las puntuaciones más altas. También se llama <em>exponencial normalizada</em>.</dd>
+        <dt>Cada símbolo</dt><dd>$\vb{z} = (z_1, \dots, z_K)$ son las puntuaciones, números reales cualesquiera. $K$ es el número de clases. $e^{z_k}$ es la exponencial de la puntuación $k$. $\sum_{j} e^{z_j}$ es la suma de las $K$ exponenciales. El resultado, $\operatorname{softmax}(\vb z)_k$, es la probabilidad de la clase $k$, entre 0 y 1.</dd>
+        <dt>Cómo trabaja</dt><dd>Con $\vb z = (2, 1, 0)$: $(7.389, 2.718, 1)/11.107 = (0.665, 0.245, 0.090)$. Si todas las puntuaciones son iguales, todas las clases reciben $1/K$. Si sumas el mismo número a todas, el resultado no cambia: $(12, 11, 10)$ da también $(0.665, 0.245, 0.090)$. Si multiplicas las puntuaciones por 2, $(4, 2, 0)$, el reparto se vuelve más desigual: $(0.867, 0.117, 0.016)$. Con dos clases y puntuaciones $(z, 0)$, la primera probabilidad es $e^z/(e^z + 1) = \sigma(z)$: la sigmoide.</dd>
+        <dt>En Python</dt><dd><code>e = np.exp(z - z.max()); p = e / e.sum()</code> (la versión estable de 3.3)</dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para convertir las 10 puntuaciones de cada imagen en las probabilidades de los 10 dígitos.</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Función_SoftMax" target="_blank" rel="noopener">Función SoftMax en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <p>¿Por qué no basta con dividir cada puntuación entre la suma? Porque las puntuaciones pueden ser negativas: $(1, -1)$ sumaría 0 y no se podría dividir. La exponencial lo arregla, porque siempre es positiva.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿qué probabilidades da la softmax a $(3, 3)$?</summary><div><p>Las dos exponenciales son iguales, así que cada clase recibe $1/2 = 0.5$.</p></div></details>
+
+    <h3 id="s33">3.3 La softmax estable: restar el máximo</h3>
+    <p><strong>La pregunta:</strong> ¿qué pasa si las puntuaciones son grandes, como $(1000, 999, 998)$? El número más grande que cabe en un número de coma flotante de 64 bits (el tipo <code>float64</code> de NumPy) ronda $1.8\times 10^{308}$, y $e^{1000}$ es mucho mayor. NumPy lo convierte en <code>inf</code> (infinito), y $\infty/\infty$ no está definido: sale <code>nan</code> («no es un número»). Lo provocamos a propósito en el bloque 2. Es el desbordamiento de <a href="../fase0/0-2-2.html">ia-0.2.2</a>, ahora por arriba.</p>
+    <p>El arreglo usa la propiedad de la ficha: sumar (o restar) el mismo número a todas las puntuaciones no cambia el resultado. Si restamos el máximo, la mayor puntuación pasa a ser 0 y todas las demás quedan negativas, así que ninguna exponencial pasa de $e^0 = 1$. Sin desbordamiento, y el mismo resultado.</p>
+    <p><strong>Por qué no cambia.</strong> Si restamos $m$ a todas: $\dfrac{e^{z_k - m}}{\sum_j e^{z_j - m}} = \dfrac{e^{z_k} e^{-m}}{e^{-m}\sum_j e^{z_j}} = \dfrac{e^{z_k}}{\sum_j e^{z_j}}$, porque el factor $e^{-m}$ aparece arriba y abajo y se cancela.</p>
+    <p><strong>Cálculo a mano.</strong> $(1000, 999, 998) - 1000 = (0, -1, -2)$. Exponenciales: $1$, $0.368$, $0.135$; suma $1.503$; probabilidades $(0.665, 0.245, 0.090)$, las mismas que para $(2, 1, 0)$.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿qué puntuaciones obtienes al restar el máximo a $(5, 7, 6)$?</summary><div><p>$(5 - 7, 7 - 7, 6 - 7) = (-2, 0, -1)$.</p></div></details>
+
+    <h3 id="s34">3.4 Las etiquetas en codificación one-hot</h3>
+    <p><strong>La pregunta:</strong> el modelo da un vector de 10 probabilidades; la etiqueta es un número, por ejemplo «7». ¿Cómo los comparamos? Escribiendo la etiqueta también como un vector de 10 probabilidades: un 1 en la posición de la clase verdadera y 0 en las demás.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Codificación one-hot</span></div>
+      <div class="ff-formula">$$y_k = \begin{cases} 1 & \text{si } k = c \\ 0 & \text{si } k \ne c \end{cases}, \qquad k = 1, \dots, K$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>Una forma de escribir una categoría como un vector de ceros con un único 1 (<em>one-hot</em> significa «uno encendido»). Se usa para convertir variables de categorías en números.</dd>
+        <dt>Cada símbolo</dt><dd>$c$ es la clase verdadera del ejemplo. $K$ es el número de clases. $y_k$ es la componente $k$ del vector: 1 en la posición $c$, 0 en el resto.</dd>
+        <dt>Cómo trabaja</dt><dd>Con tres clases (0, 1 y 2), la etiqueta 2 se escribe $(0, 0, 1)$ y la 0, $(1, 0, 0)$. Con diez dígitos, el 7 es $(0,0,0,0,0,0,0,1,0,0)$. El vector suma 1, así que puede leerse como una distribución de probabilidad que está completamente segura.</dd>
+        <dt>En Python</dt><dd><code>Y = np.eye(K)[etiquetas]</code>: <code>np.eye(K)</code> es la matriz identidad $K\times K$, y cada etiqueta elige su fila.</dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para comparar la etiqueta con las probabilidades de la softmax en la pérdida y en el gradiente.</dd>
+        <dt>Saber más</dt><dd><a href="https://en.wikipedia.org/wiki/One-hot" target="_blank" rel="noopener">One-hot en Wikipedia (en inglés)</a></dd>
+      </dl>
+    </div>
+    <details class="pista"><summary>Comprueba que lo has entendido: con 5 clases numeradas del 0 al 4, ¿cómo se escribe la etiqueta 1?</summary><div><p>$(0, 1, 0, 0, 0)$.</p></div></details>
+
+    <h3 id="s35">3.5 La entropía cruzada con varias clases</h3>
+    <p><strong>La pregunta:</strong> ¿cómo se generaliza la pérdida de <a href="1-2-2.html">ia-1.2.2</a>? La idea es la misma: la multa es $-\ln$ de la probabilidad que el modelo dio a lo que ocurrió. Con la etiqueta en one-hot, eso se escribe como una suma en la que solo sobrevive el término de la clase verdadera:</p>
+    <div class="ec-clave"><span class="ec-nombre">Entropía cruzada con $K$ clases</span>$$L = -\frac{1}{n}\sum_{i=1}^{n}\sum_{k=1}^{K} Y_{ik}\,\ln P_{ik}$$</div>
+    <p>Aquí $Y_{ik}$ es la componente $k$ de la etiqueta one-hot del ejemplo $i$ y $P_{ik}$ la probabilidad que la softmax le da a la clase $k$. Como $Y_{ik}$ vale 0 salvo en la clase verdadera, cada ejemplo aporta solo $-\ln P_{i,c_i}$. Con $K = 2$ es exactamente la entropía cruzada binaria de la clase anterior, que ya tuvo su ficha.</p>
+    <p><strong>Cálculo a mano.</strong> Cuatro ejemplos con etiquetas $(0, 2, 1, 2)$ y probabilidades dadas a su clase verdadera 0.6652, 0.8438, 0.6652 y 0.2447 (bloque 4). Multas: 0.4076, 0.1698, 0.4076 y 1.4076. Media: $2.3926/4 \approx 0.598$.</p>
+
+    <h3 id="s36">3.6 El gradiente: otra vez «predicción menos verdad»</h3>
+    <p>Para un ejemplo de clase verdadera $c$, la pérdida es $\ell = -\ln p_c$. Sustituyendo la softmax y usando $\ln(a/b) = \ln a - \ln b$:</p>
+    <div class="derivacion" data-revelar>
+      <div class="der-titulo">Deducción del gradiente respecto a las puntuaciones</div>
+      <div class="paso"><p>$$\ell = -\ln\frac{e^{z_c}}{\sum_j e^{z_j}} = -z_c + \ln\sum_{j} e^{z_j}.$$</p><p class="por-que">El logaritmo deshace la exponencial: $\ln e^{z_c} = z_c$.</p></div>
+      <div class="paso"><p>Derivamos respecto a una puntuación $z_k$. El primer término da $-1$ si $k = c$ y 0 si no: eso es $-y_k$ con la etiqueta en one-hot. El segundo, por la regla de la cadena, da $\dfrac{1}{\sum_j e^{z_j}}\cdot e^{z_k} = p_k$.</p></div>
+      <div class="paso"><p>$$\frac{\partial \ell}{\partial z_k} = p_k - y_k.$$</p><p class="por-que">Como $z_k = \vb x \cdot W_{:,k} + b_k$, la derivada respecto a $W_{jk}$ es $(p_k - y_k)\,x_j$, igual que en la clase anterior. Para todos los ejemplos y clases a la vez: $\nabla_W L = X^{\mathsf T}(P - Y)/n$, de forma $(d, K)$, y $\nabla_{\vb b} L$ es la media de $P - Y$ por columnas.</p></div>
+    </div>
+    <p><strong>Cálculo a mano.</strong> Puntuaciones $(2, 1, 0)$ y clase verdadera la primera: $\vb p - \vb y = (0.665 - 1, 0.245, 0.090) = (-0.335, 0.245, 0.090)$. El descenso de gradiente subirá la puntuación de la clase correcta y bajará las otras dos, más la que más probabilidad robaba.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿cuánto suman siempre las componentes de $\vb p - \vb y$?</summary><div><p>0, porque $\vb p$ suma 1 y $\vb y$ también suma 1.</p></div></details>
+
+    <h3 id="s37">3.7 Estas dos piezas son la última capa de un modelo de lenguaje</h3>
+    <p>Un modelo de lenguaje grande (LLM, como los que verás en las Fases 6 y 7) se entrena, antes que nada, para predecir la siguiente pieza de texto a partir de las anteriores. Su última capa hace exactamente lo de esta clase: calcula una puntuación por cada pieza de su vocabulario con una transformación lineal y las convierte en probabilidades con una softmax. Y lo bien que lo hace se mide con la pérdida logarítmica media por pieza: la media de $-\ln$ de la probabilidad que dio a la pieza que de verdad venía, que es la entropía cruzada de 3.5. La diferencia es de tamaño: en lugar de 10 clases, tantas como piezas tiene su vocabulario.</p>
+  </section>
+
+  <section class="etapa" id="python" data-corto="Python"><h2>Hazlo en Python</h2>
+    <p>El código completo de la clase está en <a href="../codigo/1-2-3.py" download>1-2-3.py</a>. Los bloques comparten variables: ejecútalos en orden.</p>
+    <div class="bloque-py" data-bloque="1" data-titulo="La softmax a mano: [2, 1, 0]">
+      <p>Los dos pasos de la receta, uno a uno, con las puntuaciones del ejemplo diminuto.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import numpy as np
+
+z = np.array([2.0, 1.0, 0.0])                  # forma: (3,)  una puntuación por clase
+exps = np.exp(z)                               # paso 1: exponencial de cada una
+print('exponenciales:', np.round(exps, 4))
+print('suma:', round(exps.sum(), 4))
+p = exps / exps.sum()                          # paso 2: dividir entre la suma
+print('probabilidades:', np.round(p, 4), ' suman', p.sum())</code></pre>
+<pre class="salida">exponenciales: [7.3891 2.7183 1.    ]
+suma: 11.1073
+probabilidades: [0.6652 0.2447 0.09  ]  suman 1.0</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> exponenciales 7.3891, 2.7183 y 1; suma 11.1073; probabilidades 0.6652, 0.2447 y 0.09, que suman 1. Coincide con la cuenta a mano.</p>
+    </div>
+    <div class="bloque-py" data-bloque="2" data-titulo="El desbordamiento: la versión ingenua se rompe">
+      <p>Las mismas operaciones con puntuaciones grandes. Esperamos ver infinitos y <code>nan</code>.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def softmax_ingenua(z):
+    e = np.exp(z)
+    return e / e.sum()
+
+grandes = np.array([1000.0, 999.0, 998.0])     # puntuaciones grandes
+print(np.exp(grandes))                         # e^1000 no cabe en un float64
+print(softmax_ingenua(grandes))                # inf / inf = nan</code></pre>
+<pre class="salida">[inf inf inf]
+[nan nan nan]</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> las tres exponenciales son <code>inf</code> y la softmax da <code>nan</code> en todas las clases. Fuera de este cuaderno, NumPy avisa con <code>RuntimeWarning: overflow encountered in exp</code>. Un solo <code>nan</code> en un entrenamiento contagia a todos los pesos.</p>
+    </div>
+    <div class="bloque-py" data-bloque="3" data-titulo="La versión estable: restar el máximo">
+      <p>Restamos el máximo antes de la exponencial. Con <code>axis=-1</code> y <code>keepdims=True</code>, la función trabaja fila a fila si le pasamos una tabla: cada fila es un ejemplo y se normaliza por separado.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def softmax(z):
+    z = z - np.max(z, axis=-1, keepdims=True)  # el mayor pasa a ser 0
+    e = np.exp(z)                              # ninguna exponencial pasa de 1
+    return e / e.sum(axis=-1, keepdims=True)
+
+print(np.round(softmax(grandes), 4))           # igual que softmax([2, 1, 0])
+print(np.round(softmax(z), 4))
+print(np.round(softmax(np.array([[2.0, 1, 0], [0, 0, 5]])), 4))   # forma: (2, 3)</code></pre>
+<pre class="salida">[0.6652 0.2447 0.09  ]
+[0.6652 0.2447 0.09  ]
+[[0.6652 0.2447 0.09  ]
+ [0.0066 0.0066 0.9867]]</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> $(1000, 999, 998)$ da ahora $(0.6652, 0.2447, 0.09)$, igual que $(2, 1, 0)$. Con una tabla de dos filas, cada fila recibe su propia softmax: la segunda, $(0, 0, 5)$, da casi todo a la tercera clase (0.9867).</p>
+    </div>
+    <div class="bloque-py" data-bloque="4" data-titulo="Codificación one-hot y entropía cruzada con varias clases">
+      <p>Cuatro etiquetas en one-hot con <code>np.eye(3)[etiquetas]</code>, cuatro filas de puntuaciones y la pérdida de la sección 3.5. <code>P[np.arange(4), etiquetas]</code> toma, de cada fila, la columna de su clase verdadera.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>etiquetas = np.array([0, 2, 1, 2])             # forma: (4,)  clase verdadera de 4 ejemplos
+Y = np.eye(3)[etiquetas]                       # forma: (4, 3)  una fila one-hot por ejemplo
+print(Y)
+P = softmax(np.array([[2.0, 1, 0], [0, 1, 3], [1, 2, 0], [2, 0, 1]]))   # forma: (4, 3)
+perdidas = -np.sum(Y * np.log(P), axis=1)      # solo cuenta la columna de la clase verdadera
+print('prob. de la clase verdadera:', np.round(P[np.arange(4), etiquetas], 4))
+print('pérdidas:', np.round(perdidas, 4), ' media:', round(perdidas.mean(), 4))</code></pre>
+<pre class="salida">[[1. 0. 0.]
+ [0. 0. 1.]
+ [0. 1. 0.]
+ [0. 0. 1.]]
+prob. de la clase verdadera: [0.6652 0.8438 0.6652 0.2447]
+pérdidas: [0.4076 0.1698 0.4076 1.4076]  media: 0.5982</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la tabla one-hot tiene un único 1 por fila. El cuarto ejemplo, de clase 2, recibió solo 0.2447 para su clase y aporta la mayor multa (1.4076). La media es 0.5982.</p>
+    </div>
+    <div class="bloque-py" data-bloque="5" data-titulo="Los dígitos escritos a mano">
+      <p>Cargamos el conjunto con <code>load_digits()</code>. <code>data</code> tiene cada imagen aplanada en 64 números; <code>images</code>, las mismas imágenes en forma 8×8; <code>target</code>, el dígito correcto. <code>np.bincount</code> cuenta cuántas veces aparece cada etiqueta. <code>imshow</code> dibuja una tabla de números como imagen.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import matplotlib.pyplot as plt
+from sklearn.datasets import load_digits
+
+digitos = load_digits()
+print(digitos.data.shape, digitos.images.shape)   # (1797, 64) y (1797, 8, 8)
+print('valores de los píxeles:', digitos.data.min(), 'a', digitos.data.max())
+print('ejemplos por clase:', np.bincount(digitos.target))
+fig, ejes = plt.subplots(1, 8, figsize=(8, 1.4))
+for i, eje in enumerate(ejes):
+    eje.imshow(digitos.images[i], cmap='gray_r')
+    eje.set_title(digitos.target[i]); eje.axis('off')
+plt.show()</code></pre>
+<pre class="salida">(1797, 64) (1797, 8, 8)
+valores de los píxeles: 0.0 a 16.0
+ejemplos por clase: [178 182 177 183 181 182 181 179 174 180]</pre>
+<figure class="salida-fig"><img src="../img/1-2-3-b5-1.png" alt="Gráfica que produce el bloque 5: Los dígitos escritos a mano" width="880" height="154" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> 1 797 imágenes de 64 píxeles con valores de 0 a 16, y entre 174 y 183 ejemplos de cada dígito: las clases están equilibradas. A 8×8 los dígitos se reconocen, pero con poco detalle.</p>
+    </div>
+    <div class="bloque-py" data-bloque="6" data-titulo="Preparar los datos">
+      <p>Dividimos los píxeles entre 16 para que queden entre 0 y 1, separamos un 25 % para la prueba con <code>train_test_split</code> (estratificado, como en <a href="../fase0/0-3-2.html">ia-0.3.2</a>) y pasamos las etiquetas de entrenamiento a one-hot.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>from sklearn.model_selection import train_test_split
+
+X = digitos.data / 16.0                        # forma: (1797, 64)  píxeles entre 0 y 1
+X_ent, X_pru, y_ent, y_pru = train_test_split(
+    X, digitos.target, test_size=0.25, random_state=0, stratify=digitos.target)
+Y_ent = np.eye(10)[y_ent]                      # forma: (1347, 10)  one-hot
+print(X_ent.shape, X_pru.shape, Y_ent.shape)
+print('etiqueta', y_ent[0], '-&gt;', Y_ent[0])</code></pre>
+<pre class="salida">(1347, 64) (450, 64) (1347, 10)
+etiqueta 7 -&gt; [0. 0. 0. 0. 0. 0. 0. 1. 0. 0.]</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> 1 347 imágenes para entrenar y 450 para probar. La primera etiqueta de entrenamiento es un 7, y su vector one-hot tiene el 1 en la posición 7 (contando desde 0).</p>
+    </div>
+    <div class="bloque-py" data-bloque="7" data-titulo="Entrenar el clasificador desde cero">
+      <p>El bucle de <a href="1-2-2.html">ia-1.2.2</a> con matrices: pesos pequeños al azar (semilla fija), softmax de las puntuaciones, gradiente $X^{\mathsf T}(P - Y)/n$ y paso de descenso con tasa 0.5, durante 500 épocas. Imprimimos la pérdida cada 100.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import time
+
+rng = np.random.default_rng(0)
+W = rng.normal(0, 0.01, (64, 10))              # forma: (64, 10)  un peso por píxel y clase
+b = np.zeros(10)                               # forma: (10,)
+tasa, n = 0.5, len(X_ent)
+inicio = time.time()
+for epoca in range(500):
+    P = softmax(X_ent @ W + b)                 # forma: (1347, 10)  probabilidades
+    if epoca % 100 == 0:
+        perdida = -np.mean(np.sum(Y_ent * np.log(P), axis=1))
+        print('época', epoca, ' pérdida', round(perdida, 4))
+    W = W - tasa * X_ent.T @ (P - Y_ent) / n   # forma: (64, 10)  gradiente
+    b = b - tasa * np.mean(P - Y_ent, axis=0)
+print('acierto en entrenamiento:', round(np.mean(np.argmax(X_ent @ W + b, axis=1) == y_ent), 4))</code></pre>
+<pre class="salida">época 0  pérdida 2.3052
+época 100  pérdida 0.4043
+época 200  pérdida 0.2714
+época 300  pérdida 0.2186
+época 400  pérdida 0.1886
+acierto en entrenamiento: 0.9703</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la pérdida empieza en 2.3052, muy cerca de $\ln 10 \approx 2.303$, la de un modelo que da $1/10$ a cada dígito. Baja a 0.1886 en la época 400. El acierto en entrenamiento es 0.9703.</p>
+    </div>
+    <div class="bloque-py" data-bloque="8" data-titulo="El tiempo que ha tardado">
+      <p>Cuánto ha tardado el bloque anterior. La cifra cambia de un ordenador a otro y de una ejecución a otra.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>print('entrenamiento:', round(time.time() - inicio, 2), 's')</code></pre>
+<pre class="salida">entrenamiento: 0.22 s</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> menos de un segundo para 500 épocas: NumPy hace las multiplicaciones de matrices muy deprisa.</p>
+    </div>
+    <div class="bloque-py" data-bloque="9" data-titulo="Acierto en prueba y qué dígitos confunde">
+      <p>La predicción es la clase con más probabilidad: <code>np.argmax(..., axis=1)</code> da, en cada fila, la posición del mayor valor. La matriz de confusión de <a href="../fase0/0-3-4.html">ia-0.3.4</a> (filas: dígito verdadero; columnas: predicho) muestra los errores. Para encontrar la confusión más frecuente, ponemos a 0 la diagonal (los aciertos) y buscamos el máximo.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>from sklearn.metrics import confusion_matrix
+
+pred = np.argmax(softmax(X_pru @ W + b), axis=1)   # la clase con más probabilidad
+print('acierto en prueba:', round(np.mean(pred == y_pru), 4))
+M = confusion_matrix(y_pru, pred)              # forma: (10, 10)  filas: verdad; columnas: predicción
+print(M)
+M_fuera = M.copy(); np.fill_diagonal(M_fuera, 0)
+i, j = np.unravel_index(np.argmax(M_fuera), M.shape)
+print('confusión más frecuente: un', i, 'tomado por', j, '(', M[i, j], 'veces)')</code></pre>
+<pre class="salida">acierto en prueba: 0.9578
+[[45  0  0  0  0  0  0  0  0  0]
+ [ 0 44  0  0  0  1  0  0  1  0]
+ [ 0  1 43  0  0  0  0  0  0  0]
+ [ 0  0  0 44  0  0  0  1  1  0]
+ [ 0  0  0  0 42  0  0  1  2  0]
+ [ 0  1  0  0  0 45  0  0  0  0]
+ [ 0  2  0  0  0  0 43  0  0  0]
+ [ 0  0  0  0  0  0  0 45  0  0]
+ [ 0  4  0  0  0  1  0  1 37  0]
+ [ 0  0  0  0  0  2  0  0  0 43]]
+confusión más frecuente: un 8 tomado por 1 ( 4 veces)</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> el acierto en prueba es 0.9578, algo menor que en entrenamiento, como es normal. La diagonal está llena; lo que más falla son los 8: cuatro se tomaron por un 1. El 0 y el 7 no fallan ninguna vez.</p>
+    </div>
+    <div class="bloque-py" data-bloque="10" data-titulo="Los errores, vistos">
+      <p>Dibujamos los ocho primeros fallos con el título «verdad→predicción».</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>fallos = np.where(pred != y_pru)[0][:8]        # índices de los 8 primeros fallos
+fig, ejes = plt.subplots(1, 8, figsize=(8, 1.6))
+for eje, k in zip(ejes, fallos):
+    eje.imshow(X_pru[k].reshape(8, 8), cmap='gray_r')
+    eje.set_title(str(y_pru[k]) + '→' + str(pred[k])); eje.axis('off')
+plt.show()
+print('fallos en prueba:', np.sum(pred != y_pru), 'de', len(y_pru))</code></pre>
+<pre class="salida">fallos en prueba: 19 de 450</pre>
+<figure class="salida-fig"><img src="../img/1-2-3-b10-1.png" alt="Gráfica que produce el bloque 10: Los errores, vistos" width="880" height="176" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> 19 fallos de 450. Muchos son dudosos también para una persona: a 8×8 píxeles, un 8 estrecho se parece a un 1 grueso.</p>
+    </div>
+    <div class="bloque-py" data-bloque="11" data-titulo="Comprobación con scikit-learn">
+      <p><code>LogisticRegression</code> con más de dos clases usa la softmax para sus probabilidades. Aquí la dejamos con su regularización por defecto y más iteraciones (<code>max_iter</code>) para que termine de converger; <code>score</code> da el acierto.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>from sklearn.linear_model import LogisticRegression
+
+modelo = LogisticRegression(max_iter=2000).fit(X_ent, y_ent)   # con regularización L2 por defecto
+print('acierto en prueba (scikit-learn):', round(modelo.score(X_pru, y_pru), 4))
+print('suma de probabilidades de un dígito:', modelo.predict_proba(X_pru[:1]).sum().round(6))</code></pre>
+<pre class="salida">acierto en prueba (scikit-learn): 0.9689
+suma de probabilidades de un dígito: 1.0</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> scikit-learn llega a 0.9689 en prueba, un poco más que nuestras 500 épocas (0.9578): entrena hasta converger y regulariza. Sus probabilidades de cada dígito suman 1, como las de nuestra softmax.</p>
+    </div>
+    <div class="caja aplicacion"><div class="caja-titulo">Cambia esto y observa</div><ul>
+      <li>En el bloque 7, cambia <code>range(500)</code> por <code>range(2000)</code>. La pérdida final baja a 0.0859 y el acierto en prueba sube a 0.9667, ya cerca de scikit-learn.</li>
+      <li>Con <code>tasa = 0.1</code> y 500 épocas, el acierto en prueba se queda en 0.9356: con pasos más cortos, 500 épocas no bastan.</li>
+      <li>En el bloque 3, prueba <code>softmax(z + 10)</code> y <code>softmax(2 * z)</code>. La primera da lo mismo que <code>softmax(z)</code>; la segunda, $(0.867, 0.117, 0.016)$: multiplicar las puntuaciones hace al modelo más «seguro».</li>
+    </ul></div>
+  </section>
+
+  <section class="etapa" id="laboratorio" data-corto="Laboratorio"><h2>Laboratorio interactivo</h2>
+    <div class="lab" id="lab-softmax">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 1</span><span class="lab-titulo">Reparte la tarta</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-softmax-lienzo"></div><div class="lab-panel" id="lab-softmax-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> cuatro puntuaciones y sus probabilidades (barras). La lectura «pérdida» es $-\ln$ de la probabilidad de la clase que elijas como verdadera.</p><ul>
+        <li>Pon las puntuaciones a 2, 1, 0 y −10: las tres primeras probabilidades son casi las del ejemplo, 0.665, 0.245 y 0.090, porque $e^{-10}$ es diminuto.</li>
+        <li>Pulsa «sumar 5 a todas» varias veces: las probabilidades no cambian.</li>
+        <li>Pon las cuatro iguales: cada una recibe 0.25 y la pérdida es $\ln 4 \approx 1.386$.</li>
+        <li>Elige como verdadera una clase con poca puntuación y súbela poco a poco: mira cómo baja la pérdida y cómo roba probabilidad a las demás.</li>
+      </ul></div>
+    </div>
+    <div class="lab" id="lab-digito">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 2</span><span class="lab-titulo">Dibuja un dígito y míralo clasificar</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo doble"><div id="lab-digito-a"></div><div id="lab-digito-b"></div></div><div class="lab-panel" id="lab-digito-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> a la izquierda, una imagen de 8×8; a la derecha, las 10 probabilidades que le da el clasificador del bloque 7 (sus 650 pesos, redondeados a tres decimales, están copiados en esta página; por el redondeo, las probabilidades pueden diferir de Python en la cuarta cifra decimal). Haz clic en una casilla para oscurecerla (blanco → gris → negro → blanco).</p><ul>
+        <li>Carga los dígitos de prueba 0 a 9: el clasificador acierta casi todos, pero no con la misma seguridad. El 8 de la lista es uno de los que toma por un 1.</li>
+        <li>Carga los ejemplos 10 a 15, todos fallos del bloque 9. Mira qué probabilidad recibe la clase correcta: ¿estaba cerca?</li>
+        <li>Borra y dibuja tú un 1 (una columna vertical en el centro). Luego añádele casillas hasta convertirlo en un 7.</li>
+      </ul></div>
+    </div>
+  </section>
+
+  <section class="etapa" id="ejemplos" data-corto="Ejemplos"><h2>Ejemplos resueltos</h2>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 1 <span class="nombre">Directo: dos clases</span></span></div>
+      <div class="enunciado"><p>Calcula la softmax de $(1, 0)$ y compárala con $\sigma(1)$.</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> Exponenciales, suma y división.</p></div>
+        <div class="paso"><p>$e^1 = 2.718$, $e^0 = 1$, suma $3.718$. Probabilidades: $2.718/3.718 \approx 0.731$ y $1/3.718 \approx 0.269$. <span class="resultado">$(0.731, 0.269)$</span></p></div>
+        <div class="paso"><p><strong>Comentario.</strong> $\sigma(1) \approx 0.731$ (<a href="1-2-1.html">ia-1.2.1</a>): con dos clases, la softmax de $(z, 0)$ es la sigmoide de $z$.</p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 2 <span class="nombre">Aplicado: leer una fila de la matriz de confusión</span></span></div>
+      <div class="enunciado"><p>En la matriz de confusión del bloque 9, la fila del 8 es <code>[0 4 0 0 0 1 0 1 37 0]</code>. ¿Cuántos 8 había en la prueba? ¿Qué fracción se acertó? ¿Con qué se confunden?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> Cada fila es un dígito verdadero; la suma de la fila es cuántos había, y el número de la diagonal, cuántos se acertaron.</p></div>
+        <div class="paso"><p>Suma: $4 + 1 + 1 + 37 = 43$. Acertados: 37. Fracción: $37/43 \approx 0.860$.</p></div>
+        <div class="paso"><p>Fallos: 4 tomados por 1, 1 por 5 y 1 por 7. <span class="resultado">43 ochos; 86 % acertados; sobre todo se confunden con el 1</span></p></div>
+        <div class="paso"><p><strong>Comentario.</strong> Es la exhaustividad del 8 (<a href="../fase0/0-3-4.html">ia-0.3.4</a>), la más baja de los diez. El acierto global de 0.958 esconde que el modelo es bastante peor con el 8 que con el 0.</p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 3 <span class="nombre">Al límite: una imagen que no es ningún dígito</span></span></div>
+      <div class="enunciado"><p>Le damos al clasificador una imagen totalmente en blanco (64 ceros). ¿Qué probabilidades da? ¿Puede decir «esto no es un dígito»?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> Con $\vb x = \vb 0$, las puntuaciones son $Z = \vb 0 \cdot W + \vb b = \vb b$: solo cuentan los sesgos.</p></div>
+        <div class="paso"><p>La softmax de los sesgos siempre suma 1 y siempre elige alguna clase. Pruébalo en el Lab 2 con «Borrar»: el clasificador elige un dígito aunque la imagen esté vacía.</p></div>
+        <div class="paso"><p><span class="resultado">La softmax siempre reparte el 100 % entre las clases conocidas: no tiene forma de decir «ninguna»</span></p></div>
+        <div class="paso"><p><strong>Comentario.</strong> Una probabilidad alta no garantiza que la entrada tenga sentido. Si hace falta la opción «ninguna», hay que añadirla como clase y entrenarla con ejemplos.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="etapa" id="errores" data-corto="Errores"><h2>Errores frecuentes y cómo depurarlos</h2>
+    <div class="bloque-py" data-bloque="12" data-titulo="Un error frecuente">
+      <p>Los errores de forma son los más comunes al trabajar con matrices. Aquí trasponemos los pesos por error: $W^{\mathsf T}$ tiene forma (10, 64) y no se puede multiplicar por una tabla de forma (450, 64).</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>W_mal = W.T                                    # forma: (10, 64)  ¡traspuesta por error!
+print((X_pru @ W_mal).shape)</code></pre>
+<pre class="salida error">Traceback (most recent call last):
+  File "1-2-3.py", line 115, in &lt;module&gt;
+    print((X_pru @ W_mal).shape)
+           ~~~~~~^~~~~~~
+ValueError: matmul: Input operand 1 has a mismatch in its core dimension 0, with gufunc signature (n?,k),(k,m?)-&gt;(n?,m?) (size 10 is different from 64)</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> el mensaje dice que la dimensión que debía coincidir vale 10 en un lado y 64 en el otro. Para multiplicar $(n, d)$ por $(d, K)$, las dos $d$ deben ser iguales.</p>
+    </div>
+    <div class="tabla-scroll"><table class="tabla-datos tabla-errores"><thead><tr><th>Síntoma</th><th>Causa probable</th><th>Cómo comprobarlo</th><th>Arreglo</th></tr></thead><tbody>
+      <tr><td>La softmax o la pérdida dan <code>nan</code></td><td>Desbordamiento de <code>np.exp</code> con puntuaciones grandes</td><td><code>print(np.abs(Z).max())</code></td><td>Restar el máximo de cada fila antes de la exponencial</td></tr>
+      <tr><td><code>ValueError: matmul: Input operand 1 has a mismatch in its core dimension 0</code></td><td>Matrices con formas que no encajan (por ejemplo, $W$ traspuesta)</td><td><code>print(X.shape, W.shape)</code></td><td>$W$ debe ser (características, clases)</td></tr>
+      <tr><td>Las probabilidades de cada fila no suman 1</td><td>Se normalizó toda la tabla junta en lugar de fila a fila</td><td><code>print(P.sum(axis=1))</code></td><td><code>e.sum(axis=-1, keepdims=True)</code></td></tr>
+      <tr><td><code>ValueError: operands could not be broadcast together</code> al restar <code>P - Y</code></td><td>Las etiquetas no se pasaron a one-hot: <code>Y</code> tiene forma (n,)</td><td><code>print(P.shape, Y.shape)</code></td><td><code>Y = np.eye(10)[y]</code></td></tr>
+      <tr><td>El acierto es 0.1 (como elegir al azar)</td><td>Se compara la predicción con la etiqueta en one-hot, o <code>argmax</code> sin <code>axis=1</code></td><td><code>print(pred[:5], y[:5])</code></td><td><code>np.argmax(P, axis=1) == y</code></td></tr>
+      <tr><td>La pérdida no baja</td><td>Tasa demasiado pequeña o píxeles sin escalar con una tasa demasiado grande</td><td>Imprime la pérdida cada pocas épocas</td><td>Probar otras tasas; dividir los píxeles entre 16</td></tr>
+    </tbody></table></div>
+    <p>Un malentendido frecuente: pensar que la probabilidad que da la softmax es «la confianza real» del modelo. Es un reparto entre las clases que conoce; con entradas raras (ejemplo 3) puede dar probabilidades altas sin motivo.</p>
+  </section>
+
+  <section class="etapa" id="ejercicios" data-corto="Ejercicios"><h2>Ejercicios</h2>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 1</span><span class="nivel nivel-1">básico</span></div>
+      <p>Calcula la probabilidad de la primera clase en la softmax de $(0, 0, 0, 0)$.</p>
+      <details class="pista"><summary>Pista</summary><div><p>Todas las exponenciales valen 1.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="0.25" data-tol="0.001" data-etiqueta="$p_1=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$1/(1+1+1+1) = 0.25$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 2</span><span class="nivel nivel-1">básico</span></div>
+      <p>Calcula la probabilidad de la primera clase en la softmax de $(2, 0)$.</p>
+      <details class="pista"><summary>Pista</summary><div><p>$e^2 \approx 7.389$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="0.8808" data-tol="0.003" data-etiqueta="$p_1=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$7.389/(7.389 + 1) \approx 0.881$, que es $\sigma(2)$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 3</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Un clasificador de 3 clases da probabilidades $(0.1, 0.7, 0.2)$ a un ejemplo cuya clase verdadera es la tercera. ¿Cuál es su pérdida?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Solo cuenta la probabilidad de la clase verdadera.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="1.6094" data-tol="0.002" data-etiqueta="$\ell=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$-\ln 0.2 \approx 1.609$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 4</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Para el mismo ejemplo, ¿cuánto vale la componente de $\vb p - \vb y$ correspondiente a la tercera clase?</p>
+      <details class="pista"><summary>Pista</summary><div><p>La etiqueta one-hot es $(0, 0, 1)$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="-0.8" data-tol="0.001" data-etiqueta="$p_3 - y_3=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$0.2 - 1 = -0.8$. Es negativa: el descenso subirá la puntuación de la tercera clase.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 5</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Predice la salida de <code>print(np.eye(4)[[3, 0]])</code>. Escribe solo la primera fila, como la imprime NumPy.</p>
+      <details class="pista"><summary>Pista</summary><div><p><code>np.eye(4)</code> es la identidad 4×4; <code>[[3, 0]]</code> elige sus filas 3 y 0.</p></div></details>
+      <div class="comprobar" data-tipo="texto" data-respuesta="[0. 0. 0. 1.]" data-aceptar="[0. 0. 0. 1.]|[0 0 0 1]|[0, 0, 0, 1]|0 0 0 1" data-etiqueta="primera fila:"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>La fila 3 de la identidad: <code>[0. 0. 0. 1.]</code> (la segunda fila sería <code>[1. 0. 0. 0.]</code>). Son las etiquetas 3 y 0 en one-hot.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 6</span><span class="nivel nivel-3">avanzado</span></div>
+      <p>Un modelo de 10 clases da a todas la misma puntuación. ¿Cuál es su entropía cruzada media sobre cualquier conjunto de datos?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Cada clase recibe $1/10$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="ln(10)" data-tol="0.002" data-etiqueta="$L=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$-\ln(1/10) = \ln 10 \approx 2.303$. Es la pérdida de partida del bloque 7 (2.3052), porque los pesos iniciales son casi cero.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 7</span><span class="nivel nivel-3">abierto</span></div>
+      <p>En el Lab 2, dibuja a mano un 4 y un 9 que el clasificador distinga. Después, cambia casillas de uno hasta que el clasificador dude (probabilidades parecidas para los dos). ¿Qué casillas deciden entre un 4 y un 9?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Fíjate en la parte de arriba: ¿está cerrada o abierta?</p></div></details>
+      <details class="solucion"><summary>Qué deberías encontrar</summary><div><p>No hay una respuesta única: depende de cómo dibujes. Lo importante es ver que el modelo reparte la probabilidad entre las clases parecidas cuando la imagen está entre las dos, y que unas pocas casillas pueden cambiar la decisión.</p></div></details>
+    </div>
+  </section>
+
+  <section class="etapa" id="evaluacion" data-corto="Cuestionario"><h2>Cuestionario</h2>
+    <p>Con un 70 % la clase queda aprobada.</p>
+    <div class="quiz" data-quiz="ia-1.2.3"></div>
+  </section>
+
+  <section id="resumen"><h2>Resumen y siguiente paso</h2>
+    <ul>
+      <li>Con $K$ clases, el modelo calcula una puntuación por clase: $Z = XW + \vb b$.</li>
+      <li>La softmax convierte las puntuaciones en probabilidades positivas que suman 1; con dos clases es la sigmoide.</li>
+      <li>Se programa restando el máximo, para que la exponencial no desborde; el resultado no cambia.</li>
+      <li>Con las etiquetas en one-hot, la entropía cruzada es la media de $-\ln$(probabilidad de la clase verdadera) y su gradiente vuelve a ser $P - Y$.</li>
+      <li>Softmax y entropía cruzada son la última capa y la pérdida de un modelo de lenguaje.</li>
+    </ul>
+    <div class="caja definicion"><div class="caja-titulo">Chuleta</div>
+      <p>$\operatorname{softmax}(\vb z)_k = e^{z_k}/\sum_j e^{z_j}$ · $L = -\frac1n\sum_i\sum_k Y_{ik}\ln P_{ik}$ · $\nabla_W L = X^{\mathsf T}(P - Y)/n$</p>
+      <p><code>z = z - z.max(axis=-1, keepdims=True)</code> · <code>P = np.exp(z) / np.exp(z).sum(axis=-1, keepdims=True)</code> · <code>Y = np.eye(K)[y]</code> · <code>pred = np.argmax(P, axis=1)</code></p></div>
+    <p><strong>Volvemos al problema inicial:</strong> nuestro clasificador, entrenado desde cero en menos de un segundo, acierta el 95.8 % de los 450 dígitos de prueba (431 de 450). Sus errores se concentran en el 8, que confunde sobre todo con el 1. Para la oficina de correos, los casos con la probabilidad más alta baja serían los que conviene mandar a revisión.</p>
+    <p><strong>Lo que viene:</strong> la regresión logística y la softmax dibujan fronteras rectas. En <a href="1-2-4.html">ia-1.2.4</a> verás clasificadores que no: árboles de decisión, bosques aleatorios y máquinas de vectores de soporte, que con tablas de datos suelen ganar.</p>
+  </section>
+
+  <section id="fuentes"><h2>Fuentes</h2>
+    <ul class="referencias">
+      <li><a href="https://es.wikipedia.org/wiki/Función_SoftMax" target="_blank" rel="noopener">Wikipedia: Función SoftMax</a> — definición $e^{z_j}/\sum_k e^{z_k}$, nombre de exponencial normalizada, generalización de la función logística y uso como capa final en clasificación multiclase.</li>
+      <li><a href="https://en.wikipedia.org/wiki/One-hot" target="_blank" rel="noopener">Wikipedia (en inglés): One-hot</a> — vector con un único 1 y su uso para convertir variables de categorías en números.</li>
+      <li><a href="https://scikit-learn.org/stable/datasets/toy_dataset.html" target="_blank" rel="noopener">scikit-learn: Toy datasets (load_digits)</a> — 1 797 imágenes de 8×8 con valores 0–16 y 10 clases; copia del conjunto de prueba de UCI; mapas de bits de 32×32 divididos en bloques de 4×4 cuyos píxeles encendidos se cuentan; 43 personas en total.</li>
+      <li><a href="https://scikit-learn.org/stable/modules/generated/sklearn.linear_model.LogisticRegression.html" target="_blank" rel="noopener">Documentación de scikit-learn: LogisticRegression</a> — con varias clases, <code>predict_proba</code> usa la softmax; regularización por defecto.</li>
+      <li><a href="https://scikit-learn.org/stable/modules/generated/sklearn.metrics.confusion_matrix.html" target="_blank" rel="noopener">Documentación de scikit-learn: confusion_matrix</a> — <code>C[i, j]</code> cuenta los ejemplos de la clase <code>i</code> predichos como <code>j</code>.</li>
+      <li><a href="https://en.wikipedia.org/wiki/Large_language_model" target="_blank" rel="noopener">Wikipedia (en inglés): Large language model</a> — antes del ajuste fino, la mayoría de los LLM predicen la siguiente pieza de texto; su pérdida se expresa como verosimilitud logarítmica negativa media por pieza.</li>
+      <li><a href="https://en.wikipedia.org/wiki/Transformer_(deep_learning_architecture)" target="_blank" rel="noopener">Wikipedia (en inglés): Transformer (deep learning architecture)</a> — la capa de salida (<em>un-embedding</em>) es una capa lineal seguida de softmax que convierte un vector en una distribución de probabilidad sobre las piezas del vocabulario.</li>
+    </ul>
+  </section>
+</article>
+</main>
+<script>
+Curso.alCargar(function () {
+  'use strict';
+  // Pesos del clasificador entrenado en el bloque 7 (redondeados a 3 decimales) y 16 imágenes de prueba (valores 0–16).
+  const W = [[0.001,-0.001,0.006,0.001,-0.005,0.004,0.013,0.009,-0.007,-0.013],[-0.038,-0.091,0.073,0.125,-0.043,0.111,-0.059,0.013,-0.088,-0.049],[-0.132,-0.324,0.56,0.322,-0.617,1.105,-0.738,0.172,-0.345,-0.002],[0.299,-0.454,0.344,0.464,-0.82,0.172,-0.178,0.363,-0.512,0.334],[-0.12,-1.264,0.015,1.055,-0.172,0.461,-0.211,0.484,-0.07,-0.09],[-0.607,0.382,-0.344,0.554,-1.079,1.47,-0.556,0.749,-0.159,-0.428],[-0.291,-0.076,-0.18,0.031,-0.504,0.68,-0.144,0.842,-0.497,0.15],[-0.027,-0.048,-0.005,-0.021,0.082,-0.104,-0.018,0.247,-0.046,-0.021],[0.001,-0.013,-0.008,-0.015,-0.014,0.005,0.004,0.012,0.015,0.015],[-0.142,-0.585,0.563,0.43,-0.172,0.22,-0.384,-0.024,-0.007,0.083],[0.21,-1.552,0.482,0.281,-1.002,0.804,-0.609,0.266,0.522,0.578],[0.304,-0.144,0.135,-0.325,-0.084,0.084,0.298,0.241,-0.37,-0.101],[0.352,0.641,0.518,0.184,-0.587,-0.277,-0.745,0.815,-0.777,-0.159],[0.566,0.243,-0.174,0.641,-1.216,-0.754,-1.039,0.443,0.902,0.421],[-0.144,-0.275,-0.153,0.28,-0.306,-0.198,-0.228,0.532,0.121,0.368],[-0.03,-0.053,-0.019,-0.01,0.029,-0.092,-0.012,0.219,-0.047,-0.051],[0.005,-0.005,-0.006,-0.004,0.018,-0.002,0.0,-0.015,0.023,0.009],[0.251,-0.142,0.067,-0.043,-0.2,0.438,-0.451,-0.413,0.35,0.144],[0.533,-0.372,-0.386,-1.7,0.162,0.941,0.433,-0.981,0.546,0.825],[-0.188,2.037,-0.782,-1.028,0.749,-0.147,0.249,-0.796,-0.066,-0.054],[-0.855,1.705,0.327,0.966,0.096,-1.252,-1.13,0.038,-0.137,0.222],[0.813,-0.113,0.061,-0.218,-0.181,-2.063,-1.371,0.211,0.988,1.915],[0.295,-0.234,-0.019,-0.262,0.315,-0.797,-0.318,0.359,0.2,0.443],[-0.015,-0.037,0.01,0.009,0.062,-0.035,-0.027,0.018,-0.044,-0.029],[0.013,-0.003,0.009,-0.005,0.018,0.002,-0.004,0.026,-0.003,-0.012],[0.502,-0.033,-0.405,-0.337,0.516,0.749,-0.077,-0.485,-0.315,-0.085],[0.494,0.295,-1.751,-1.57,1.0,1.174,0.582,-0.715,-0.201,0.644],[-1.099,0.979,-1.689,-0.191,-0.332,0.567,-0.121,-0.674,1.327,1.235],[-1.866,0.463,-0.067,0.815,0.0,0.171,-0.891,0.098,0.254,0.969],[0.078,0.079,-0.093,-1.371,0.433,-0.432,-0.855,0.987,-0.346,1.499],[0.678,-0.339,-0.21,-0.733,1.019,-0.531,-0.51,0.699,-0.544,0.454],[-0.003,-0.006,0.012,-0.011,0.023,0.001,-0.008,-0.008,-0.01,0.004],[0.003,-0.006,-0.011,0.003,0.01,-0.001,0.004,-0.004,0.001,-0.003],[0.679,-0.202,-0.296,-0.306,1.151,0.044,0.203,-0.046,-0.633,-0.615],[0.723,-0.073,-1.268,-0.915,1.058,0.13,1.088,0.363,-0.514,-0.578],[-1.234,0.106,-0.403,-0.361,-0.213,-0.42,0.567,0.559,1.342,0.081],[-1.712,0.301,-0.138,0.915,0.64,-0.55,0.285,0.751,0.581,-1.083],[-0.137,-0.475,-1.143,0.398,0.973,0.224,0.311,0.98,-1.109,0.014],[0.611,-0.588,-0.56,-0.177,0.644,0.128,-0.072,0.586,-0.943,0.301],[0.008,-0.005,-0.002,-0.006,0.005,0.001,0.016,-0.011,0.004,0.004],[-0.005,0.004,-0.015,0.021,-0.003,0.009,-0.015,0.011,-0.005,0.001],[0.268,-0.442,0.026,-0.112,1.068,-0.311,-0.093,-0.065,-0.086,-0.268],[1.18,-0.718,0.156,-0.997,0.553,-1.11,1.357,-0.067,1.154,-1.495],[-0.799,0.364,1.317,-1.315,1.047,-0.813,0.58,0.724,0.371,-1.449],[-0.866,0.95,-0.364,-0.135,1.4,-0.452,-0.232,0.34,0.327,-0.897],[0.301,-0.753,-1.378,1.076,0.372,0.309,0.429,-0.449,0.59,-0.485],[0.267,-0.817,-0.567,0.827,-0.188,0.123,0.879,-0.248,-0.466,0.155],[-0.028,-0.019,0.005,0.009,-0.004,0.011,0.028,-0.004,-0.045,0.002],[0.004,0.009,0.014,0.0,-0.004,-0.012,-0.008,-0.005,0.007,-0.001],[-0.096,-0.256,0.311,0.028,0.272,0.004,-0.178,-0.121,-0.013,0.025],[0.814,-0.432,0.651,-0.136,-0.838,-0.336,0.49,-0.483,0.777,-0.494],[0.128,0.407,1.341,-0.393,-0.141,-0.483,0.655,0.343,-0.915,-0.928],[0.337,0.864,0.987,0.058,0.648,0.245,-0.68,-0.947,-0.803,-0.687],[0.46,-0.055,0.725,0.553,-0.912,0.101,0.551,-1.474,0.516,-0.473],[-0.288,-0.163,0.689,0.594,-0.647,-0.427,0.982,-0.431,-0.291,0.004],[-0.031,0.282,0.114,-0.095,-0.049,-0.044,-0.075,-0.041,-0.071,-0.006],[-0.009,-0.006,0.008,0.015,-0.002,0.005,0.014,0.005,0.009,-0.005],[-0.032,-0.095,0.151,0.06,-0.029,0.136,-0.051,-0.005,-0.066,-0.066],[-0.177,-0.575,0.632,0.599,-0.627,1.183,-0.713,0.377,-0.673,-0.041],[0.318,-0.475,0.257,0.415,-0.729,0.685,-0.351,-0.391,0.14,0.064],[0.033,0.174,0.257,0.373,-0.066,-0.154,0.355,-1.695,0.533,0.188],[-0.374,0.879,1.065,0.212,-0.864,-0.662,0.922,-1.116,0.043,-0.138],[-0.254,0.703,1.167,-0.223,-0.319,-0.395,0.159,-0.286,-0.362,-0.192],[-0.078,0.678,0.295,-0.239,-0.042,-0.115,-0.15,-0.044,-0.138,-0.121]] ;
+  const B = [0.021, -0.199, 0.038, 0.122, 0.168, 0.031, -0.092, 0.155, -0.238, -0.005] ;
+  const IMG = [[0,0,2,14,13,3,0,0,0,0,13,13,9,11,0,0,0,0,16,7,0,12,0,0,0,3,16,5,0,10,5,0,0,5,16,1,0,8,5,0,0,3,16,1,0,10,5,0,0,0,16,8,5,14,3,0,0,0,4,16,16,9,1,0],[0,0,0,0,11,14,3,0,0,0,0,2,16,16,2,0,0,0,0,11,16,14,0,0,0,0,3,16,16,15,0,0,0,1,13,16,16,13,0,0,0,6,16,9,15,13,0,0,0,0,0,0,12,16,1,0,0,0,0,0,9,14,1,0],[0,0,7,16,14,3,0,0,0,0,9,14,11,15,0,0,0,0,1,5,0,15,5,0,0,0,0,0,0,16,5,0,0,0,0,0,3,16,4,0,0,0,0,1,12,14,1,0,0,0,5,12,16,16,14,1,0,0,8,16,14,10,13,3],[0,0,9,16,10,1,0,0,0,0,8,3,16,4,0,0,0,0,0,5,14,2,0,0,0,0,2,16,15,7,0,0,0,0,0,0,3,15,2,0,0,4,6,0,0,13,7,0,0,6,13,1,5,16,3,0,0,0,10,16,15,5,0,0],[0,0,0,10,9,0,0,0,0,0,5,15,0,0,9,5,0,0,14,10,0,7,16,4,0,5,16,7,5,16,6,0,0,11,16,16,16,14,0,0,0,3,4,11,16,8,0,0,0,0,0,7,16,2,0,0,0,0,0,12,12,0,0,0],[0,0,5,16,16,3,0,0,0,0,9,16,7,0,0,0,0,0,12,15,2,0,0,0,0,1,15,16,15,4,0,0,0,0,9,13,16,9,0,0,0,0,0,0,14,12,0,0,0,0,5,12,16,8,0,0,0,0,3,15,15,1,0,0],[0,0,3,11,0,0,0,0,0,0,12,11,0,0,0,0,0,1,14,1,0,0,0,0,0,2,15,0,0,0,0,0,0,4,15,15,16,15,2,0,0,1,16,8,4,8,11,0,0,1,16,11,7,10,12,0,0,0,5,10,12,15,7,0],[0,0,2,13,16,9,0,0,0,0,12,12,7,16,3,0,0,1,14,3,0,16,4,0,0,0,0,4,10,16,6,0,0,0,0,13,16,16,9,0,0,0,0,5,13,1,0,0,0,0,0,11,9,0,0,0,0,0,1,16,4,0,0,0],[0,0,0,3,12,10,0,0,0,0,1,14,6,15,0,0,0,0,0,16,6,10,0,0,0,0,0,14,16,2,0,0,0,0,3,14,15,3,0,0,0,1,16,4,9,9,0,0,0,0,4,13,4,7,8,0,0,0,0,3,10,11,15,2],[0,0,8,16,10,2,0,0,0,0,12,13,14,11,0,0,0,0,10,13,8,16,2,0,0,0,4,15,15,16,8,0,0,0,0,3,8,11,13,0,0,0,0,0,0,5,16,4,0,0,1,2,2,7,16,5,0,0,3,14,16,16,11,1],[0,0,11,7,0,0,0,0,0,5,16,3,2,14,3,0,0,9,15,0,12,15,0,0,0,6,16,15,16,5,0,0,0,0,6,15,11,0,0,0,0,0,1,16,4,0,0,0,0,0,9,12,0,0,0,0,0,0,13,10,0,0,0,0],[0,0,0,11,16,8,0,0,0,0,6,16,13,3,0,0,0,0,8,16,8,0,0,0,0,0,13,16,2,0,0,0,0,0,15,16,5,0,0,0,0,2,16,16,16,5,0,0,0,1,10,16,16,14,0,0,0,0,0,12,16,15,0,0],[0,0,5,13,0,0,0,0,0,0,12,9,4,13,0,0,0,0,16,5,11,13,0,0,0,0,15,13,15,7,0,0,0,0,4,14,15,0,0,0,0,0,0,14,8,0,0,0,0,0,2,16,4,0,0,0,0,0,6,16,1,0,0,0],[0,1,15,4,0,0,0,0,0,2,16,16,16,14,2,0,0,6,16,11,8,8,3,0,0,5,16,11,5,0,0,0,0,0,11,14,14,1,0,0,0,0,0,5,16,7,0,0,0,0,6,16,16,4,0,0,0,0,14,14,4,0,0,0],[0,0,0,0,11,15,4,0,0,0,0,3,16,16,12,0,0,0,0,8,14,16,12,0,0,0,0,5,10,16,6,0,0,1,7,11,16,13,0,0,0,9,16,16,14,1,0,0,0,3,8,14,16,9,0,0,0,0,0,1,11,16,12,0],[0,0,1,9,15,10,1,0,0,0,2,12,8,12,4,0,0,0,0,11,1,11,3,0,0,0,0,8,8,15,4,0,0,2,15,16,16,7,0,0,0,2,15,5,11,0,0,0,0,0,14,4,12,0,0,0,0,0,3,14,9,0,0,0]] ;
+  const ETQ = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 4, 6, 4, 5, 2, 8] ;
+  function softmax(z) {
+    const m = Math.max.apply(null, z);
+    const e = z.map(function (v) { return Math.exp(v - m); });
+    const s = e.reduce(function (a, b) { return a + b; }, 0);
+    return e.map(function (v) { return v / s; });
+  }
+
+  (function () { // figura de la sección 2
+    const Z = [2, 1, 0], EX = Z.map(Math.exp), P = softmax(Z);
+    const p = new Viz.Plot2D('#fig-tarta', { xmin: -0.6, xmax: 2.6, ymin: 0, ymax: 8, height: 240, xticks: 1, xlabel: 'clase', ylabel: 'valor' });
+    p.draw = function (q) {
+      q.bars([-0.25, 0.75, 1.75], Z, 0.22, { color: 'gris' });
+      q.bars([0, 1, 2], EX, 0.22, { color: 'azul' });
+      q.bars([0.25, 1.25, 2.25], P.map(function (v) { return v * 8; }), 0.22, { color: 'naranja' });
+      P.forEach(function (v, i) { q.text(v.toFixed(3), i + 0.25, v * 8 + 0.35, { size: 11, color: 'naranja' }); });
+    };
+    p.legend([{ label: 'puntuación', color: 'gris' }, { label: 'exponencial', color: 'azul' }, { label: 'probabilidad (×8 para verla)', color: 'naranja' }]);
+  })();
+
+  (function () { // Lab 1
+    const z = [2, 1, 0, -1];
+    let verdad = 0;
+    const p = new Viz.Plot2D('#lab-softmax-lienzo', { xmin: 0.4, xmax: 4.6, ymin: 0, ymax: 1.05, height: 280, xticks: 1, xlabel: 'clase', ylabel: 'probabilidad' });
+    const panel = Viz.panel('#lab-softmax-panel');
+    const sl = [];
+    for (let k = 0; k < 4; k++) {
+      (function (k) {
+        sl.push(panel.slider({ label: 'puntuación $z_' + (k + 1) + '$', min: -10, max: 15, step: 0.1, value: z[k], onInput: function (v) { z[k] = v; pintar(); } }));
+      })(k);
+    }
+    panel.select({ label: 'Clase verdadera', options: [[0, 'clase 1'], [1, 'clase 2'], [2, 'clase 3'], [3, 'clase 4']], value: 0, onChange: function (v) { verdad = +v; pintar(); } });
+    panel.buttons([{ label: 'sumar 5 a todas', onClick: function () { for (let k = 0; k < 4; k++) { z[k] = Math.min(15, z[k] + 5); sl[k].set(z[k]); } pintar(); } },
+                   { label: 'restar 5 a todas', onClick: function () { for (let k = 0; k < 4; k++) { z[k] = Math.max(-10, z[k] - 5); sl[k].set(z[k]); } pintar(); } }]);
+    const lec = panel.readouts([['p', 'Probabilidades'], ['s', 'Suma'], ['l', 'Pérdida −ln p(verdadera)']]);
+    let P = [];
+    function pintar() {
+      P = softmax(z);
+      lec.set('p', P.map(function (v) { return v.toFixed(3); }).join(', '));
+      lec.set('s', P.reduce(function (a, b) { return a + b; }, 0).toFixed(6));
+      lec.set('l', Curso.fmt(-Math.log(P[verdad]), 4));
+      p.redraw();
+    }
+    p.draw = function (q) {
+      q.bars([1, 2, 3, 4], P, 0.6, { color: 0 });
+      q.rect(verdad + 0.7, 0, 0.6, Math.max(P[verdad], 0.01), { color: 'naranja', width: 2 });
+      P.forEach(function (v, i) { q.text(v.toFixed(3), i + 1, Math.min(v, 0.95) + 0.05, { size: 11 }); });
+    };
+    pintar();
+  })();
+
+  (function () { // Lab 2
+    const img = IMG[0].slice();
+    let actual = 0;
+    const pa = new Viz.Plot2D('#lab-digito-a', { xmin: 0, xmax: 8, ymin: 0, ymax: 8, height: 280, equal: true, axes: false });
+    const pb = new Viz.Plot2D('#lab-digito-b', { xmin: -0.6, xmax: 9.6, ymin: 0, ymax: 1.05, height: 280, xticks: 1, xlabel: 'dígito', ylabel: 'probabilidad' });
+    const panel = Viz.panel('#lab-digito-panel');
+    const opciones = ETQ.map(function (e, i) { return [i, 'ejemplo ' + i + ' (es un ' + e + ')']; });
+    panel.select({ label: 'Dígito de prueba', options: opciones, value: 0, onChange: function (v) { actual = +v; cargar(); } });
+    panel.buttons([{ label: 'Borrar', onClick: function () { for (let i = 0; i < 64; i++) img[i] = 0; pintar(); } }, { label: 'Recargar', onClick: function () { cargar(); } }]);
+    const lec = panel.readouts([['c', 'Predicción'], ['pc', 'Su probabilidad'], ['top', 'Las tres más probables']]);
+    let P = [];
+    function cargar() { for (let i = 0; i < 64; i++) img[i] = IMG[actual][i]; pintar(); }
+    function pintar() {
+      const z = [];
+      for (let k = 0; k < 10; k++) { let s = B[k]; for (let i = 0; i < 64; i++) s += (img[i] / 16) * W[i][k]; z.push(s); }
+      P = softmax(z);
+      const orden = P.map(function (v, i) { return i; }).sort(function (a, b) { return P[b] - P[a]; });
+      lec.set('c', String(orden[0]));
+      lec.set('pc', P[orden[0]].toFixed(3));
+      lec.set('top', orden.slice(0, 3).map(function (i) { return i + ': ' + P[i].toFixed(3); }).join(' · '));
+      pa.redraw(); pb.redraw();
+    }
+    pa.onClick(function (x, y) {
+      const c = Math.floor(x), f = 7 - Math.floor(y);
+      if (c < 0 || c > 7 || f < 0 || f > 7) return;
+      const i = f * 8 + c;
+      img[i] = img[i] === 0 ? 8 : (img[i] < 16 ? 16 : 0);
+      pintar();
+    });
+    pa.draw = function (q) {
+      for (let f = 0; f < 8; f++) for (let c = 0; c < 8; c++) {
+        const v = img[f * 8 + c] / 16;
+        q.rect(c, 7 - f, 1, 1, { color: 'tenue', fill: 'texto', fillAlpha: v, width: 1 });
+      }
+    };
+    pb.draw = function (q) {
+      q.bars([0, 1, 2, 3, 4, 5, 6, 7, 8, 9], P, 0.7, { color: 0 });
+    };
+    cargar();
+  })();
+});
+</script>
+</body>
+</html>

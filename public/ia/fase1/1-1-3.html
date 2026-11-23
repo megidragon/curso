@@ -1,0 +1,561 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ia-1.1.3 Muchas características: regresión múltiple y polinómica · Redes neuronales e IA</title>
+<link rel="stylesheet" href="../../assets/css/curso.css">
+<script src="../../assets/js/cursos/ia-data.js"></script>
+<script src="../../assets/js/core.js"></script>
+<script src="../../assets/js/num.js"></script>
+<script src="../../assets/js/viz.js"></script>
+<script src="../../assets/js/quiz.js"></script>
+<script src="../../assets/quiz/ia/1-1-3.js"></script>
+</head>
+<body data-id="ia-1.1.3" data-root="../..">
+<main class="contenido">
+<article class="ancho leccion">
+  <header class="leccion-cabecera">
+    <h1>Muchas características: regresión múltiple y polinómica</h1>
+    <p class="subtitulo">En una frase: del modelo con una entrada al modelo con muchas, escrito con una matriz de datos por un vector de pesos.</p>
+    <div class="chips"><span class="chip">⏱ 3–4 h</span><span class="chip">Nivel: medio</span><span class="chip">Necesitas: <a href="1-1-2.html">ia-1.1.2</a> (descenso de gradiente), <a href="../fase0/0-2-1.html">ia-0.2.1</a> (producto de matrices y transpuesta), <a href="../fase0/0-3-2.html">ia-0.3.2</a> (normalización)</span></div>
+  </header>
+  <section class="objetivos"><h2>Al terminar sabrás</h2><ul>
+    <li>Escribir un modelo lineal con muchas entradas como $\hat{\mathbf{y}} = X\mathbf{w} + b$ y calcular a mano sus predicciones.</li>
+    <li>Programar el descenso de gradiente vectorizado con NumPy, sin bucles sobre los ejemplos ni sobre las características.</li>
+    <li>Explicar por qué hay que escalar las características y comprobarlo con la curva de pérdida.</li>
+    <li>Ajustar curvas con un modelo lineal creando características nuevas como $t^2$.</li>
+  </ul></section>
+
+  <section class="etapa" id="para-que" data-corto="¿Para qué?"><h2>¿Para qué sirve?</h2>
+    <p>Un hospital tiene, de 442 pacientes con diabetes, diez medidas tomadas al empezar un estudio: edad, sexo, índice de masa corporal, presión arterial media y seis análisis de sangre. Un año después anotó para cada uno un número que mide cuánto había avanzado la enfermedad. La pregunta: <strong>a partir de las diez medidas de un paciente, ¿qué avance cabe esperar?</strong></p>
+    <p>Este conjunto es real: lo publicaron Efron, Hastie, Johnstone y Tibshirani en 2004 y scikit-learn lo incluye con el nombre <code>load_diabetes</code>. Con una sola entrada, la recta de <a href="1-1-1.html">ia-1.1.1</a> no basta: el avance depende de varias medidas a la vez. Al final de la clase tendremos un modelo que usa las diez, entrenado con el mismo descenso de gradiente de <a href="1-1-2.html">ia-1.1.2</a>.</p>
+  </section>
+
+  <section class="etapa" id="idea" data-corto="La idea"><h2>La idea, sin fórmulas</h2>
+    <p>Piensa en cómo calcularía el precio de un piso un tasador con experiencia: «parto de una cantidad fija, sumo tanto por cada metro, tanto por cada habitación, y resto algo por cada año de antigüedad». Cada característica tiene su propio peso, y la predicción es la suma de todas las aportaciones. Eso es la <strong>regresión lineal múltiple</strong>: la misma recta de antes, pero con un peso por cada entrada.</p>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Característica</span></div>
+      <p><strong>Qué es:</strong> cada una de las columnas que describen un ejemplo (de <a href="../fase0/0-3-2.html">ia-0.3.2</a>). <strong>Ejemplo:</strong> para un piso, los metros, las habitaciones y la antigüedad son tres características. <strong>Por qué importa aquí:</strong> el modelo tendrá un peso por característica. Si hay $d$ características, hay $d$ pesos y un sesgo.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Matriz de datos</span></div>
+      <p><strong>Qué es:</strong> la tabla de los datos como matriz $X$: una fila por ejemplo y una columna por característica. Su forma es $(n, d)$. <strong>Ejemplo:</strong> tres pisos con tres características forman una matriz $3 \times 3$; los 442 pacientes, una de $442 \times 10$. <strong>Por qué importa aquí:</strong> con la multiplicación de matrices de <a href="../fase0/0-2-1.html">ia-0.2.1</a>, todas las predicciones salen de una sola operación.</p></div>
+    <h3>Un ejemplo diminuto, a mano</h3>
+    <p>Un tasador inventado usa la regla «20 mil euros fijos, más 1.5 mil por m², más 10 mil por habitación, menos 0.5 mil por año de antigüedad». Es decir, pesos $\mathbf{w} = (1.5, 10, -0.5)$ y sesgo $b = 20$. Tres pisos:</p>
+    <div class="tabla-scroll"><table class="tabla-datos"><thead><tr><th>Piso</th><th>m²</th><th>Habitaciones</th><th>Antigüedad</th><th>Cuenta</th><th>Predicción</th></tr></thead><tbody>
+      <tr><td>1</td><td>80</td><td>3</td><td>20</td><td>$1.5 \cdot 80 + 10 \cdot 3 - 0.5 \cdot 20 + 20 = 120 + 30 - 10 + 20$</td><td>160</td></tr>
+      <tr><td>2</td><td>60</td><td>2</td><td>35</td><td>$90 + 20 - 17.5 + 20$</td><td>112.5</td></tr>
+      <tr><td>3</td><td>100</td><td>4</td><td>5</td><td>$150 + 40 - 2.5 + 20$</td><td>207.5</td></tr>
+    </tbody></table></div>
+    <p>Cada predicción es el producto escalar de la fila del piso por el vector de pesos, más el sesgo. Las tres a la vez son la matriz por el vector.</p>
+    <figure class="figura"><div id="fig-aportaciones"></div><figcaption>Aportación de cada característica a la predicción de los tres pisos (barras) y el sesgo de 20. La antigüedad resta.</figcaption></figure>
+  </section>
+
+  <section class="etapa" id="paso-a-paso" data-corto="Paso a paso"><h2>Paso a paso</h2>
+    <h3 id="s31">3.1 El modelo con matrices</h3>
+    <p><strong>La pregunta:</strong> ¿cómo escribimos el tasador para cualquier número de características? Las letras en negrita son vectores (<a href="../fase0/0-2-1.html">ia-0.2.1</a>): $\mathbf{w}$ es el vector de pesos y $\hat{\mathbf{y}}$ el de predicciones.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Regresión lineal múltiple (forma matricial)</span></div>
+      <div class="ff-formula">$$\hat{\mathbf{y}} = X\mathbf{w} + b, \qquad \hat{y}_i = w_1 x_{i1} + w_2 x_{i2} + \dots + w_d x_{id} + b$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>Las predicciones de un modelo lineal con $d$ entradas para $n$ ejemplos a la vez.</dd>
+        <dt>Cada símbolo</dt><dd>$X$ es la matriz de datos, de forma $(n, d)$; $x_{ij}$ es el valor de la característica $j$ en el ejemplo $i$; $\mathbf{w} = (w_1, \dots, w_d)$ los pesos, forma $(d,)$; $b$ el sesgo, un número que se suma a todas las predicciones; $\hat{\mathbf{y}}$ las predicciones, forma $(n,)$. Con $d = 1$ es la recta de <a href="1-1-1.html">ia-1.1.1</a>.</dd>
+        <dt>Cómo trabaja</dt><dd>Fila $(80, 3, 20)$ con $\mathbf{w} = (1.5, 10, -0.5)$: $80 \cdot 1.5 + 3 \cdot 10 + 20 \cdot (-0.5) = 140$, y con $b = 20$, $\hat{y} = 160$. Un peso 0 ignora su característica; uno negativo hace que la predicción baje cuando la característica sube.</dd>
+        <dt>En Python</dt><dd><code>X @ w + b</code> (forma <code>(n, d) @ (d,)</code> → <code>(n,)</code>)</dd>
+        <dt>Para qué la usamos aquí</dt><dd>Es el modelo de los pisos con tres características y de los pacientes con diez.</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Regresión_lineal#Regresión_lineal_múltiple" target="_blank" rel="noopener">Regresión lineal múltiple en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <details class="pista"><summary>Comprueba que lo has entendido: con los mismos pesos, ¿qué predice el tasador para un piso de 70 m², 2 habitaciones y 10 años?</summary><div><p>$105 + 20 - 5 + 20 = 140$ mil euros.</p></div></details>
+
+    <h3 id="s32">3.2 El gradiente con matrices</h3>
+    <p><strong>La pregunta:</strong> ¿cómo cambia el descenso de gradiente? La pérdida sigue siendo el ECM. Repitiendo la deducción de <a href="1-1-2.html">ia-1.1.2</a> para cada peso, la parcial respecto a $w_j$ es $\frac{2}{n}\sum_i (\hat{y}_i - y_i)\,x_{ij}$: el error de cada ejemplo por el valor de <em>su</em> característica $j$. Juntar las $d$ sumas es justo lo que hace la transpuesta: $X^T$ (forma $(d, n)$) por el vector de errores (forma $(n,)$) da un vector de forma $(d,)$.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Gradiente del ECM con varias características</span></div>
+      <div class="ff-formula">$$\nabla_{\mathbf{w}} L = \frac{2}{n}\,X^T(\hat{\mathbf{y}} - \mathbf{y}), \qquad \frac{\partial L}{\partial b} = \frac{2}{n}\sum_{i=1}^{n}(\hat{y}_i - y_i)$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>Las $d + 1$ derivadas parciales de la pérdida, calculadas con una multiplicación de matrices.</dd>
+        <dt>Cada símbolo</dt><dd>$\nabla_{\mathbf{w}} L$ es el vector de las parciales respecto a los pesos; $X^T$ la transpuesta de $X$; $\hat{\mathbf{y}} - \mathbf{y}$ el vector de errores; $n$ el número de ejemplos.</dd>
+        <dt>Cómo trabaja</dt><dd>Dos ejemplos con $X = \begin{pmatrix}1 & 2\\ 3 & 4\end{pmatrix}$ y errores $(1, -1)$: $X^T(1, -1) = (1 \cdot 1 + 3 \cdot (-1),\ 2 \cdot 1 + 4 \cdot (-1)) = (-2, -2)$, y por $2/n = 1$ queda $(-2, -2)$. Si todos los errores son 0, el gradiente es 0. Con $d = 1$ se reduce a la ficha de ia-1.1.2.</dd>
+        <dt>En Python</dt><dd><code>2 * X.T @ error / len(y)</code> y <code>2 * np.mean(error)</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para entrenar con cualquier número de características con el mismo bucle de siempre.</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Descenso_del_gradiente" target="_blank" rel="noopener">Descenso del gradiente en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <details class="pista"><summary>Comprueba que lo has entendido: con 442 pacientes y 10 características, ¿qué forma tiene $X^T$ y cuál el gradiente de los pesos?</summary><div><p>$X^T$ tiene forma $(10, 442)$; multiplicada por los 442 errores da un gradiente de forma $(10,)$, uno por peso.</p></div></details>
+
+    <h3 id="s33">3.3 Por qué hay que escalar</h3>
+    <p><strong>La pregunta:</strong> ¿por qué en <a href="1-1-2.html">ia-1.1.2</a> medimos la superficie en cientos de m²? Mira el gradiente: el de $w_j$ lleva multiplicado el valor de la característica $j$. Si los metros rondan 90 y las habitaciones 3, la parcial de los metros es unas 30 veces mayor (el bloque 3 lo muestra). La pérdida es un valle muy empinado en una dirección y casi plano en otra, y una sola tasa no sirve para las dos: la dirección empinada obliga a una $\eta$ diminuta (ficha del factor en ia-1.1.2), con la que la dirección plana apenas avanza.</p>
+    <p>El arreglo es la normalización de <a href="../fase0/0-3-2.html">ia-0.3.2</a>: a cada columna se le resta su media y se divide por su desviación típica, $z = (x - \mu)/\sigma$. Todas quedan con media 0 y desviación 1, el valle se vuelve mucho más redondo y una misma tasa sirve para todos los pesos. Recuerda la regla de ia-0.3.2: la media y la desviación se calculan con los datos de entrenamiento.</p>
+    <p>Después se pueden recuperar los pesos en las unidades originales. Si $z_j = (x_j - \mu_j)/\sigma_j$, entonces $w_j z_j = \frac{w_j}{\sigma_j} x_j - \frac{w_j \mu_j}{\sigma_j}$: el peso original es $w_j/\sigma_j$, y el sesgo pierde $\sum_j w_j \mu_j/\sigma_j$.</p>
+    <p><strong>Cálculo a mano.</strong> Columna de metros $(60, 80, 100)$: $\mu = 80$; desviaciones $-20, 0, 20$; $\sigma = \sqrt{(400 + 0 + 400)/3} = 16.33$; $z = (-1.22, 0, 1.22)$.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: si con datos escalados el peso de los metros es 40 y $\sigma = 28.73$ m², ¿cuál es el peso por m²?</summary><div><p>$40/28.73 \approx 1.39$ mil euros por m².</p></div></details>
+
+    <h3 id="s34">3.4 Curvas con un modelo lineal: características nuevas</h3>
+    <p><strong>La pregunta:</strong> ¿y si los datos siguen una curva? Una pelota lanzada hacia arriba sube y baja: su altura frente al tiempo es una parábola. En el modelo ideal del tiro parabólico (sin rozamiento del aire), $h(t) = h_0 + v_0 t - \frac{1}{2} g t^2$, con $g \approx 9.81$ m/s². Una recta no puede seguirla. El truco: <strong>inventar una columna nueva</strong> con $t^2$ y usar el modelo lineal con dos características, $t$ y $t^2$. El modelo sigue siendo lineal en los pesos (cada peso multiplica a una columna), aunque la curva no sea una recta.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Regresión polinómica</span></div>
+      <div class="ff-formula">$$\hat{y} = w_1 x + w_2 x^2 + \dots + w_k x^k + b$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>Una regresión lineal múltiple cuyas características son las potencias de una sola entrada. Ajusta curvas con la maquinaria de las rectas.</dd>
+        <dt>Cada símbolo</dt><dd>$x$ es la entrada (el tiempo $t$); $x^2, \dots, x^k$ las características creadas; $k$ el <em>grado</em> del polinomio, un hiperparámetro; $w_1, \dots, w_k$ los pesos y $b$ el sesgo.</dd>
+        <dt>Cómo trabaja</dt><dd>Con $k = 2$, $w_1 = 12$, $w_2 = -4.905$ y $b = 1$, en $t = 1$ s: $12 - 4.905 + 1 = 8.095$ m; en $t = 2$: $24 - 19.62 + 1 = 5.38$ m. Con $k = 1$ es una recta. Cuanto mayor es $k$, más se puede retorcer la curva para pasar cerca de cada punto; con tantos parámetros como puntos, puede pasar por todos.</dd>
+        <dt>En Python</dt><dd><code>F = np.column_stack([t, t ** 2])</code> y el mismo <code>entrenar</code>; o directamente <code>np.polyfit(t, y, k)</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para ajustar la trayectoria de una pelota y ver qué pasa con grados 2, 5 y 15.</dd>
+        <dt>Saber más</dt><dd><a href="https://en.wikipedia.org/wiki/Polynomial_regression" target="_blank" rel="noopener">Polynomial regression en Wikipedia (en inglés)</a></dd>
+      </dl>
+    </div>
+    <details class="pista"><summary>Comprueba que lo has entendido: para un polinomio de grado 3 con una entrada, ¿cuántos pesos y sesgos hay?</summary><div><p>Tres pesos ($x$, $x^2$, $x^3$) y un sesgo: cuatro parámetros.</p></div></details>
+  </section>
+
+  <section class="etapa" id="python" data-corto="Python"><h2>Hazlo en Python</h2>
+    <p>El código está en <a href="../codigo/1-1-3.py" download>1-1-3.py</a>.</p>
+    <div class="bloque-py" data-bloque="1" data-titulo="Tres pisos, tres características, una multiplicación">
+      <p>El ejemplo del tasador con <code>@</code>, el producto de matrices de <a href="../fase0/0-2-1.html">ia-0.2.1</a>. Deberían salir 160, 112.5 y 207.5.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import numpy as np
+
+X3 = np.array([[80.0, 3, 20],                   # metros, habitaciones, antigüedad (años)
+               [60.0, 2, 35],
+               [100.0, 4, 5]])                  # forma: (3, 3): 3 pisos × 3 características
+w3 = np.array([1.5, 10.0, -0.5])                # un peso por característica; forma: (3,)
+b3 = 20.0
+print('predicciones:', X3 @ w3 + b3)            # forma: (3,)</code></pre>
+<pre class="salida">predicciones: [160.  112.5 207.5]</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> los tres números de la tabla, con una sola línea.</p>
+    </div>
+    <div class="bloque-py" data-bloque="2" data-titulo="Cien pisos inventados con tres características">
+      <p>Inventamos 100 pisos con una regla conocida más ruido. <code>np.clip(a, 1, 6)</code> recorta los valores para que queden entre 1 y 6, y <code>np.column_stack</code> pone los tres arrays como columnas de una matriz. <code>X.min(axis=0)</code> calcula el mínimo de cada columna.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>rng = np.random.default_rng(1)
+n = 100
+metros = np.round(rng.uniform(40, 140, n))
+habitaciones = np.clip(np.round(metros / 30 + rng.normal(0, 0.7, n)), 1, 6)  # entre 1 y 6
+antiguedad = np.round(rng.uniform(0, 60, n))    # años
+precio = np.round(1.5 * metros + 8 * habitaciones - 0.6 * antiguedad + 40
+                  + rng.normal(0, 12, n), 1)    # miles de euros; forma: (100,)
+
+X = np.column_stack([metros, habitaciones, antiguedad])   # forma: (100, 3)
+y = precio
+print('forma de X:', X.shape, ' forma de y:', y.shape)
+print('mínimos por columna:', X.min(axis=0))
+print('máximos por columna:', X.max(axis=0))</code></pre>
+<pre class="salida">forma de X: (100, 3)  forma de y: (100,)
+mínimos por columna: [41.  1.  1.]
+máximos por columna: [138.   6.  58.]</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> $X$ es $100 \times 3$. Los metros van de 41 a 138, las habitaciones de 1 a 6 y la antigüedad de 1 a 58: escalas muy distintas.</p>
+    </div>
+    <div class="bloque-py" data-bloque="3" data-titulo="Descenso de gradiente con matrices">
+      <p>Las funciones de ia-1.1.2 con matrices. <code>np.zeros(d)</code> crea un vector de $d$ ceros. Imprimimos el gradiente en el punto de partida.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def perdida(w, b, X, y):
+    return np.mean((X @ w + b - y) ** 2)
+
+def gradiente(w, b, X, y):
+    error = X @ w + b - y                       # forma: (n,)
+    d_w = 2 * X.T @ error / len(y)              # (d, n) @ (n,) -&gt; (d,): una derivada por peso
+    d_b = 2 * np.mean(error)
+    return d_w, d_b
+
+def entrenar(X, y, tasa, epocas):
+    w = np.zeros(X.shape[1])                    # un peso por columna, todos a 0
+    b = 0.0
+    historial = [perdida(w, b, X, y)]
+    for epoca in range(epocas):
+        d_w, d_b = gradiente(w, b, X, y)
+        w = w - tasa * d_w                      # los d pesos se mueven a la vez
+        b = b - tasa * d_b
+        historial.append(perdida(w, b, X, y))
+    return w, b, historial
+
+print('gradiente en w = 0, b = 0:', gradiente(np.zeros(3), 0.0, X, y)[0].round(1))</code></pre>
+<pre class="salida">gradiente en w = 0, b = 0: [-36438.9  -1197.   -9737. ]</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la parcial de los metros ($-36438.9$) es unas 30 veces la de las habitaciones ($-1197$): es el problema del apartado 3.3.</p>
+    </div>
+    <div class="bloque-py" data-bloque="4" data-titulo="Sin escalar: lento o explosivo">
+      <p>Entrenamos 1000 épocas con los datos tal cual y dos tasas pequeñas.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>for tasa in [0.0002, 0.0001]:
+    w, b, hist = entrenar(X, y, tasa, 1000)
+    print(f'tasa {tasa}: pérdida final = {hist[-1]:.4g},  w = {w.round(3)},  b = {b:.3f}')</code></pre>
+<pre class="salida">tasa 0.0002: pérdida final = nan,  w = [nan nan nan],  b = nan
+tasa 0.0001: pérdida final = 311.4,  w = [ 2.05   1.022 -0.371],  b = 0.753</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> con 0.0002 diverge (<code>nan</code> significa «no es un número»: los valores se han desbordado). Con 0.0001 no diverge, pero tras 1000 épocas la pérdida es 311.4 y el sesgo apenas ha llegado a 0.75. Atrapado entre explotar y no avanzar.</p>
+    </div>
+    <div class="bloque-py" data-bloque="5" data-titulo="Escalando cada columna">
+      <p>Normalizamos cada columna y entrenamos con una tasa mil veces mayor, 0.1.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>media_X = X.mean(axis=0)                        # forma: (3,)
+desv_X = X.std(axis=0)                          # forma: (3,)
+Z = (X - media_X) / desv_X                      # cada columna con media 0 y desviación 1
+print('desviaciones típicas originales:', desv_X.round(2))
+
+w_z, b_z, hist_z = entrenar(Z, y, 0.1, 1000)
+print(f'tasa 0.1 con datos escalados: pérdida final = {hist_z[-1]:.3f}')
+print('pérdida tras 10 y 100 épocas:', round(hist_z[10], 1), round(hist_z[100], 3))</code></pre>
+<pre class="salida">desviaciones típicas originales: [28.73  1.18 18.28]
+tasa 0.1 con datos escalados: pérdida final = 107.649
+pérdida tras 10 y 100 épocas: 543.4 107.655</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> con los datos escalados, en 100 épocas la pérdida ya es 107.655, y a las 1000 se queda en 107.649. Frente a 311.4 sin escalar.</p>
+    </div>
+    <div class="bloque-py" data-bloque="6" data-titulo="Las dos curvas de pérdida">
+      <p>Las dos curvas en la misma gráfica, con eje logarítmico.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import matplotlib.pyplot as plt
+
+_, _, hist_sin = entrenar(X, y, 0.0001, 1000)
+plt.plot(hist_sin, label='sin escalar (tasa 0.0001)')
+plt.plot(hist_z, label='escalado (tasa 0.1)')
+plt.yscale('log')
+plt.xlabel('época')
+plt.ylabel('pérdida (ECM)')
+plt.legend()
+plt.show()</code></pre>
+<figure class="salida-fig"><img src="../img/1-1-3-b6-1.png" alt="Gráfica que produce el bloque 6: Las dos curvas de pérdida" width="704" height="528" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la curva escalada cae en picado y se aplana; la otra baja rápido al principio (la dirección empinada) y después se arrastra (la plana).</p>
+    </div>
+    <div class="bloque-py" data-bloque="7" data-titulo="Volver a las unidades originales y comprobar con scikit-learn">
+      <p>Deshacemos el escalado con las fórmulas de 3.3 y comparamos con <code>LinearRegression</code> de scikit-learn, que calcula por mínimos cuadrados el modelo lineal con varias entradas. Como el clasificador de vecinos de <a href="../fase0/0-3-3.html">ia-0.3.3</a>, se entrena con <code>.fit(X, y)</code>; los pesos quedan en <code>coef_</code> y el sesgo en <code>intercept_</code>.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>from sklearn.linear_model import LinearRegression
+
+w_orig = w_z / desv_X                           # deshacer la división de cada columna
+b_orig = b_z - np.sum(w_z * media_X / desv_X)   # deshacer la resta de las medias
+modelo = LinearRegression().fit(X, y)           # mínimos cuadrados con varias entradas
+print('descenso de gradiente:', w_orig.round(4), round(b_orig, 4))
+print('LinearRegression:     ', modelo.coef_.round(4), round(modelo.intercept_, 4))
+print('¿coinciden?', np.allclose(w_orig, modelo.coef_), np.allclose(b_orig, modelo.intercept_))</code></pre>
+<pre class="salida">descenso de gradiente: [ 1.4169  8.7995 -0.6616] 46.8228
+LinearRegression:      [ 1.4169  8.7995 -0.6616] 46.8228
+¿coinciden? True True</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> idénticos: 1.4169 mil euros por m², 8.80 mil por habitación, $-0.66$ mil por año, y 46.82 de sesgo. No es exactamente la regla con la que inventamos los datos (1.5, 8, $-0.6$, 40): con 100 pisos y ruido, la estimación tiene error.</p>
+    </div>
+    <div class="bloque-py" data-bloque="8" data-titulo="Un conjunto real: la diabetes de 442 pacientes">
+      <p>Cargamos los datos reales. Por defecto, scikit-learn los da ya centrados y escalados; con <code>scaled=False</code> obtenemos las medidas originales. <code>datos.feature_names</code> son los nombres de las columnas. Según la documentación: <code>age</code> edad en años, <code>sex</code> sexo, <code>bmi</code> índice de masa corporal, <code>bp</code> presión arterial media, y seis análisis de sangre: <code>s1</code> colesterol total, <code>s2</code> lipoproteínas de baja densidad (LDL), <code>s3</code> de alta densidad (HDL), <code>s4</code> colesterol total / HDL, <code>s5</code> posiblemente el logaritmo de los triglicéridos, <code>s6</code> glucosa. El objetivo mide el avance de la enfermedad un año después.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>from sklearn.datasets import load_diabetes
+
+datos = load_diabetes(scaled=False)             # sin el escalado que trae por defecto
+Xd, yd = datos.data, datos.target               # formas: (442, 10) y (442,)
+print('columnas:', datos.feature_names)
+print('forma:', Xd.shape)
+print('mínimos:', Xd.min(axis=0).round(1))
+print('máximos:', Xd.max(axis=0).round(1))
+print('objetivo: de', yd.min(), 'a', yd.max())</code></pre>
+<pre class="salida">columnas: ['age', 'sex', 'bmi', 'bp', 's1', 's2', 's3', 's4', 's5', 's6']
+forma: (442, 10)
+mínimos: [19.   1.  18.  62.  97.  41.6 22.   2.   3.3 58. ]
+máximos: [ 79.    2.   42.2 133.  301.  242.4  99.    9.1   6.1 124. ]
+objetivo: de 25.0 a 346.0</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> 442 pacientes y 10 columnas con escalas dispares: el sexo toma solo dos valores (1 y 2), <code>s1</code> llega a 301. El objetivo va de 25 a 346.</p>
+    </div>
+    <div class="bloque-py" data-bloque="9" data-titulo="Diez características con el mismo bucle">
+      <p>Escalamos las diez columnas, entrenamos 1000 y 10000 épocas y comparamos con <code>LinearRegression</code>. Para simplificar, aquí usamos todos los pacientes; en <a href="1-1-4.html">ia-1.1.4</a> separaremos datos para evaluar.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>Zd = (Xd - Xd.mean(axis=0)) / Xd.std(axis=0)    # escalar las diez columnas
+for epocas in [1000, 10000]:
+    w_d, b_d, hist_d = entrenar(Zd, yd, 0.1, epocas)
+    print(f'{epocas} épocas: pérdida = {hist_d[-1]:.2f}')
+lr_d = LinearRegression().fit(Zd, yd)
+print(f'LinearRegression: pérdida = {np.mean((lr_d.predict(Zd) - yd) ** 2):.2f}')
+print('¿mismos pesos?', np.allclose(w_d, lr_d.coef_))
+for nombre, peso in zip(datos.feature_names, w_d):
+    print(f'{nombre:&gt;4}: {peso:7.2f}')</code></pre>
+<pre class="salida">1000 épocas: pérdida = 2860.42
+10000 épocas: pérdida = 2859.70
+LinearRegression: pérdida = 2859.70
+¿mismos pesos? True
+ age:   -0.48
+ sex:  -11.41
+ bmi:   24.73
+  bp:   15.43
+  s1:  -37.68
+  s2:   22.68
+  s3:    4.81
+  s4:    8.42
+  s5:   35.73
+  s6:    3.22</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> a las 1000 épocas la pérdida (2860.42) ya casi es la mínima (2859.70), y a las 10000 coincide con la de <code>LinearRegression</code>, pesos incluidos. Como todas las columnas están en la misma escala, el tamaño de cada peso indica cuánto mueve la predicción una desviación típica de esa medida: los mayores son los de <code>s1</code>, <code>s5</code>, <code>bmi</code> y <code>s2</code>.</p>
+    </div>
+    <div class="bloque-py" data-bloque="10" data-titulo="Una trayectoria curva y la característica t²">
+      <p>Inventamos 20 medidas de la altura de una pelota, con la fórmula del tiro parabólico ($h_0 = 1$ m, $v_0 = 12$ m/s, $\frac{1}{2}g = 4.905$) más un ruido de 0.3 m. Creamos la columna $t^2$, entrenamos y comparamos con <code>np.polyfit</code> de grado 2.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>t = np.linspace(0, 2.4, 20)                     # instantes, en segundos; forma: (20,)
+altura = np.round(1 + 12 * t - 4.905 * t ** 2 + rng.normal(0, 0.3, 20), 2)  # metros, con ruido
+
+F = np.column_stack([t, t ** 2])                # dos características: t y t²; forma: (20, 2)
+F_media, F_desv = F.mean(axis=0), F.std(axis=0)
+w_p, b_p, _ = entrenar((F - F_media) / F_desv, altura, 0.1, 5000)
+w_p_orig = w_p / F_desv
+b_p_orig = b_p - np.sum(w_p * F_media / F_desv)
+print('descenso de gradiente: b =', round(b_p_orig, 4), ' pesos de t y t²:', w_p_orig.round(4))
+print('np.polyfit grado 2:   ', np.polyfit(t, altura, 2).round(4))</code></pre>
+<pre class="salida">descenso de gradiente: b = 0.9044  pesos de t y t²: [12.1197 -4.9525]
+np.polyfit grado 2:    [-4.9525 12.1197  0.9044]</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> el mismo resultado: $\hat{h} = 0.9044 + 12.1197\,t - 4.9525\,t^2$. El peso de $t^2$ ($-4.95$) está muy cerca de $-\frac{1}{2}g = -4.905$: el modelo ha «descubierto» la gravedad a partir de 20 medidas con ruido.</p>
+    </div>
+    <div class="bloque-py" data-bloque="11" data-titulo="Grados 2, 5 y 15">
+      <p><code>np.polyval(coef, t)</code> evalúa un polinomio con los coeficientes que da <code>polyfit</code>. <code>zorder=3</code> dibuja los puntos por encima de las curvas y <code>plt.ylim</code> fija el rango vertical.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>t_fino = np.linspace(0, 2.4, 400)
+plt.scatter(t, altura, color='black', zorder=3, label='medidas')
+for grado in [2, 5, 15]:
+    coef = np.polyfit(t, altura, grado)         # mínimos cuadrados con t, t², …, t^grado
+    ecm_g = np.mean((np.polyval(coef, t) - altura) ** 2)
+    print(f'grado {grado:2}: ECM con estos puntos = {ecm_g:.4f}')
+    plt.plot(t_fino, np.polyval(coef, t_fino), label=f'grado {grado}')
+plt.ylim(-2, 11)
+plt.xlabel('tiempo (s)')
+plt.ylabel('altura (m)')
+plt.legend()
+plt.show()</code></pre>
+<pre class="salida">grado  2: ECM con estos puntos = 0.1103
+grado  5: ECM con estos puntos = 0.0939
+grado 15: ECM con estos puntos = 0.0484</pre>
+<figure class="salida-fig"><img src="../img/1-1-3-b11-1.png" alt="Gráfica que produce el bloque 11: Grados 2, 5 y 15" width="704" height="528" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> el ECM con estos puntos baja al subir el grado: 0.110, 0.094, 0.048. Pero la curva de grado 15 hace ondas entre los puntos y se dispara en los bordes. Ajusta mejor los puntos que ha visto y peor la física. Es el <strong>sobreajuste</strong>, el tema de <a href="1-1-4.html">ia-1.1.4</a>.</p>
+    </div>
+    <div class="caja aplicacion"><div class="caja-titulo">Cambia esto y observa</div><ul>
+      <li>En el bloque 5 usa tasa 0.5: sigue convergiendo. Con 0.56 ya diverge. El límite ahora es razonable, no 0.0001.</li>
+      <li>En el bloque 9 quita el escalado (<code>Zd = Xd</code>) y usa tasa 0.1: diverge. Busca una tasa que no lo haga y mira cuántas épocas necesita.</li>
+      <li>En el bloque 11 añade el grado 1: el ECM sube a más de 5. Una recta no puede seguir una parábola.</li>
+    </ul></div>
+  </section>
+
+  <section class="etapa" id="laboratorio" data-corto="Laboratorio"><h2>Laboratorio interactivo</h2>
+    <div class="lab" id="lab-escala">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 1</span><span class="lab-titulo">Escalar o no escalar</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-escala-lienzo"></div><div class="lab-panel" id="lab-escala-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> los 100 pisos del bloque 2 y 1000 épocas de descenso. La curva es $\log_{10}$ de la pérdida.</p><ul>
+        <li>Sin escalar y tasa 0.0001: pérdida final 311.4, como el bloque 4. Sube a 0.0002: diverge.</li>
+        <li>Escalado y tasa 0.1: 107.649, como el bloque 5. Prueba hasta qué tasa aguanta.</li>
+      </ul></div>
+    </div>
+    <div class="lab" id="lab-grado">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 2</span><span class="lab-titulo">El grado del polinomio</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-grado-lienzo"></div><div class="lab-panel" id="lab-grado-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> las 20 medidas de la pelota y el polinomio de mínimos cuadrados del grado elegido.</p><ul>
+        <li>Con grados 2, 5 y 15, el ECM coincide con el bloque 11.</li>
+        <li>Sube el grado de uno en uno: el ECM nunca sube, pero a partir de cierto grado la curva empieza a ondular. ¿Qué grado elegirías tú?</li>
+      </ul></div>
+    </div>
+  </section>
+
+  <section class="etapa" id="ejemplos" data-corto="Ejemplos"><h2>Ejemplos resueltos</h2>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 1 <span class="nombre">Directo: un gradiente con matrices</span></span></div>
+      <div class="enunciado"><p>Dos ejemplos con dos características, $X = \begin{pmatrix}1 & 0\\ 0 & 2\end{pmatrix}$, $\mathbf{y} = (3, 4)$. Con $\mathbf{w} = (1, 1)$ y $b = 0$, calcula el gradiente de los pesos.</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> Predicciones, errores y $\frac{2}{n}X^T(\hat{\mathbf{y}} - \mathbf{y})$.</p></div>
+        <div class="paso"><p>$X\mathbf{w} = (1, 2)$. Errores: $(1 - 3, 2 - 4) = (-2, -2)$.</p></div>
+        <div class="paso"><p>$X^T = X$ aquí (es simétrica). $X^T(-2, -2) = (-2, -4)$; por $2/2 = 1$. <span class="resultado">$\nabla_{\mathbf{w}} L = (-2, -4)$</span></p></div>
+        <div class="paso"><p><strong>Comentario.</strong> El segundo peso tiene el doble de gradiente porque su característica vale el doble: es el efecto de escala en miniatura.</p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 2 <span class="nombre">Aplicado: leer el modelo de los pisos</span></span></div>
+      <div class="enunciado"><p>Con el modelo del bloque 7 (pesos $1.4169$, $8.7995$, $-0.6616$ y sesgo $46.8228$), ¿cuánto vale un piso de 80 m², 3 habitaciones y 20 años? ¿Y si tuviera 30 años?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p>$1.4169 \cdot 80 + 8.7995 \cdot 3 - 0.6616 \cdot 20 + 46.8228 = 113.352 + 26.399 - 13.232 + 46.823 = 173.34$.</p></div>
+        <div class="paso"><p>Diez años más restan $10 \cdot 0.6616 = 6.62$. <span class="resultado">173.3 y 166.7 mil euros</span></p></div>
+        <div class="paso"><p><strong>Comentario.</strong> Cada peso se lee «con las demás características fijas». Para leer los pesos así hay que pasarlos a unidades originales: los pesos escalados dicen otra cosa (cuánto mueve una desviación típica).</p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 3 <span class="nombre">Al límite: extrapolar con un polinomio</span></span></div>
+      <div class="enunciado"><p>Con la parábola del bloque 10, ¿a qué altura estaría la pelota en $t = 2.6$ s, fuera del rango medido (0 a 2.4 s)? ¿Qué diría un polinomio de grado 15?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p>Grado 2: $0.9044 + 12.1197 \cdot 2.6 - 4.9525 \cdot 2.6^2 = 0.9044 + 31.511 - 33.479 = -1.06$ m: ya habría tocado el suelo, algo razonable.</p></div>
+        <div class="paso"><p>Grado 15: <code>np.polyval(np.polyfit(t, altura, 15), 2.6)</code> da unos 815 m (pruébalo). <span class="resultado">Grado 2: $\approx -1.06$ m; grado 15: un disparate</span></p></div>
+        <div class="paso"><p><strong>Comentario.</strong> Fuera de los datos, el polinomio alto no tiene nada que lo sujete. El grado 2 acierta porque coincide con la física.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="etapa" id="errores" data-corto="Errores"><h2>Errores frecuentes y cómo depurarlos</h2>
+    <div class="tabla-scroll"><table class="tabla-datos tabla-errores"><thead><tr><th>Síntoma</th><th>Causa probable</th><th>Cómo comprobarlo</th><th>Arreglo</th></tr></thead><tbody>
+      <tr><td><code>ValueError: matmul: Input operand 1 has a mismatch in its core dimension 0…</code></td><td>El vector de pesos no tiene una componente por columna de <code>X</code></td><td><code>print(X.shape, w.shape)</code></td><td><code>w = np.zeros(X.shape[1])</code></td></tr>
+      <tr><td>Pérdida <code>nan</code> con una tasa que funcionaba en ia-1.1.2</td><td>Características sin escalar, con valores grandes</td><td><code>X.std(axis=0)</code>: desviaciones muy distintas</td><td>Normalizar cada columna</td></tr>
+      <tr><td>Los pesos aprendidos no coinciden con <code>LinearRegression</code> sobre <code>X</code></td><td>Se comparan pesos escalados con pesos en unidades originales</td><td>Dividir los pesos escalados por <code>desv_X</code></td><td>Deshacer el escalado (apartado 3.3)</td></tr>
+      <tr><td>Media y desviación distintas en entrenamiento y prueba</td><td>Se normalizó cada parte con sus propias estadísticas, o todo junto (fuga)</td><td>Ver de dónde salen <code>media_X</code> y <code>desv_X</code></td><td>Calcularlas solo con el entrenamiento y aplicarlas a todo (<a href="../fase0/0-3-2.html">ia-0.3.2</a>)</td></tr>
+      <tr><td>El polinomio de grado alto da valores absurdos entre puntos o fuera</td><td>Sobreajuste: demasiados parámetros para los datos</td><td>Dibujar la curva en una malla fina</td><td>Bajar el grado o regularizar (<a href="1-1-4.html">ia-1.1.4</a>)</td></tr>
+    </tbody></table></div>
+  </section>
+
+  <section class="etapa" id="ejercicios" data-corto="Ejercicios"><h2>Ejercicios</h2>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 1</span><span class="nivel nivel-1">básico</span></div>
+      <p>Con $\mathbf{w} = (2, -1, 0.5)$ y $b = 3$, ¿qué predice el modelo para la fila $(4, 6, 10)$?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Producto escalar más sesgo.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="10" data-tol="0.001" data-etiqueta="$\hat{y}=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$8 - 6 + 5 + 3 = 10$.</p></div>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 2</span><span class="nivel nivel-1">básico</span></div>
+      <p>$X$ tiene forma $(500, 8)$. ¿Cuántos parámetros tiene el modelo lineal múltiple (pesos más sesgo)?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Un peso por columna.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="9" data-tol="0.001" data-etiqueta="parámetros $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>8 pesos y 1 sesgo: 9.</p></div>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 3</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Normaliza el valor 100 de una columna $(60, 80, 100)$ (usa la desviación típica de la población, como <code>np.std</code>).</p>
+      <details class="pista"><summary>Pista</summary><div><p>$\mu = 80$, $\sigma = \sqrt{800/3}$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="20/sqrt(800/3)" data-tol="0.001" data-etiqueta="$z=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$z = 20/16.33 = 1.2247$.</p></div>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 4</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Completa la línea del gradiente de los pesos dentro de <code>gradiente</code>, usando <code>X</code>, <code>error</code> e <code>y</code>.</p>
+      <pre class="codigo" data-lenguaje="python"><code>error = X @ w + b - y
+d_w = ...</code></pre>
+      <details class="pista"><summary>Pista</summary><div><p>Transpuesta de $X$ por los errores, por $2/n$.</p></div></details>
+      <div class="comprobar" data-tipo="texto" data-respuesta="2 * X.T @ error / len(y)" data-aceptar="2 * X.T @ error / len(y)|2*X.T@error/len(y)|2 * X.T @ error / y.shape[0]|X.T @ error * 2 / len(y)|2 / len(y) * X.T @ error" data-etiqueta="d_w ="></div>
+      <details class="solucion"><summary>Solución</summary><div><p><code>d_w = 2 * X.T @ error / len(y)</code>.</p></div>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 5</span><span class="nivel nivel-3">avanzado</span></div>
+      <p>Abierto. Con la parábola del bloque 10 ($\hat{h} = 0.9044 + 12.1197\,t - 4.9525\,t^2$), ¿en qué instante alcanza la pelota su altura máxima? Después prueba en el Lab 2 cómo cambia la forma de la curva con el grado.</p>
+      <details class="pista"><summary>Pista</summary><div><p>La derivada (<a href="../fase0/0-2-3.html">ia-0.2.3</a>) es $12.1197 - 2 \cdot 4.9525\,t$; iguálala a 0.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="12.1197/(2*4.9525)" data-tol="0.002" data-etiqueta="$t=$" data-unidad="s"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$t = 12.1197/9.905 \approx 1.224$ s. Con la regla verdadera sería $12/9.81 \approx 1.223$ s.</p></div>
+    </div>
+  </section>
+
+  <section class="etapa" id="evaluacion" data-corto="Cuestionario"><h2>Cuestionario</h2>
+    <p>Con un 70 % la clase queda aprobada.</p>
+    <div class="quiz" data-quiz="ia-1.1.3"></div>
+  </section>
+
+  <section id="resumen"><h2>Resumen y siguiente paso</h2>
+    <ul>
+      <li>Con $d$ características, el modelo lineal es $\hat{\mathbf{y}} = X\mathbf{w} + b$: un peso por columna.</li>
+      <li>El gradiente de los pesos es $\frac{2}{n}X^T(\hat{\mathbf{y}} - \mathbf{y})$, y el bucle de entrenamiento no cambia.</li>
+      <li>Sin escalar, una sola tasa no sirve para todas las características; normalizar arregla el valle.</li>
+      <li>Creando columnas como $t^2$, un modelo lineal ajusta curvas: es la regresión polinómica.</li>
+      <li>Más grado ajusta mejor los puntos vistos, pero puede hacer disparates entre ellos y fuera.</li>
+    </ul>
+    <div class="caja definicion"><div class="caja-titulo">Chuleta</div>
+      <p>$\hat{\mathbf{y}} = X\mathbf{w} + b$ · $\nabla_{\mathbf{w}} L = \frac{2}{n}X^T(\hat{\mathbf{y}} - \mathbf{y})$ · $z = (x - \mu)/\sigma$ · peso original $= w_j/\sigma_j$</p>
+      <p><code>X @ w + b</code> · <code>2 * X.T @ error / len(y)</code> · <code>(X - X.mean(axis=0)) / X.std(axis=0)</code> · <code>LinearRegression().fit(X, y)</code> · <code>np.column_stack([t, t ** 2])</code></p></div>
+    <p><strong>Volvemos al problema inicial:</strong> con las diez medidas escaladas, el descenso de gradiente da el mismo modelo que <code>LinearRegression</code>, con un ECM de 2859.70 sobre los 442 pacientes. Las medidas que más mueven la predicción son <code>s1</code>, <code>s5</code>, <code>bmi</code> y <code>s2</code>. Falta saber cómo funcionaría con pacientes nuevos.</p>
+    <p><strong>Lo que viene:</strong> en <a href="1-1-4.html">ia-1.1.4</a> mediremos el error con datos que el modelo no ha visto, domaremos el polinomio de grado 15 con la regularización y elegiremos hiperparámetros con la validación cruzada.</p>
+  </section>
+
+  <section id="fuentes"><h2>Fuentes</h2>
+    <ul class="referencias">
+      <li><a href="https://scikit-learn.org/stable/datasets/toy_dataset.html" target="_blank" rel="noopener">scikit-learn: Toy datasets, Diabetes dataset</a> (en inglés) — 442 pacientes, diez características y qué mide cada una, el objetivo un año después, el escalado por defecto y la referencia a Efron, Hastie, Johnstone y Tibshirani (2004).</li>
+      <li><a href="https://scikit-learn.org/stable/modules/generated/sklearn.datasets.load_diabetes.html" target="_blank" rel="noopener">scikit-learn: load_diabetes</a> (en inglés) — el parámetro <code>scaled</code> y los datos sin escalar.</li>
+      <li><a href="https://scikit-learn.org/stable/modules/generated/sklearn.linear_model.LinearRegression.html" target="_blank" rel="noopener">scikit-learn: LinearRegression</a> (en inglés) — mínimos cuadrados con varias entradas, <code>coef_</code> e <code>intercept_</code>.</li>
+      <li><a href="https://es.wikipedia.org/wiki/Regresión_lineal" target="_blank" rel="noopener">Wikipedia: Regresión lineal</a> — la regresión lineal múltiple y su forma matricial.</li>
+      <li><a href="https://en.wikipedia.org/wiki/Polynomial_regression" target="_blank" rel="noopener">Wikipedia: Polynomial regression</a> (en inglés) — la regresión polinómica como caso particular de la lineal múltiple.</li>
+      <li><a href="https://es.wikipedia.org/wiki/Tiro_parabólico" target="_blank" rel="noopener">Wikipedia: Tiro parabólico</a> — la altura $h_0 + v_0 t - \frac{1}{2}g t^2$, $g = 9.81$ m/s² y que el modelo ideal desprecia el rozamiento.</li>
+      <li><a href="https://numpy.org/doc/stable/reference/generated/numpy.polyval.html" target="_blank" rel="noopener">NumPy: numpy.polyval</a> y <a href="https://numpy.org/doc/stable/reference/generated/numpy.clip.html" target="_blank" rel="noopener">numpy.clip</a> (en inglés) — evaluar un polinomio y recortar valores.</li>
+    </ul>
+  </section>
+</article>
+</main>
+<script>
+Curso.alCargar(function () {
+  'use strict';
+  const M = [91, 135, 54, 135, 71, 82, 123, 81, 95, 43, 115, 94, 73, 119, 70, 85, 53, 80, 60, 66, 115, 68, 89, 138, 136, 112, 94, 68, 56, 137, 92, 52, 102, 118, 101, 132, 44, 93, 86, 46, 104, 125, 99, 66, 124, 91, 91, 115, 55, 122, 108, 119, 59, 120, 59, 48, 126, 126, 128, 87, 67, 41, 105, 112, 124, 68, 62, 104, 121, 136, 55, 88, 129, 82, 99, 42, 107, 132, 123, 129, 106, 65, 117, 61, 123, 46, 123, 56, 78, 72, 109, 58, 80, 41, 66, 82, 51, 103, 78, 113];
+  const H = [3, 4, 2, 4, 3, 4, 4, 2, 2, 3, 4, 3, 3, 4, 3, 3, 2, 2, 2, 1, 4, 3, 2, 3, 5, 6, 2, 1, 2, 4, 3, 1, 4, 4, 4, 4, 1, 3, 2, 2, 3, 3, 4, 2, 4, 3, 3, 4, 2, 4, 3, 5, 2, 3, 1, 1, 5, 3, 4, 1, 2, 2, 3, 3, 4, 3, 3, 5, 4, 4, 2, 3, 4, 3, 3, 1, 4, 4, 3, 5, 4, 3, 4, 1, 6, 2, 3, 1, 3, 1, 4, 2, 4, 2, 1, 3, 1, 4, 3, 4];
+  const A = [36, 52, 44, 36, 17, 47, 15, 5, 58, 32, 46, 32, 37, 2, 11, 40, 34, 10, 57, 9, 31, 9, 43, 17, 8, 3, 10, 12, 32, 27, 57, 57, 48, 40, 51, 56, 1, 7, 22, 6, 36, 16, 16, 17, 6, 44, 39, 36, 2, 26, 41, 9, 23, 1, 5, 13, 25, 28, 53, 19, 1, 50, 4, 6, 58, 45, 20, 8, 23, 20, 52, 25, 5, 56, 37, 7, 7, 28, 6, 38, 37, 2, 48, 47, 55, 40, 42, 10, 1, 4, 58, 39, 57, 21, 45, 4, 10, 17, 33, 33];
+  const P = [200.3, 239.6, 103.5, 251.0, 154.5, 158.4, 249.2, 171.0, 181.0, 109.3, 220.8, 197.2, 147.7, 266.5, 154.8, 157.8, 110.7, 168.6, 95.0, 141.2, 205.9, 177.3, 162.7, 253.1, 268.3, 249.6, 188.3, 130.3, 109.8, 259.1, 161.6, 103.1, 209.9, 225.2, 198.6, 220.4, 121.0, 198.9, 177.6, 140.6, 171.0, 245.0, 197.7, 151.9, 238.6, 168.2, 179.5, 230.3, 138.2, 229.9, 194.8, 263.7, 130.6, 223.2, 143.6, 117.2, 264.5, 232.2, 242.1, 154.4, 162.7, 81.6, 227.2, 240.5, 214.4, 138.4, 145.5, 245.5, 248.2, 249.4, 112.8, 189.9, 288.0, 133.3, 183.9, 122.8, 212.0, 238.8, 251.1, 262.9, 200.8, 166.8, 220.1, 129.5, 239.5, 112.9, 212.5, 123.8, 179.2, 167.3, 207.7, 110.6, 166.0, 114.1, 118.7, 181.5, 116.2, 196.0, 163.5, 224.5];
+  const T = []; for (let i = 0; i < 20; i++) T.push(2.4 * i / 19);
+  const ALT = [0.74, 2.66, 3.31, 4.68, 5.67, 7.22, 6.8, 7.94, 8.4, 8.42, 8.69, 7.9, 7.24, 7.71, 6.52, 6.03, 4.86, 4.47, 3.19, 1.33];
+
+  (function () { // figura de la sección 2
+    const aport = [[120, 30, -10], [90, 20, -17.5], [150, 40, -2.5]];
+    const p = new Viz.Plot2D('#fig-aportaciones', { xmin: 0.3, xmax: 3.7, ymin: -30, ymax: 160, height: 240, xlabel: 'piso', ylabel: 'miles de euros', xticks: 1 });
+    p.draw = function (q) {
+      for (let k = 0; k < 3; k++) q.bars([1 + (k - 1) * 0.22, 2 + (k - 1) * 0.22, 3 + (k - 1) * 0.22], aport.map(function (a) { return a[k]; }), 0.2, { color: k });
+      q.hline(20, { color: 'gris', dash: true, width: 1 });
+      q.legend([{ label: 'metros', color: 0 }, { label: 'habitaciones', color: 1 }, { label: 'antigüedad', color: 2 }, { label: 'sesgo 20', color: 'gris', dash: true }]);
+    };
+  })();
+
+  (function () { // Lab 1
+    const n = M.length, cols = [M, H, A];
+    const mu = cols.map(function (c) { return c.reduce(function (s, v) { return s + v; }, 0) / n; });
+    const sd = cols.map(function (c, j) { return Math.sqrt(c.reduce(function (s, v) { return s + (v - mu[j]) * (v - mu[j]); }, 0) / n); });
+    let escalar = false, logTasa = -4, hist = [], final = 0;
+    function entrenar() {
+      const tasa = Math.pow(10, logTasa);
+      const X = []; for (let i = 0; i < n; i++) X.push([0, 1, 2].map(function (j) { return escalar ? (cols[j][i] - mu[j]) / sd[j] : cols[j][i]; }));
+      let w = [0, 0, 0], b = 0; hist = [];
+      for (let ep = 0; ep <= 1000; ep++) {
+        let L = 0; const gw = [0, 0, 0]; let gb = 0;
+        for (let i = 0; i < n; i++) { const e = X[i][0] * w[0] + X[i][1] * w[1] + X[i][2] * w[2] + b - P[i]; L += e * e; for (let j = 0; j < 3; j++) gw[j] += 2 * e * X[i][j]; gb += 2 * e; }
+        L /= n; hist.push(L);
+        if (!isFinite(L)) break;
+        if (ep === 1000) break;
+        for (let j = 0; j < 3; j++) w[j] -= tasa * gw[j] / n; b -= tasa * gb / n;
+      }
+      final = hist[hist.length - 1];
+    }
+    const p = new Viz.Plot2D('#lab-escala-lienzo', { xmin: 0, xmax: 1000, ymin: 1.5, ymax: 5, height: 300, xlabel: 'época', ylabel: 'log₁₀ pérdida' });
+    const panel = Viz.panel('#lab-escala-panel');
+    panel.checkbox({ label: 'Escalar las características', value: escalar, onChange: function (v) { escalar = v; pintar(); } });
+    panel.slider({ label: '$\\log_{10}$ de la tasa', min: -6, max: 0.5, step: 0.05, value: logTasa, onInput: function (v) { logTasa = v; pintar(); } });
+    const lec = panel.readouts([['t', 'Tasa'], ['l', 'Pérdida tras 1000 épocas']]);
+    function pintar() {
+      entrenar();
+      lec.set('t', Curso.fmt(Math.pow(10, logTasa), 3));
+      lec.set('l', isFinite(final) ? Curso.fmt(final, 6) : 'diverge');
+      p.redraw();
+    }
+    p.draw = function (q) {
+      const pts = [];
+      for (let k = 0; k < hist.length; k++) { if (!isFinite(hist[k])) break; pts.push([k, Math.max(1.5, Math.min(5.2, Math.log10(hist[k])))]); }
+      if (pts.length > 1) q.path(pts, { color: escalar ? 1 : 0, width: 2 });
+      q.hline(Math.log10(107.649), { color: 'gris', dash: true, width: 1 });
+    };
+    pintar();
+  })();
+
+  (function () { // Lab 2: polinomio por mínimos cuadrados (QR de Householder)
+    function ajustar(grado) {
+      const n = T.length, m = grado + 1;
+      const A = [], y = ALT.slice();
+      for (let i = 0; i < n; i++) { const u = (T[i] - 1.2) / 1.2, fila = []; for (let k = 0; k < m; k++) fila.push(Math.pow(u, k)); A.push(fila); }
+      for (let k = 0; k < m; k++) {
+        let nrm = 0; for (let i = k; i < n; i++) nrm += A[i][k] * A[i][k]; nrm = Math.sqrt(nrm);
+        const alfa = A[k][k] > 0 ? -nrm : nrm; const v = []; for (let i = 0; i < n; i++) v.push(i < k ? 0 : A[i][k]); v[k] -= alfa;
+        let vv = 0; for (let i = k; i < n; i++) vv += v[i] * v[i]; if (vv === 0) continue;
+        for (let j = k; j < m; j++) { let s = 0; for (let i = k; i < n; i++) s += v[i] * A[i][j]; s = 2 * s / vv; for (let i = k; i < n; i++) A[i][j] -= s * v[i]; }
+        let s = 0; for (let i = k; i < n; i++) s += v[i] * y[i]; s = 2 * s / vv; for (let i = k; i < n; i++) y[i] -= s * v[i];
+      }
+      const c = new Array(m).fill(0);
+      for (let k = m - 1; k >= 0; k--) { let s = y[k]; for (let j = k + 1; j < m; j++) s -= A[k][j] * c[j]; c[k] = s / A[k][k]; }
+      return function (t) { const u = (t - 1.2) / 1.2; let r = 0; for (let k = m - 1; k >= 0; k--) r = r * u + c[k]; return r; };
+    }
+    let grado = 2, f = ajustar(2);
+    const p = new Viz.Plot2D('#lab-grado-lienzo', { xmin: 0, xmax: 2.4, ymin: -2, ymax: 11, height: 300, xlabel: 'tiempo (s)', ylabel: 'altura (m)' });
+    const panel = Viz.panel('#lab-grado-panel');
+    panel.slider({ label: 'Grado del polinomio', min: 1, max: 15, step: 1, value: grado, onInput: function (v) { grado = v; f = ajustar(v); pintar(); } });
+    const lec = panel.readouts([['g', 'Parámetros'], ['e', 'ECM con los 20 puntos']]);
+    function pintar() {
+      let s = 0; for (let i = 0; i < T.length; i++) { const e = f(T[i]) - ALT[i]; s += e * e; }
+      lec.set('g', String(grado + 1)); lec.set('e', Curso.fmt(s / T.length, 4));
+      p.redraw();
+    }
+    p.draw = function (q) {
+      q.fn(f, { color: 'rojo', width: 2.5, samples: 400 });
+      for (let i = 0; i < T.length; i++) q.point(T[i], ALT[i], { r: 4, color: 0 });
+    };
+    pintar();
+  })();
+});
+</script>
+</body>
+</html>

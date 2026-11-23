@@ -1,0 +1,522 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ia-1.1.1 Regresión lineal: la recta que mejor se ajusta · Redes neuronales e IA</title>
+<link rel="stylesheet" href="../../assets/css/curso.css">
+<script src="../../assets/js/cursos/ia-data.js"></script>
+<script src="../../assets/js/core.js"></script>
+<script src="../../assets/js/num.js"></script>
+<script src="../../assets/js/viz.js"></script>
+<script src="../../assets/js/quiz.js"></script>
+<script src="../../assets/quiz/ia/1-1-1.js"></script>
+</head>
+<body data-id="ia-1.1.1" data-root="../..">
+<main class="contenido">
+<article class="ancho leccion">
+  <header class="leccion-cabecera">
+    <h1>Regresión lineal: la recta que mejor se ajusta</h1>
+    <p class="subtitulo">En una frase: predecir un número a partir de otro trazando, entre los datos, la recta que menos se equivoca.</p>
+    <div class="chips"><span class="chip">⏱ 3–4 h</span><span class="chip">Nivel: inicial</span><span class="chip">Necesitas: <a href="../fase0/0-2-2.html">ia-0.2.2</a> (la función lineal), <a href="../fase0/0-2-4.html">ia-0.2.4</a> (derivadas parciales), <a href="../fase0/0-3-1.html">ia-0.3.1</a> (qué es un modelo)</span></div>
+  </header>
+  <section class="objetivos"><h2>Al terminar sabrás</h2><ul>
+    <li>Explicar qué hacen los dos parámetros de la recta $\hat{y} = w\,x + b$ y qué significa que una recta sea «mejor» que otra.</li>
+    <li>Calcular a mano el error de cada punto y el error cuadrático medio de una recta.</li>
+    <li>Obtener la recta óptima con la fórmula de mínimos cuadrados y entender de dónde sale.</li>
+    <li>Programar todo con NumPy y comprobarlo con <code>np.polyfit</code>.</li>
+    <li>Reconocer cuándo la recta engaña: valores atípicos y predicciones fuera del rango de los datos.</li>
+  </ul></section>
+
+  <section class="etapa" id="para-que" data-corto="¿Para qué?"><h2>¿Para qué sirve?</h2>
+    <p>Quieres vender tu piso, que tiene <strong>80 m²</strong>, y no sabes qué precio pedir. Una amiga que trabaja en una inmobiliaria te pasa una lista con 50 pisos de la zona: la superficie de cada uno y el precio al que se vendió. Mirando la lista ves que los pisos grandes suelen ser más caros, pero ninguno mide exactamente 80 m², y entre los que se acercan los precios bailan bastante.</p>
+    <p>¿Cómo sacas de esos 50 números un único precio razonable para tu piso? Y, sobre todo, ¿cómo lo haces de forma que otra persona, con la misma lista, llegue al mismo número? Esta clase responde a esa pregunta con la herramienta más antigua y más usada del aprendizaje automático: la <strong>regresión lineal</strong>. Al final de la clase tendrás el precio.</p>
+    <p>Los 50 pisos de esta clase son <strong>datos inventados</strong>: los genera el código del apartado 4 con una semilla fija, para que obtengas exactamente los mismos números. Están construidos para parecerse a una lista real (más metros, más precio, con bastante dispersión), pero no corresponden a ninguna ciudad.</p>
+  </section>
+
+  <section class="etapa" id="idea" data-corto="La idea"><h2>La idea, sin fórmulas</h2>
+    <p>Imagina los pisos dibujados como puntos en una hoja: la superficie en horizontal y el precio en vertical. Ahora coge una regla y colócala sobre la nube de puntos de forma que pase «por el medio». Con la regla puesta, predecir es fácil: buscas los 80 m² en el eje horizontal, subes hasta la regla y lees el precio en el eje vertical.</p>
+    <p>El problema es que cada persona colocaría la regla de una manera un poco distinta. Para ponernos de acuerdo necesitamos una <strong>nota</strong> que diga lo bien o lo mal colocada que está una regla. La idea es medir, para cada piso, cuánto se equivoca la regla (la distancia vertical entre el punto y la recta), juntar todas esas equivocaciones en un solo número y quedarnos con la regla que lo hace más pequeño.</p>
+
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Regresión</span></div>
+      <p><strong>Qué es:</strong> un problema en el que el modelo tiene que predecir un <em>número</em> (un precio, una temperatura, una nota), y no una categoría como «spam» o «no spam». <strong>Ejemplo:</strong> predecir el precio de un piso a partir de sus metros. <strong>Por qué importa aquí:</strong> todo este módulo trata de regresión; la clasificación llega en el módulo <a href="1-2-1.html">ia-1.2</a>.</p></div>
+
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Parámetro</span></div>
+      <p><strong>Qué es:</strong> un número interno del modelo que se elige mirando los datos. <strong>Ejemplo:</strong> en una recta hay dos, la inclinación y la altura; cambiar cualquiera de ellos mueve la recta. <strong>Por qué importa aquí:</strong> «entrenar» un modelo consiste en buscar los valores de sus parámetros que mejor encajan con los datos. Recuerda de <a href="../fase0/0-3-3.html">ia-0.3.3</a> que los números que eliges tú antes de entrenar (como la $k$ de los vecinos) se llaman <em>hiperparámetros</em>; los parámetros, en cambio, los decide el entrenamiento.</p></div>
+
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Residuo o error de un punto</span></div>
+      <p><strong>Qué es:</strong> la diferencia entre el valor real y el que predice el modelo: real menos predicho. <strong>Ejemplo:</strong> si un piso costó 150 mil euros y la recta dice 140, el error es $150 - 140 = +10$; si la recta dijera 160, sería $-10$. <strong>Por qué importa aquí:</strong> es la materia prima con la que se construye la nota de la recta.</p></div>
+
+    <h3>Un ejemplo diminuto, a mano</h3>
+    <p>Para ver el mecanismo entero usaremos solo <strong>cuatro pisos</strong> (también inventados):</p>
+    <div class="tabla-scroll"><table class="tabla-datos"><thead><tr><th>Piso</th><th>Superficie $x$ (m²)</th><th>Precio $y$ (miles de euros)</th></tr></thead><tbody>
+      <tr><td>1</td><td>40</td><td>110</td></tr><tr><td>2</td><td>60</td><td>150</td></tr><tr><td>3</td><td>80</td><td>160</td></tr><tr><td>4</td><td>100</td><td>200</td></tr>
+    </tbody></table></div>
+    <p>Probamos tres rectas «a ojo». La recta A dice «el precio es el doble de los metros»; la B, «100 mil euros más mil por metro»; la C, «50 mil euros más 1.5 mil por metro». La figura las dibuja sobre los cuatro puntos.</p>
+    <figure class="figura"><div id="fig-tres-rectas"></div><figcaption>Los cuatro pisos (puntos) y las tres rectas probadas a ojo: A (precio = 2·metros), B (100 + 1·metros) y C (50 + 1.5·metros).</figcaption></figure>
+    <p>Calculamos lo que predice cada recta y el error de cada piso (real menos predicho):</p>
+    <div class="tabla-scroll"><table class="tabla-datos"><thead><tr><th>Piso</th><th>Real</th><th>A predice</th><th>Error A</th><th>B predice</th><th>Error B</th><th>C predice</th><th>Error C</th></tr></thead><tbody>
+      <tr><td>1 (40 m²)</td><td>110</td><td>80</td><td>+30</td><td>140</td><td>−30</td><td>110</td><td>0</td></tr>
+      <tr><td>2 (60 m²)</td><td>150</td><td>120</td><td>+30</td><td>160</td><td>−10</td><td>140</td><td>+10</td></tr>
+      <tr><td>3 (80 m²)</td><td>160</td><td>160</td><td>0</td><td>180</td><td>−20</td><td>170</td><td>−10</td></tr>
+      <tr><td>4 (100 m²)</td><td>200</td><td>200</td><td>0</td><td>200</td><td>0</td><td>200</td><td>0</td></tr>
+    </tbody></table></div>
+    <p>¿Cómo juntamos los cuatro errores en una nota? Sumarlos tal cual no sirve: en la recta C, el +10 y el −10 se anulan y la suma da 0, como si la recta fuera perfecta. Por eso cada error se <strong>eleva al cuadrado</strong> (así todos son positivos y los grandes pesan más) y se hace la media:</p>
+    <ul>
+      <li>Recta A: $(30^2 + 30^2 + 0^2 + 0^2)/4 = (900 + 900)/4 = 450$.</li>
+      <li>Recta B: $(30^2 + 10^2 + 20^2 + 0^2)/4 = (900 + 100 + 400)/4 = 350$.</li>
+      <li>Recta C: $(0^2 + 10^2 + 10^2 + 0^2)/4 = 200/4 = 50$.</li>
+    </ul>
+    <p>La C es, con diferencia, la mejor de las tres. Pero ¿hay alguna mejor todavía? Sí: en el apartado 3.4 veremos que la recta óptima para estos cuatro puntos es «57 mil euros más 1.4 mil por metro», con una nota de 45. Ninguna recta puede bajar de ahí.</p>
+  </section>
+
+  <section class="etapa" id="paso-a-paso" data-corto="Paso a paso"><h2>Paso a paso</h2>
+    <h3 id="s31">3.1 El modelo: una recta con dos parámetros</h3>
+    <p><strong>La pregunta:</strong> ¿cómo se escribe «una regla colocada sobre los puntos» con números? Ya conoces la función lineal de <a href="../fase0/0-2-2.html">ia-0.2.2</a>: una recta con una pendiente y una ordenada en el origen. Aquí la usamos como <em>modelo</em> (recuerda de <a href="../fase0/0-3-1.html">ia-0.3.1</a>: una función que convierte una entrada en una predicción) y cambiamos los nombres a los que usa todo el aprendizaje automático.</p>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">El sombrero de ŷ</span></div>
+      <p><strong>Qué es:</strong> una marca que distingue lo predicho de lo real. $y$ es el precio real de un piso; $\hat{y}$ («y sombrero») es el que predice el modelo. <strong>Ejemplo:</strong> para el piso 2, $y = 150$ y la recta C da $\hat{y} = 140$. <strong>Por qué importa aquí:</strong> el error de un punto es simplemente $y - \hat{y}$.</p></div>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Modelo de regresión lineal simple</span></div>
+      <div class="ff-formula">$$\hat{y} = w\,x + b$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>La predicción de una recta: toma una entrada $x$ y devuelve un número $\hat{y}$. «Simple» quiere decir que hay una sola entrada.</dd>
+        <dt>Cada símbolo</dt><dd>$x$ es la entrada (la superficie, en m²); $\hat{y}$ es la predicción (el precio, en miles de euros); $w$ es el <em>peso</em> o pendiente: cuánto sube la predicción por cada unidad de $x$ (aquí, miles de euros por m²); $b$ es el <em>sesgo</em> u ordenada en el origen: la predicción cuando $x = 0$ (en miles de euros). $w$ y $b$ son los dos parámetros.</dd>
+        <dt>Cómo trabaja</dt><dd>Con $w = 1.5$ y $b = 50$ (la recta C), un piso de 60 m² recibe $\hat{y} = 1.5 \cdot 60 + 50 = 90 + 50 = 140$. Si $w = 0$, la recta es horizontal y predice $b$ para todos los pisos, sin mirar los metros. Si $w$ crece, la recta se inclina más; si $b$ crece, la recta entera sube sin cambiar su inclinación.</dd>
+        <dt>En Python</dt><dd><code>prediccion = w * x + b</code> (con <code>x</code> un array de NumPy, predice todos los pisos a la vez)</dd>
+        <dt>Para qué la usamos aquí</dt><dd>Es el modelo que vamos a entrenar: buscaremos los $w$ y $b$ que mejor describen los 50 pisos.</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Regresión_lineal" target="_blank" rel="noopener">Regresión lineal en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <p>Los nombres «peso» y «sesgo» parecen raros para una pendiente y una altura, pero son los que verás en las redes neuronales de la Fase 2: cada neurona hace exactamente esta cuenta, $w\,x + b$, con muchas entradas a la vez.</p>
+    <p><strong>Cálculo a mano.</strong> Con la recta B ($w = 1$, $b = 100$), el piso 3 (80 m²) recibe $\hat{y} = 1 \cdot 80 + 100 = 180$, y su error es $160 - 180 = -20$, como en la tabla.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: con $w = 2$ y $b = 10$, ¿qué precio predice la recta para 70 m²?</summary><div><p>$\hat{y} = 2 \cdot 70 + 10 = 150$ mil euros.</p></div></details>
+
+    <h3 id="s32">3.2 Una nota para la recta: el error cuadrático medio</h3>
+    <p><strong>La pregunta:</strong> ¿cómo convertimos «lo bien que encaja una recta» en un número? Acabamos de hacerlo en el ejemplo: errores, al cuadrado, media. Antes de escribirlo como fórmula necesitamos un símbolo.</p>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">El sumatorio Σ</span></div>
+      <p><strong>Qué es:</strong> la letra griega sigma mayúscula, $\Sigma$, que significa «suma todos estos términos». $\sum_{i=1}^{n} a_i$ se lee «suma de $a_i$ para $i$ desde 1 hasta $n$», es decir, $a_1 + a_2 + \dots + a_n$. <strong>Ejemplo:</strong> si $a = (3, 5, 2)$, $\sum_{i=1}^{3} a_i = 3 + 5 + 2 = 10$. <strong>Por qué importa aquí:</strong> todas las fórmulas de la clase suman algo sobre los $n$ puntos. En NumPy, $\sum$ es <code>np.sum</code>, y $\frac{1}{n}\sum$ es <code>np.mean</code>.</p></div>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Error cuadrático medio (ECM)</span></div>
+      <div class="ff-formula">$$\text{ECM}(w, b) = \frac{1}{n}\sum_{i=1}^{n}\left(y_i - \hat{y}_i\right)^2 = \frac{1}{n}\sum_{i=1}^{n}\left(y_i - w\,x_i - b\right)^2$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>La nota global de la recta: la media de los errores al cuadrado. Cuanto más pequeña, mejor encaja; vale 0 solo si la recta pasa exactamente por todos los puntos.</dd>
+        <dt>Cada símbolo</dt><dd>$n$ es el número de puntos; $i$ es el número de cada punto (de 1 a $n$); $x_i$ e $y_i$ son la entrada y el valor real del punto $i$; $\hat{y}_i = w\,x_i + b$ es la predicción para ese punto; $y_i - \hat{y}_i$ es su error. Se escribe $\text{ECM}(w, b)$ porque, con los datos fijos, el ECM solo depende de los dos parámetros. Sus unidades son las de $y$ al cuadrado: aquí, (miles de euros)². En inglés se llama <em>mean squared error</em> (MSE).</dd>
+        <dt>Cómo trabaja</dt><dd>Recta C con los cuatro pisos: errores $0, 10, -10, 0$; cuadrados $0, 100, 100, 0$; suma $200$; entre $n = 4$: $\text{ECM} = 50$. Si en vez de elevar al cuadrado sumáramos los errores tal cual, la C daría $0 + 10 - 10 + 0 = 0$: parecería perfecta sin serlo. Al elevar al cuadrado, un error de 30 cuenta $900$, nueve veces más que uno de 10 ($100$): la nota castiga mucho los errores grandes.</dd>
+        <dt>En Python</dt><dd><code>np.mean((y - (w * x + b)) ** 2)</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para comparar rectas y, sobre todo, para definir cuál es la mejor: la de ECM más pequeño.</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Error_cuadrático_medio" target="_blank" rel="noopener">Error cuadrático medio en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <p>El ECM tiene un defecto práctico: sus unidades son raras. Decir «la recta se equivoca 50 (miles de euros)²» no se entiende. Si le haces la raíz cuadrada vuelves a las unidades de $y$: $\sqrt{50} \approx 7.07$ mil euros, que es una idea del tamaño típico de los errores. Esa raíz se llama <em>raíz del error cuadrático medio</em> (en inglés, RMSE). Para comparar rectas da igual usar una u otra: la que tiene menor ECM tiene también menor raíz.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: una recta comete los errores $2, -2, 4$ con tres puntos. ¿Cuál es su ECM?</summary><div><p>Cuadrados $4, 4, 16$; suma $24$; entre $3$: $\text{ECM} = 8$.</p></div></details>
+
+    <h3 id="s33">3.3 La pérdida como paisaje</h3>
+    <p><strong>La pregunta:</strong> si cada pareja $(w, b)$ tiene su nota, ¿cómo se busca la pareja con la nota más baja? Piensa en el ECM como una función de dos variables, como las de <a href="../fase0/0-2-4.html">ia-0.2.4</a>: entran $w$ y $b$, sale un número. Cada recta posible es un punto de un mapa, y su ECM es la altura del terreno en ese punto. La mejor recta es el punto más bajo del valle.</p>
+    <p>Para los cuatro pisos el valle tiene forma de cuenco alargado (lo verás en el laboratorio de la clase <a href="1-1-2.html">ia-1.1.2</a>). Con un cuenco así hay un único fondo, y en el fondo el terreno es plano: si das un pasito en $w$ o en $b$, la altura no cambia al principio. Dicho con derivadas: en el mínimo, las dos derivadas parciales valen cero. Esa es la pista para encontrarlo sin probar rectas al azar.</p>
+    <p><strong>Cálculo a mano.</strong> Con $b = 57$ fijo, compara tres valores de $w$ en los cuatro pisos. Con $w = 1.4$: predicciones $113, 141, 169, 197$; errores $-3, 9, -9, 3$; $\text{ECM} = (9 + 81 + 81 + 9)/4 = 45$. Con $w = 1.3$ o $w = 1.5$ el ECM sube a 99 (lo calcularás en el ejercicio 1). El 1.4 está en el fondo.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: en el fondo del valle, ¿cuánto vale la derivada del ECM respecto a $b$?</summary><div><p>Cero. Si no lo fuera, mover $b$ un poco en el sentido contrario a la pendiente bajaría el ECM, y no estaríamos en el fondo.</p></div></details>
+
+    <h3 id="s34">3.4 La recta óptima: mínimos cuadrados</h3>
+    <p><strong>La pregunta:</strong> ¿qué $w$ y $b$ hacen cero las dos derivadas parciales a la vez? Hay una respuesta exacta, con una fórmula cerrada, que publicaron Legendre en 1805 y Gauss en 1809. Se llama <strong>método de mínimos cuadrados</strong> porque busca, precisamente, la recta con la suma de cuadrados más pequeña. Antes de verla, una abreviatura: $\bar{x}$ («x barra») es la media de las $x$ y $\bar{y}$ la de las $y$ (ficha en <a href="../fase0/0-2-5.html">ia-0.2.5</a>).</p>
+
+    <div class="derivacion" data-revelar>
+      <div class="der-titulo">Deducción de la recta de mínimos cuadrados</div>
+      <div class="paso"><p>Partimos del ECM y derivamos respecto a $b$ con la regla de la cadena (<a href="../fase0/0-2-4.html">ia-0.2.4</a>). Cada término es $u^2$ con $u = y_i - w\,x_i - b$; la derivada de $u^2$ respecto a $u$ es $2u$, y la de $u$ respecto a $b$ es $-1$:</p>
+        <p>$$\frac{\partial\,\text{ECM}}{\partial b} = \frac{1}{n}\sum_{i=1}^{n} 2\,(y_i - w\,x_i - b)\cdot(-1) = -\frac{2}{n}\sum_{i=1}^{n}(y_i - w\,x_i - b)$$</p>
+        <p class="por-que">La derivada de una suma es la suma de las derivadas, así que podemos derivar punto a punto.</p></div>
+      <div class="paso"><p>Igualamos a cero. El factor $-2/n$ no puede ser cero, así que tiene que serlo la suma: $\sum (y_i - w\,x_i - b) = 0$. Repartimos la suma: $\sum y_i - w \sum x_i - n\,b = 0$ (sumar $b$ $n$ veces da $n\,b$). Dividimos entre $n$:</p>
+        <p>$$\bar{y} - w\,\bar{x} - b = 0 \quad\Longrightarrow\quad b = \bar{y} - w\,\bar{x}$$</p>
+        <p class="por-que">Primera conclusión: la recta óptima pasa por el punto medio $(\bar{x}, \bar{y})$, porque en $x = \bar{x}$ predice $w\,\bar{x} + \bar{y} - w\,\bar{x} = \bar{y}$.</p></div>
+      <div class="paso"><p>Ahora derivamos respecto a $w$. La derivada de $u = y_i - w\,x_i - b$ respecto a $w$ es $-x_i$:</p>
+        <p>$$\frac{\partial\,\text{ECM}}{\partial w} = -\frac{2}{n}\sum_{i=1}^{n} x_i\,(y_i - w\,x_i - b) = 0 \quad\Longrightarrow\quad \sum_{i=1}^{n} x_i\,(y_i - w\,x_i - b) = 0$$</p></div>
+      <div class="paso"><p>Sustituimos $b = \bar{y} - w\,\bar{x}$. Dentro del paréntesis queda $y_i - w\,x_i - \bar{y} + w\,\bar{x} = (y_i - \bar{y}) - w\,(x_i - \bar{x})$:</p>
+        <p>$$\sum_{i=1}^{n} x_i\,(y_i - \bar{y}) = w \sum_{i=1}^{n} x_i\,(x_i - \bar{x})$$</p></div>
+      <div class="paso"><p>Un truco final para que quede simétrico. Las desviaciones respecto a la media suman cero: $\sum (y_i - \bar{y}) = n\bar{y} - n\bar{y} = 0$. Así que podemos restar $\bar{x}\sum (y_i - \bar{y}) = 0$ a la izquierda y $\bar{x}\sum (x_i - \bar{x}) = 0$ a la derecha sin cambiar nada, y cada $x_i$ se convierte en $x_i - \bar{x}$:</p>
+        <p>$$w = \frac{\sum_{i=1}^{n}(x_i - \bar{x})(y_i - \bar{y})}{\sum_{i=1}^{n}(x_i - \bar{x})^2}$$</p>
+        <p class="por-que">Con $w$ calculado, $b$ sale del segundo paso. Que este punto sea un mínimo, y no un máximo, se debe a que el ECM es una suma de cuadrados con forma de cuenco: crece sin límite al alejarse en cualquier dirección.</p></div>
+    </div>
+
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Recta de mínimos cuadrados</span></div>
+      <div class="ff-formula">$$w = \frac{\sum_{i=1}^{n}(x_i - \bar{x})(y_i - \bar{y})}{\sum_{i=1}^{n}(x_i - \bar{x})^2}, \qquad b = \bar{y} - w\,\bar{x}$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>La receta exacta para obtener, de una vez y sin probar, la recta con el ECM más pequeño posible.</dd>
+        <dt>Cada símbolo</dt><dd>$x_i, y_i$ son los datos; $\bar{x}, \bar{y}$ sus medias; $x_i - \bar{x}$ es cuánto se aparta cada $x$ de su media (y lo mismo con $y$); el numerador suma los productos de las dos desviaciones; el denominador, las desviaciones de $x$ al cuadrado. $w$ es la pendiente óptima y $b$ la altura óptima. Hace falta que no todas las $x$ sean iguales: si lo fueran, el denominador valdría 0.</dd>
+        <dt>Cómo trabaja</dt><dd>Cuatro pisos: $\bar{x} = 70$, $\bar{y} = 155$. Desviaciones de $x$: $-30, -10, 10, 30$; de $y$: $-45, -5, 5, 45$. Productos: $1350, 50, 50, 1350$, que suman $2800$. Cuadrados de las de $x$: $900, 100, 100, 900$, que suman $2000$. Así $w = 2800/2000 = 1.4$ y $b = 155 - 1.4 \cdot 70 = 155 - 98 = 57$. Su ECM es 45, menor que el 50 de la recta C. Si cuando $x$ está por encima de su media $y$ también suele estarlo, los productos son positivos y $w$ sale positiva; si van al revés, $w$ sale negativa.</dd>
+        <dt>En Python</dt><dd><code>dx = x - x.mean(); dy = y - y.mean()</code><br><code>w = np.sum(dx * dy) / np.sum(dx ** 2); b = y.mean() - w * x.mean()</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para obtener la recta de los 50 pisos y responder al problema inicial. En la clase siguiente nos servirá de referencia para comprobar el descenso de gradiente.</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Mínimos_cuadrados" target="_blank" rel="noopener">Mínimos cuadrados en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <details class="pista"><summary>Comprueba que lo has entendido: si todos los precios de los cuatro pisos suben 10 mil euros, ¿cambia $w$?</summary><div><p>No. Las desviaciones $y_i - \bar{y}$ no cambian, porque la media también sube 10. Solo cambia $b$: $b = 165 - 1.4 \cdot 70 = 67$. La recta entera sube 10 sin inclinarse.</p></div></details>
+
+    <h3 id="s35">3.5 Qué significan los parámetros, y hasta dónde fiarse</h3>
+    <p><strong>La pregunta:</strong> con la recta ya calculada, ¿qué nos dice? En los cuatro pisos, $w = 1.4$ significa «cada metro cuadrado más añade, de media, 1.4 mil euros al precio». $b = 57$ sería el precio de un piso de 0 m², que no existe: $b$ es solo la altura que necesita la recta para pasar por el medio de los datos, y no conviene interpretarlo fuera de su rango.</p>
+    <p>Lo mismo pasa con cualquier predicción lejos de los datos: los pisos van de 40 a 100 m², y nada garantiza que la recta siga valiendo para 300 m². Predecir dentro del rango se llama <em>interpolar</em>; fuera, <em>extrapolar</em>, y es arriesgado. Además, al elevar al cuadrado, un solo punto muy alejado (un <em>valor atípico</em>) puede arrastrar la recta entera; lo verás en el ejemplo 3.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: con la recta de los cuatro pisos, ¿qué precio predice para 70 m²? ¿Es interpolar o extrapolar?</summary><div><p>$1.4 \cdot 70 + 57 = 155$ mil euros. Es interpolar: 70 está dentro del rango de 40 a 100. Observa que es justo $\bar{y}$, porque 70 es $\bar{x}$.</p></div></details>
+  </section>
+
+  <section class="etapa" id="python" data-corto="Python"><h2>Hazlo en Python</h2>
+    <p>El código completo de la clase está en <a href="../codigo/1-1-1.py" download>1-1-1.py</a>. Primero lo hacemos todo desde cero con NumPy y, al final, lo comprobamos con la función que NumPy ya trae.</p>
+    <div class="bloque-py" data-bloque="1" data-titulo="Cincuenta pisos inventados">
+      <p>Generamos los datos. <code>rng.uniform(40, 120, n)</code> saca $n$ números al azar repartidos por igual entre 40 y 120, y <code>rng.normal(0, 15, n)</code> saca $n$ números de una distribución normal de media 0 y desviación típica 15 (las viste en <a href="../fase0/0-2-5.html">ia-0.2.5</a>). Construimos cada precio como $1.8 \cdot \text{metros} + 30$ más ese ruido, que representa todo lo que la superficie no explica (la planta, la luz, el barrio). <code>np.round</code> redondea los metros a enteros y los precios a un decimal.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import numpy as np
+
+rng = np.random.default_rng(0)                  # generador de azar con semilla fija
+n = 50                                          # número de pisos
+metros = np.round(rng.uniform(40, 120, n))      # superficies entre 40 y 120 m²; forma: (50,)
+ruido = rng.normal(0, 15, n)                    # lo que la superficie no explica; forma: (50,)
+precio = np.round(1.8 * metros + 30 + ruido, 1) # en miles de euros; forma: (50,)
+
+print('forma:', metros.shape, precio.shape)
+print('primeros metros:', metros[:5])
+print('primeros precios:', precio[:5])</code></pre>
+<pre class="salida">forma: (50,) (50,)
+primeros metros: [ 91.  62.  43.  41. 105.]
+primeros precios: [199.2 123.5 107.3 113.6 199.7]</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> dos arrays de forma <code>(50,)</code>, uno por piso. El primero mide 91 m² y costó 199.2 mil euros. Nosotros sabemos que detrás está la regla $1.8\,x + 30$, pero el modelo no: solo verá los puntos.</p>
+    </div>
+    <div class="bloque-py" data-bloque="2" data-titulo="Mirar los datos antes de nada">
+      <p>Como en <a href="../fase0/0-1-4.html">ia-0.1.4</a>, lo primero es mirar. <code>plt.scatter(x, y)</code> dibuja un punto por cada pareja: un diagrama de dispersión.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import matplotlib.pyplot as plt
+
+plt.scatter(metros, precio)                     # un punto por piso
+plt.xlabel('superficie (m²)')
+plt.ylabel('precio (miles de euros)')
+plt.title('50 pisos inventados')
+plt.show()</code></pre>
+<figure class="salida-fig"><img src="../img/1-1-1-b2-1.png" alt="Gráfica que produce el bloque 2: Mirar los datos antes de nada" width="704" height="528" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la nube sube de izquierda a derecha y tiene forma alargada: una recta es un modelo razonable. Pisos de superficie parecida tienen precios bastante distintos; ninguna recta pasará por todos los puntos.</p>
+    </div>
+    <div class="bloque-py" data-bloque="3" data-titulo="La nota de una recta: el error cuadrático medio">
+      <p>Programamos el ECM como una función y la probamos con los cuatro pisos del ejemplo a mano. Deberíamos obtener 450, 350 y 50.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def ecm(w, b, x, y):
+    """Error cuadrático medio de la recta y = w·x + b sobre los puntos (x, y)."""
+    prediccion = w * x + b                      # lo que dice la recta; misma forma que x
+    errores = y - prediccion                    # el error de cada punto
+    return np.mean(errores ** 2)                # media de los errores al cuadrado
+
+# los cuatro pisos del ejemplo a mano
+x4 = np.array([40.0, 60.0, 80.0, 100.0])        # forma: (4,)
+y4 = np.array([110.0, 150.0, 160.0, 200.0])     # forma: (4,)
+for w, b in [(2, 0), (1, 100), (1.5, 50)]:
+    print(f'recta w={w}, b={b}:  ECM = {ecm(w, b, x4, y4)}')</code></pre>
+<pre class="salida">recta w=2, b=0:  ECM = 450.0
+recta w=1, b=100:  ECM = 350.0
+recta w=1.5, b=50:  ECM = 50.0</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> los tres números coinciden con el cálculo a mano. La función hace en tres líneas lo que hicimos en la tabla: predecir, restar y promediar los cuadrados.</p>
+    </div>
+    <div class="bloque-py" data-bloque="4" data-titulo="Las mismas tres rectas con los 50 pisos">
+      <p>Ahora la misma función con los 50 pisos. Dentro de la cadena, <code>:.1f</code> pide escribir el número con un decimal.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>for w, b in [(2, 0), (1, 100), (1.5, 50)]:
+    print(f'recta w={w}, b={b}:  ECM = {ecm(w, b, metros, precio):.1f}')</code></pre>
+<pre class="salida">recta w=2, b=0:  ECM = 427.0
+recta w=1, b=100:  ECM = 675.1
+recta w=1.5, b=50:  ECM = 335.6</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> con estos datos la C sigue siendo la mejor (335.6), pero la A (427.0) adelanta a la B (675.1). Probar rectas a ojo da resultados que dependen de los datos y no garantiza nada: necesitamos la fórmula.</p>
+    </div>
+    <div class="bloque-py" data-bloque="5" data-titulo="La recta óptima con la fórmula de mínimos cuadrados">
+      <p>Traducimos la ficha de mínimos cuadrados línea a línea. Con los cuatro pisos debería salir $w = 1.4$ y $b = 57$.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def minimos_cuadrados(x, y):
+    """Pendiente w y altura b de la recta que hace mínimo el ECM."""
+    dx = x - np.mean(x)                         # distancia de cada x a su media
+    dy = y - np.mean(y)                         # distancia de cada y a su media
+    w = np.sum(dx * dy) / np.sum(dx ** 2)
+    b = np.mean(y) - w * np.mean(x)
+    return w, b
+
+w4, b4 = minimos_cuadrados(x4, y4)
+print(f'cuatro pisos: w = {w4:.4f}, b = {b4:.4f}')
+w, b = minimos_cuadrados(metros, precio)
+print(f'cincuenta pisos: w = {w:.4f}, b = {b:.4f}')
+print(f'ECM de la recta óptima: {ecm(w, b, metros, precio):.1f}')</code></pre>
+<pre class="salida">cuatro pisos: w = 1.4000, b = 57.0000
+cincuenta pisos: w = 1.8966, b = 22.5554
+ECM de la recta óptima: 223.6</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> el ejemplo a mano se confirma. Con los 50 pisos, la recta óptima es $\hat{y} = 1.8966\,x + 22.5554$ y su ECM, 223.6, es menor que el de cualquiera de las rectas a ojo. No ha recuperado exactamente la regla con la que inventamos los datos ($1.8\,x + 30$): con 50 puntos y tanto ruido, los datos no contienen información suficiente para clavarla. Su raíz, $\sqrt{223.6} \approx 15$ mil euros, es casi la desviación típica del ruido que metimos.</p>
+    </div>
+    <div class="bloque-py" data-bloque="6" data-titulo="Comprobación con np.polyfit">
+      <p>NumPy trae una función que hace mínimos cuadrados: <code>np.polyfit(x, y, grado)</code> ajusta un polinomio del grado que le pidas minimizando la suma de los errores al cuadrado. Una recta es un polinomio de grado 1. Devuelve los coeficientes empezando por la potencia más alta: primero la pendiente, después la altura. <code>np.allclose</code> (de <a href="../fase0/0-2-1.html">ia-0.2.1</a>) dice si dos arrays son iguales salvo diferencias diminutas de redondeo.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>coef = np.polyfit(metros, precio, 1)            # ajusta un polinomio de grado 1; forma: (2,)
+print('np.polyfit da:', coef)                   # primero la pendiente, después la altura
+print('¿coinciden?', np.allclose(coef, [w, b]))</code></pre>
+<pre class="salida">np.polyfit da: [ 1.89660028 22.55538937]
+¿coinciden? True</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> los mismos dos números. Nuestra fórmula y la de NumPy dan la misma recta.</p>
+    </div>
+    <div class="bloque-py" data-bloque="7" data-titulo="La recta, los errores y la respuesta">
+      <p>Dibujamos la recta óptima sobre los puntos y, con un segmento gris, el error de cada piso. Después respondemos a la pregunta del principio.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>x_dib = np.linspace(40, 120, 2)                 # dos puntos bastan para una recta
+plt.scatter(metros, precio, label='pisos')
+plt.plot(x_dib, w * x_dib + b, color='red', label='recta óptima')
+for xi, yi in zip(metros, precio):              # un segmento vertical por piso: su error
+    plt.plot([xi, xi], [yi, w * xi + b], color='gray', linewidth=0.8)
+plt.xlabel('superficie (m²)')
+plt.ylabel('precio (miles de euros)')
+plt.legend()
+plt.show()
+print(f'precio estimado de un piso de 80 m²: {w * 80 + b:.1f} miles de euros')</code></pre>
+<pre class="salida">precio estimado de un piso de 80 m²: 174.3 miles de euros</pre>
+<figure class="salida-fig"><img src="../img/1-1-1-b7-1.png" alt="Gráfica que produce el bloque 7: La recta, los errores y la respuesta" width="704" height="528" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> los segmentos grises son los residuos: unos por encima y otros por debajo de la recta. La recta de mínimos cuadrados es la que hace más pequeña la media de sus longitudes al cuadrado. Para 80 m² predice 174.3 mil euros.</p>
+    </div>
+    <div class="caja aplicacion"><div class="caja-titulo">Cambia esto y observa</div><ul>
+      <li><strong>Más ruido:</strong> en el bloque 1 cambia el 15 de <code>rng.normal</code> por 40. La recta pasa a $w = 2.057$, $b = 10.18$ y el ECM sube a 1590.4. La predicción para 80 m² casi no cambia (174.8), pero la pendiente y la altura se alejan más de la regla verdadera.</li>
+      <li><strong>Pocos datos:</strong> deja el ruido en 15 y pon <code>n = 5</code>. Sale $w = 1.566$, $b = 47.92$: con cinco pisos la recta se tuerce mucho según cuáles te toquen.</li>
+      <li><strong>Muchos datos:</strong> con <code>n = 500</code> sale $w = 1.811$ y $b = 28.1$, ya muy cerca de la regla con la que se inventaron los datos ($1.8$ y $30$). Más datos, parámetros mejor estimados.</li>
+    </ul></div>
+  </section>
+
+  <section class="etapa" id="laboratorio" data-corto="Laboratorio"><h2>Laboratorio interactivo</h2>
+    <p>Los dos laboratorios usan los mismos datos que Python: el primero, los 50 pisos del bloque 1; el segundo, los cuatro pisos del ejemplo a mano.</p>
+    <div class="lab" id="lab-recta">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 1</span><span class="lab-titulo">Coloca tú la recta</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-recta-lienzo"></div><div class="lab-panel" id="lab-recta-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong></p><ul>
+        <li>Mueve $w$ y $b$ hasta bajar el ECM todo lo que puedas. ¿Llegas a 223.6? Después pulsa «Recta óptima» y compara.</li>
+        <li>Con la recta óptima puesta, mueve solo $b$: el ECM sube tanto si la subes como si la bajas. Lo mismo con $w$. Estás en el fondo del valle.</li>
+        <li>Pon $w = 0$: la recta es horizontal. ¿Qué $b$ da el menor ECM? Compáralo con la media de los precios, que aparece en las lecturas.</li>
+      </ul></div>
+    </div>
+    <div class="lab" id="lab-puntos">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 2</span><span class="lab-titulo">Arrastra los puntos y mira cómo responde la recta óptima</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-puntos-lienzo"></div><div class="lab-panel" id="lab-puntos-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong></p><ul>
+        <li>Al empezar, las lecturas deben decir $w = 1.4$, $b = 57$ y ECM $= 45$, como en el cálculo a mano.</li>
+        <li>Sube mucho uno de los puntos del centro: la recta entera se inclina o se levanta hacia él. Eso es un valor atípico.</li>
+        <li>Alinea los cuatro puntos en una recta perfecta: el ECM baja a 0.</li>
+      </ul></div>
+    </div>
+  </section>
+
+  <section class="etapa" id="ejemplos" data-corto="Ejemplos"><h2>Ejemplos resueltos</h2>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 1 <span class="nombre">Directo: otra recta a mano</span></span></div>
+      <div class="enunciado"><p>Calcula la recta de mínimos cuadrados para los puntos $(1, 3)$, $(2, 5)$, $(3, 6)$ y $(4, 9)$, y su ECM.</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> Medias, desviaciones, las dos sumas y la ficha de mínimos cuadrados.</p></div>
+        <div class="paso"><p>$\bar{x} = 10/4 = 2.5$ y $\bar{y} = 23/4 = 5.75$. Desviaciones de $x$: $-1.5, -0.5, 0.5, 1.5$. De $y$: $-2.75, -0.75, 0.25, 3.25$.</p></div>
+        <div class="paso"><p>Productos: $4.125, 0.375, 0.125, 4.875$; suman $9.5$. Cuadrados de las de $x$: $2.25, 0.25, 0.25, 2.25$; suman $5$. Así $w = 9.5/5 = 1.9$ y $b = 5.75 - 1.9 \cdot 2.5 = 1$.</p></div>
+        <div class="paso"><p>Predicciones: $2.9, 4.8, 6.7, 8.6$. Errores: $0.1, 0.2, -0.7, 0.4$. Cuadrados: $0.01, 0.04, 0.49, 0.16$, que suman $0.7$; entre 4, $\text{ECM} = 0.175$. <span class="resultado">$\hat{y} = 1.9\,x + 1$, $\text{ECM} = 0.175$</span></p></div>
+        <div class="paso"><p><strong>Comentario.</strong> Los errores suman $0.1 + 0.2 - 0.7 + 0.4 = 0$. No es casualidad: la primera ecuación de la deducción dice que, en la recta óptima, los residuos siempre suman cero.</p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 2 <span class="nombre">Aplicado: el precio de tu piso</span></span></div>
+      <div class="enunciado"><p>Con la recta de los 50 pisos ($w = 1.8966$, $b = 22.5554$, bloque 5), responde al problema inicial: ¿qué precio pedir por 80 m²? ¿Cuánto más valdría un piso de 90 m²? ¿Cuánto se suele equivocar la recta?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> Aplicar el modelo $\hat{y} = w\,x + b$ y leer el significado de cada parámetro.</p></div>
+        <div class="paso"><p>Para 80 m²: $\hat{y} = 1.8966 \cdot 80 + 22.5554 = 151.728 + 22.5554 \approx 174.3$ mil euros, lo mismo que dio el bloque 7.</p></div>
+        <div class="paso"><p>Diez metros más suman $10 \cdot w = 18.97$ mil euros: $\approx 193.2$ mil. No hace falta recalcular: $w$ es justo «cuánto sube el precio por metro».</p></div>
+        <div class="paso"><p>El ECM es 223.6, y su raíz $\approx 15.0$ mil euros: es el tamaño típico del error de la recta. <span class="resultado">Unos 174 mil euros, con un margen típico de ±15 mil</span></p></div>
+        <div class="paso"><p><strong>Comentario.</strong> La recta da un punto de partida razonado, no una certeza: dos pisos de 80 m² pueden diferir mucho por cosas que la superficie no mide. En <a href="1-1-3.html">ia-1.1.3</a> añadiremos más características para reducir ese margen.</p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 3 <span class="nombre">Al límite: un dato mal escrito</span></span></div>
+      <div class="enunciado"><p>En los cuatro pisos, alguien teclea mal el precio del piso 2 y escribe 1500 en vez de 150. ¿Cómo queda la recta de mínimos cuadrados?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> Repetir la fórmula con $y = (110, 1500, 160, 200)$.</p></div>
+        <div class="paso"><p>$\bar{x} = 70$ y $\bar{y} = 1970/4 = 492.5$. Desviaciones de $y$: $-382.5, 1007.5, -332.5, -292.5$. Productos con las de $x$ ($-30, -10, 10, 30$): $11475, -10075, -3325, -8775$, que suman $-10700$.</p></div>
+        <div class="paso"><p>El denominador sigue siendo $2000$, así que $w = -10700/2000 = -5.35$ y $b = 492.5 - (-5.35)\cdot 70 = 492.5 + 374.5 = 867$. <span class="resultado">$\hat{y} = -5.35\,x + 867$</span></p></div>
+        <div class="paso"><p><strong>Comentario.</strong> Un solo dato erróneo ha dado la vuelta a la recta: ahora dice que los pisos grandes son más baratos. Como el error se eleva al cuadrado, un residuo de más de mil pesa muchísimo y la recta se deforma para reducirlo. Por eso hay que mirar los datos antes de ajustar (bloque 2) y, en <a href="../fase0/0-3-2.html">ia-0.3.2</a>, aprendiste a buscar valores imposibles. Puedes reproducirlo en el Lab 2 arrastrando un punto muy arriba.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="etapa" id="errores" data-corto="Errores"><h2>Errores frecuentes y cómo depurarlos</h2>
+    <div class="bloque-py" data-bloque="8" data-titulo="Un error frecuente: listas de distinta longitud">
+      <p>Si a la lista de precios le falta un elemento, cada superficie ya no tiene su precio. Este bloque falla a propósito.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>np.polyfit(metros, precio[:49], 1)              # falta un precio</code></pre>
+<pre class="salida error">Traceback (most recent call last):
+  File "1-1-1.py", line 75, in &lt;module&gt;
+    np.polyfit(metros, precio[:49], 1)              # falta un precio
+    ~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\Agustin\anaconda3\Lib\site-packages\numpy\lib\_polynomial_impl.py", line 649, in polyfit
+    raise TypeError("expected x and y to have same length")
+TypeError: expected x and y to have same length</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la última línea dice el motivo: «se esperaba que x e y tuvieran la misma longitud». Comprueba <code>x.shape</code> e <code>y.shape</code> antes de ajustar.</p>
+    </div>
+    <div class="tabla-scroll"><table class="tabla-datos tabla-errores"><thead><tr><th>Síntoma</th><th>Causa probable</th><th>Cómo comprobarlo</th><th>Arreglo</th></tr></thead><tbody>
+      <tr><td><code>TypeError: expected x and y to have same length</code></td><td>Los arrays de entradas y de valores reales tienen distinto número de elementos</td><td><code>print(x.shape, y.shape)</code></td><td>Localizar el dato que falta o sobra antes de ajustar</td></tr>
+      <tr><td>La pendiente sale enorme y la altura diminuta, o al revés</td><td>Se leyeron al revés los coeficientes de <code>np.polyfit</code>: el primero es la pendiente</td><td><code>w, b = np.polyfit(x, y, 1)</code> y comparar con la ficha</td><td>Recordar que <code>polyfit</code> empieza por la potencia más alta</td></tr>
+      <tr><td>Una recta claramente mala tiene error 0</td><td>Se promediaron los errores sin elevarlos al cuadrado: los positivos y negativos se anulan</td><td><code>np.mean(errores)</code> frente a <code>np.mean(errores ** 2)</code></td><td>Usar siempre el cuadrado (o el valor absoluto)</td></tr>
+      <tr><td>La recta tiene la pendiente con el signo «equivocado»</td><td>Un valor atípico (un dato mal escrito) la arrastra</td><td>Dibujar los datos con <code>plt.scatter</code> y buscar puntos aislados</td><td>Corregir o quitar el dato erróneo, explicando por qué</td></tr>
+      <tr><td>Predicciones absurdas (precios negativos, enormes)</td><td>Se está extrapolando muy lejos del rango de los datos</td><td>Comparar la $x$ pedida con <code>x.min()</code> y <code>x.max()</code></td><td>Predecir solo dentro del rango, o conseguir datos de esa zona</td></tr>
+      <tr><td><code>RuntimeWarning: invalid value</code> o resultado <code>nan</code> en la fórmula a mano</td><td>Todas las $x$ son iguales: el denominador vale 0</td><td><code>np.sum((x - x.mean()) ** 2)</code></td><td>Con una sola superficie no se puede estimar una pendiente: hacen falta $x$ distintas</td></tr>
+    </tbody></table></div>
+  </section>
+
+
+  <section class="etapa" id="ejercicios" data-corto="Ejercicios"><h2>Ejercicios</h2>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 1</span><span class="nivel nivel-1">básico</span></div>
+      <p>Con los cuatro pisos del ejemplo y $b = 57$ fijo, calcula a mano el ECM de la recta con $w = 1.5$. Compáralo con el 45 de la recta óptima.</p>
+      <details class="pista"><summary>Pista</summary><div><p>Predicciones: $1.5 \cdot 40 + 57 = 117$, y lo mismo con 60, 80 y 100.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="99" data-tol="0.001" data-etiqueta="ECM $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>Predicciones $117, 147, 177, 207$; errores $-7, 3, -17, -7$; cuadrados $49, 9, 289, 49$; suma $396$; entre 4: $99$. Más del doble que 45. Con $w = 1.3$ sale también 99: el valle es simétrico alrededor de $w = 1.4$. Puedes comprobarlo con <code>ecm(1.5, 57, x4, y4)</code> del bloque 3.</p></div>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 2</span><span class="nivel nivel-1">básico</span></div>
+      <p>Calcula la pendiente $w$ de la recta de mínimos cuadrados para los puntos $(1, 2)$, $(2, 4)$ y $(3, 5)$.</p>
+      <details class="pista"><summary>Pista 1</summary><div><p>$\bar{x} = 2$ y $\bar{y} = 11/3$.</p></div></details>
+      <details class="pista"><summary>Pista 2</summary><div><p>Las desviaciones de $x$ son $-1, 0, 1$: solo cuentan el primer y el último punto en el numerador.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="1.5" data-tol="0.001" data-etiqueta="$w=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>Desviaciones de $y$: $2 - 11/3 = -5/3$, $1/3$, $4/3$. Numerador: $(-1)(-5/3) + 0 + (1)(4/3) = 3$. Denominador: $1 + 0 + 1 = 2$. $w = 3/2 = 1.5$, y $b = 11/3 - 1.5 \cdot 2 = 2/3 \approx 0.667$.</p></div>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 3</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Predice sin ejecutarlo qué imprime <code>print(np.polyfit([0, 1, 2], [1, 3, 5], 1))</code>. Escribe el <strong>primer</strong> número del resultado.</p>
+      <details class="pista"><summary>Pista</summary><div><p>Los tres puntos están exactamente en una recta. ¿Cuánto sube $y$ cada vez que $x$ sube 1? Recuerda en qué orden devuelve <code>polyfit</code> los coeficientes.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="2" data-tol="0.001" data-etiqueta="primer número $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>Los puntos cumplen $y = 2x + 1$, así que el ajuste es exacto. <code>polyfit</code> devuelve primero la pendiente: imprime <code>[2. 1.]</code>. El primer número es 2.</p></div>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 4</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>¿Qué pasaría si…? En los cuatro pisos, todos los precios suben 10 mil euros: $(120, 160, 170, 210)$. ¿Cuánto vale ahora $b$ en la recta óptima?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Las desviaciones respecto a la media no cambian, así que $w$ tampoco.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="67" data-tol="0.001" data-etiqueta="$b=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$w = 1.4$ como antes y $\bar{y} = 165$, así que $b = 165 - 1.4 \cdot 70 = 67$. La recta sube 10 sin girar. Puedes comprobarlo con <code>minimos_cuadrados(x4, y4 + 10)</code>.</p></div>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 5</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Completa la línea que falta para que la función devuelva la raíz del error cuadrático medio. Escribe la expresión que va después de <code>return</code> usando <code>np.sqrt</code> y la función <code>ecm</code> del bloque 3.</p>
+      <pre class="codigo" data-lenguaje="python"><code>def raiz_ecm(w, b, x, y):
+    return ...</code></pre>
+      <details class="pista"><summary>Pista</summary><div><p>Es la raíz cuadrada del ECM, con los mismos cuatro argumentos.</p></div></details>
+      <div class="comprobar" data-tipo="texto" data-respuesta="np.sqrt(ecm(w, b, x, y))" data-aceptar="np.sqrt(ecm(w, b, x, y))|np.sqrt(ecm(w,b,x,y))|np.sqrt( ecm(w, b, x, y) )|ecm(w, b, x, y) ** 0.5|ecm(w,b,x,y)**0.5" data-etiqueta="return"></div>
+      <details class="solucion"><summary>Solución</summary><div><p><code>return np.sqrt(ecm(w, b, x, y))</code>. Con la recta óptima de los 50 pisos da $\approx 14.95$ mil euros.</p></div>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 6</span><span class="nivel nivel-3">avanzado</span></div>
+      <p>Abierto. En el Lab 1, pon $w = 0$ y busca el $b$ que hace mínimo el ECM. Demuestra con la ficha que ese $b$ es la media de los precios, y calcula ese ECM mínimo con <code>np.mean((precio - precio.mean()) ** 2)</code>. ¿Qué cantidad de la Fase 0 es?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Con $w = 0$, la fórmula de $b$ queda $b = \bar{y}$. El ECM resultante es la media de $(y_i - \bar{y})^2$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="2180.63" data-tol="0.001" data-etiqueta="ECM con $w=0$ $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$b = \bar{y} = 178.418$ y el ECM vale $2180.63$: es la <strong>varianza</strong> de los precios (<a href="../fase0/0-2-5.html">ia-0.2.5</a>). Predecir siempre la media es la línea base tonta de <a href="../fase0/0-3-4.html">ia-0.3.4</a>; la recta con pendiente baja el error de 2180.6 a 223.6.</p></div>
+    </div>
+  </section>
+
+  <section class="etapa" id="evaluacion" data-corto="Cuestionario"><h2>Cuestionario</h2>
+    <p>Con un 70 % la clase queda aprobada.</p>
+    <div class="quiz" data-quiz="ia-1.1.1"></div>
+  </section>
+
+  <section id="resumen"><h2>Resumen y siguiente paso</h2>
+    <ul>
+      <li>La regresión lineal predice un número con una recta $\hat{y} = w\,x + b$, que tiene dos parámetros: la pendiente $w$ y la altura $b$.</li>
+      <li>El error de cada punto es real menos predicho; el ECM es la media de esos errores al cuadrado y es la nota de la recta.</li>
+      <li>El ECM, visto como función de $(w, b)$, es un valle con un solo fondo, donde las dos derivadas parciales valen cero.</li>
+      <li>Resolver esas dos ecuaciones da la fórmula de mínimos cuadrados, que <code>np.polyfit(x, y, 1)</code> reproduce.</li>
+      <li>La recta se fía mal fuera del rango de los datos y la arrastran los valores atípicos.</li>
+    </ul>
+    <div class="caja definicion"><div class="caja-titulo">Chuleta</div>
+      <p>$\hat{y} = w\,x + b$ · $\text{ECM} = \frac{1}{n}\sum (y_i - \hat{y}_i)^2$ · $w = \dfrac{\sum (x_i - \bar{x})(y_i - \bar{y})}{\sum (x_i - \bar{x})^2}$, $b = \bar{y} - w\,\bar{x}$</p>
+      <p><code>np.mean((y - (w * x + b)) ** 2)</code> · <code>w, b = np.polyfit(x, y, 1)</code></p></div>
+    <p><strong>Volvemos al problema inicial:</strong> con los 50 pisos, la recta de mínimos cuadrados es $\hat{y} = 1.8966\,x + 22.5554$. Para tu piso de 80 m² predice unos <strong>174.3 mil euros</strong>, con un error típico de unos 15 mil.</p>
+    <p><strong>Lo que viene:</strong> la fórmula exacta solo existe para modelos muy sencillos como este. Una red neuronal tiene millones de parámetros y ninguna fórmula cerrada. En <a href="1-1-2.html">ia-1.1.2</a> encontrarás la misma recta de otra manera: bajando por el valle del ECM paso a paso, con el <strong>descenso de gradiente</strong>. Es el método con el que se entrenan casi todos los modelos del curso.</p>
+  </section>
+
+  <section id="fuentes"><h2>Fuentes</h2>
+    <ul class="referencias">
+      <li><a href="https://es.wikipedia.org/wiki/Mínimos_cuadrados" target="_blank" rel="noopener">Wikipedia: Mínimos cuadrados</a> — el criterio de mínimo error cuadrático, las fórmulas de la recta ajustada y las fechas de Legendre (1805) y Gauss (1809).</li>
+      <li><a href="https://es.wikipedia.org/wiki/Regresión_lineal" target="_blank" rel="noopener">Wikipedia: Regresión lineal</a> — el modelo lineal y sus parámetros.</li>
+      <li><a href="https://es.wikipedia.org/wiki/Error_cuadrático_medio" target="_blank" rel="noopener">Wikipedia: Error cuadrático medio</a> — definición como promedio de los errores al cuadrado.</li>
+      <li><a href="https://numpy.org/doc/stable/reference/generated/numpy.polyfit.html" target="_blank" rel="noopener">NumPy: numpy.polyfit</a> (en inglés) — ajuste por mínimos cuadrados y orden de los coeficientes (potencia más alta primero).</li>
+      <li><a href="https://numpy.org/doc/stable/reference/random/generated/numpy.random.Generator.uniform.html" target="_blank" rel="noopener">NumPy: Generator.uniform</a> y <a href="https://numpy.org/doc/stable/reference/random/generated/numpy.random.Generator.normal.html" target="_blank" rel="noopener">Generator.normal</a> (en inglés) — los números al azar del bloque 1.</li>
+      <li><a href="https://numpy.org/doc/stable/reference/generated/numpy.allclose.html" target="_blank" rel="noopener">NumPy: numpy.allclose</a> (en inglés) — comparación de arrays con tolerancia.</li>
+      <li><a href="https://matplotlib.org/stable/api/_as_gen/matplotlib.pyplot.scatter.html" target="_blank" rel="noopener">Matplotlib: pyplot.scatter</a> (en inglés) — el diagrama de dispersión.</li>
+    </ul>
+  </section>
+</article>
+</main>
+<script>
+Curso.alCargar(function () {
+  'use strict';
+  const METROS = [91, 62, 43, 41, 105, 113, 89, 98, 83, 115, 105, 40, 109, 43, 98, 54, 109, 83, 64, 74, 42, 50, 94, 92, 89, 71, 120, 118, 95, 92, 95, 71, 51, 98, 82, 65, 79, 111, 115, 69, 86, 66, 88, 67, 71, 111, 58, 90, 47, 107];
+  const PRECIO = [199.2, 123.5, 107.3, 113.6, 199.7, 239.3, 196.6, 216.8, 161.6, 227.1, 212.5, 84.5, 252.3, 100.0, 211.3, 123.3, 250.0, 199.2, 154.7, 130.1, 106.4, 130.3, 214.3, 186.3, 217.5, 138.0, 236.1, 256.4, 201.7, 225.6, 203.8, 148.3, 116.1, 190.0, 158.4, 156.5, 180.9, 249.2, 225.7, 179.5, 180.5, 172.4, 181.9, 139.6, 161.5, 245.3, 136.8, 183.2, 94.5, 201.6];
+  function media(v) { let s = 0; for (let i = 0; i < v.length; i++) s += v[i]; return s / v.length; }
+  function ecm(w, b, x, y) { let s = 0; for (let i = 0; i < x.length; i++) { const e = y[i] - (w * x[i] + b); s += e * e; } return s / x.length; }
+  function minimos(x, y) {
+    const mx = media(x), my = media(y); let num = 0, den = 0;
+    for (let i = 0; i < x.length; i++) { num += (x[i] - mx) * (y[i] - my); den += (x[i] - mx) * (x[i] - mx); }
+    const w = den > 0 ? num / den : 0; return { w: w, b: my - w * mx };
+  }
+
+  (function () { // figura de la sección 2
+    const X = [40, 60, 80, 100], Y = [110, 150, 160, 200];
+    const p = new Viz.Plot2D('#fig-tres-rectas', { xmin: 30, xmax: 110, ymin: 60, ymax: 230, height: 260, xlabel: 'superficie (m²)', ylabel: 'precio (miles de euros)' });
+    p.draw = function (q) {
+      q.fn(function (x) { return 2 * x; }, { color: 1, width: 2 });
+      q.fn(function (x) { return x + 100; }, { color: 2, width: 2, dash: true });
+      q.fn(function (x) { return 1.5 * x + 50; }, { color: 3, width: 2.5 });
+      for (let i = 0; i < 4; i++) q.point(X[i], Y[i], { r: 5, color: 0 });
+      q.legend([{ label: 'A: 2·x', color: 1 }, { label: 'B: x + 100', color: 2, dash: true }, { label: 'C: 1.5·x + 50', color: 3 }, { label: 'pisos', color: 0, punto: true }]);
+    };
+  })();
+
+  (function () { // Lab 1
+    const opt = minimos(METROS, PRECIO);
+    let w = 1, b = 100;
+    const p = new Viz.Plot2D('#lab-recta-lienzo', { xmin: 30, xmax: 130, ymin: 40, ymax: 300, height: 320, xlabel: 'superficie (m²)', ylabel: 'precio (miles de euros)' });
+    const panel = Viz.panel('#lab-recta-panel');
+    const sw = panel.slider({ label: 'Pendiente $w$', min: 0, max: 3, step: 0.01, value: w, onInput: function (v) { w = v; pintar(); } });
+    const sb = panel.slider({ label: 'Altura $b$', min: -60, max: 160, step: 0.5, value: b, onInput: function (v) { b = v; pintar(); } });
+    panel.buttons([{ label: 'Recta óptima', primary: true, onClick: function () { sw.set(Math.round(opt.w * 100) / 100); sb.set(Math.round(opt.b * 2) / 2); w = opt.w; b = opt.b; pintar(); } }]);
+    const lec = panel.readouts([['e', 'ECM de tu recta'], ['o', 'ECM de la óptima'], ['p', 'Predicción para 80 m²'], ['m', 'Media de los precios']]);
+    function pintar() {
+      lec.set('e', Curso.fmt(ecm(w, b, METROS, PRECIO), 5));
+      lec.set('o', Curso.fmt(ecm(opt.w, opt.b, METROS, PRECIO), 5) + ' (w = ' + Curso.fmt(opt.w, 5) + ', b = ' + Curso.fmt(opt.b, 5) + ')');
+      lec.set('p', Curso.fmt(w * 80 + b, 4) + ' mil €');
+      lec.set('m', Curso.fmt(media(PRECIO), 5));
+      p.redraw();
+    }
+    p.draw = function (q) {
+      for (let i = 0; i < METROS.length; i++) q.line(METROS[i], PRECIO[i], METROS[i], w * METROS[i] + b, { color: 'gris', width: 1 });
+      for (let i = 0; i < METROS.length; i++) q.point(METROS[i], PRECIO[i], { r: 3.5, color: 0 });
+      q.fn(function (x) { return w * x + b; }, { color: 'rojo', width: 2.5 });
+    };
+    pintar();
+  })();
+
+  (function () { // Lab 2
+    const X0 = [40, 60, 80, 100], Y0 = [110, 150, 160, 200];
+    const p = new Viz.Plot2D('#lab-puntos-lienzo', { xmin: 20, xmax: 120, ymin: 0, ymax: 400, height: 320, xlabel: 'superficie (m²)', ylabel: 'precio (miles de euros)' });
+    const hs = [];
+    X0.forEach(function (x, i) { hs.push(p.handle({ x: x, y: Y0[i], color: 0, onDrag: function (xx, yy) { hs[i].x = Math.round(Math.max(20, Math.min(120, xx))); hs[i].y = Math.round(Math.max(0, Math.min(400, yy))); pintar(); } })); });
+    const panel = Viz.panel('#lab-puntos-panel');
+    panel.buttons([{ label: 'Volver a los cuatro pisos', onClick: function () { hs.forEach(function (h, i) { h.x = X0[i]; h.y = Y0[i]; }); pintar(); } }]);
+    const lec = panel.readouts([['w', 'Pendiente $w$'], ['b', 'Altura $b$'], ['e', 'ECM']]);
+    function datos() { return { x: hs.map(function (h) { return h.x; }), y: hs.map(function (h) { return h.y; }) }; }
+    function pintar() {
+      const d = datos(), r = minimos(d.x, d.y);
+      lec.set('w', Curso.fmt(r.w, 4)); lec.set('b', Curso.fmt(r.b, 4)); lec.set('e', Curso.fmt(ecm(r.w, r.b, d.x, d.y), 4));
+      p.redraw();
+    }
+    p.draw = function (q) {
+      if (hs.length < 4) return;
+      const d = datos(), r = minimos(d.x, d.y);
+      for (let i = 0; i < 4; i++) q.line(d.x[i], d.y[i], d.x[i], r.w * d.x[i] + r.b, { color: 'gris', width: 1 });
+      q.fn(function (x) { return r.w * x + r.b; }, { color: 'rojo', width: 2.5 });
+    };
+    pintar();
+  })();
+});
+</script>
+</body>
+</html>

@@ -1,0 +1,602 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ia-1.1.4 Sobreajuste, regularización y validación cruzada · Redes neuronales e IA</title>
+<link rel="stylesheet" href="../../assets/css/curso.css">
+<script src="../../assets/js/cursos/ia-data.js"></script>
+<script src="../../assets/js/core.js"></script>
+<script src="../../assets/js/num.js"></script>
+<script src="../../assets/js/viz.js"></script>
+<script src="../../assets/js/quiz.js"></script>
+<script src="../../assets/quiz/ia/1-1-4.js"></script>
+</head>
+<body data-id="ia-1.1.4" data-root="../..">
+<main class="contenido">
+<article class="ancho leccion">
+  <header class="leccion-cabecera">
+    <h1>Sobreajuste, regularización y validación cruzada</h1>
+    <p class="subtitulo">En una frase: cómo evitar que el modelo memorice sus datos en lugar de aprender, y cómo elegir sus ajustes sin hacer trampa.</p>
+    <div class="chips"><span class="chip">⏱ 3–4 h</span><span class="chip">Nivel: medio</span><span class="chip">Necesitas: <a href="1-1-3.html">ia-1.1.3</a> (regresión polinómica), <a href="../fase0/0-3-2.html">ia-0.3.2</a> (entrenamiento, validación y prueba), <a href="../fase0/0-3-4.html">ia-0.3.4</a> (sobreajuste y subajuste)</span></div>
+  </header>
+  <section class="objetivos"><h2>Al terminar sabrás</h2><ul>
+    <li>Reconocer el subajuste y el sobreajuste en las curvas de error de entrenamiento y validación frente a la complejidad.</li>
+    <li>Explicar el equilibrio entre sesgo y varianza y medir los dos con una simulación.</li>
+    <li>Añadir la regularización L2 al descenso de gradiente y usar la L1 para llevar pesos a cero.</li>
+    <li>Programar a mano la validación cruzada de cinco pliegues para elegir un hiperparámetro sin tocar los datos de prueba.</li>
+  </ul></section>
+
+  <section class="etapa" id="para-que" data-corto="¿Para qué?"><h2>¿Para qué sirve?</h2>
+    <p>En <a href="1-1-3.html">ia-1.1.3</a> el polinomio de grado 15 se acercaba a las medidas de la pelota más que la parábola, pero hacía ondas entre ellas y, fuera del rango, predecía 815 m de altura. Tienes ahora 70 medidas nuevas de una pelota (inventadas con la misma fórmula del tiro parabólico y más ruido) y quieres usar el grado 15 de todas formas, porque no sabes de antemano qué forma tienen los datos.</p>
+    <p>Dos preguntas: <strong>¿cómo se impide que un modelo tan flexible se vuelva loco?</strong> Y <strong>¿cómo se decide cuánto frenarlo</strong> sin mirar los datos con los que lo vas a evaluar al final? Al terminar tendrás un polinomio de grado 15 que en los datos de prueba se equivoca unas 700 veces menos que el mismo polinomio sin frenar.</p>
+  </section>
+
+  <section class="etapa" id="idea" data-corto="La idea"><h2>La idea, sin fórmulas</h2>
+    <p>Imagina a dos estudiantes que preparan un examen con los ejercicios del año pasado. Una entiende el método y resuelve cualquier ejercicio parecido. El otro se aprende de memoria las soluciones, comas incluidas: saca un 10 si caen los mismos ejercicios y suspende si cambian un número. El segundo ha <strong>sobreajustado</strong> (ficha en <a href="../fase0/0-3-4.html">ia-0.3.4</a>): ha aprendido el ruido de sus ejemplos, no la regla.</p>
+    <p>Dos remedios. El primero es <strong>penalizar la complejidad</strong>: obligar al modelo a pagar un precio por usar pesos grandes, que es lo que le permite retorcerse. Es la <strong>regularización</strong>. El segundo es <strong>examinar con preguntas que no ha visto</strong>: guardar datos aparte para medir. Para elegir cuánto penalizar sin gastar los datos del examen final, se reparten los demás en turnos: es la <strong>validación cruzada</strong>.</p>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Parámetro e hiperparámetro</span></div>
+      <p><strong>Qué es:</strong> los parámetros los aprende el entrenamiento ($w$, $b$); los hiperparámetros los fijas tú antes (<a href="../fase0/0-3-3.html">ia-0.3.3</a>). <strong>Ejemplo:</strong> en un polinomio, los coeficientes son parámetros; el grado, la tasa de aprendizaje y la fuerza de la regularización $\lambda$ son hiperparámetros. <strong>Por qué importa aquí:</strong> los hiperparámetros se eligen con datos de validación, nunca con los de prueba.</p></div>
+    <figure class="figura"><div id="fig-curvas"></div><figcaption>Error de entrenamiento y de validación según el grado (datos del bloque 2, escala logarítmica). A la izquierda, subajuste; a la derecha, sobreajuste.</figcaption></figure>
+    <h3>Un ejemplo diminuto, a mano: validación cruzada con cuatro números</h3>
+    <p>Cuatro medidas: $2, 4, 6, 8$. El modelo más simple posible: «predigo la media de lo que he visto». ¿Qué error tendrá con un dato nuevo? Lo estimamos por turnos: cada número se aparta una vez, el modelo aprende con los otros tres y se le examina con el apartado.</p>
+    <ul>
+      <li>Aparto el 2: aprende con 4, 6, 8 → predice 6. Error al cuadrado: $(6 - 2)^2 = 16$.</li>
+      <li>Aparto el 4: media de 2, 6, 8 = 5.33 → $(5.33 - 4)^2 = 1.78$.</li>
+      <li>Aparto el 6: media de 2, 4, 8 = 4.67 → $(4.67 - 6)^2 = 1.78$.</li>
+      <li>Aparto el 8: media de 2, 4, 6 = 4 → $(4 - 8)^2 = 16$.</li>
+    </ul>
+    <p>Media de los cuatro turnos: $(16 + 1.78 + 1.78 + 16)/4 = 8.89$. Si lo hubiéramos medido con los mismos datos de aprendizaje (media 5), el ECM sería $(9 + 1 + 1 + 9)/4 = 5$: medir con lo ya visto es optimista.</p>
+  </section>
+
+  <section class="etapa" id="paso-a-paso" data-corto="Paso a paso"><h2>Paso a paso</h2>
+    <h3 id="s31">3.1 Demasiado simple, adecuado, demasiado complejo</h3>
+    <p><strong>La pregunta:</strong> ¿cómo se ve el sobreajuste en números? Repartimos las 70 medidas en tres grupos (<a href="../fase0/0-3-2.html">ia-0.3.2</a>): 30 para entrenar, 20 para validar y 20 de prueba que no se tocan hasta el final. Ajustamos polinomios de grado 1 a 15 con los 30 y medimos el ECM en entrenamiento y en validación. El bloque 2 da: con grado 1 (una recta), 3.07 y 6.04: <em>subajuste</em>, falla incluso con lo visto. Con grado 2, 0.28 y 0.27: adecuado. Con grado 15, 0.17 en entrenamiento y 436 977 en validación: sobreajuste brutal. El error de entrenamiento siempre baja con el grado; el de validación baja, toca fondo y, con altibajos, se dispara.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: un modelo da ECM 0.01 en entrenamiento y 9 en validación. ¿Qué le pasa?</summary><div><p>Sobreajuste: va muy bien con lo visto y muy mal con lo nuevo. La brecha es enorme.</p></div></details>
+
+    <h3 id="s32">3.2 Sesgo y varianza</h3>
+    <p><strong>La pregunta:</strong> ¿de dónde viene el error con datos nuevos? Imagina repetir el experimento muchas veces, cada una con 30 medidas distintas. Un modelo demasiado rígido (la recta) se equivoca siempre de la misma manera: tiene <strong>sesgo</strong>. Uno demasiado flexible cambia muchísimo de un experimento a otro, porque persigue el ruido de cada uno: tiene <strong>varianza</strong>. Y hay un error que ningún modelo quita: el ruido de las propias medidas.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Descomposición sesgo-varianza</span></div>
+      <div class="ff-formula">$$\mathbb{E}\big[(y - \hat{f}(x))^2\big] = \text{Sesgo}\big[\hat{f}(x)\big]^2 + \text{Var}\big[\hat{f}(x)\big] + \sigma^2$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>El error cuadrático esperado de un modelo con un dato nuevo, repartido en tres partes: lo que falla por ser demasiado simple, lo que cambia por depender demasiado de los datos concretos, y el ruido.</dd>
+        <dt>Cada símbolo</dt><dd>$\mathbb{E}$ es la media sobre muchos conjuntos de entrenamiento posibles (y muchos ruidos); $\hat{f}(x)$ la predicción del modelo en $x$; $\text{Sesgo} = $ media de las predicciones menos el valor verdadero; $\text{Var}$ la varianza (<a href="../fase0/0-2-5.html">ia-0.2.5</a>) de las predicciones entre conjuntos; $\sigma^2$ la varianza del ruido.</dd>
+        <dt>Cómo trabaja</dt><dd>En el bloque 4, con 300 conjuntos de 30 medidas: grado 1, sesgo² 3.44 y varianza 0.40 (rígido); grado 2, sesgo² 0.0001 y varianza 0.026 (lo justo); grado 8, sesgo² 0.003 y varianza 1.74 (flexible). Aquí el ruido tiene $\sigma = 0.5$, así que $\sigma^2 = 0.25$ se suma siempre. Subir la complejidad baja el sesgo y sube la varianza: de ahí el «dilema».</dd>
+        <dt>En Python</dt><dd><code>sesgo2 = np.mean((P.mean(axis=0) - verdad) ** 2)</code>; <code>varianza = np.mean(P.var(axis=0))</code>, con <code>P</code> las predicciones de cada conjunto en filas</dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para entender por qué el error de validación tiene forma de U frente al grado.</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Dilema_sesgo-varianza" target="_blank" rel="noopener">Dilema sesgo-varianza en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿puede un modelo bajar su error esperado por debajo de $\sigma^2$?</summary><div><p>No: los tres términos son positivos o cero, así que $\sigma^2$ es un suelo.</p></div></details>
+
+    <h3 id="s33">3.3 Regularizar: cobrar por la complejidad</h3>
+    <p><strong>La pregunta:</strong> ¿cómo se frena un modelo flexible sin quitarle grado? El polinomio de grado 15 se retuerce con pesos enormes que se cancelan entre sí. La idea es añadir a la pérdida un término que crezca con el tamaño de los pesos: el entrenamiento tiene que equilibrar «ajustar bien» con «no usar pesos grandes».</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Pérdida regularizada</span></div>
+      <div class="ff-formula">$$L_{\text{reg}}(\mathbf{w}, b) = L(\mathbf{w}, b) + \lambda\,R(\mathbf{w})$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>La pérdida de siempre más una penalización por complejidad. Se entrena minimizando la suma.</dd>
+        <dt>Cada símbolo</dt><dd>$L$ es el ECM; $R(\mathbf{w})$ mide lo grandes que son los pesos (dos opciones en 3.4 y 3.5); $\lambda \geq 0$ («lambda») es la fuerza de la regularización, un hiperparámetro. El sesgo $b$ no se penaliza: solo sube o baja la curva entera.</dd>
+        <dt>Cómo trabaja</dt><dd>Dos modelos con el mismo ECM, 0.3, uno con pesos $(1, 2)$ y otro con $(10, -8)$. Con $R = $ suma de cuadrados y $\lambda = 0.01$: el primero paga $0.3 + 0.01 \cdot 5 = 0.35$; el segundo, $0.3 + 0.01 \cdot 164 = 1.94$. Gana el de pesos pequeños. Con $\lambda = 0$ no hay freno; con $\lambda$ enorme, todos los pesos van a 0 y queda una recta horizontal.</dd>
+        <dt>En Python</dt><dd><code>perdida + lam * np.sum(w ** 2)</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para domar el grado 15.</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Regularización_(matemáticas)" target="_blank" rel="noopener">Regularización (matemáticas) en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿por qué no conviene penalizar el sesgo $b$?</summary><div><p>Porque $b$ no hace que la curva se retuerza: solo la desplaza. Penalizarlo empujaría las predicciones hacia 0 sin motivo.</p></div></details>
+
+    <h3 id="s34">3.4 Regularización L2</h3>
+    <p><strong>La pregunta:</strong> ¿qué cambia en el descenso de gradiente con $R(\mathbf{w}) = \sum_j w_j^2$? La derivada de $\lambda w_j^2$ respecto a $w_j$ es $2\lambda w_j$: el gradiente de siempre más ese término. En cada paso, cada peso se encoge un poco hacia cero, además de moverse para reducir el error.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Regularización L2 (de Tíjonov o ridge)</span></div>
+      <div class="ff-formula">$$L_2(\mathbf{w}, b) = \text{ECM} + \lambda\sum_{j=1}^{d} w_j^2, \qquad \nabla_{\mathbf{w}} L_2 = \frac{2}{n}X^T(\hat{\mathbf{y}} - \mathbf{y}) + 2\lambda\,\mathbf{w}$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>La penalización por la suma de los cuadrados de los pesos y su gradiente. Encoge todos los pesos, sobre todo los grandes, pero casi nunca los deja en cero exacto.</dd>
+        <dt>Cada símbolo</dt><dd>$w_j$ es cada peso; $d$ cuántos hay; $\lambda$ la fuerza; el primer término del gradiente es el de <a href="1-1-3.html">ia-1.1.3</a>.</dd>
+        <dt>Cómo trabaja</dt><dd>Con $\lambda = 0.01$ y un peso $w = 5$ cuyo ECM no tira hacia ningún lado (parcial 0), el gradiente es $2 \cdot 0.01 \cdot 5 = 0.1$ y con $\eta = 0.3$ el paso es $-0.03$: $w$ pasa a $4.97$, el 99.4 %. Un peso de 0.5 se encoge en la misma proporción, pero solo $0.003$. Con $\lambda = 0$ es el gradiente sin regularizar.</dd>
+        <dt>En Python</dt><dd><code>d_w = 2 * X.T @ error / len(y) + 2 * lam * w</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Es el término que añadimos al bucle en el bloque 5; scikit-learn lo trae como <code>Ridge</code>.</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Regularización_de_Tíjonov" target="_blank" rel="noopener">Regularización de Tíjonov en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <p>Lleva el nombre del matemático Andréi Tíjonov y en estadística se llama <em>regresión ridge</em>. En scikit-learn, <code>Ridge(alpha=α)</code> minimiza la suma (no la media) de los errores al cuadrado más $\alpha\sum w_j^2$. Multiplicando nuestra pérdida por $n$ se ve que equivale a $\alpha = n\lambda$.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: con 30 puntos de entrenamiento y $\lambda = 0.01$, ¿qué <code>alpha</code> hay que dar a <code>Ridge</code>?</summary><div><p>$\alpha = n\lambda = 30 \cdot 0.01 = 0.3$.</p></div></details>
+
+    <h3 id="s35">3.5 Regularización L1: pesos que desaparecen</h3>
+    <p><strong>La pregunta:</strong> ¿y si queremos que el modelo use pocas características? Con $R(\mathbf{w}) = \sum_j |w_j|$ (valores absolutos), el empujón hacia cero es del mismo tamaño para un peso grande que para uno pequeño, y los pequeños llegan a cero exacto. El modelo «elige» características.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Regularización L1 (lasso)</span></div>
+      <div class="ff-formula">$$L_1(\mathbf{w}, b) = \text{ECM} + \lambda\sum_{j=1}^{d} |w_j|, \qquad w_j \leftarrow \operatorname{sgn}(w_j)\,\max\big(|w_j| - \eta\lambda,\ 0\big)$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>La penalización por la suma de los valores absolutos de los pesos y el paso que la aplica: tras el paso normal del ECM, cada peso se acerca $\eta\lambda$ a cero, y si cruzaría el cero se queda en cero.</dd>
+        <dt>Cada símbolo</dt><dd>$|w_j|$ es el valor absoluto; $\operatorname{sgn}(w_j)$ el signo ($+1$, $-1$ o $0$); $\max(a, 0)$ deja $a$ si es positivo y si no pone 0; $\eta$ la tasa; $\lambda$ la fuerza.</dd>
+        <dt>Cómo trabaja</dt><dd>Con $\eta\lambda = 0.5$: un peso de $3$ pasa a $2.5$; uno de $-1.2$ pasa a $-0.7$; uno de $0.3$ pasaría a $-0.2$, así que se queda en $0$. Con $\lambda = 0$ no hace nada. Cuanto mayor $\lambda$, más pesos a cero: en el bloque 7, con $\lambda = 40$ solo sobreviven 3 de 10.</dd>
+        <dt>En Python</dt><dd><code>w = np.sign(w) * np.maximum(np.abs(w) - tasa * lam, 0)</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para ver qué medidas de la diabetes conserva un modelo obligado a ser sencillo; scikit-learn lo trae como <code>Lasso</code>.</dd>
+        <dt>Saber más</dt><dd><a href="https://en.wikipedia.org/wiki/Lasso_(statistics)" target="_blank" rel="noopener">Lasso (statistics) en Wikipedia (en inglés)</a></dd>
+      </dl>
+    </div>
+    <p>El nombre viene de <em>least absolute shrinkage and selection operator</em>; lo popularizó el estadístico Robert Tibshirani en 1996. <code>Lasso(alpha=α)</code> de scikit-learn usa $\frac{1}{2n}$ por la suma de cuadrados, así que equivale a $\alpha = \lambda/2$.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: con $\eta\lambda = 0.2$, ¿en qué se convierte un peso de $-0.15$?</summary><div><p>$|-0.15| - 0.2 \lt 0$, así que pasa a $0$.</p></div></details>
+
+    <h3 id="s36">3.6 Validación cruzada</h3>
+    <p><strong>La pregunta:</strong> ¿cómo se elige $\lambda$? Probar varios y quedarse con el de menor error en validación funciona, pero con 20 puntos de validación el resultado depende mucho de cuáles te tocaron. La validación cruzada aprovecha todos los datos de desarrollo (los que no son de prueba): se parten en $k$ grupos o <em>pliegues</em>; por turnos, cada pliegue valida y los demás entrenan; se promedian los $k$ errores.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Validación cruzada de k pliegues</span></div>
+      <div class="ff-formula">$$\text{CV}(\lambda) = \frac{1}{k}\sum_{m=1}^{k}\text{ECM}_m(\lambda)$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>Una estimación del error con datos nuevos para un valor del hiperparámetro, usando todos los datos de desarrollo por turnos.</dd>
+        <dt>Cada símbolo</dt><dd>$k$ es el número de pliegues (aquí 5); $m$ el turno; $\text{ECM}_m$ el error en el pliegue $m$ de un modelo entrenado con los otros $k - 1$; $\lambda$ el hiperparámetro que se evalúa.</dd>
+        <dt>Cómo trabaja</dt><dd>Con los cuatro números del apartado 2 y $k = 4$: los errores de los turnos son $16, 1.78, 1.78, 16$ y $\text{CV} = 8.89$. En el bloque 8, con $\lambda = 0.01$: $0.385, 0.433, 0.300, 0.512, 0.428$, media $0.4114$. Cada dato valida exactamente una vez. Con $k = n$ (un dato por pliegue) se llama «dejar uno fuera».</dd>
+        <dt>En Python</dt><dd><code>pliegues = np.array_split(indices, 5)</code> y un bucle sobre los pliegues (bloque 8)</dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para elegir $\lambda$ sin tocar los datos de prueba.</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Validación_cruzada" target="_blank" rel="noopener">Validación cruzada en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <p>La regla de oro: los datos de <strong>prueba</strong> se usan <strong>una sola vez</strong>, al final, con el modelo ya elegido. Si se usan para elegir, la información de la prueba se «filtra» al modelo y la nota final deja de medir lo que pasará con datos nuevos.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: con 50 datos y 5 pliegues, ¿con cuántos datos se entrena en cada turno?</summary><div><p>Cada pliegue tiene 10; se entrena con los otros 4: 40 datos.</p></div></details>
+  </section>
+
+  <section class="etapa" id="python" data-corto="Python"><h2>Hazlo en Python</h2>
+    <p>El código está en <a href="../codigo/1-1-4.py" download>1-1-4.py</a>. En los bloques 2, 4 y 8 usamos <code>LinearRegression</code> y <code>Ridge</code> como herramientas para ajustar muchos modelos deprisa: en <a href="1-1-3.html">ia-1.1.3</a> y en el bloque 6 comprobamos que dan lo mismo que nuestro descenso de gradiente.</p>
+    <div class="bloque-py" data-bloque="1" data-titulo="Setenta medidas y tres grupos">
+      <p>Inventamos 70 medidas con la fórmula del tiro parabólico de ia-1.1.3 y un ruido de 0.5 m, las barajamos con <code>rng.permutation</code> y las repartimos. La función <code>potencias</code> crea las columnas $u, u^2, \dots$ con $u = (t - 1.2)/1.2$, que lleva el tiempo al intervalo $[-1, 1]$: así las potencias altas no se disparan (es una forma de escalar).</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import numpy as np
+
+rng = np.random.default_rng(4)
+n = 70
+t = np.round(rng.uniform(0, 2.4, n), 3)        # instantes al azar, en segundos; forma: (70,)
+altura = np.round(1 + 12 * t - 4.905 * t ** 2 + rng.normal(0, 0.5, n), 3)  # metros (inventado)
+
+orden = rng.permutation(n)                      # barajamos antes de repartir (ia-0.3.2)
+ent, val, prueba = orden[:30], orden[30:50], orden[50:]
+desarrollo = orden[:50]                         # entrenamiento + validación
+print('entrenamiento:', len(ent), ' validación:', len(val), ' prueba:', len(prueba))
+
+def potencias(t, grado):
+    """Columnas u, u², …, u^grado, con u = t llevado al intervalo [-1, 1]."""
+    u = (t - 1.2) / 1.2
+    return np.column_stack([u ** k for k in range(1, grado + 1)])   # forma: (len(t), grado)
+
+print('forma de potencias(t, 15):', potencias(t, 15).shape)</code></pre>
+<pre class="salida">entrenamiento: 30  validación: 20  prueba: 20
+forma de potencias(t, 15): (70, 15)</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> 30, 20 y 20 medidas. Con grado 15, cada medida tiene 15 columnas.</p>
+    </div>
+    <div class="bloque-py" data-bloque="2" data-titulo="Error de entrenamiento y de validación según el grado">
+      <p>Ajustamos los 15 grados con los 30 de entrenamiento y medimos en los dos grupos.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>from sklearn.linear_model import LinearRegression
+
+def ecm(modelo, X, y):
+    return np.mean((modelo.predict(X) - y) ** 2)
+
+grados = range(1, 16)
+ecm_ent, ecm_val = [], []
+for g in grados:
+    X_ent, X_val = potencias(t[ent], g), potencias(t[val], g)
+    modelo = LinearRegression().fit(X_ent, altura[ent])
+    ecm_ent.append(ecm(modelo, X_ent, altura[ent]))
+    ecm_val.append(ecm(modelo, X_val, altura[val]))
+for g in [1, 2, 3, 5, 10, 15]:
+    print(f'grado {g:2}:  entrenamiento {ecm_ent[g - 1]:8.3f}   validación {ecm_val[g - 1]:10.3f}')</code></pre>
+<pre class="salida">grado  1:  entrenamiento    3.066   validación      6.040
+grado  2:  entrenamiento    0.281   validación      0.274
+grado  3:  entrenamiento    0.277   validación      0.339
+grado  5:  entrenamiento    0.274   validación      0.346
+grado 10:  entrenamiento    0.209   validación    302.178
+grado 15:  entrenamiento    0.171   validación 436976.989</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> el entrenamiento mejora siempre (de 3.07 a 0.17). La validación es mínima con grado 2 (0.274, casi el ruido $\sigma^2 = 0.25$) y explota con grado 10 y 15.</p>
+    </div>
+    <div class="bloque-py" data-bloque="3" data-titulo="Las dos curvas">
+      <p>Dibujamos los dos errores frente al grado, en escala logarítmica.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import matplotlib.pyplot as plt
+
+plt.plot(grados, ecm_ent, 'o-', label='entrenamiento')
+plt.plot(grados, ecm_val, 'o-', label='validación')
+plt.yscale('log')
+plt.xlabel('grado del polinomio')
+plt.ylabel('ECM')
+plt.legend()
+plt.show()</code></pre>
+<figure class="salida-fig"><img src="../img/1-1-4-b3-1.png" alt="Gráfica que produce el bloque 3: Las dos curvas" width="704" height="528" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> las curvas van juntas hasta grado 5 y después se separan: la brecha es la firma del sobreajuste.</p>
+    </div>
+    <div class="bloque-py" data-bloque="4" data-titulo="Sesgo y varianza con 300 conjuntos de datos">
+      <p>Repetimos el experimento con 300 conjuntos de 30 medidas nuevas y, en 50 instantes, medimos lo lejos que está la predicción media de la verdad (sesgo²) y cuánto bailan las predicciones (varianza). <code>P.var(axis=0)</code> calcula la varianza de cada columna.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>t_malla = np.linspace(0.1, 2.3, 50)             # puntos donde medimos
+verdad = 1 + 12 * t_malla - 4.905 * t_malla ** 2
+for g in [1, 2, 8]:
+    predicciones = []
+    for repeticion in range(300):               # 300 conjuntos de 30 medidas distintos
+        t_r = rng.uniform(0, 2.4, 30)
+        h_r = 1 + 12 * t_r - 4.905 * t_r ** 2 + rng.normal(0, 0.5, 30)
+        m = LinearRegression().fit(potencias(t_r, g), h_r)
+        predicciones.append(m.predict(potencias(t_malla, g)))
+    P = np.array(predicciones)                  # forma: (300, 50)
+    sesgo2 = np.mean((P.mean(axis=0) - verdad) ** 2)
+    varianza = np.mean(P.var(axis=0))
+    print(f'grado {g:2}:  sesgo² = {sesgo2:7.4f}   varianza = {varianza:9.4f}')</code></pre>
+<pre class="salida">grado  1:  sesgo² =  3.4434   varianza =    0.3962
+grado  2:  sesgo² =  0.0001   varianza =    0.0261
+grado  8:  sesgo² =  0.0032   varianza =    1.7429</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la recta tiene mucho sesgo; el grado 8 tiene poco sesgo pero mucha varianza; el grado 2, que coincide con la física, tiene poco de ambos.</p>
+    </div>
+    <div class="bloque-py" data-bloque="5" data-titulo="Regularización L2 en el descenso de gradiente">
+      <p>El bucle de ia-1.1.3 con el término $2\lambda\mathbf{w}$ de la ficha. <code>np.linalg.norm(w)</code> es la norma de <a href="../fase0/0-2-1.html">ia-0.2.1</a>: el tamaño del vector de pesos. Grado 15, tasa 0.3, 20000 épocas.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def entrenar_l2(X, y, tasa, epocas, lam):
+    w, b = np.zeros(X.shape[1]), 0.0
+    for epoca in range(epocas):
+        error = X @ w + b - y
+        d_w = 2 * X.T @ error / len(y) + 2 * lam * w   # el término nuevo: 2·λ·w
+        d_b = 2 * np.mean(error)                       # el sesgo no se penaliza
+        w, b = w - tasa * d_w, b - tasa * d_b
+    return w, b
+
+X15_ent, X15_val = potencias(t[ent], 15), potencias(t[val], 15)
+for lam in [0.001, 0.01, 0.1]:
+    w, b = entrenar_l2(X15_ent, altura[ent], 0.3, 20000, lam)
+    e_ent = np.mean((X15_ent @ w + b - altura[ent]) ** 2)
+    e_val = np.mean((X15_val @ w + b - altura[val]) ** 2)
+    print(f'λ = {lam:&lt;6}: entrenamiento {e_ent:.3f}  validación {e_val:.3f}  tamaño de los pesos {np.linalg.norm(w):.2f}')</code></pre>
+<pre class="salida">λ = 0.001 : entrenamiento 0.273  validación 0.320  tamaño de los pesos 5.81
+λ = 0.01  : entrenamiento 0.332  validación 0.551  tamaño de los pesos 4.59
+λ = 0.1   : entrenamiento 0.852  validación 2.149  tamaño de los pesos 2.24</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> al subir $\lambda$, los pesos encogen (5.81 → 2.24) y el error de entrenamiento sube. En validación, con $\lambda = 0.001$ queda en 0.320, frente a los 436 977 del grado 15 sin regularizar del bloque 2; con $\lambda = 0.1$ ya frena demasiado (2.149): subajuste.</p>
+    </div>
+    <div class="bloque-py" data-bloque="6" data-titulo="Comprobación con Ridge de scikit-learn">
+      <p>Comparamos con <code>Ridge(alpha=n·λ)</code>.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>from sklearn.linear_model import Ridge
+
+lam = 0.01
+w, b = entrenar_l2(X15_ent, altura[ent], 0.3, 20000, lam)
+ridge = Ridge(alpha=len(ent) * lam).fit(X15_ent, altura[ent])   # su α equivale a n·λ
+print('nuestros pesos (los 4 primeros):', w[:4].round(4))
+print('Ridge          (los 4 primeros):', ridge.coef_[:4].round(4))
+print('¿coinciden?', np.allclose(w, ridge.coef_, atol=1e-4), np.isclose(b, ridge.intercept_))</code></pre>
+<pre class="salida">nuestros pesos (los 4 primeros): [ 0.2566 -3.9633 -0.0945 -1.9804]
+Ridge          (los 4 primeros): [ 0.2566 -3.9633 -0.0945 -1.9804]
+¿coinciden? True True</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> los mismos pesos y el mismo sesgo. Nuestro término L2 es exactamente la regresión ridge.</p>
+    </div>
+    <div class="bloque-py" data-bloque="7" data-titulo="Regularización L1: pesos que se vuelven cero">
+      <p>Volvemos a la diabetes de ia-1.1.3 (diez columnas escaladas) con el paso L1 de la ficha. <code>np.sign</code>, <code>np.abs</code> y <code>np.maximum</code> aplican elemento a elemento el signo, el valor absoluto y el máximo con 0. Comparamos con <code>Lasso(alpha=λ/2)</code>; su parámetro <code>tol</code> (por defecto 0.0001) fija cuándo da por terminada la búsqueda, y lo bajamos para que llegue a la solución exacta.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>from sklearn.datasets import load_diabetes
+from sklearn.linear_model import Lasso
+
+Xd, yd = load_diabetes(return_X_y=True, scaled=False)
+Zd = (Xd - Xd.mean(axis=0)) / Xd.std(axis=0)    # forma: (442, 10)
+
+def entrenar_l1(X, y, tasa, epocas, lam):
+    w, b = np.zeros(X.shape[1]), 0.0
+    for epoca in range(epocas):
+        error = X @ w + b - y
+        w = w - tasa * 2 * X.T @ error / len(y)               # paso normal del ECM
+        w = np.sign(w) * np.maximum(np.abs(w) - tasa * lam, 0) # acercar a 0; si cruza, se queda en 0
+        b = b - tasa * 2 * np.mean(error)
+    return w, b
+
+for lam in [1, 10, 40]:
+    w1, _ = entrenar_l1(Zd, yd, 0.1, 5000, lam)
+    lasso = Lasso(alpha=lam / 2, tol=1e-10, max_iter=100000).fit(Zd, yd)  # α = λ/2; más precisión
+    print(f'λ = {lam:2}: pesos en cero = {np.sum(w1 == 0)}  ¿igual que Lasso? {np.allclose(w1, lasso.coef_, atol=1e-3)}')
+    print('        ', w1.round(1))</code></pre>
+<pre class="salida">λ =  1: pesos en cero = 2  ¿igual que Lasso? True
+         [ -0.  -10.3  25.   14.7  -7.8  -0.   -8.4   3.3  25.    2.9]
+λ = 10: pesos en cero = 5  ¿igual que Lasso? True
+         [ 0.  -2.2 24.2 10.3 -0.  -0.  -7.   0.  21.2  0. ]
+λ = 40: pesos en cero = 7  ¿igual que Lasso? True
+         [ 0.  -0.  18.   0.9  0.   0.  -0.   0.  15.2  0. ]</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> el orden de las columnas es <code>age, sex, bmi, bp, s1, s2, s3, s4, s5, s6</code> (<code>-0.</code> es un cero). Con $\lambda = 1$ caen 2 pesos; con 10, la mitad; con 40 solo quedan <code>bmi</code> (18.0), <code>bp</code> (0.9) y <code>s5</code> (15.2). En los tres casos coincide con <code>Lasso</code>.</p>
+    </div>
+    <div class="bloque-py" data-bloque="8" data-titulo="Validación cruzada de cinco pliegues, a mano">
+      <p>Partimos las 50 medidas de desarrollo en 5 pliegues con <code>np.array_split</code> (reparte un array en trozos casi iguales) y, para cada $\lambda$, hacemos los 5 turnos. <code>np.concatenate</code> une los cuatro pliegues de entrenamiento.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>pliegues = np.array_split(desarrollo, 5)        # 5 grupos de 10 índices
+X15 = potencias(t, 15)                          # forma: (70, 15)
+lambdas = [1e-6, 1e-4, 1e-3, 1e-2, 1e-1, 1.0]
+resultados = []
+for lam in lambdas:
+    errores = []
+    for k in range(5):
+        i_val = pliegues[k]                                          # el pliegue k valida
+        i_ent = np.concatenate([pliegues[j] for j in range(5) if j != k])   # los otros 4 entrenan
+        m = Ridge(alpha=len(i_ent) * lam).fit(X15[i_ent], altura[i_ent])
+        errores.append(np.mean((m.predict(X15[i_val]) - altura[i_val]) ** 2))
+    resultados.append(np.mean(errores))
+    print(f'λ = {lam:&lt;7}: ECM en cada pliegue {np.round(errores, 3)}  media {np.mean(errores):.4f}')</code></pre>
+<pre class="salida">λ = 1e-06  : ECM en cada pliegue [1.091 0.583 0.408 2.561 0.225]  media 0.9736
+λ = 0.0001 : ECM en cada pliegue [0.625 0.502 0.338 0.836 0.195]  media 0.4992
+λ = 0.001  : ECM en cada pliegue [0.528 0.44  0.284 0.602 0.21 ]  media 0.4127
+λ = 0.01   : ECM en cada pliegue [0.385 0.433 0.3   0.512 0.428]  media 0.4114
+λ = 0.1    : ECM en cada pliegue [0.891 0.864 0.735 2.052 1.655]  media 1.2393
+λ = 1.0    : ECM en cada pliegue [4.408 2.327 1.616 3.31  4.189]  media 3.1701</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> los pliegues dan errores bastante distintos (con $\lambda = 10^{-6}$, de 0.225 a 2.561): por eso conviene promediar. El mejor promedio es $\lambda = 0.01$ (0.4114), casi empatado con $0.001$ (0.4127). Con una sola validación (bloque 5), $0.001$ parecía claramente mejor: una sola partición es ruidosa.</p>
+    </div>
+    <div class="bloque-py" data-bloque="9" data-titulo="Comprobación con cross_val_score">
+      <p><code>cross_val_score</code> de scikit-learn hace la validación cruzada. Con <code>cv=KFold(n_splits=5)</code> usa 5 pliegues consecutivos sin barajar, los mismos que <code>np.array_split</code> sobre nuestros índices ya barajados. <code>scoring='neg_mean_squared_error'</code> devuelve el ECM con signo menos, porque la función considera mejor la puntuación mayor; le cambiamos el signo. En los 5 turnos se entrena con 40 datos, de ahí <code>alpha=40·λ</code>.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>from sklearn.model_selection import KFold, cross_val_score
+
+for lam, r in zip(lambdas, resultados):
+    puntos = cross_val_score(Ridge(alpha=40 * lam), X15[desarrollo], altura[desarrollo],
+                             cv=KFold(n_splits=5), scoring='neg_mean_squared_error')
+    print(f'λ = {lam:&lt;7}: a mano {r:.4f}   scikit-learn {-puntos.mean():.4f}')</code></pre>
+<pre class="salida">λ = 1e-06  : a mano 0.9736   scikit-learn 0.9736
+λ = 0.0001 : a mano 0.4992   scikit-learn 0.4992
+λ = 0.001  : a mano 0.4127   scikit-learn 0.4127
+λ = 0.01   : a mano 0.4114   scikit-learn 0.4114
+λ = 0.1    : a mano 1.2393   scikit-learn 1.2393
+λ = 1.0    : a mano 3.1701   scikit-learn 3.1701</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> los seis valores coinciden con los nuestros.</p>
+    </div>
+    <div class="bloque-py" data-bloque="10" data-titulo="Elegir λ y medir una sola vez en prueba">
+      <p>Entrenamos con las 50 medidas de desarrollo y el $\lambda$ elegido, y medimos <strong>una sola vez</strong> en las 20 de prueba. Para comparar, también el grado 15 sin regularizar.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>mejor = lambdas[int(np.argmin(resultados))]
+final = Ridge(alpha=len(desarrollo) * mejor).fit(X15[desarrollo], altura[desarrollo])
+sin_reg = LinearRegression().fit(X15[desarrollo], altura[desarrollo])
+print('λ elegido:', mejor)
+print(f'ECM en prueba con λ elegido: {np.mean((final.predict(X15[prueba]) - altura[prueba]) ** 2):.3f}')
+print(f'ECM en prueba sin regularizar: {np.mean((sin_reg.predict(X15[prueba]) - altura[prueba]) ** 2):.3f}')
+
+t_fino = np.linspace(0, 2.4, 400)
+plt.scatter(t[desarrollo], altura[desarrollo], color='gray', label='desarrollo')
+plt.plot(t_fino, sin_reg.predict(potencias(t_fino, 15)), label='grado 15 sin regularizar')
+plt.plot(t_fino, final.predict(potencias(t_fino, 15)), label=f'grado 15 con λ = {mejor}')
+plt.ylim(-2, 11)
+plt.xlabel('tiempo (s)')
+plt.ylabel('altura (m)')
+plt.legend()
+plt.show()</code></pre>
+<pre class="salida">λ elegido: 0.01
+ECM en prueba con λ elegido: 0.325
+ECM en prueba sin regularizar: 227.387</pre>
+<figure class="salida-fig"><img src="../img/1-1-4-b10-1.png" alt="Gráfica que produce el bloque 10: Elegir λ y medir una sola vez en prueba" width="704" height="528" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> en prueba, 0.325 frente a 227.4: unas 700 veces menos error. En la gráfica, la curva regularizada es una parábola suave; la otra se desboca en los extremos.</p>
+    </div>
+    <div class="caja aplicacion"><div class="caja-titulo">Cambia esto y observa</div><ul>
+      <li>En el bloque 8 añade <code>0.003</code> y <code>0.03</code> a <code>lambdas</code>: verás dónde está el fondo de la U entre 0.001 y 0.01.</li>
+      <li>En el bloque 1 cambia la semilla a 5: los errores de cada pliegue cambian, y puede cambiar el $\lambda$ elegido. Elegir hiperparámetros también tiene ruido.</li>
+      <li>En el bloque 7 prueba $\lambda = 100$: todos los pesos se hacen cero y el modelo predice siempre la media.</li>
+    </ul></div>
+  </section>
+
+  <section class="etapa" id="laboratorio" data-corto="Laboratorio"><h2>Laboratorio interactivo</h2>
+    <div class="lab" id="lab-lambda">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 1</span><span class="lab-titulo">Frena el polinomio de grado 15</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-lambda-lienzo"></div><div class="lab-panel" id="lab-lambda-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> las 30 medidas de entrenamiento (rellenas) y las 20 de validación (huecas) del bloque 1, y el polinomio de grado 15 con regularización L2, resuelto de forma exacta como <code>Ridge</code>.</p><ul>
+        <li>Con $\lambda = 0.001$, $0.01$ y $0.1$, las lecturas coinciden con el bloque 5.</li>
+        <li>Baja $\lambda$ hasta $10^{-8}$: el entrenamiento mejora, la validación empeora y la curva ondula. Sube hasta 1: la curva se aplana.</li>
+      </ul></div>
+    </div>
+    <div class="lab" id="lab-pliegues">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 2</span><span class="lab-titulo">Los cinco turnos de la validación cruzada</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-pliegues-lienzo"></div><div class="lab-panel" id="lab-pliegues-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> cada barra es el ECM de un turno del bloque 8 para el $\lambda$ elegido, y la línea, su media.</p><ul>
+        <li>Con $\lambda = 0.01$ las barras son $0.385, 0.433, 0.300, 0.512, 0.428$ y la media $0.4114$.</li>
+        <li>Busca el $\lambda$ con la media más baja. ¿Coincide siempre con el que minimiza cada barra por separado?</li>
+      </ul></div>
+    </div>
+  </section>
+
+  <section class="etapa" id="ejemplos" data-corto="Ejemplos"><h2>Ejemplos resueltos</h2>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 1 <span class="nombre">Directo: un paso con L2</span></span></div>
+      <div class="enunciado"><p>Un peso vale $w = 2$, la parcial del ECM respecto a él es $0.4$, $\lambda = 0.5$ y $\eta = 0.1$. Da un paso con regularización L2.</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> Gradiente $=$ parcial del ECM $+\ 2\lambda w$.</p></div>
+        <div class="paso"><p>$0.4 + 2 \cdot 0.5 \cdot 2 = 0.4 + 2 = 2.4$. Paso: $w \leftarrow 2 - 0.1 \cdot 2.4 = 1.76$. <span class="resultado">$w = 1.76$</span></p></div>
+        <div class="paso"><p><strong>Comentario.</strong> Sin regularización habría quedado en $1.96$: la L2 lo ha encogido $0.2$ más.</p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 2 <span class="nombre">Aplicado: qué conserva el lasso</span></span></div>
+      <div class="enunciado"><p>Con la diabetes y $\lambda = 40$ (bloque 7), solo tres pesos no son cero. ¿Qué dice eso, y qué no?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p>Sobreviven <code>bmi</code> (18.0), <code>s5</code> (15.2) y <code>bp</code> (0.9). Obligado a usar muy pocas medidas, el modelo se queda con el índice de masa corporal y con <code>s5</code>, que la documentación describe como «posiblemente el logaritmo de los triglicéridos».</p></div>
+        <div class="paso"><p>No dice que las demás medidas no influyan en la enfermedad: si dos medidas van muy juntas, el lasso suele quedarse con una. <span class="resultado">Un modelo más sencillo, no una causa</span></p></div>
+        <div class="paso"><p><strong>Comentario.</strong> Un modelo con 3 medidas es más fácil de explicar y más barato de usar, a cambio de algo de precisión.</p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 3 <span class="nombre">Al límite: hacer trampa con la prueba</span></span></div>
+      <div class="enunciado"><p>Alguien prueba 1000 valores de $\lambda$, mira el error en los datos de prueba de cada uno y publica el mejor. ¿Qué hay de malo?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p>Con 1000 intentos, alguno tendrá suerte con esos 20 datos concretos, aunque no sea mejor en general.</p></div>
+        <div class="paso"><p>La prueba ha servido para elegir, así que ya no es un examen con preguntas nuevas: el número publicado es optimista. <span class="resultado">Elegir con validación (o validación cruzada); probar una sola vez</span></p></div>
+        <div class="paso"><p><strong>Comentario.</strong> Es la fuga de información de <a href="../fase0/0-3-2.html">ia-0.3.2</a>, en versión hiperparámetros. La documentación de scikit-learn advierte de ello al presentar la validación cruzada.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="etapa" id="errores" data-corto="Errores"><h2>Errores frecuentes y cómo depurarlos</h2>
+    <div class="tabla-scroll"><table class="tabla-datos tabla-errores"><thead><tr><th>Síntoma</th><th>Causa probable</th><th>Cómo comprobarlo</th><th>Arreglo</th></tr></thead><tbody>
+      <tr><td>Error de entrenamiento bajísimo y de validación enorme</td><td>Sobreajuste</td><td>Comparar los dos errores (bloque 2)</td><td>Menos complejidad o más $\lambda$</td></tr>
+      <tr><td>Los dos errores altos y parecidos</td><td>Subajuste: modelo rígido o $\lambda$ excesiva</td><td>Mirar la curva: ¿no sigue los datos?</td><td>Más grado o menos $\lambda$</td></tr>
+      <tr><td><code>Ridge</code> no coincide con nuestro descenso</td><td>Se usó <code>alpha=λ</code> en vez de $n\lambda$, o se penalizó el sesgo</td><td>Revisar <code>alpha</code> y <code>d_b</code></td><td><code>alpha=len(y)*lam</code>; sin término L2 en <code>d_b</code></td></tr>
+      <tr><td>Con L2 ningún peso es cero exacto</td><td>Es lo esperado: L2 encoge, no elimina</td><td><code>np.sum(w == 0)</code></td><td>Usar L1 si se quieren ceros</td></tr>
+      <tr><td><code>cross_val_score</code> da números negativos</td><td><code>scoring='neg_mean_squared_error'</code> devuelve el ECM con signo menos</td><td>Imprimir la salida</td><td>Cambiar el signo: <code>-puntos.mean()</code></td></tr>
+      <tr><td>Nota final de prueba excelente que luego no se repite</td><td>Se eligió algo mirando la prueba</td><td>Revisar qué datos usó cada decisión</td><td>Elegir con validación cruzada; prueba una sola vez</td></tr>
+    </tbody></table></div>
+  </section>
+
+  <section class="etapa" id="ejercicios" data-corto="Ejercicios"><h2>Ejercicios</h2>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 1</span><span class="nivel nivel-1">básico</span></div>
+      <p>Pesos $(3, -1, 2)$, ECM $= 0.5$ y $\lambda = 0.1$. ¿Cuánto vale la pérdida con regularización L2?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Suma de cuadrados: $9 + 1 + 4$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="1.9" data-tol="0.001" data-etiqueta="$L_2=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$0.5 + 0.1 \cdot 14 = 1.9$.</p></div>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 2</span><span class="nivel nivel-1">básico</span></div>
+      <p>Con los mismos pesos y $\lambda = 0.1$, ¿cuánto vale la pérdida con L1?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Suma de valores absolutos.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="1.1" data-tol="0.001" data-etiqueta="$L_1=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$0.5 + 0.1 \cdot (3 + 1 + 2) = 1.1$.</p></div>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 3</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Validación cruzada «dejando uno fuera» con las medidas $1, 3, 5$ y el modelo «predigo la media». Calcula el CV.</p>
+      <details class="pista"><summary>Pista</summary><div><p>Aparta el 1: la media de 3 y 5 es 4.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="6" data-tol="0.001" data-etiqueta="CV $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>Turnos: $(4 - 1)^2 = 9$; $(3 - 3)^2 = 0$; $(2 - 5)^2 = 9$. Media: $18/3 = 6$.</p></div>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 4</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Completa la línea del paso L1, que acerca cada peso <code>tasa * lam</code> a cero sin cruzarlo.</p>
+      <pre class="codigo" data-lenguaje="python"><code>w = w - tasa * 2 * X.T @ error / len(y)
+w = ...</code></pre>
+      <details class="pista"><summary>Pista</summary><div><p>Signo por el máximo entre $|w| - \eta\lambda$ y 0.</p></div></details>
+      <div class="comprobar" data-tipo="texto" data-respuesta="np.sign(w) * np.maximum(np.abs(w) - tasa * lam, 0)" data-aceptar="np.sign(w) * np.maximum(np.abs(w) - tasa * lam, 0)|np.sign(w)*np.maximum(np.abs(w)-tasa*lam,0)|np.sign(w) * np.maximum(abs(w) - tasa * lam, 0)|np.sign(w) * np.maximum(np.abs(w) - lam * tasa, 0)" data-etiqueta="w ="></div>
+      <details class="solucion"><summary>Solución</summary><div><p><code>w = np.sign(w) * np.maximum(np.abs(w) - tasa * lam, 0)</code>.</p></div>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 5</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Con 50 datos de desarrollo y validación cruzada de 5 pliegues, ¿qué <code>alpha</code> hay que dar a <code>Ridge</code> en cada turno para que equivalga a $\lambda = 0.02$?</p>
+      <details class="pista"><summary>Pista</summary><div><p>¿Con cuántos datos se entrena en cada turno?</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="0.8" data-tol="0.001" data-etiqueta="$\alpha=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>Se entrena con 40: $\alpha = 40 \cdot 0.02 = 0.8$.</p></div>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 6</span><span class="nivel nivel-3">avanzado</span></div>
+      <p>Abierto. En el Lab 2 busca, con dos decimales en el exponente, el $\lambda$ que minimiza la media. Después añade ese valor a <code>lambdas</code> en el bloque 8 y compruébalo. Escribe $\log_{10}\lambda$.</p>
+      <details class="pista"><summary>Pista</summary><div><p>Está entre $10^{-3}$ y $10^{-2}$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="-2.5" data-tol-abs="0.5" data-etiqueta="$\log_{10}\lambda\approx$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>El mínimo está hacia $\log_{10}\lambda \approx -2.3$ ($\lambda \approx 0.005$), con una media de 0.387. Toda la zona entre $-3$ y $-2$ da medias parecidas: la U es plana en su fondo y no hace falta afinar mucho $\lambda$.</p></div>
+    </div>
+  </section>
+
+  <section class="etapa" id="evaluacion" data-corto="Cuestionario"><h2>Cuestionario</h2>
+    <p>Con un 70 % la clase queda aprobada.</p>
+    <div class="quiz" data-quiz="ia-1.1.4"></div>
+  </section>
+
+  <section id="resumen"><h2>Resumen y siguiente paso</h2>
+    <ul>
+      <li>El error de entrenamiento siempre baja con la complejidad; el de validación dibuja una U: subajuste a la izquierda, sobreajuste a la derecha.</li>
+      <li>El error esperado es sesgo² + varianza + ruido: los modelos rígidos tienen sesgo; los flexibles, varianza.</li>
+      <li>La regularización añade $\lambda R(\mathbf{w})$: L2 encoge todos los pesos; L1 lleva algunos a cero.</li>
+      <li>Los hiperparámetros se eligen con validación cruzada: $k$ turnos, cada pliegue valida una vez, se promedia.</li>
+      <li>Los datos de prueba se usan una sola vez, al final.</li>
+    </ul>
+    <div class="caja definicion"><div class="caja-titulo">Chuleta</div>
+      <p>$L_2 = \text{ECM} + \lambda\sum w_j^2$, gradiente $+\,2\lambda\mathbf{w}$ · $L_1 = \text{ECM} + \lambda\sum |w_j|$ · $\text{CV} = \frac{1}{k}\sum_m \text{ECM}_m$ · <code>Ridge</code>: $\alpha = n\lambda$ · <code>Lasso</code>: $\alpha = \lambda/2$</p>
+      <p><code>d_w = 2 * X.T @ error / len(y) + 2 * lam * w</code> · <code>np.array_split(indices, 5)</code> · <code>cross_val_score(modelo, X, y, cv=KFold(n_splits=5), scoring='neg_mean_squared_error')</code></p></div>
+    <p><strong>Volvemos al problema inicial:</strong> el grado 15 se frena con regularización L2; la validación cruzada de cinco pliegues elige $\lambda = 0.01$ sin tocar la prueba, y en los 20 datos de prueba el error es 0.325, frente a 227.4 sin regularizar.</p>
+    <p><strong>Lo que viene:</strong> con este módulo tienes todas las piezas del entrenamiento: modelo, pérdida, descenso de gradiente, escalado y regularización. En <a href="1-2-1.html">ia-1.2.1</a> las usarás para predecir categorías en lugar de números.</p>
+  </section>
+
+  <section id="fuentes"><h2>Fuentes</h2>
+    <ul class="referencias">
+      <li><a href="https://es.wikipedia.org/wiki/Dilema_sesgo-varianza" target="_blank" rel="noopener">Wikipedia: Dilema sesgo-varianza</a> — la descomposición del error en sesgo², varianza y error irreducible.</li>
+      <li><a href="https://es.wikipedia.org/wiki/Regularización_(matemáticas)" target="_blank" rel="noopener">Wikipedia: Regularización (matemáticas)</a> — añadir información para evitar el sobreajuste.</li>
+      <li><a href="https://es.wikipedia.org/wiki/Regularización_de_Tíjonov" target="_blank" rel="noopener">Wikipedia: Regularización de Tíjonov</a> — la regularización L2 y su otro nombre, regresión ridge.</li>
+      <li><a href="https://en.wikipedia.org/wiki/Lasso_(statistics)" target="_blank" rel="noopener">Wikipedia: Lasso (statistics)</a> (en inglés) — significado de las siglas, Tibshirani (1996) y que el lasso pone coeficientes a cero y ridge no.</li>
+      <li><a href="https://es.wikipedia.org/wiki/Validación_cruzada" target="_blank" rel="noopener">Wikipedia: Validación cruzada</a> — el método de k pliegues y la media de sus resultados.</li>
+      <li><a href="https://scikit-learn.org/stable/modules/linear_model.html" target="_blank" rel="noopener">scikit-learn: Linear Models</a>, <a href="https://scikit-learn.org/stable/modules/generated/sklearn.linear_model.Ridge.html" target="_blank" rel="noopener">Ridge</a> y <a href="https://scikit-learn.org/stable/modules/generated/sklearn.linear_model.Lasso.html" target="_blank" rel="noopener">Lasso</a> (en inglés) — las pérdidas que minimizan, el parámetro <code>alpha</code>, <code>tol</code> y <code>max_iter</code>.</li>
+      <li><a href="https://scikit-learn.org/stable/modules/cross_validation.html" target="_blank" rel="noopener">scikit-learn: Cross-validation</a> y <a href="https://scikit-learn.org/stable/modules/generated/sklearn.model_selection.KFold.html" target="_blank" rel="noopener">KFold</a> (en inglés) — pliegues consecutivos sin barajar por defecto, <code>cross_val_score</code> y el aviso sobre la fuga de información desde la prueba.</li>
+      <li><a href="https://developers.google.com/machine-learning/glossary" target="_blank" rel="noopener">Google for Developers: Machine Learning Glossary</a> (en inglés) — definiciones de hiperparámetro, regularización L1 y L2, y validación cruzada.</li>
+    </ul>
+  </section>
+</article>
+</main>
+<script>
+Curso.alCargar(function () {
+  'use strict';
+  const T = [2.263, 1.227, 2.343, 0.194, 1.458, 0.904, 1.925, 0.419, 2.092, 1.305, 2.165, 1.145, 1.033, 1.893, 2.362, 0.887, 2.325, 2.23, 0.426, 1.461, 1.692, 2.263, 1.598, 0.32, 1.195, 1.185, 1.201, 2.301, 0.84, 0.537, 1.253, 1.539, 2.254, 1.397, 0.643, 2.231, 1.18, 1.622, 1.142, 0.521, 1.662, 1.85, 0.458, 1.104, 0.868, 0.41, 0.531, 2.31, 2.122, 0.918, 1.775, 0.101, 2.196, 1.289, 1.969, 0.662, 0.903, 0.835, 2.334, 1.031, 1.199, 2.294, 2.168, 0.948, 0.738, 1.937, 0.258, 0.941, 2.103, 2.202];
+  const Y = [2.539, 8.946, 1.802, 2.513, 9.097, 7.771, 5.334, 6.093, 4.473, 8.838, 3.574, 8.185, 7.318, 5.185, 1.491, 7.746, 2.784, 4.581, 4.706, 8.567, 6.959, 2.96, 6.91, 3.598, 7.946, 7.736, 8.335, 2.291, 8.244, 6.106, 8.418, 8.419, 3.387, 8.173, 6.643, 3.298, 8.869, 7.951, 8.49, 6.32, 7.123, 6.668, 4.761, 8.943, 7.765, 5.187, 6.289, 2.542, 4.25, 8.477, 6.904, 1.704, 3.918, 7.466, 6.439, 6.709, 7.859, 8.729, 3.364, 8.216, 8.649, 3.261, 4.802, 7.902, 7.252, 6.453, 3.904, 8.326, 4.848, 3.073];
+  const ORDEN = [2, 28, 14, 27, 31, 12, 43, 15, 45, 16, 58, 22, 10, 54, 56, 38, 62, 40, 24, 1, 65, 41, 18, 69, 52, 55, 50, 7, 29, 0, 13, 25, 34, 37, 26, 3, 8, 6, 66, 17, 19, 49, 60, 39, 35, 36, 21, 47, 59, 23, 11, 48, 64, 46, 20, 4, 32, 53, 57, 63, 61, 33, 9, 68, 44, 51, 30, 67, 5, 42];
+  const ENT = ORDEN.slice(0, 30), VAL = ORDEN.slice(30, 50), DES = ORDEN.slice(0, 50);
+  const G = 15;
+  function fila(t) { const u = (t - 1.2) / 1.2, r = []; let p = 1; for (let k = 1; k <= G; k++) { p *= u; r.push(p); } return r; }
+  // Ridge exacto con sesgo sin penalizar: centrar, resolver (XcᵀXc + αI) w = Xcᵀyc
+  function ridge(idx, lam) {
+    const n = idx.length, X = idx.map(function (i) { return fila(T[i]); }), y = idx.map(function (i) { return Y[i]; });
+    const mx = new Array(G).fill(0); let my = 0;
+    for (let i = 0; i < n; i++) { for (let j = 0; j < G; j++) mx[j] += X[i][j] / n; my += y[i] / n; }
+    const A = [], b = new Array(G).fill(0);
+    for (let j = 0; j < G; j++) { A.push(new Array(G).fill(0)); }
+    for (let i = 0; i < n; i++) for (let j = 0; j < G; j++) { const xj = X[i][j] - mx[j]; b[j] += xj * (y[i] - my); for (let k = 0; k < G; k++) A[j][k] += xj * (X[i][k] - mx[k]); }
+    for (let j = 0; j < G; j++) A[j][j] += n * lam;
+    const w = Num.solve(A, b); let b0 = my; for (let j = 0; j < G; j++) b0 -= w[j] * mx[j];
+    return function (t) { const f = fila(t); let s = b0; for (let j = 0; j < G; j++) s += w[j] * f[j]; return s; };
+  }
+  function ecm(f, idx) { let s = 0; idx.forEach(function (i) { const e = f(T[i]) - Y[i]; s += e * e; }); return s / idx.length; }
+
+  (function () { // figura: curvas del bloque 2
+    const ent = [3.0662, 0.281, 0.2765, 0.2746, 0.274, 0.2673, 0.2594, 0.2534, 0.241, 0.2087, 0.2058, 0.2051, 0.185, 0.1837, 0.1715];
+    const val = [6.0398, 0.2742, 0.3389, 0.293, 0.3459, 1.6333, 0.7234, 9.5097, 163.6127, 302.1785, 2.5933, 253.0019, 9613.0871, 965.6581, 436976.9893];
+    const p = new Viz.Plot2D('#fig-curvas', { xmin: 0.5, xmax: 15.5, ymin: -1, ymax: 6, height: 240, xlabel: 'grado', ylabel: 'log₁₀ ECM', xticks: 1 });
+    p.draw = function (q) {
+      q.path(ent.map(function (v, i) { return [i + 1, Math.log10(v)]; }), { color: 0, width: 2 });
+      q.path(val.map(function (v, i) { return [i + 1, Math.log10(v)]; }), { color: 1, width: 2 });
+      ent.forEach(function (v, i) { q.point(i + 1, Math.log10(v), { r: 3, color: 0 }); });
+      val.forEach(function (v, i) { q.point(i + 1, Math.log10(v), { r: 3, color: 1 }); });
+      q.legend([{ label: 'entrenamiento', color: 0 }, { label: 'validación', color: 1 }]);
+    };
+  })();
+
+  (function () { // Lab 1
+    let logL = -3, f = ridge(ENT, 1e-3);
+    const p = new Viz.Plot2D('#lab-lambda-lienzo', { xmin: 0, xmax: 2.4, ymin: -2, ymax: 11, height: 300, xlabel: 'tiempo (s)', ylabel: 'altura (m)' });
+    const panel = Viz.panel('#lab-lambda-panel');
+    panel.slider({ label: '$\\log_{10}\\lambda$', min: -8, max: 0, step: 0.5, value: logL, onInput: function (v) { logL = v; f = ridge(ENT, Math.pow(10, v)); pintar(); } });
+    const lec = panel.readouts([['l', '$\\lambda$'], ['e', 'ECM entrenamiento'], ['v', 'ECM validación']]);
+    function pintar() { lec.set('l', Curso.fmt(Math.pow(10, logL), 3)); lec.set('e', Curso.fmt(ecm(f, ENT), 4)); lec.set('v', Curso.fmt(ecm(f, VAL), 4)); p.redraw(); }
+    p.draw = function (q) {
+      q.fn(f, { color: 'rojo', width: 2.5, samples: 400 });
+      ENT.forEach(function (i) { q.point(T[i], Y[i], { r: 4, color: 0 }); });
+      VAL.forEach(function (i) { q.point(T[i], Y[i], { r: 4, color: 1, hueco: true }); });
+    };
+    pintar();
+  })();
+
+  (function () { // Lab 2
+    const pl = [0, 1, 2, 3, 4].map(function (k) { return DES.slice(10 * k, 10 * k + 10); });
+    let logL = -2, errs = [];
+    function calcular() {
+      const lam = Math.pow(10, logL);
+      errs = pl.map(function (val, k) { const ent = []; pl.forEach(function (o, j) { if (j !== k) Array.prototype.push.apply(ent, o); }); return ecm(ridge(ent, lam), val); });
+    }
+    const p = new Viz.Plot2D('#lab-pliegues-lienzo', { xmin: 0.3, xmax: 5.7, ymin: 0, ymax: 3, height: 260, xlabel: 'pliegue que valida', ylabel: 'ECM', xticks: 1 });
+    const panel = Viz.panel('#lab-pliegues-panel');
+    panel.slider({ label: '$\\log_{10}\\lambda$', min: -6, max: 0, step: 0.1, value: logL, onInput: function (v) { logL = v; pintar(); } });
+    const lec = panel.readouts([['l', '$\\lambda$'], ['p', 'ECM por pliegue'], ['m', 'Media (CV)']]);
+    function media() { return errs.reduce(function (s, v) { return s + v; }, 0) / errs.length; }
+    function pintar() {
+      calcular();
+      lec.set('l', Curso.fmt(Math.pow(10, logL), 3));
+      lec.set('p', errs.map(function (e) { return e.toFixed(3); }).join(', '));
+      lec.set('m', media().toFixed(4));
+      p.redraw();
+    }
+    p.draw = function (q) {
+      q.bars([1, 2, 3, 4, 5], errs.map(function (e) { return Math.min(e, 3); }), 0.6, { color: 0 });
+      q.hline(Math.min(media(), 3), { color: 'rojo', width: 2 });
+    };
+    pintar();
+  })();
+});
+</script>
+</body>
+</html>

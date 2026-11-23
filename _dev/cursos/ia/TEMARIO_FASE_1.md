@@ -27,7 +27,7 @@
 ### ia-1.1.3 · Muchas características: regresión múltiple y polinómica
 *Del modelo con una entrada al modelo con muchas, escrito con matrices.*
 - **Se explica:** varias entradas a la vez (metros, habitaciones, antigüedad); el modelo como producto de una matriz de datos por un vector de pesos; por qué hay que escalar las características para que el descenso funcione; crear características nuevas (por ejemplo, `x²`) para ajustar curvas con un modelo lineal.
-- **Ejemplos prácticos:** precio de viviendas con varias características; ajustar una trayectoria curva con una regresión polinómica.
+- **Ejemplos prácticos:** predecir la evolución de la diabetes de 442 pacientes a partir de diez medidas (conjunto de datos real incluido en scikit-learn); ajustar una trayectoria curva con una regresión polinómica.
 - **Python:** descenso de gradiente vectorizado con NumPy; efecto de escalar y no escalar sobre la velocidad de aprendizaje; ajuste polinómico de grado 2, 5 y 15.
 - **Fórmulas con ficha:** [regresión lineal múltiple (forma matricial)](https://es.wikipedia.org/wiki/Regresión_lineal#Regresión_lineal_múltiple), [regresión polinómica (en)](https://en.wikipedia.org/wiki/Polynomial_regression).
 
@@ -66,7 +66,7 @@
 ### ia-1.2.4 · Otros clasificadores: árboles, bosques y máquinas de vectores de soporte
 *No todo son redes: para tablas de datos, estos modelos suelen ganar.*
 - **Se explica:** el árbol de decisión como juego de preguntas; cómo elige cada pregunta midiendo el desorden (entropía e impureza de Gini); por qué muchos árboles distintos votando aciertan más que uno (bosque aleatorio); la idea de margen máximo de las máquinas de vectores de soporte; cuándo elegir cada modelo.
-- **Ejemplos prácticos:** un árbol hecho a mano para decidir si se juega al tenis según el tiempo; predecir quién sobrevivió al Titanic con un árbol y con un bosque.
+- **Ejemplos prácticos:** un árbol hecho a mano para decidir si se juega al tenis según el tiempo; clasificar tumores de mama como benignos o malignos (conjunto de datos real de Wisconsin, incluido en scikit-learn) con un árbol y con un bosque.
 - **Python:** cálculo a mano de la ganancia de información de una pregunta; árbol, bosque y SVM con scikit-learn sobre los mismos datos; dibujo del árbol aprendido.
 - **Fórmulas con ficha:** [árbol de decisión](https://es.wikipedia.org/wiki/Aprendizaje_basado_en_árboles_de_decisión), [entropía de la información](https://es.wikipedia.org/wiki/Entropía_%28información%29), [bosque aleatorio](https://es.wikipedia.org/wiki/Random_forest), [máquinas de vectores de soporte](https://es.wikipedia.org/wiki/Máquinas_de_vectores_de_soporte).
 
@@ -91,6 +91,6 @@
 ### ia-1.3.3 · Proyecto: un problema real de principio a fin con scikit-learn
 *Todo lo aprendido en la fase, en el orden en que se hace en la práctica.*
 - **Se explica:** el flujo de trabajo profesional: entender el problema, explorar los datos, preparar las características, fijar una línea base, comparar modelos con validación cruzada, ajustar hiperparámetros, evaluar una sola vez en prueba e informar del resultado con sus limitaciones.
-- **Ejemplos prácticos:** predecir el precio de viviendas con un conjunto de datos público, del archivo CSV al informe final.
+- **Ejemplos prácticos:** predecir la evolución de la diabetes con el conjunto de datos real de scikit-learn, de la tabla de datos al informe final.
 - **Python:** `train_test_split`, `Pipeline`, `StandardScaler`, `cross_val_score`, `GridSearchCV`; comparación de regresión lineal, regularizada y bosque aleatorio; gráfica de predicho frente a real.
 - **Fórmulas con ficha:** [coeficiente de determinación R²](https://es.wikipedia.org/wiki/Coeficiente_de_determinación).
