@@ -13,9 +13,10 @@ Diseño del curso: qué se enseña, cómo se divide y cómo es cada clase. Esta 
 | [`TEMARIO_FASE_2.md`](TEMARIO_FASE_2.md) | Redes neuronales desde cero |
 | [`TEMARIO_FASE_3.md`](TEMARIO_FASE_3.md) | Tipos de redes neuronales |
 | [`TEMARIO_FASE_4.md`](TEMARIO_FASE_4.md) | Redes neuronales evolutivas (neuroevolución) |
-| [`TEMARIO_FASE_5.md`](TEMARIO_FASE_5.md) | Lenguaje: del modelo de lenguaje pequeño (LM) al LLM |
-| [`TEMARIO_FASE_6.md`](TEMARIO_FASE_6.md) | IA para juegos y aprendizaje por refuerzo |
-| [`TEMARIO_FASE_7.md`](TEMARIO_FASE_7.md) | IA en el mundo real: ingeniería, seguridad y proyecto final |
+| [`TEMARIO_FASE_5.md`](TEMARIO_FASE_5.md) | IA para juegos y aprendizaje por refuerzo |
+| [`TEMARIO_FASE_6.md`](TEMARIO_FASE_6.md) | Modelos de lenguaje: del texto a tu propio LM |
+| [`TEMARIO_FASE_7.md`](TEMARIO_FASE_7.md) | Del LM al LLM: escalar, adaptar y usar modelos grandes |
+| [`TEMARIO_FASE_8.md`](TEMARIO_FASE_8.md) | IA en el mundo real: ingeniería, seguridad y proyecto final |
 
 ## Para quién es
 
@@ -28,9 +29,9 @@ Quien ya programe en Python puede saltarse el módulo ia-0.1. Quien haya hecho e
 - Explicar con sus palabras cómo aprende una red neuronal y programar una desde cero, sin bibliotecas de IA.
 - Entrenar y depurar redes con PyTorch: imágenes, secuencias, modelos generativos.
 - Evolucionar redes neuronales sin gradientes (algoritmos genéticos, NEAT) y saber cuándo conviene.
+- Programar agentes que juegan: búsqueda (minimax, MCTS), aprendizaje por refuerzo y auto-juego al estilo AlphaZero.
 - Construir y entrenar un **modelo de lenguaje pequeño (LM)** tipo GPT de principio a fin, y entender qué cambia al escalarlo hasta un **LLM**.
 - Adaptar y usar LLM: ajuste fino, instrucciones, recuperación de documentos (RAG) y agentes con herramientas.
-- Programar agentes que juegan: búsqueda (minimax, MCTS), aprendizaje por refuerzo y auto-juego al estilo AlphaZero.
 - Evaluar un modelo con honestidad, detectar sus fallos y razonar sobre sus riesgos.
 
 ## Principios del curso
@@ -44,7 +45,9 @@ Quien ya programe en Python puede saltarse el módulo ia-0.1. Quien haya hecho e
 
 ## Mapa del curso
 
-Los identificadores llevan el prefijo `ia-` (curso), seguido de fase, módulo y clase: `ia-5.3.4` es la clase 4 del módulo 3 de la Fase 5.
+Los identificadores llevan el prefijo `ia-` (curso), seguido de fase, módulo y clase: `ia-6.3.4` es la clase 4 del módulo 3 de la Fase 6.
+
+El orden va de lo más sencillo a lo más complejo. Los modelos de lenguaje, la parte técnica más exigente, ocupan las dos últimas fases técnicas (6 y 7), y la Fase 8 cierra el curso con la ingeniería, la seguridad y el proyecto final.
 
 | Fase | Título | Módulos | Clases |
 |---|---|---|---|
@@ -53,9 +56,10 @@ Los identificadores llevan el prefijo `ia-` (curso), seguido de fase, módulo y 
 | 2 | Redes neuronales desde cero | 4 | 17 |
 | 3 | Tipos de redes neuronales | 5 | 20 |
 | 4 | Redes neuronales evolutivas (neuroevolución) | 3 | 11 |
-| 5 | Lenguaje: del LM al LLM | 6 | 28 |
-| 6 | IA para juegos y aprendizaje por refuerzo | 4 | 16 |
-| 7 | IA en el mundo real | 3 | 11 |
+| 5 | IA para juegos y aprendizaje por refuerzo | 4 | 16 |
+| 6 | Modelos de lenguaje: del texto a tu propio LM | 3 | 13 |
+| 7 | Del LM al LLM: escalar, adaptar y usar modelos grandes | 3 | 15 |
+| 8 | IA en el mundo real | 3 | 11 |
 | | **Total** | **31** | **127** |
 
 Cada clase está pensada para dos o tres horas de trabajo, contando leer, ejecutar el código y hacer los ejercicios. El curso completo ronda las 300 horas.
@@ -67,9 +71,10 @@ Cada clase está pensada para dos o tres horas de trabajo, contando leer, ejecut
 - **Fase 2.** ia-2.1 De la neurona al perceptrón multicapa · ia-2.2 Retropropagación · ia-2.3 Entrenar bien · ia-2.4 PyTorch
 - **Fase 3.** ia-3.1 Redes convolucionales · ia-3.2 Redes recurrentes · ia-3.3 Autocodificadores y representaciones · ia-3.4 Modelos generativos de imágenes · ia-3.5 Otras familias de redes
 - **Fase 4.** ia-4.1 Algoritmos evolutivos · ia-4.2 Evolucionar redes neuronales · ia-4.3 Proyecto: coches que aprenden a conducir
-- **Fase 5.** ia-5.1 El texto como números · ia-5.2 Modelos de lenguaje neuronales y atención · ia-5.3 El Transformer y tu propio LM · ia-5.4 Del LM al LLM · ia-5.5 Adaptar y usar un LLM · ia-5.6 Más allá del texto
-- **Fase 6.** ia-6.1 Búsqueda clásica en juegos · ia-6.2 Fundamentos del aprendizaje por refuerzo · ia-6.3 Aprendizaje por refuerzo profundo · ia-6.4 Auto-juego y juegos complejos
-- **Fase 7.** ia-7.1 Ingeniería de un proyecto de IA · ia-7.2 Interpretar, proteger y usar con responsabilidad · ia-7.3 Proyecto final
+- **Fase 5.** ia-5.1 Búsqueda clásica en juegos · ia-5.2 Fundamentos del aprendizaje por refuerzo · ia-5.3 Aprendizaje por refuerzo profundo · ia-5.4 Auto-juego y juegos complejos
+- **Fase 6.** ia-6.1 El texto como números · ia-6.2 Modelos de lenguaje neuronales y atención · ia-6.3 El Transformer y tu propio LM
+- **Fase 7.** ia-7.1 Del LM al LLM: qué cambia al escalar · ia-7.2 Adaptar y usar un LLM · ia-7.3 Más allá del texto
+- **Fase 8.** ia-8.1 Ingeniería de un proyecto de IA · ia-8.2 Interpretar, proteger y usar con responsabilidad · ia-8.3 Proyecto final
 
 ## Qué fase necesita a cuál
 
@@ -79,17 +84,18 @@ Las Fases 0, 1 y 2 son el tronco común y se hacen en orden. A partir de ahí el
 |---|---|
 | Fase 3 (tipos de redes) | Fase 2 |
 | Fase 4 (neuroevolución) | Módulo ia-2.1; para los proyectos, también ia-2.4 |
-| Fase 5 (lenguaje) | Fase 2 y los módulos ia-3.2 (recurrentes) e ia-3.3 (representaciones) |
-| Módulos ia-6.1 e ia-6.2 (búsqueda y refuerzo básico) | Fase 0 |
-| Módulos ia-6.3 e ia-6.4 (refuerzo profundo, AlphaZero) | Fase 2 y el módulo ia-3.1 |
-| Fase 7 | Fase 2; el módulo ia-7.2 aprovecha más con la Fase 5 |
+| Módulos ia-5.1 e ia-5.2 (búsqueda y refuerzo básico) | Fase 0 |
+| Módulos ia-5.3 e ia-5.4 (refuerzo profundo, AlphaZero) | Fase 2 y el módulo ia-3.1 |
+| Fase 6 (modelos de lenguaje) | Fase 2 y los módulos ia-3.2 (recurrentes) e ia-3.3 (representaciones) |
+| Fase 7 (LLM) | Fase 6 |
+| Fase 8 | Fase 2; el módulo ia-8.2 aprovecha más con las Fases 6 y 7 |
 
 ### Rutas sugeridas
 
-- **Ruta completa:** Fases 0 a 7 en orden.
-- **Ruta LLM** (lo mínimo para llegar a los modelos de lenguaje): Fase 0 → ia-1.1, ia-1.2 → Fase 2 → ia-3.2, ia-3.3 → Fase 5 → ia-7.2.
-- **Ruta juegos y evolución:** Fase 0 → Fase 2 → Fase 4 → ia-3.1 → Fase 6.
-- **Ruta imágenes y modelos generativos:** Fase 0 → ia-1.1, ia-1.2 → Fase 2 → ia-3.1, ia-3.3, ia-3.4 → ia-5.6.
+- **Ruta completa:** Fases 0 a 8 en orden.
+- **Ruta LLM** (lo mínimo para llegar a los modelos de lenguaje): Fase 0 → ia-1.1, ia-1.2 → Fase 2 → ia-3.2, ia-3.3 → Fases 6 y 7 → ia-8.2.
+- **Ruta juegos y evolución:** Fase 0 → Fase 2 → Fase 4 → ia-3.1 → Fase 5.
+- **Ruta imágenes y modelos generativos:** Fase 0 → ia-1.1, ia-1.2 → Fase 2 → ia-3.1, ia-3.3, ia-3.4 → ia-7.3.
 
 ## Herramientas
 
@@ -103,8 +109,8 @@ Python es el lenguaje por defecto de todas las demostraciones. Se introduce cada
 | scikit-learn | Aprendizaje automático clásico y utilidades de datos | ia-1.3.3 (antes, solo para cargar datos) |
 | PyTorch | Redes neuronales | ia-2.4.1 |
 | neat-python | Neuroevolución con NEAT | ia-4.2.3 |
-| Hugging Face (`tokenizers`, `transformers`, `datasets`, `peft`) | Modelos de lenguaje preentrenados y ajuste fino | ia-5.1.3 |
-| Gymnasium | Entornos de aprendizaje por refuerzo | ia-6.2.1 |
+| Gymnasium | Entornos de aprendizaje por refuerzo | ia-5.2.1 |
+| Hugging Face (`tokenizers`, `transformers`, `datasets`, `peft`) | Modelos de lenguaje preentrenados y ajuste fino | ia-6.1.3 |
 
 ## Vocabulario
 

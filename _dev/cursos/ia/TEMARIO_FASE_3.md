@@ -2,7 +2,7 @@
 
 **Objetivo de la fase:** conocer las grandes familias de redes neuronales, qué tipo de dato trata cada una y qué idea la hace funcionar: imágenes (convolucionales), secuencias (recurrentes), representaciones comprimidas (autocodificadores), generación de imágenes (GAN y difusión) y otras familias.
 
-**Al terminar** el estudiante sabe elegir la arquitectura adecuada para un problema, ha entrenado al menos un modelo de cada familia y ha reutilizado modelos preentrenados. El Transformer, la arquitectura de los LLM, se estudia aparte en la Fase 5.
+**Al terminar** el estudiante sabe elegir la arquitectura adecuada para un problema, ha entrenado al menos un modelo de cada familia y ha reutilizado modelos preentrenados. El Transformer, la arquitectura de los LLM, se estudia aparte en la Fase 6.
 
 5 módulos · 20 clases. Requiere la Fase 2.
 
@@ -72,7 +72,7 @@
 
 ### ia-3.2.4 · Codificador y decodificador: de una secuencia a otra
 *La arquitectura de los primeros traductores neuronales.*
-- **Se explica:** tareas en las que la entrada y la salida son secuencias de longitud distinta; el codificador, que resume la entrada en un vector; el decodificador, que genera la salida elemento a elemento; entrenar dándole la respuesta correcta anterior (*teacher forcing*); el cuello de botella de resumirlo todo en un solo vector, que motiva la atención de la Fase 5.
+- **Se explica:** tareas en las que la entrada y la salida son secuencias de longitud distinta; el codificador, que resume la entrada en un vector; el decodificador, que genera la salida elemento a elemento; entrenar dándole la respuesta correcta anterior (*teacher forcing*); el cuello de botella de resumirlo todo en un solo vector, que motiva la atención de la Fase 6.
 - **Ejemplos prácticos:** un «traductor» de fechas escritas («3 de mayo de 2021») a formato numérico («2021-05-03»).
 - **Python:** modelo codificador-decodificador con GRU en PyTorch; generación paso a paso; análisis de los fallos en fechas largas.
 - **Fórmulas con ficha:** [seq2seq (en)](https://en.wikipedia.org/wiki/Seq2seq).
@@ -104,7 +104,7 @@
 
 ### ia-3.3.4 · Representaciones (*embeddings*) y aprendizaje contrastivo
 *Convertir cosas en vectores de modo que lo parecido quede cerca.*
-- **Se explica:** qué es un *embedding* y por qué es la moneda común de la IA moderna; medir el parecido con la similitud del coseno; aprender sin etiquetas juntando versiones distintas del mismo dato y separando las de datos diferentes; búsqueda por similitud. Esta clase prepara los *embeddings* de palabras de la Fase 5.
+- **Se explica:** qué es un *embedding* y por qué es la moneda común de la IA moderna; medir el parecido con la similitud del coseno; aprender sin etiquetas juntando versiones distintas del mismo dato y separando las de datos diferentes; búsqueda por similitud. Esta clase prepara los *embeddings* de palabras de la Fase 6.
 - **Ejemplos prácticos:** un buscador de «imágenes parecidas a esta»; calcular a mano la similitud del coseno de tres vectores.
 - **Python:** extraer *embeddings* con una red preentrenada; búsqueda de vecinos más cercanos; entrenamiento contrastivo pequeño con pares aumentados.
 - **Fórmulas con ficha:** [similitud coseno](https://es.wikipedia.org/wiki/Similitud_coseno), [aprendizaje autosupervisado y contrastivo (en)](https://en.wikipedia.org/wiki/Self-supervised_learning).
