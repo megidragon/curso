@@ -1,0 +1,506 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ia-2.1.2 El muro del XOR · Redes neuronales e IA</title>
+<link rel="stylesheet" href="../../assets/css/curso.css">
+<script src="../../assets/js/cursos/ia-data.js"></script>
+<script src="../../assets/js/core.js"></script>
+<script src="../../assets/js/num.js"></script>
+<script src="../../assets/js/viz.js"></script>
+<script src="../../assets/js/quiz.js"></script>
+<script src="../../assets/quiz/ia/2-1-2.js"></script>
+</head>
+<body data-id="ia-2.1.2" data-root="../..">
+<main class="contenido">
+<article class="ancho leccion">
+  <header class="leccion-cabecera">
+    <h1>El muro del XOR: por qué hace falta más de una neurona</h1>
+    <p class="subtitulo">En una frase: una sola neurona solo separa con una recta, y la función «o exclusivo» no se puede separar así; con una capa intermedia de neuronas el problema se transforma hasta que una recta basta.</p>
+    <div class="chips"><span class="chip">⏱ 2–3 h</span><span class="chip">Nivel: inicial</span><span class="chip">Necesitas: <a href="2-1-1.html">ia-2.1.1</a> (neurona y perceptrón)</span></div>
+  </header>
+  <section class="objetivos"><h2>Al terminar sabrás</h2><ul>
+    <li>Decidir, con un dibujo, si dos clases de puntos se pueden separar con una recta.</li>
+    <li>Explicar por qué la puerta XOR no es linealmente separable y qué le pasa al perceptrón al intentarlo.</li>
+    <li>Resolver el XOR a mano con dos neuronas ocultas y una de salida, eligiendo cada peso con un motivo.</li>
+    <li>Escribir esa red de tres neuronas con matrices de NumPy y dibujar el espacio que crea la capa oculta.</li>
+    <li>Contar, con sus fuentes, cómo este límite influyó en la historia de las redes neuronales.</li>
+  </ul></section>
+
+  <section class="etapa" id="para-que" data-corto="¿Para qué?"><h2>¿Para qué sirve?</h2>
+    <p>Un club organiza una actividad por parejas y pone una regla: «Se admite a la pareja si exactamente uno de los dos es socio». Dos socios, no (ya tienen otra actividad); dos que no son socios, tampoco. Uno socio y otro no, sí. Queremos una neurona que, a partir de dos entradas (¿es socio el primero?, ¿es socio el segundo?), decida si la pareja entra.</p>
+    <p>Parece aún más fácil que las puertas Y y O de <a href="2-1-1.html">ia-2.1.1</a>, que el perceptrón aprendió en pocas épocas. Pero esta regla, llamada <strong>O exclusivo</strong> o <strong>XOR</strong>, es imposible para una sola neurona, por muchos ejemplos que vea y por mucho que la entrenemos. Entender por qué, y cómo se arregla, es la puerta de entrada a las redes neuronales de verdad: las que tienen varias capas. Al final de la clase el club tendrá su red.</p>
+  </section>
+
+  <section class="etapa" id="idea" data-corto="La idea"><h2>La idea, sin fórmulas</h2>
+    <p>Imagina un tablero con cuatro fichas en las esquinas de un cuadrado. Dos esquinas opuestas tienen fichas rojas y las otras dos, azules, como en un tablero de damas. Te dan una regla recta y te piden que la coloques de forma que todas las rojas queden a un lado y todas las azules al otro. Prueba mentalmente: si separas una roja de las azules, la otra roja queda con ellas. Con una sola regla recta, <strong>siempre</strong> queda al menos una ficha en el lado equivocado.</p>
+    <p>Eso es exactamente el XOR. Sus cuatro casos son las esquinas (0, 0), (0, 1), (1, 0) y (1, 1); los que dan 1 son (0, 1) y (1, 0), esquinas opuestas. Y como una neurona sola decide con una recta (lo vimos en <a href="2-1-1.html">ia-2.1.1</a>), no hay pesos que la hagan acertar los cuatro.</p>
+    <figure class="figura"><div id="fig-xor"></div><figcaption>Los cuatro casos del XOR. Rojo: la salida es 1. Azul: la salida es 0. La recta dibujada es la mejor que se puede hacer: acierta tres, pero el caso (1, 1) queda del lado rojo.</figcaption></figure>
+    <p>¿Y si usamos <em>dos</em> reglas? Una recta separa (0, 0) del resto; otra separa (1, 1) del resto. Lo que queda en la franja entre las dos rectas es justo el XOR. Cada recta es una neurona; una tercera neurona combina sus respuestas: «estoy por encima de la primera recta, pero no por encima de la segunda». Así se rompe el muro: <strong>añadiendo una capa intermedia</strong>.</p>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Linealmente separable</span></div>
+      <p><strong>Qué es:</strong> dos grupos de puntos son linealmente separables si existe una recta (en tres dimensiones, un plano) que deja todos los de un grupo a un lado y todos los del otro al otro lado. <strong>Ejemplo:</strong> los casos de la puerta Y sí lo son; los del XOR no. <strong>Por qué importa aquí:</strong> una sola neurona solo puede aprender problemas linealmente separables.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">O exclusivo (XOR)</span></div>
+      <p><strong>Qué es:</strong> la operación lógica que da 1 cuando sus dos entradas son distintas y 0 cuando son iguales: «uno o el otro, pero no ambos». <strong>Ejemplo:</strong> XOR(1, 0) = 1, XOR(1, 1) = 0. <strong>Por qué importa aquí:</strong> es el ejemplo más pequeño de problema que una neurona sola no puede resolver.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Capa oculta</span></div>
+      <p><strong>Qué es:</strong> un grupo de neuronas situado entre las entradas y la neurona de salida. Sus resultados no se ven desde fuera: solo los usa la capa siguiente. <strong>Ejemplo:</strong> las dos neuronas que dibujan las dos rectas del XOR. <strong>Por qué importa aquí:</strong> transforma los datos en otros que sí se pueden separar con una recta.</p></div>
+
+    <h3>Un ejemplo diminuto, a mano</h3>
+    <p>Una neurona con pesos $(1, 1)$ y sesgo $-0.5$ es la puerta O (lo comprobamos en <a href="2-1-1.html">ia-2.1.1</a>), y con sesgo $-1.5$ es la puerta Y. Mira las cuatro parejas del club con esas dos respuestas:</p>
+    <div class="tabla-scroll"><table class="tabla-datos"><thead><tr><th>Socio 1</th><th>Socio 2</th><th>O</th><th>Y</th><th>«O, pero no Y»</th><th>XOR</th></tr></thead><tbody>
+      <tr><td>0</td><td>0</td><td>0</td><td>0</td><td>0</td><td>0</td></tr>
+      <tr><td>0</td><td>1</td><td>1</td><td>0</td><td>1</td><td>1</td></tr>
+      <tr><td>1</td><td>0</td><td>1</td><td>0</td><td>1</td><td>1</td></tr>
+      <tr><td>1</td><td>1</td><td>1</td><td>1</td><td>0</td><td>0</td></tr>
+    </tbody></table></div>
+    <p>«O, pero no Y» coincide con el XOR en las cuatro filas. Hemos partido un problema imposible en dos fáciles (O y Y) y uno que los combina.</p>
+  </section>
+
+  <section class="etapa" id="paso-a-paso" data-corto="Paso a paso"><h2>Paso a paso</h2>
+    <h3 id="s31">3.1 Separable con una recta: la definición</h3>
+    <p>Recuerda que una neurona con dos entradas decide 1 cuando $w_1x_1 + w_2x_2 + b \ge 0$. La frontera es la recta $w_1x_1 + w_2x_2 + b = 0$. Decir que un problema se puede aprender con una neurona es decir que existe una recta así que deja cada clase a un lado.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Separabilidad lineal</span></div>
+      <div class="ff-formula">$$\exists\, \vb{w}, b: \quad \vb{w}\cdot\vb{x} + b \gt 0 \ \text{ para todo } \vb{x} \text{ de la clase 1}, \qquad \vb{w}\cdot\vb{x} + b \lt 0 \ \text{ para todo } \vb{x} \text{ de la clase 0}$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>La condición para que dos grupos de puntos se puedan separar con una recta (o un plano, o su equivalente en más dimensiones).</dd>
+        <dt>Cada símbolo</dt><dd>$\exists$ se lee «existe». $\vb{w}$: un vector de pesos. $b$: un sesgo. $\vb{x}$: un punto cualquiera. $\vb{w}\cdot\vb{x} + b$: la puntuación de la neurona. La fórmula pide que la puntuación sea positiva en todos los puntos de una clase y negativa en todos los de la otra.</dd>
+        <dt>Cómo trabaja</dt><dd>Puerta Y: con $\vb{w} = (1, 1)$ y $b = -1.5$, el caso (1, 1) da $0.5 \gt 0$ y los otros tres dan $-1.5$, $-0.5$ y $-0.5$, todos $\lt 0$. Existe: es separable. XOR: haría falta $b \lt 0$ por (0, 0), $w_2 + b \gt 0$ por (0, 1), $w_1 + b \gt 0$ por (1, 0) y $w_1 + w_2 + b \lt 0$ por (1, 1). Sumando la segunda y la tercera, $w_1 + w_2 + 2b \gt 0$; restando la primera ($b \lt 0$ significa $-b \gt 0$), sale $w_1 + w_2 + b \gt 0$, que contradice la cuarta. No existe.</dd>
+        <dt>En Python</dt><dd><code>np.all(X1 @ w + b &gt; 0) and np.all(X0 @ w + b &lt; 0)</code> comprueba si unos pesos concretos separan; para saber si <em>algunos</em> lo hacen hay que buscarlos (bloque 2).</dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para demostrar que ninguna neurona sola puede aprender el XOR.</dd>
+        <dt>Saber más</dt><dd><a href="https://en.wikipedia.org/wiki/Linear_separability" target="_blank" rel="noopener">Linear separability en Wikipedia (en inglés)</a></dd>
+      </dl>
+    </div>
+    <p>La cuenta de «Cómo trabaja» es la demostración completa, sin dibujos: las cuatro condiciones del XOR se contradicen. Con dos entradas binarias hay 16 funciones lógicas posibles, y 14 de ellas son separables; las dos que no lo son son el XOR y su contraria (la que da 1 cuando las entradas son iguales).</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿es linealmente separable la puerta NO-Y (NAND), que da 0 solo en (1, 1)?</summary><div><p>Sí. Basta con $\vb{w} = (-1, -1)$ y $b = 1.5$: (1, 1) da $-0.5 \lt 0$ y los demás dan $1.5$ o $0.5$, positivos. Es la puerta Y con los signos cambiados.</p></div></details>
+
+    <h3 id="s32">3.2 La puerta XOR</h3>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Puerta XOR (O exclusivo)</span></div>
+      <div class="ff-formula">$$A \oplus B = (A + B)\cdot\overline{(A\cdot B)}$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>La operación lógica «uno o el otro, pero no ambos»: vale 1 solo si las dos entradas son distintas.</dd>
+        <dt>Cada símbolo</dt><dd>$A$, $B$: las entradas, que valen 0 o 1. $\oplus$: el O exclusivo. En el álgebra de Boole, $+$ es la puerta O, $\cdot$ es la puerta Y y la barra encima, $\overline{\phantom{x}}$, es la negación (NO).</dd>
+        <dt>Cómo trabaja</dt><dd>Con $A = 1$, $B = 0$: $A + B = 1$ (O), $A\cdot B = 0$ (Y), su negación es 1, y $1\cdot 1 = 1$. Con $A = B = 1$: $A + B = 1$, $A\cdot B = 1$, su negación es 0, y $1 \cdot 0 = 0$. Con $A = B = 0$: $A + B = 0$ y el resultado es 0 sin mirar más.</dd>
+        <dt>En Python</dt><dd><code>a ^ b</code> con enteros 0 y 1, o <code>np.logical_xor(a, b)</code>; también <code>(a != b)</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>La fórmula es la receta de la red: una neurona hace la O, otra la Y, y la de salida pide «O y no Y».</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Puerta_XOR" target="_blank" rel="noopener">Puerta XOR en Wikipedia</a></dd>
+      </dl>
+    </div>
+
+    <h3 id="s33">3.3 Qué le pasa al perceptrón con el XOR</h3>
+    <p>El teorema de convergencia de <a href="2-1-1.html">ia-2.1.1</a> solo promete algo si los datos son separables. Con el XOR no lo son, así que el perceptrón nunca termina una época sin errores: cada corrección arregla un caso y estropea otro, y la recta da vueltas por el plano sin descanso. Si lo dejamos con un límite de épocas, se para en una recta cualquiera, que como mucho acierta tres de los cuatro casos. Lo verás en el bloque 1 y en el laboratorio de <a href="2-1-1.html">ia-2.1.1</a>, eligiendo la puerta XOR.</p>
+    <div class="caja historia"><div class="caja-titulo">Historia <span class="nombre">El libro <em>Perceptrons</em> y el «invierno»</span></div>
+      <p>En 1969, Marvin Minsky y Seymour Papert publicaron <em>Perceptrons</em> (MIT Press), un análisis matemático de lo que el perceptrón de Rosenblatt podía y no podía calcular. Mostraron con demostraciones que un perceptrón de una capa no puede calcular funciones como el XOR. Ellos ya sabían que con varias capas sí se podía; el problema era otro: en los años sesenta nadie sabía cómo <em>entrenar</em> redes de varias capas.</p>
+      <p>Al libro se le suele culpar del bajón de la investigación en redes neuronales de los años setenta y principios de los ochenta, aunque es una atribución discutida: los propios autores defendieron que el interés decayó por razones internas del campo. Los periodos de recortes y desinterés en inteligencia artificial se conocen como <strong>inviernos de la IA</strong>; el término apareció en 1984, en un debate del congreso anual de la AAAI. El interés por las redes revivió a mediados de los ochenta, con trabajos de John Hopfield, David Rumelhart y otros; en 1986, Rumelhart y sus colaboradores presentaron la regla que propaga los errores hacia atrás para ajustar las capas ocultas: la retropropagación de <a href="2-2-1.html">ia-2.2.1</a>.</p></div>
+
+    <h3 id="s34">3.4 La solución: una capa oculta que transforma el problema</h3>
+    <p>Volvamos a la receta $(A + B)\cdot\overline{(A \cdot B)}$ y montemos la red neurona a neurona. Cada elección tiene su porqué:</p>
+    <ol>
+      <li><strong>Neurona oculta $h_1$ (puerta O):</strong> pesos $(1, 1)$, sesgo $-0.5$. Vale 1 si al menos una entrada es 1. Su recta es $x_1 + x_2 = 0.5$.</li>
+      <li><strong>Neurona oculta $h_2$ (puerta Y):</strong> pesos $(1, 1)$, sesgo $-1.5$. Vale 1 solo si las dos entradas son 1. Su recta es $x_1 + x_2 = 1.5$.</li>
+      <li><strong>Neurona de salida:</strong> recibe $h_1$ y $h_2$. Queremos «$h_1$ sí, $h_2$ no»: peso $+1$ para $h_1$ (empuja al sí), peso $-1$ para $h_2$ (frena) y sesgo $-0.5$, para que haga falta $h_1 = 1$ y $h_2 = 0$. Su puntuación es $h_1 - h_2 - 0.5$.</li>
+    </ol>
+    <p>Comprobemos el caso más delicado, $(1, 1)$: $h_1$: $1 + 1 - 0.5 = 1.5 \ge 0$, vale 1. $h_2$: $1 + 1 - 1.5 = 0.5 \ge 0$, vale 1. Salida: $1 - 1 - 0.5 = -0.5 \lt 0$, vale 0. Correcto: los dos son socios y no entran.</p>
+    <p>La clave está en mirar los datos <strong>desde la capa oculta</strong>. Cada caso se convierte en un nuevo punto $(h_1, h_2)$: (0, 0) va a (0, 0); (0, 1) y (1, 0) van los dos a (1, 0); y (1, 1) va a (1, 1). En ese nuevo plano, los dos puntos rojos se han juntado en uno solo, (1, 0), y los azules están en (0, 0) y (1, 1). ¡Ahora una recta sí los separa! La capa oculta ha <em>doblado</em> el espacio hasta hacer el problema separable, y la neurona de salida solo tiene que trazar una recta en él.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿qué punto $(h_1, h_2)$ produce la entrada (0, 1), y qué decide la salida?</summary><div><p>$h_1 = $ escalón$(0 + 1 - 0.5) = 1$ y $h_2 = $ escalón$(0 + 1 - 1.5) = 0$: el punto (1, 0). Salida: $1 - 0 - 0.5 = 0.5 \ge 0$, decide 1.</p></div></details>
+  </section>
+
+  <section class="etapa" id="python" data-corto="Python"><h2>Hazlo en Python</h2>
+    <p>El código completo de la clase está en <a href="../codigo/2-1-2.py" download>2-1-2.py</a>. Los bloques comparten variables: ejecútalos en orden.</p>
+    <div class="bloque-py" data-bloque="1" data-titulo="El perceptrón de la clase anterior, frente al XOR">
+      <p>Copiamos el perceptrón de <a href="2-1-1.html">ia-2.1.1</a>, esta vez guardando cuántos errores comete en cada época, y lo entrenamos 20 épocas con el XOR. Si pudiera aprenderlo, alguna época tendría 0 errores.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import numpy as np
+
+def escalon(z):
+    return (np.asarray(z) &gt;= 0).astype(int)      # 1 si z &gt;= 0, 0 si no
+
+def entrenar_perceptron(X, y, eta=1.0, epocas=20):
+    w = np.zeros(X.shape[1]); b = 0.0            # forma de w: (n_entradas,)
+    errores_por_epoca = []
+    for epoca in range(epocas):
+        errores = 0
+        for xi, yi in zip(X, y):                 # mismo orden siempre
+            pred = escalon(xi @ w + b)
+            if pred != yi:                       # corrige solo si falla
+                w = w + eta * (yi - pred) * xi
+                b = b + eta * (yi - pred)
+                errores += 1
+        errores_por_epoca.append(errores)
+        if errores == 0:
+            break
+    return w, b, errores_por_epoca
+
+X = np.array([[0, 0], [0, 1], [1, 0], [1, 1]])   # forma: (4, 2)
+y_xor = np.array([0, 1, 1, 0])                   # O exclusivo: 1 si las entradas son distintas
+w, b, errores = entrenar_perceptron(X, y_xor, epocas=20)
+print('errores en cada época:', errores)
+print('pesos finales', w, 'sesgo', b)
+print('predicciones:', escalon(X @ w + b), ' objetivo:', y_xor)</code></pre>
+<pre class="salida">errores en cada época: [3, 3, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4]
+pesos finales [-1.  0.] sesgo 0.0
+predicciones: [1 1 0 0]  objetivo: [0 1 1 0]</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> ni una sola época sin errores: empieza con 3 y desde la tercera falla los 4 casos en cada pasada, porque corrige uno y estropea el siguiente en un ciclo que se repite. Tras 20 épocas se queda con $w = (-1, 0)$, $b = 0$, que acierta solo dos casos.</p>
+    </div>
+    <div class="bloque-py" data-bloque="2" data-titulo="Ninguna recta acierta los cuatro casos: búsqueda por fuerza bruta">
+      <p>No nos fiamos solo de la demostración: probamos todas las combinaciones de $w_1$, $w_2$ y $b$ entre −3 y 3 en pasos de 0.25 (<code>np.arange</code> genera esos 25 valores) y apuntamos el mejor número de aciertos.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>valores = np.arange(-3, 3.01, 0.25)              # forma: (25,)  candidatos para w1, w2 y b
+mejor = 0
+for w1 in valores:
+    for w2 in valores:
+        for b0 in valores:
+            aciertos = (escalon(X @ np.array([w1, w2]) + b0) == y_xor).sum()
+            mejor = max(mejor, aciertos)
+print('rectas probadas:', len(valores) ** 3)
+print('máximo de aciertos con una sola recta:', mejor, 'de 4')</code></pre>
+<pre class="salida">rectas probadas: 15625
+máximo de aciertos con una sola recta: 3 de 4</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> de 15 625 rectas, ninguna pasa de 3 aciertos de 4. Es lo que predice la ficha de separabilidad. Una búsqueda así no demuestra nada por sí sola (podríamos no haber probado la recta buena), pero coincide con la demostración.</p>
+    </div>
+    <div class="bloque-py" data-bloque="3" data-titulo="scikit-learn tampoco puede">
+      <p>El <code>Perceptron</code> de scikit-learn usa la misma regla con otro orden de ejemplos. No hay truco de biblioteca que salve el muro.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>from sklearn.linear_model import Perceptron
+
+modelo = Perceptron(random_state=0).fit(X, y_xor)
+print('predice', modelo.predict(X), '| acierto', modelo.score(X, y_xor))</code></pre>
+<pre class="salida">predice [0 0 0 0] | acierto 0.5</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> predice 0 en los cuatro casos y acierta 0.5, lo mismo que una moneda: ha acabado en una recta que deja todo el cuadrado del lado del 0.</p>
+    </div>
+    <div class="bloque-py" data-bloque="4" data-titulo="Tres neuronas con pesos puestos a mano">
+      <p>La red del apartado 3.4. La función <code>neurona</code> calcula una neurona para todos los casos a la vez. <code>np.column_stack</code> pone $h_1$ y $h_2$ como dos columnas: cada fila es el caso visto desde la capa oculta.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def neurona(x, w, b):
+    return escalon(x @ np.array(w) + b)
+
+h1 = neurona(X, [1, 1], -0.5)                    # neurona oculta 1: puerta O
+h2 = neurona(X, [1, 1], -1.5)                    # neurona oculta 2: puerta Y
+H = np.column_stack([h1, h2])                    # forma: (4, 2)  el nuevo «espacio»
+salida = neurona(H, [1, -1], -0.5)               # «O, pero no Y»
+for xi, hi, si in zip(X, H, salida):
+    print('x =', xi, '-&gt; h =', hi, '-&gt; salida', si)
+print('¿coincide con el XOR?', np.array_equal(salida, y_xor))</code></pre>
+<pre class="salida">x = [0 0] -&gt; h = [0 0] -&gt; salida 0
+x = [0 1] -&gt; h = [1 0] -&gt; salida 1
+x = [1 0] -&gt; h = [1 0] -&gt; salida 1
+x = [1 1] -&gt; h = [1 1] -&gt; salida 0
+¿coincide con el XOR? True</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> los cuatro casos salen bien y <code>np.array_equal</code> confirma que la salida es el XOR. Fíjate en la columna $h$: (0, 1) y (1, 0) se convierten los dos en (1, 0).</p>
+    </div>
+    <div class="bloque-py" data-bloque="5" data-titulo="La misma red escrita con matrices">
+      <p>Ahora con la forma que usaremos en toda la fase. Los pesos de la capa oculta van en una matriz <code>W1</code>, una fila por neurona. <code>X @ W1.T</code> calcula a la vez las dos neuronas para los cuatro casos (<code>.T</code> traspone la matriz: cambia filas por columnas) y el sesgo <code>b1</code> se suma a cada fila.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>W1 = np.array([[1, 1],                           # fila = pesos de una neurona oculta
+               [1, 1]])                          # forma: (2, 2)
+b1 = np.array([-0.5, -1.5])                      # forma: (2,)
+w2 = np.array([1, -1])                           # forma: (2,)
+b2 = -0.5
+H = escalon(X @ W1.T + b1)                       # forma: (4, 2)  capa oculta
+salida = escalon(H @ w2 + b2)                    # forma: (4,)   capa de salida
+print('H =\n', H)
+print('salida =', salida)</code></pre>
+<pre class="salida">H =
+ [[0 0]
+ [1 0]
+ [1 0]
+ [1 1]]
+salida = [0 1 1 0]</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la matriz <code>H</code> tiene una fila por caso y una columna por neurona oculta, y la salida vuelve a ser 0, 1, 1, 0. Toda la red cabe en dos líneas: «matriz, sesgo, escalón» dos veces. En <a href="2-1-4.html">ia-2.1.4</a> generalizaremos esta idea a cualquier número de capas.</p>
+    </div>
+    <div class="bloque-py" data-bloque="6" data-titulo="Dibujo: el espacio original y el espacio transformado">
+      <p>A la izquierda, los cuatro casos con las rectas de las dos neuronas ocultas. A la derecha, los mismos casos en el plano $(h_1, h_2)$ con la recta de la neurona de salida, $h_1 - h_2 = 0.5$.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import matplotlib.pyplot as plt
+
+fig, (a, c) = plt.subplots(1, 2, figsize=(9, 4))
+t = np.linspace(-0.5, 1.5, 2)
+a.plot(t, 0.5 - t, 'g--', label='h1: x1 + x2 = 0.5')
+a.plot(t, 1.5 - t, 'm--', label='h2: x1 + x2 = 1.5')
+a.scatter(X[:, 0], X[:, 1], c=y_xor, cmap='bwr', s=150, edgecolors='k', zorder=3)
+a.set_title('entradas (x1, x2)'); a.set_xlabel('x1'); a.set_ylabel('x2'); a.legend(fontsize=8)
+c.plot(t, t - 0.5, 'k-', label='salida: h1 - h2 = 0.5')
+c.scatter(H[:, 0], H[:, 1], c=y_xor, cmap='bwr', s=150, edgecolors='k', zorder=3)
+c.annotate('(0,1) y (1,0)', (1, 0), textcoords='offset points', xytext=(-30, 15))
+c.set_title('capa oculta (h1, h2)'); c.set_xlabel('h1 (O)'); c.set_ylabel('h2 (Y)'); c.legend(fontsize=8)
+for e in (a, c):
+    e.set_xlim(-0.5, 1.5); e.set_ylim(-0.5, 1.5)
+plt.tight_layout()
+plt.show()</code></pre>
+<figure class="salida-fig"><img src="../img/2-1-2-b6-1.png" alt="Gráfica que produce el bloque 6: Dibujo: el espacio original y el espacio transformado" width="990" height="440" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> a la izquierda, los puntos rojos quedan en la franja entre las dos rectas discontinuas: hacen falta dos fronteras. A la derecha solo hay tres puntos visibles, porque los dos rojos han caído en el mismo sitio, (1, 0), y la recta negra los separa de los azules. Ese es todo el truco de las redes multicapa: cada capa recoloca los datos hasta que la última puede separarlos con una recta.</p>
+    </div>
+    <div class="bloque-py" data-bloque="7" data-titulo="Una red pequeña de scikit-learn aprende el XOR sola">
+      <p>Nosotros hemos elegido los pesos pensando. <code>MLPClassifier</code> (perceptrón multicapa) los busca solo. Le pedimos una capa oculta de 4 neuronas (<code>hidden_layer_sizes=(4,)</code>), la activación <code>'tanh'</code>, una curva suave que veremos en <a href="2-1-3.html">ia-2.1.3</a>, y el optimizador <code>'lbfgs'</code>, que la documentación recomienda para conjuntos pequeños. Cómo aprende de verdad lo veremos en el módulo 2.2.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>from sklearn.neural_network import MLPClassifier
+
+red = MLPClassifier(hidden_layer_sizes=(4,), activation='tanh', solver='lbfgs',
+                    random_state=0, max_iter=1000)
+red.fit(X, y_xor)
+print('predice', red.predict(X), '| acierto', red.score(X, y_xor))
+print('formas de los pesos:', [W.shape for W in red.coefs_])</code></pre>
+<pre class="salida">predice [0 1 1 0] | acierto 1.0
+formas de los pesos: [(2, 4), (4, 1)]</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> acierta los cuatro casos (1.0). <code>coefs_</code> guarda las matrices de pesos: una de forma (2, 4), de las 2 entradas a las 4 neuronas ocultas, y otra de forma (4, 1), de las ocultas a la salida. scikit-learn las guarda con una fila por entrada, al revés que nuestra <code>W1</code>, que tiene una fila por neurona.</p>
+    </div>
+    <div class="caja aplicacion"><div class="caja-titulo">Cambia esto y observa</div><ul>
+      <li>En el bloque 4, cambia el sesgo de la neurona de salida de −0.5 a −1.5: la salida pasa a ser 0, 0, 0, 0 (el mayor valor posible de $h_1 - h_2$ es 1, y $1 - 1.5 \lt 0$).</li>
+      <li>En el bloque 4, cambia los pesos de salida a <code>[1, 1]</code> con sesgo <code>-0.5</code>: la red da 0, 1, 1, 1, la puerta O. Quitarle el «pero no Y» la estropea.</li>
+      <li>En el bloque 1, entrena con <code>epocas=100</code>: la lista de errores sigue sin tener ningún 0.</li>
+    </ul></div>
+  </section>
+
+  <section class="etapa" id="laboratorio" data-corto="Laboratorio"><h2>Laboratorio interactivo</h2>
+    <div class="lab" id="lab-recta">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 1</span><span class="lab-titulo">Intenta separar el XOR con una recta</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-recta-lienzo"></div><div class="lab-panel" id="lab-recta-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> la neurona decide 1 en la zona sombreada. Mueve los pesos y el sesgo buscando 4 aciertos. La lectura «récord» guarda tu mejor marca.</p><ul>
+        <li>Con los valores iniciales, $w = (1, 1)$ y $b = -0.5$ (la puerta O), hay 3 aciertos: falla el (1, 1). Baja $b$ a $-1.5$ (la puerta Y): solo 1 acierto, porque ahora fallan (0, 1), (1, 0) y (1, 1).</li>
+        <li>Cambia a la puerta XNOR (la contraria del XOR): tampoco pasarás de 3.</li>
+        <li>Cambia a la puerta Y o a la O: 4 aciertos enseguida. La diferencia no es la dificultad, es la geometría.</li>
+      </ul></div>
+    </div>
+    <div class="lab" id="lab-oculta">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 2</span><span class="lab-titulo">Construye la capa oculta</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo doble"><div id="lab-oculta-a"></div><div id="lab-oculta-b"></div></div><div class="lab-panel" id="lab-oculta-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> las dos neuronas ocultas tienen pesos $(1, 1)$; tú mueves sus sesgos y los tres números de la neurona de salida. A la izquierda, las entradas con las dos rectas ocultas y, sombreada, la zona donde la red entera dice 1. A la derecha, los cuatro casos vistos desde la capa oculta, $(h_1, h_2)$, con la recta de salida.</p><ul>
+        <li>Los valores iniciales son los del bloque 4: 4 aciertos, y a la derecha los dos rojos coinciden en (1, 0).</li>
+        <li>Lleva $b_2$ a −0.5, igual que $b_1$: las dos neuronas ocultas hacen lo mismo, a la derecha los puntos quedan en la diagonal y ya no hay recta que los separe. Dos neuronas iguales valen lo que una.</li>
+        <li>Lleva $b_1$ a −2.5: $h_1$ no se enciende nunca y la red pierde una de sus dos rectas.</li>
+        <li>Con $b_1 = -0.5$ y $b_2 = -1.5$, busca otros pesos de salida que también acierten los 4: por ejemplo $(2, -2)$ con sesgo $-1$.</li>
+      </ul></div>
+    </div>
+  </section>
+
+  <section class="etapa" id="ejemplos" data-corto="Ejemplos"><h2>Ejemplos resueltos</h2>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 1 <span class="nombre">Directo: ¿separable o no?</span></span></div>
+      <div class="enunciado"><p>Tenemos tres puntos sobre una línea: $x = 1$ (clase 1), $x = 2$ (clase 0) y $x = 3$ (clase 1). ¿Puede una neurona con una sola entrada separarlos?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> Con una entrada, la frontera es un solo punto $x = -b/w$: a un lado dice 1 y al otro 0.</p></div>
+        <div class="paso"><p>Para separar habría que poner a un lado $\{1, 3\}$ y al otro $\{2\}$. Pero el 2 está entre el 1 y el 3: cualquier corte que deje el 1 y el 3 del mismo lado deja también el 2. <span class="resultado">No es separable: es un «XOR en una dimensión»</span></p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 2 <span class="nombre">Aplicado: el club con otra red</span></span></div>
+      <div class="enunciado"><p>Otra forma de escribir el XOR es $A\cdot\overline{B} + \overline{A}\cdot B$: «el primero sí y el segundo no, o el primero no y el segundo sí». Diseña una red con dos neuronas ocultas que siga esta receta.</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Neurona $h_1$ = «A y no B».</strong> Debe dar 1 solo en (1, 0). Pesos $(1, -1)$ y sesgo $-0.5$: (1, 0) da $0.5$; (0, 0) da $-0.5$; (0, 1) da $-1.5$; (1, 1) da $-0.5$. Solo (1, 0) es $\ge 0$.</p></div>
+        <div class="paso"><p><strong>Neurona $h_2$ = «B y no A».</strong> La simétrica: pesos $(-1, 1)$, sesgo $-0.5$. Solo (0, 1) da $\ge 0$.</p></div>
+        <div class="paso"><p><strong>Salida = $h_1$ O $h_2$.</strong> Pesos $(1, 1)$ y sesgo $-0.5$, la puerta O. Casos: (0, 0) → $h = (0, 0)$ → 0; (0, 1) → $(0, 1)$ → 1; (1, 0) → $(1, 0)$ → 1; (1, 1) → $(0, 0)$ → 0. <span class="resultado">$W_1 = \begin{pmatrix}1 & -1\\ -1 & 1\end{pmatrix}$, $\vb{b}_1 = (-0.5, -0.5)$, $\vb{w}_2 = (1, 1)$, $b_2 = -0.5$</span></p></div>
+        <div class="paso"><p><strong>Comentario.</strong> Es otra red distinta que resuelve lo mismo. Aquí la capa oculta manda (0, 0) y (1, 1) al mismo punto, (0, 0). Hay muchas formas de doblar el espacio.</p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 3 <span class="nombre">Al límite: el XOR de tres entradas</span></span></div>
+      <div class="enunciado"><p>La paridad de tres bits da 1 cuando hay un número impar de unos: (1, 0, 0), (1, 1, 1)… ¿Cómo la resolverías con neuronas de umbral?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Idea.</strong> Contar cuántos unos hay, $s = x_1 + x_2 + x_3$ (puede ser 0, 1, 2 o 3), y dar 1 si $s$ es 1 o 3.</p></div>
+        <div class="paso"><p><strong>Capa oculta.</strong> Tres neuronas con pesos $(1, 1, 1)$ y sesgos $-0.5$, $-1.5$ y $-2.5$: dicen si $s \ge 1$, $s \ge 2$ y $s \ge 3$. Para $s = 2$, por ejemplo, dan $(1, 1, 0)$.</p></div>
+        <div class="paso"><p><strong>Salida.</strong> Pesos $(1, -1, 1)$ y sesgo $-0.5$. Para $s = 0$: $0 - 0.5 \lt 0$ → 0. $s = 1$: $1 - 0.5$ → 1. $s = 2$: $1 - 1 + 0 - 0.5 \lt 0$ → 0. $s = 3$: $1 - 1 + 1 - 0.5$ → 1. <span class="resultado">Tres neuronas ocultas bastan para la paridad de tres bits</span></p></div>
+        <div class="paso"><p><strong>Comentario.</strong> La paridad es justo uno de los problemas que analizaron Minsky y Papert. Con $n$ entradas, esta construcción usa $n$ neuronas ocultas que van alternando signos. Con una capa oculta se resuelve; con ninguna, imposible.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="etapa" id="errores" data-corto="Errores"><h2>Errores frecuentes y cómo depurarlos</h2>
+    <div class="bloque-py" data-bloque="8" data-titulo="Un error frecuente: comparar una lista con un número">
+      <p>El escalón compara puntuaciones con 0. Si las puntuaciones están en una lista de Python en lugar de en un array de NumPy, la comparación falla. Este bloque falla a propósito.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>z = [0.5, -0.5, -0.5, 0.5]                       # una lista de Python, no un array
+print(z &gt;= 0)</code></pre>
+<pre class="salida error">Traceback (most recent call last):
+  File "2-1-2.py", line 102, in &lt;module&gt;
+    print(z &gt;= 0)
+          ^^^^^^
+TypeError: '&gt;=' not supported between instances of 'list' and 'int'</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> Python no sabe comparar una lista entera con un número: «'&gt;=' not supported between instances of 'list' and 'int'». NumPy sí, elemento a elemento. Por eso nuestra función <code>escalon</code> empieza con <code>np.asarray(z)</code>, que convierte la lista en array.</p>
+    </div>
+    <div class="tabla-scroll"><table class="tabla-datos tabla-errores"><thead><tr><th>Síntoma</th><th>Causa probable</th><th>Cómo comprobarlo</th><th>Arreglo</th></tr></thead><tbody>
+      <tr><td><code>TypeError: '&gt;=' not supported between instances of 'list' and 'int'</code></td><td>Las puntuaciones están en una lista</td><td><code>print(type(z))</code></td><td>Convertir con <code>np.asarray(z)</code></td></tr>
+      <tr><td>El perceptrón agota las épocas y los errores nunca bajan a 0</td><td>El problema no es linealmente separable</td><td>Dibujar los puntos y buscar una recta; o una búsqueda como la del bloque 2</td><td>Añadir una capa oculta</td></tr>
+      <tr><td>La red de tres neuronas acierta 3 de 4</td><td>Un sesgo deja un caso justo en $z = 0$ del lado equivocado</td><td>Imprimir las puntuaciones de cada neurona para los cuatro casos</td><td>Elegir sesgos a medio camino (−0.5, −1.5), lejos de los valores enteros</td></tr>
+      <tr><td><code>ValueError: matmul: ... mismatch</code> al calcular la capa oculta</td><td>Se usó <code>X @ W1</code> con una <code>W1</code> que tiene una fila por neurona y no por entrada</td><td><code>print(X.shape, W1.shape)</code></td><td>Trasponer: <code>X @ W1.T</code></td></tr>
+      <tr><td>Las dos neuronas ocultas dan siempre lo mismo</td><td>Tienen los mismos pesos y el mismo sesgo</td><td>Comparar las columnas de <code>H</code></td><td>Darles sesgos (o pesos) distintos: si son iguales, valen por una</td></tr>
+    </tbody></table></div>
+  </section>
+
+  <section class="etapa" id="ejercicios" data-corto="Ejercicios"><h2>Ejercicios</h2>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 1</span><span class="nivel nivel-1">básico</span></div>
+      <p>¿Cuántas de las 16 funciones lógicas de dos entradas son linealmente separables?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Solo hay dos que no lo son: el XOR y su contraria.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="14" data-tol-abs="0.001" data-etiqueta="separables $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$16 - 2 = 14$. Las dos no separables son el XOR y el XNOR (que da 1 cuando las entradas son iguales).</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 2</span><span class="nivel nivel-1">básico</span></div>
+      <p>En la red del apartado 3.4, ¿qué valor tiene la puntuación de la neurona de salida para la entrada (0, 0)?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Primero $h_1$ y $h_2$; luego $h_1 - h_2 - 0.5$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="-0.5" data-tol-abs="0.001" data-etiqueta="$z_{\text{salida}}=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$h_1 = $ escalón$(-0.5) = 0$, $h_2 = $ escalón$(-1.5) = 0$, y la salida es $0 - 0 - 0.5 = -0.5$: decide 0.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 3</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Diseña una red para la puerta XNOR (1 cuando las entradas son iguales) reutilizando las neuronas ocultas O ($h_1$) e Y ($h_2$) del apartado 3.4. Con pesos de salida $(-1, 1)$, ¿qué sesgo de salida funciona? Da el valor a medio camino entre los extremos válidos.</p>
+      <details class="pista"><summary>Pista</summary><div><p>Los puntos ocultos son (0, 0) para (0, 0), (1, 0) para (0, 1) y (1, 0), y (1, 1) para (1, 1). Con pesos $(-1, 1)$, sus puntuaciones sin sesgo son $0$, $-1$ y $0$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="0.5" data-tol-abs="0.001" data-etiqueta="$b_2=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>Necesitamos $0 + b \ge 0$ (casos iguales) y $-1 + b \lt 0$ (casos distintos), es decir $0 \le b \lt 1$. A medio camino, $b = 0.5$. Es la red del XOR con todos los signos de la salida cambiados.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 4</span><span class="nivel nivel-2">intermedio · código</span></div>
+      <p>Completa la línea que falta para que <code>H</code> sea la capa oculta del bloque 5. Escribe solo la expresión de la derecha del <code>=</code>.</p>
+      <pre class="codigo" data-lenguaje="python"><code>W1 = np.array([[1, 1], [1, 1]])
+b1 = np.array([-0.5, -1.5])
+H = ...</code></pre>
+      <details class="pista"><summary>Pista</summary><div><p>Producto de matrices con la traspuesta, sesgo y escalón.</p></div></details>
+      <div class="comprobar" data-tipo="texto" data-respuesta="escalon(X @ W1.T + b1)" data-aceptar="escalon(X @ W1.T + b1)|escalon(X@W1.T+b1)|escalon(X @ W1.T+b1)|escalon(b1 + X @ W1.T)|escalon(X.dot(W1.T) + b1)" data-etiqueta="H ="></div>
+      <details class="solucion"><summary>Solución</summary><div><p><code>escalon(X @ W1.T + b1)</code>. Aquí <code>W1</code> es simétrica, así que <code>X @ W1</code> también daría lo mismo, pero con otros pesos no: la forma correcta con una fila por neurona lleva <code>.T</code>.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 5</span><span class="nivel nivel-3">avanzado</span></div>
+      <p>Una red resuelve el XOR con neuronas ocultas O e Y y una salida con pesos $(1, -2)$. ¿Cuál es el sesgo de salida <em>más bajo</em> que funciona? (Escalón: 1 si $z \ge 0$.)</p>
+      <details class="pista"><summary>Pista</summary><div><p>Puntos ocultos: (0, 0), (1, 0) y (1, 1). Puntuaciones sin sesgo: $0$, $1$ y $1 - 2 = -1$. El punto (1, 0) debe dar $\ge 0$; los otros dos, $\lt 0$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="-1" data-tol-abs="0.001" data-etiqueta="$b_2=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>Se necesita $1 + b \ge 0$, o sea $b \ge -1$; $0 + b \lt 0$, o sea $b \lt 0$; y $-1 + b \lt 0$, que ya se cumple. Los válidos son $-1 \le b \lt 0$; el más bajo es $-1$.</p></div></details>
+    </div>
+  </section>
+
+  <section class="etapa" id="evaluacion" data-corto="Cuestionario"><h2>Cuestionario</h2>
+    <p>Con un 70 % la clase queda aprobada.</p>
+    <div class="quiz" data-quiz="ia-2.1.2"></div>
+  </section>
+
+  <section id="resumen"><h2>Resumen y siguiente paso</h2>
+    <ul>
+      <li>Dos clases son linealmente separables si una recta (o un plano) deja cada una a un lado; una sola neurona solo aprende problemas así.</li>
+      <li>El XOR, «uno o el otro, pero no ambos», no es separable: sus cuatro condiciones se contradicen.</li>
+      <li>Con el XOR, el perceptrón nunca termina una época sin errores; acierta como mucho 3 de 4.</li>
+      <li>Una capa oculta con dos neuronas (O e Y) transforma los casos en puntos que una tercera neurona sí separa.</li>
+      <li>El libro <em>Perceptrons</em> (1969) mostró este límite; la forma de entrenar varias capas llegó en los años ochenta.</li>
+    </ul>
+    <div class="caja definicion"><div class="caja-titulo">Chuleta</div>
+      <p>Separable: $\exists\,\vb{w}, b$ con $\vb{w}\cdot\vb{x} + b \gt 0$ en una clase y $\lt 0$ en la otra · $A \oplus B = (A + B)\cdot\overline{(A\cdot B)}$ · Red XOR: $h_1 = $ O, $h_2 = $ Y, salida $= $ escalón$(h_1 - h_2 - 0.5)$</p>
+      <p><code>H = escalon(X @ W1.T + b1)</code> · <code>salida = escalon(H @ w2 + b2)</code> · <code>MLPClassifier(hidden_layer_sizes=(4,), activation='tanh', solver='lbfgs')</code></p></div>
+    <p><strong>Volvemos al problema inicial:</strong> la regla del club es un XOR y ninguna neurona sola puede aplicarla. La red de tres neuronas lo hace: una mira si hay al menos un socio, otra si son socios los dos, y la de salida admite a la pareja cuando la primera dice sí y la segunda no.</p>
+    <p><strong>Lo que viene:</strong> nuestras neuronas usan un escalón, que salta de golpe de 0 a 1. En <a href="2-1-3.html">ia-2.1.3</a> veremos por qué las redes modernas usan curvas suaves (sigmoide, tangente hiperbólica, ReLU) y por qué sin ellas apilar capas no serviría de nada.</p>
+  </section>
+
+  <section id="fuentes"><h2>Fuentes</h2>
+    <ul class="referencias">
+      <li><a href="https://en.wikipedia.org/wiki/Linear_separability" target="_blank" rel="noopener">Wikipedia (en inglés): Linear separability</a> — definición con un hiperplano $\vb{w}^\top\vb{x} + k$; de las 16 funciones lógicas de dos variables, 14 son separables.</li>
+      <li><a href="https://es.wikipedia.org/wiki/Puerta_XOR" target="_blank" rel="noopener">Wikipedia: Puerta XOR</a> — tabla de verdad, «uno o el otro, pero no ambos» y las expresiones $A\cdot\overline B + \overline A\cdot B$ y $(A + B)\cdot\overline{(A\cdot B)}$.</li>
+      <li><a href="https://en.wikipedia.org/wiki/Perceptrons_(book)" target="_blank" rel="noopener">Wikipedia (en inglés): Perceptrons (book)</a> — Minsky y Papert, 1969, MIT Press; límites del perceptrón de una capa (XOR, paridad); la acusación de haber frenado la investigación es discutida y los autores la rebatieron; edición ampliada de 1988.</li>
+      <li><a href="https://en.wikipedia.org/wiki/Perceptron" target="_blank" rel="noopener">Wikipedia (en inglés): Perceptron</a> — un perceptrón de una capa no aprende el XOR; Minsky y Papert ya sabían que los multicapa sí podían; caída del interés y la financiación hasta el resurgir de los ochenta.</li>
+      <li><a href="https://en.wikipedia.org/wiki/AI_winter" target="_blank" rel="noopener">Wikipedia (en inglés): AI winter</a> — definición de «invierno de la IA»; el término apareció en 1984 en un debate de la AAAI; en los sesenta nadie sabía entrenar perceptrones multicapa; resurgir a mediados de los ochenta con Hopfield, Rumelhart y otros.</li>
+      <li><a href="https://es.wikipedia.org/wiki/Perceptrón_multicapa" target="_blank" rel="noopener">Wikipedia: Perceptrón multicapa</a> — capas de entrada, ocultas y de salida; en 1986 Rumelhart y otros presentaron la regla delta generalizada (retropropagación).</li>
+      <li><a href="https://scikit-learn.org/stable/modules/generated/sklearn.neural_network.MLPClassifier.html" target="_blank" rel="noopener">Documentación de scikit-learn: MLPClassifier</a> — parámetros <code>hidden_layer_sizes</code>, <code>activation</code> y <code>solver</code> (<code>'lbfgs'</code> funciona mejor en conjuntos pequeños) y atributo <code>coefs_</code>.</li>
+    </ul>
+  </section>
+</article>
+</main>
+<script>
+Curso.alCargar(function () {
+  'use strict';
+  const X = [[0, 0], [0, 1], [1, 0], [1, 1]];
+  const PUERTAS = { XOR: [0, 1, 1, 0], XNOR: [1, 0, 0, 1], Y: [0, 0, 0, 1], O: [0, 1, 1, 1] };
+  function esc(z) { return z >= 0 ? 1 : 0; }
+  function r3(v) { return Math.round(v * 1000) / 1000; }
+  function recta(q, w1, w2, b, op) {
+    if (Math.abs(w2) > 1e-12) q.fn(function (x) { return -(w1 * x + b) / w2; }, op);
+    else if (Math.abs(w1) > 1e-12) q.vline(-b / w1, op);
+  }
+  function fondo(q, f) {
+    const n = 30, d = 2 / n;
+    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+      if (f(-0.5 + (i + 0.5) * d, -0.5 + (j + 0.5) * d)) q.rect(-0.5 + i * d, -0.5 + j * d, d, d, { color: 'rojo', fill: 'rojo', fillAlpha: 0.12, width: 0 });
+    }
+  }
+  const OPT = { xmin: -0.5, xmax: 1.5, ymin: -0.5, ymax: 1.5, equal: true, height: 300, xticks: 0.5 };
+
+  (function () { // figura de la idea
+    const p = new Viz.Plot2D('#fig-xor', Object.assign({}, OPT, { height: 250, xlabel: 'x₁', ylabel: 'x₂' }));
+    p.draw = function (q) {
+      fondo(q, function (x, y) { return x + y - 0.5 >= 0; });
+      recta(q, 1, 1, -0.5, { color: 'texto', width: 2 });
+      X.forEach(function (x, i) { q.point(x[0], x[1], { r: 7, color: PUERTAS.XOR[i] ? 'rojo' : 'azul' }); });
+    };
+  })();
+
+  (function () { // Lab 1
+    let puerta = 'XOR', w1 = 1, w2 = 1, b = -0.5, record = 0;
+    const p = new Viz.Plot2D('#lab-recta-lienzo', Object.assign({}, OPT, { xlabel: 'x₁', ylabel: 'x₂' }));
+    const panel = Viz.panel('#lab-recta-panel');
+    panel.select({ label: 'Puerta', options: [['XOR', 'XOR'], ['XNOR', 'XNOR (contraria)'], ['Y', 'Y'], ['O', 'O']], value: puerta, onChange: function (v) { puerta = v; record = 0; pintar(); } });
+    panel.slider({ label: '$w_1$', min: -3, max: 3, step: 0.1, value: w1, onInput: function (v) { w1 = v; pintar(); } });
+    panel.slider({ label: '$w_2$', min: -3, max: 3, step: 0.1, value: w2, onInput: function (v) { w2 = v; pintar(); } });
+    panel.slider({ label: 'sesgo $b$', min: -4, max: 4, step: 0.1, value: b, onInput: function (v) { b = v; pintar(); } });
+    const lec = panel.readouts([['a', 'Aciertos'], ['f', 'Falla en'], ['r', 'Récord']]);
+    function pintar() {
+      const y = PUERTAS[puerta], fallos = [];
+      let ac = 0;
+      X.forEach(function (x, i) { if (esc(r3(w1 * x[0] + w2 * x[1] + b)) === y[i]) ac++; else fallos.push('(' + x[0] + ', ' + x[1] + ')'); });
+      record = Math.max(record, ac);
+      lec.set('a', ac + ' de 4');
+      lec.set('f', fallos.length ? fallos.join(' ') : 'ninguno');
+      lec.set('r', record + ' de 4');
+      p.redraw();
+    }
+    p.draw = function (q) {
+      const y = PUERTAS[puerta];
+      fondo(q, function (x1, x2) { return esc(w1 * x1 + w2 * x2 + b); });
+      recta(q, w1, w2, b, { color: 'azul', width: 2.5 });
+      X.forEach(function (x, i) { const ok = esc(r3(w1 * x[0] + w2 * x[1] + b)) === y[i]; q.point(x[0], x[1], { r: ok ? 8 : 6, color: y[i] ? 'rojo' : 'azul', hueco: !ok }); });
+    };
+    pintar();
+  })();
+
+  (function () { // Lab 2
+    let b1 = -0.5, b2 = -1.5, v1 = 1, v2 = -1, c = -0.5;
+    const pa = new Viz.Plot2D('#lab-oculta-a', Object.assign({}, OPT, { xlabel: 'x₁', ylabel: 'x₂' }));
+    const pb = new Viz.Plot2D('#lab-oculta-b', Object.assign({}, OPT, { xlabel: 'h₁', ylabel: 'h₂' }));
+    const panel = Viz.panel('#lab-oculta-panel');
+    panel.slider({ label: 'sesgo de $h_1$, $b_1$', min: -3, max: 1, step: 0.5, value: b1, onInput: function (v) { b1 = v; pintar(); } });
+    panel.slider({ label: 'sesgo de $h_2$, $b_2$', min: -3, max: 1, step: 0.5, value: b2, onInput: function (v) { b2 = v; pintar(); } });
+    panel.slider({ label: 'salida: peso de $h_1$', min: -3, max: 3, step: 0.5, value: v1, onInput: function (v) { v1 = v; pintar(); } });
+    panel.slider({ label: 'salida: peso de $h_2$', min: -3, max: 3, step: 0.5, value: v2, onInput: function (v) { v2 = v; pintar(); } });
+    panel.slider({ label: 'salida: sesgo', min: -3, max: 3, step: 0.5, value: c, onInput: function (v) { c = v; pintar(); } });
+    const lec = panel.readouts([['h', 'Puntos ocultos (h₁, h₂)'], ['s', 'Salidas (00, 01, 10, 11)'], ['a', 'Aciertos del XOR']]);
+    function red(x1, x2) { const h1 = esc(x1 + x2 + b1), h2 = esc(x1 + x2 + b2); return [h1, h2, esc(v1 * h1 + v2 * h2 + c)]; }
+    function pintar() {
+      const hs = [], ss = [];
+      let ac = 0;
+      X.forEach(function (x, i) { const r = red(x[0], x[1]); hs.push('(' + r[0] + ', ' + r[1] + ')'); ss.push(r[2]); if (r[2] === PUERTAS.XOR[i]) ac++; });
+      lec.set('h', hs.join(' '));
+      lec.set('s', ss.join(' '));
+      lec.set('a', ac + ' de 4');
+      pa.redraw(); pb.redraw();
+    }
+    pa.draw = function (q) {
+      fondo(q, function (x1, x2) { return red(x1, x2)[2]; });
+      recta(q, 1, 1, b1, { color: 'verde', width: 2, dash: [6, 4] });
+      recta(q, 1, 1, b2, { color: 'violeta', width: 2, dash: [6, 4] });
+      X.forEach(function (x, i) { q.point(x[0], x[1], { r: 7, color: PUERTAS.XOR[i] ? 'rojo' : 'azul' }); });
+    };
+    pb.draw = function (q) {
+      fondo(q, function (h1, h2) { return esc(v1 * h1 + v2 * h2 + c); });
+      recta(q, v1, v2, c, { color: 'texto', width: 2 });
+      X.forEach(function (x, i) { const r = red(x[0], x[1]); q.point(r[0] + (i === 2 ? 0.06 : 0), r[1], { r: 7, color: PUERTAS.XOR[i] ? 'rojo' : 'azul' }); });
+    };
+    pa.legend([{ label: 'recta de h₁', color: 'verde', dash: [6, 4] }, { label: 'recta de h₂', color: 'violeta', dash: [6, 4] }]);
+    pintar();
+  })();
+});
+</script>
+</body>
+</html>

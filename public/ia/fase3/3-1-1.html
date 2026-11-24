@@ -1,0 +1,584 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ia-3.1.1 La convolución: un filtro que recorre la imagen · Redes neuronales e IA</title>
+<link rel="stylesheet" href="../../assets/css/curso.css">
+<script src="../../assets/js/cursos/ia-data.js"></script>
+<script src="../../assets/js/core.js"></script>
+<script src="../../assets/js/num.js"></script>
+<script src="../../assets/js/viz.js"></script>
+<script src="../../assets/js/quiz.js"></script>
+<script src="../../assets/quiz/ia/3-1-1.js"></script>
+</head>
+<body data-id="ia-3.1.1" data-root="../..">
+<main class="contenido">
+<article class="ancho leccion">
+  <header class="leccion-cabecera">
+    <h1>La convolución: un filtro que recorre la imagen</h1>
+    <p class="subtitulo">En una frase: una plantilla pequeña de números se desliza por la imagen y, en cada sitio, dice cuánto se parece lo que tapa a lo que busca.</p>
+    <div class="chips"><span class="chip">⏱ 2–3 h</span><span class="chip">Nivel: intermedio</span><span class="chip">Necesitas: <a href="../fase2/2-1-4.html">ia-2.1.4</a> (perceptrón multicapa) y <a href="../fase2/2-4-1.html">ia-2.4.1</a> (tensores de PyTorch)</span></div>
+  </header>
+  <section class="objetivos"><h2>Al terminar sabrás</h2><ul>
+    <li>Explicar por qué un perceptrón multicapa necesita demasiados pesos para una foto y no reconoce un objeto desplazado.</li>
+    <li>Aplicar a mano un filtro de 3×3 a una imagen pequeña y obtener su mapa de características.</li>
+    <li>Calcular el tamaño de la salida a partir del tamaño del filtro, el paso (<em>stride</em>) y el relleno (<em>padding</em>).</li>
+    <li>Programar la convolución con bucles en NumPy y comprobarla con <code>torch.nn.functional.conv2d</code>.</li>
+    <li>Detectar bordes verticales y horizontales en una fotografía con el operador de Sobel.</li>
+  </ul></section>
+
+  <section class="etapa" id="para-que" data-corto="¿Para qué?"><h2>¿Para qué sirve?</h2>
+    <p>Quieres que un programa encuentre los <strong>contornos</strong> de una fotografía: el borde de un edificio, la silueta de una persona, el filo de una mesa. Es el primer paso de casi cualquier sistema de visión. Una foto en gris de 256×256 tiene 65 536 números. ¿Cómo sabe el programa dónde hay un borde?</p>
+    <p>Un borde es un sitio donde la luz cambia de golpe: a un lado, píxeles oscuros; al otro, claros. Lo que necesitas es una herramienta que mire cada trocito de la imagen y diga «aquí hay un salto fuerte de izquierda a derecha». Esa herramienta es la <strong>convolución</strong>, y es la pieza con la que están construidas las redes que ven. Al final de la clase la habrás aplicado a una foto real y habrás obtenido su mapa de contornos.</p>
+  </section>
+
+  <section class="etapa" id="idea" data-corto="La idea"><h2>La idea, sin fórmulas</h2>
+    <h3>Por qué no basta con un perceptrón</h3>
+    <p>En <a href="../fase2/2-1-4.html">ia-2.1.4</a> conectaste cada píxel de un dígito con cada neurona de la capa oculta. Con 28×28 = 784 píxeles y 128 neuronas eran unos cien mil pesos. Esa receta tiene dos problemas con fotos de verdad:</p>
+    <ul>
+      <li><strong>Demasiados pesos.</strong> Una foto en color de 224×224 tiene 150 528 números. Con 128 neuronas ya son más de diecinueve millones de pesos en la primera capa (lo calcularás en el bloque 1).</li>
+      <li><strong>No entiende que lo desplazado sigue siendo lo mismo.</strong> Para el perceptrón, la imagen es una lista de 784 números. Si el dígito se mueve dos píxeles, los números que se encienden son otros, y los pesos que aprendió para el original no sirven. Un gato en la esquina y el mismo gato en el centro son, para él, dos entradas casi sin relación.</li>
+    </ul>
+    <h3>La analogía: una lupa con plantilla</h3>
+    <p>Imagina que recorres un mapa con una lupa pequeña. En la lupa has pegado una plantilla transparente con el dibujo de lo que buscas, por ejemplo una raya vertical. En cada parada miras cuánto coincide lo que ves con la plantilla y apuntas un número en una hoja cuadriculada. Al terminar, la hoja tiene números altos justo donde había rayas verticales. Eso es una convolución: la lupa es el <strong>filtro</strong>, el recorrido es el <strong>deslizamiento</strong> y la hoja es el <strong>mapa de características</strong>.</p>
+    <p>Fíjate en dos cosas. La lupa es pequeña: solo mira unos pocos píxeles a la vez. Y es <strong>la misma lupa</strong> en todo el mapa: una raya vertical se detecta igual arriba que abajo. Esas dos ideas resuelven los dos problemas del perceptrón.</p>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Filtro (núcleo)</span></div>
+      <p><strong>Qué es:</strong> una tabla pequeña de números, por ejemplo de 3×3, que se coloca encima de un trozo de la imagen. <strong>Ejemplo:</strong> la tabla con −1 en la columna izquierda, 0 en el centro y +1 en la derecha calcula «lo de la derecha menos lo de la izquierda». <strong>Por qué importa aquí:</strong> en una red convolucional los números del filtro son los pesos que se aprenden.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Mapa de características</span></div>
+      <p><strong>Qué es:</strong> la imagen nueva que sale al aplicar un filtro en todas las posiciones; cada casilla dice cuánto respondió el filtro allí. <strong>Ejemplo:</strong> el mapa de un filtro de bordes verticales es casi cero en zonas lisas y grande donde hay un borde vertical. <strong>Por qué importa aquí:</strong> es lo que una capa convolucional entrega a la siguiente.</p></div>
+    <figure class="figura"><div id="fig-desliza"></div><figcaption>El filtro de 3×3 (recuadro) tapa nueve píxeles de la imagen de 5×5. Se multiplica casilla a casilla, se suma y el resultado va a la casilla correspondiente del mapa de 3×3 (derecha).</figcaption></figure>
+    <h3>Un ejemplo diminuto, a mano</h3>
+    <p>Toma una imagen de 5×5 cuyas tres primeras columnas valen 0 (oscuro) y las dos últimas, 9 (claro): hay un borde vertical entre la columna 3 y la 4. El filtro es</p>
+    <p>$$K = \begin{pmatrix} -1 &amp; 0 &amp; 1 \\ -1 &amp; 0 &amp; 1 \\ -1 &amp; 0 &amp; 1 \end{pmatrix}.$$</p>
+    <ul>
+      <li>En la esquina de arriba a la izquierda, el filtro tapa las columnas 1, 2 y 3, todas a 0. Todo se multiplica por cero: la suma es <strong>0</strong>. Zona lisa, ninguna respuesta.</li>
+      <li>Un paso a la derecha tapa las columnas 2, 3 y 4. La columna izquierda (0) va por −1, la central (0) por 0 y la derecha (9) por +1: $3 \times 9 = $ <strong>27</strong>. ¡Borde!</li>
+      <li>Otro paso tapa las columnas 3, 4 y 5. La izquierda vale 0 y la derecha 9: otra vez <strong>27</strong>.</li>
+    </ul>
+    <p>El filtro cabe en 3 posiciones por fila y 3 por columna, así que el mapa tiene 3×3 casillas: una columna de ceros y dos de 27. El número alto marca dónde está el borde.</p>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Pesos compartidos</span></div>
+      <p><strong>Qué es:</strong> usar los mismos números del filtro en todas las posiciones de la imagen. <strong>Ejemplo:</strong> el filtro anterior tiene 9 pesos y se aplica en 9 sitios; una capa densa equivalente necesitaría 25 × 9 = 225 pesos. <strong>Por qué importa aquí:</strong> así la red tiene pocos pesos y detecta un patrón esté donde esté.</p></div>
+  </section>
+
+  <section class="etapa" id="paso-a-paso" data-corto="Paso a paso"><h2>Paso a paso</h2>
+    <h3 id="s31">3.1 La operación: multiplicar casilla a casilla y sumar</h3>
+    <p>Colocas el filtro encima de un trozo de la imagen del mismo tamaño, multiplicas cada número del filtro por el píxel que tiene debajo, sumas los nueve productos y escribes el resultado. Luego mueves el filtro una casilla y repites. Los matemáticos llaman convolución a una operación casi igual que, además, gira el filtro 180 grados antes de usarlo. Las bibliotecas de redes no lo giran: la documentación de PyTorch dice que su <code>Conv2d</code> calcula una correlación cruzada (<em>cross-correlation</em>). Como el filtro se aprende, da igual: la red aprendería el filtro ya girado. En el bloque 7 lo comprobarás.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Convolución discreta en 2D (como la usan las redes)</span></div>
+      <div class="ff-formula">$$S[i, j] = \sum_{m=0}^{k-1} \sum_{n=0}^{k-1} I[i + m,\, j + n]\; K[m, n]$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>La receta para obtener cada casilla del mapa de características: el filtro encima de la imagen, productos y suma.</dd>
+        <dt>Cada símbolo</dt><dd>$I$ es la imagen (una tabla de números); $K$ es el filtro, de $k \times k$; $m$ y $n$ recorren las filas y columnas del filtro, de $0$ a $k-1$; $i$ y $j$ dicen en qué posición está la esquina del filtro; $S[i, j]$ es la casilla resultante del mapa. La convolución «de libro» usaría $K[k-1-m,\, k-1-n]$: el filtro girado.</dd>
+        <dt>Cómo trabaja</dt><dd>En el ejemplo, con $i = 0$, $j = 1$, el filtro tapa las columnas 1 a 3 de la imagen (contando desde 0): $(-1)\cdot 0 + 0 \cdot 0 + 1 \cdot 9$ en cada una de las tres filas, en total $27$. Si la imagen es uniforme y el filtro suma cero, como este, el resultado es $0$ en todas partes: el filtro solo responde a los cambios.</dd>
+        <dt>En Python</dt><dd><code>(imagen[i:i+3, j:j+3] * filtro).sum()</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Es la operación de toda la clase y de toda red convolucional.</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Convoluci%C3%B3n" target="_blank" rel="noopener">Convolución en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿qué da el filtro $K$ sobre una ventana cuyas tres columnas valen 9, 9 y 0?</summary><div><p>La izquierda (9) por −1 y la derecha (0) por +1, en tres filas: $3 \cdot (-9) = -27$. El signo dice hacia dónde va el cambio: de claro a oscuro.</p></div></details>
+
+    <h3 id="s32">3.2 Filtros clásicos: desenfocar, enfocar, encontrar bordes</h3>
+    <p>Antes de las redes, el procesamiento de imágenes ya usaba filtros diseñados a mano. Cada uno tiene una misión. Los ves en la ficha.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Núcleo o filtro de imagen</span></div>
+      <div class="ff-formula">$$K_{\text{caja}} = \frac{1}{9}\begin{pmatrix} 1 &amp; 1 &amp; 1 \\ 1 &amp; 1 &amp; 1 \\ 1 &amp; 1 &amp; 1 \end{pmatrix} \qquad K_{\text{gauss}} = \frac{1}{16}\begin{pmatrix} 1 &amp; 2 &amp; 1 \\ 2 &amp; 4 &amp; 2 \\ 1 &amp; 2 &amp; 1 \end{pmatrix} \qquad K_{\text{enfoque}} = \begin{pmatrix} 0 &amp; -1 &amp; 0 \\ -1 &amp; 5 &amp; -1 \\ 0 &amp; -1 &amp; 0 \end{pmatrix}$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>Una matriz pequeña que, aplicada con la operación de 3.1, produce un efecto: desenfoque, enfoque, detección de bordes.</dd>
+        <dt>Cada símbolo</dt><dd>$K_{\text{caja}}$ hace la media de los nueve vecinos; $K_{\text{gauss}}$ también promedia, pero da más peso al centro; $K_{\text{enfoque}}$ resalta el píxel central frente a sus cuatro vecinos. El factor de delante ($1/9$, $1/16$) <strong>normaliza</strong>: hace que los números sumen 1.</dd>
+        <dt>Cómo trabaja</dt><dd>Sobre una zona uniforme de valor 5, la caja da $9 \cdot 5 / 9 = 5$ y el enfoque da $5 \cdot 5 - 4 \cdot 5 = 5$: los filtros que suman 1 no cambian el brillo medio. Sobre un punto brillante aislado (9 en el centro, 0 alrededor), la caja da $1$ (lo reparte) y el enfoque da $45$ (lo exagera).</dd>
+        <dt>En Python</dt><dd><code>caja = np.ones((3, 3)) / 9</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para ver en una foto real (bloque 5) qué hace un filtro, antes de que en <a href="3-1-2.html">ia-3.1.2</a> sea la red quien elija los números.</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/N%C3%BAcleo_(procesamiento_digital_de_im%C3%A1genes)" target="_blank" rel="noopener">Núcleo (procesamiento digital de imágenes) en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿qué da la caja sobre una ventana de ocho seises y un 15 en el centro?</summary><div><p>$(8 \cdot 6 + 15)/9 = 63/9 = 7$. El 15 se suaviza: pasa a parecerse a sus vecinos.</p></div></details>
+
+    <h3 id="s33">3.3 Bordes en dos direcciones: el operador de Sobel</h3>
+    <p>El filtro $K$ de la idea mira solo «derecha menos izquierda». El operador de Sobel hace lo mismo, pero da el doble de peso a la fila central, y tiene una versión girada para los bordes horizontales («abajo menos arriba»). Juntando las dos respuestas se obtiene la fuerza del borde en cualquier dirección.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Operador de Sobel</span></div>
+      <div class="ff-formula">$$G_x = \begin{pmatrix} -1 &amp; 0 &amp; 1 \\ -2 &amp; 0 &amp; 2 \\ -1 &amp; 0 &amp; 1 \end{pmatrix} * A \qquad G_y = \begin{pmatrix} -1 &amp; -2 &amp; -1 \\ 0 &amp; 0 &amp; 0 \\ 1 &amp; 2 &amp; 1 \end{pmatrix} * A \qquad G = \sqrt{G_x^2 + G_y^2}$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>Dos filtros que miden cuánto cambia el brillo de izquierda a derecha ($G_x$) y de arriba abajo ($G_y$), y la fuerza total del cambio ($G$).</dd>
+        <dt>Cada símbolo</dt><dd>$A$ es la imagen; $*$ es la operación de 3.1; $G_x$ y $G_y$ son dos mapas del mismo tamaño; $G$ se calcula casilla a casilla y es la <strong>magnitud del gradiente</strong> (la pendiente del brillo, como el <a href="../fase0/0-2-4.html">gradiente</a> de la Fase 0).</dd>
+        <dt>Cómo trabaja</dt><dd>Sobre una ventana con columnas 0, 0 y 9: $G_x = 9 + 2 \cdot 9 + 9 = 36$ y $G_y = 0$ (arriba y abajo son iguales), así que $G = 36$. Sobre una zona uniforme, $G_x = G_y = G = 0$.</dd>
+        <dt>En Python</dt><dd><code>np.sqrt(conv2d(A, sobel_x)**2 + conv2d(A, sobel_y)**2)</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para obtener el mapa de contornos de la foto del problema inicial.</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Operador_Sobel" target="_blank" rel="noopener">Operador Sobel en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <details class="pista"><summary>Comprueba que lo has entendido: aplica $G_x$ a la ventana con filas (1, 2, 3), (4, 5, 6), (7, 8, 9).</summary><div><p>Fila 1: $-1 + 3 = 2$. Fila 2: $-2 \cdot 4 + 2 \cdot 6 = 4$. Fila 3: $-7 + 9 = 2$. Total: $8$. El brillo crece hacia la derecha.</p></div></details>
+
+    <h3 id="s34">3.4 Paso, relleno y tamaño de la salida</h3>
+    <p>Dos ajustes cambian cómo se recorre la imagen:</p>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Paso (<em>stride</em>)</span></div>
+      <p><strong>Qué es:</strong> cuántas casillas salta el filtro de una posición a la siguiente. <strong>Ejemplo:</strong> con paso 2 se usa una posición sí y otra no, y el mapa sale con la mitad de filas y columnas. <strong>Por qué importa aquí:</strong> sirve para encoger la imagen a medida que avanza por la red.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Relleno (<em>padding</em>)</span></div>
+      <p><strong>Qué es:</strong> un marco de ceros alrededor de la imagen antes de aplicar el filtro. <strong>Ejemplo:</strong> con un marco de grosor 1, la imagen de 5×5 pasa a 7×7 y el filtro de 3×3 cabe en 5×5 posiciones: el mapa tiene el mismo tamaño que la imagen. <strong>Por qué importa aquí:</strong> sin relleno, cada capa recorta los bordes y la imagen se encoge.</p></div>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Tamaño de la salida de una convolución</span></div>
+      <div class="ff-formula">$$O = \left\lfloor \frac{N + 2P - F}{S} \right\rfloor + 1$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>Cuántas posiciones caben a lo largo de un lado, es decir, el ancho (o el alto) del mapa de características.</dd>
+        <dt>Cada símbolo</dt><dd>$N$ es el lado de la imagen; $F$, el lado del filtro; $P$, el grosor del relleno; $S$, el paso; $\lfloor\,\rfloor$ significa «redondear hacia abajo», porque una posición a medias no cuenta; $O$ es el lado de la salida.</dd>
+        <dt>Cómo trabaja</dt><dd>Imagen 5, filtro 3, sin relleno, paso 1: $(5 - 3)/1 + 1 = 3$. Con relleno 1: $(5 + 2 - 3)/1 + 1 = 5$. Con paso 2 y sin relleno: $\lfloor 2/2 \rfloor + 1 = 2$. Con paso 2 y relleno 1: $\lfloor 4/2 \rfloor + 1 = 3$. Con $F = N$ y sin relleno, $O = 1$: el filtro cabe en un solo sitio.</dd>
+        <dt>En Python</dt><dd><code>(N + 2*P - F) // S + 1</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para predecir la forma de cada salida antes de ejecutar (bloques 4 y 6) y, en la clase siguiente, para seguir una imagen capa a capa.</dd>
+        <dt>Saber más</dt><dd><a href="https://en.wikipedia.org/wiki/Convolutional_neural_network#Spatial_arrangement" target="_blank" rel="noopener">Convolutional neural network, apartado «Spatial arrangement», en Wikipedia (en inglés)</a></dd>
+      </dl>
+    </div>
+    <p>La documentación de <code>torch.nn.Conv2d</code> da la misma fórmula con un término más, la dilatación, que aquí vale 1 y no cambia nada.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿qué relleno necesitas para que un filtro de 5×5 con paso 1 no encoja la imagen?</summary><div><p>Hace falta $2P - F + 1 = 0$, es decir, $P = (F - 1)/2 = 2$.</p></div></details>
+
+    <h3 id="s35">3.5 Pesos compartidos: pocos números y el mismo detector en todas partes</h3>
+    <p>Una capa densa que convirtiera una imagen de 64×64 en otra de 64×64 conectaría cada uno de los 4096 píxeles de salida con los 4096 de entrada: $4096 \cdot 4096 + 4096 = 16\,781\,312$ números. Un filtro de 3×3 hace un trabajo parecido con 9 pesos y un sesgo. Hay un precio: cada casilla de salida solo mira 9 píxeles vecinos. Pero en las imágenes lo cercano es lo que más importa, y en la clase siguiente verás cómo, apilando capas, la red llega a mirar la imagen entera.</p>
+    <p>El segundo regalo es que <strong>si mueves la imagen, el mapa se mueve igual</strong>. Como el filtro es el mismo en todas partes, un borde desplazado cinco píxeles produce la misma respuesta desplazada cinco píxeles. A esto se le llama <strong>equivarianza a la traslación</strong>, y es justo lo que le faltaba al perceptrón.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿cuántos números tiene un filtro de 5×5 con su sesgo, y cuántos si la imagen pasa de 64×64 a 1000×1000?</summary><div><p>$25 + 1 = 26$ en los dos casos. El número de pesos de un filtro no depende del tamaño de la imagen.</p></div></details>
+  </section>
+
+  <section class="etapa" id="python" data-corto="Python"><h2>Hazlo en Python</h2>
+    <p>El código completo de la clase está en <a href="../codigo/3-1-1.py" download>3-1-1.py</a>. Usa NumPy, Matplotlib, scikit-image (solo para cargar una foto) y PyTorch.</p>
+    <div class="bloque-py" data-bloque="1" data-titulo="Cuántos pesos pide un perceptrón para una foto">
+      <p>Una capa densa tiene un peso por cada par (entrada, neurona) y un sesgo por neurona. Contamos para tres tamaños de imagen y lo comparamos con un filtro de 3×3.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def pesos_densa(entradas, neuronas):
+    return entradas * neuronas + neuronas     # una matriz de pesos y un sesgo por neurona
+
+print('dígito 28×28, 128 neuronas:      ', pesos_densa(28 * 28, 128))
+print('foto 224×224×3, 128 neuronas:    ', pesos_densa(224 * 224 * 3, 128))
+print('foto 1000×1000×3, 128 neuronas:  ', pesos_densa(1000 * 1000 * 3, 128))
+print('un filtro 3×3 (cualquier tamaño):', 3 * 3 + 1)</code></pre>
+<pre class="salida">dígito 28×28, 128 neuronas:       100480
+foto 224×224×3, 128 neuronas:     19267712
+foto 1000×1000×3, 128 neuronas:   384000128
+un filtro 3×3 (cualquier tamaño): 10</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> el dígito pide 100 480 números; la foto de 224×224 en color, más de 19 millones; una foto de un megapíxel, 384 millones solo en la primera capa. El filtro de 3×3 tiene 10 números, sea cual sea el tamaño de la imagen.</p>
+    </div>
+    <div class="bloque-py" data-bloque="2" data-titulo="Un dígito desplazado dos píxeles">
+      <p>Cargamos un siete del archivo de dígitos de la Fase 2 y lo movemos dos columnas a la derecha con <code>np.roll</code>, que desplaza los elementos de un array a lo largo de un eje. Después comparamos los dos vectores de 784 números como los vería un perceptrón, con la <a href="../fase0/0-2-1.html">similitud coseno</a> (1 significaría idénticos).</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import numpy as np
+
+datos = np.load('mnist.npz')
+siete = datos['x_entreno'][datos['y_entreno'] == 7][0].astype(float) / 255   # forma: (28, 28)
+movido = np.roll(siete, 2, axis=1)            # el mismo siete, dos píxeles a la derecha
+a, b = siete.ravel(), movido.ravel()          # como los ve un perceptrón: vectores de 784
+coseno = a @ b / (np.linalg.norm(a) * np.linalg.norm(b))
+print('píxeles encendidos en el original:', int((a &gt; 0.5).sum()))
+print('de ellos, siguen encendidos tras moverlo:', int(((a &gt; 0.5) &amp; (b &gt; 0.5)).sum()))
+print('similitud coseno entre los dos vectores:', round(coseno, 3))</code></pre>
+<pre class="salida">píxeles encendidos en el original: 79
+de ellos, siguen encendidos tras moverlo: 37
+similitud coseno entre los dos vectores: 0.56</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> de los 79 píxeles encendidos del siete original, solo 37 siguen encendidos tras el desplazamiento, y la similitud coseno baja a 0.56. Para una persona son el mismo siete; para un perceptrón, dos entradas bastante distintas.</p>
+    </div>
+    <div class="bloque-py" data-bloque="3" data-titulo="La convolución a mano: imagen de 5×5, filtro de 3×3">
+      <p>El ejemplo de la idea, con dos bucles: uno para la fila de la ventana y otro para la columna. Deberías ver una columna de ceros y dos de 27.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>imagen = np.array([[0, 0, 0, 9, 9],
+                   [0, 0, 0, 9, 9],
+                   [0, 0, 0, 9, 9],
+                   [0, 0, 0, 9, 9],
+                   [0, 0, 0, 9, 9]], dtype=float)  # forma: (5, 5): un borde vertical
+filtro = np.array([[-1, 0, 1],
+                   [-1, 0, 1],
+                   [-1, 0, 1]], dtype=float)       # forma: (3, 3): «derecha menos izquierda»
+salida = np.zeros((3, 3))                          # 5 - 3 + 1 = 3 posiciones por lado
+for i in range(3):                                 # fila de la ventana
+    for j in range(3):                             # columna de la ventana
+        ventana = imagen[i:i + 3, j:j + 3]         # el trozo de 3×3 que tapa el filtro
+        salida[i, j] = (ventana * filtro).sum()    # multiplicar casilla a casilla y sumar
+print(salida)</code></pre>
+<pre class="salida">[[ 0. 27. 27.]
+ [ 0. 27. 27.]
+ [ 0. 27. 27.]]</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> el mapa de 3×3 coincide con el cálculo a mano: 0 en la zona lisa y 27 donde el filtro ve el borde.</p>
+    </div>
+    <div class="bloque-py" data-bloque="4" data-titulo="Una función general, con paso y relleno">
+      <p>Convertimos los bucles en una función <code>conv2d</code> con paso y relleno. <code>np.pad(img, 1)</code> añade un marco de ceros de grosor 1. Probamos las cuatro combinaciones de la ficha.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def conv2d(img, k, paso=1, relleno=0):
+    img = np.pad(img, relleno)                     # marco de ceros de grosor «relleno»
+    kh, kw = k.shape
+    alto = (img.shape[0] - kh) // paso + 1         # tamaño de la salida
+    ancho = (img.shape[1] - kw) // paso + 1
+    out = np.zeros((alto, ancho))
+    for i in range(alto):
+        for j in range(ancho):
+            v = img[i * paso:i * paso + kh, j * paso:j * paso + kw]
+            out[i, j] = (v * k).sum()
+    return out
+
+for paso, relleno in [(1, 0), (1, 1), (2, 0), (2, 1)]:
+    print(f'paso={paso} relleno={relleno} -&gt; salida {conv2d(imagen, filtro, paso, relleno).shape}')
+print(conv2d(imagen, filtro, 1, 1))</code></pre>
+<pre class="salida">paso=1 relleno=0 -&gt; salida (3, 3)
+paso=1 relleno=1 -&gt; salida (5, 5)
+paso=2 relleno=0 -&gt; salida (2, 2)
+paso=2 relleno=1 -&gt; salida (3, 3)
+[[  0.   0.  18.  18. -18.]
+ [  0.   0.  27.  27. -27.]
+ [  0.   0.  27.  27. -27.]
+ [  0.   0.  27.  27. -27.]
+ [  0.   0.  18.  18. -18.]]</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> los tamaños son 3, 5, 2 y 3, los mismos que dio la fórmula. En el mapa con relleno, la última columna vale −18 o −27: el marco de ceros crea un borde falso de claro a oscuro, y la primera y la última fila valen 18 en lugar de 27 porque el filtro tapa allí una fila de ceros del marco.</p>
+    </div>
+    <div class="bloque-py" data-bloque="5" data-titulo="Desenfoque y bordes en una foto real">
+      <p>Ahora, una fotografía. <code>skimage.data.camera()</code> es una foto en gris de 512×512 que trae scikit-image; nos quedamos con un píxel de cada dos (<code>[::2, ::2]</code>) para que los bucles tarden poco. Aplicamos la caja y los dos filtros de Sobel.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import matplotlib.pyplot as plt
+from skimage import data
+
+foto = data.camera()[::2, ::2].astype(float) / 255     # forma: (256, 256), en gris
+caja = np.ones((3, 3)) / 9                             # desenfoque: media de 9 vecinos
+sobel_x = np.array([[-1, 0, 1], [-2, 0, 2], [-1, 0, 1]], dtype=float)
+sobel_y = sobel_x.T                                    # el mismo, girado: bordes horizontales
+borrosa = conv2d(foto, caja)                           # forma: (254, 254)
+gx, gy = conv2d(foto, sobel_x), conv2d(foto, sobel_y)
+magnitud = np.sqrt(gx ** 2 + gy ** 2)
+print('tamaños:', foto.shape, '-&gt;', borrosa.shape)
+print('gx entre', round(gx.min(), 2), 'y', round(gx.max(), 2), '· magnitud máxima', round(magnitud.max(), 2))
+
+fig, ejes = plt.subplots(1, 4, figsize=(12, 3.4))
+for eje, (img, titulo) in zip(ejes, [(foto, 'original'), (borrosa, 'desenfoque 3×3'),
+                                     (np.abs(gx), 'Sobel x (bordes verticales)'), (magnitud, 'magnitud del gradiente')]):
+    eje.imshow(img, cmap='gray')
+    eje.set_title(titulo, fontsize=9)
+    eje.axis('off')
+plt.show()</code></pre>
+<pre class="salida">tamaños: (256, 256) -&gt; (254, 254)
+gx entre -3.52 y 3.35 · magnitud máxima 3.78</pre>
+<figure class="salida-fig"><img src="../img/3-1-1-b5-1.png" alt="Gráfica que produce el bloque 5: Desenfoque y bordes en una foto real" width="1320" height="374" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> sin relleno, la foto de 256×256 pasa a 254×254. La imagen desenfocada pierde detalle fino. El mapa de Sobel x se ilumina en los bordes verticales (el trípode, la silueta) y la magnitud del gradiente dibuja todos los contornos: es la respuesta al problema inicial. Los valores de <code>gx</code> van de −3.52 a 3.35: los signos indican si el cambio es de oscuro a claro o al revés.</p>
+    </div>
+    <div class="bloque-py" data-bloque="6" data-titulo="La misma cuenta con PyTorch">
+      <p><code>torch.nn.functional.conv2d</code> pide la imagen con forma (lote, canales, alto, ancho) y el filtro con forma (salidas, entradas, alto, ancho). Una foto en gris es un lote de 1 con 1 canal; un filtro es 1 salida y 1 entrada. Comparamos con nuestra función.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import torch
+import torch.nn.functional as F
+
+x = torch.tensor(foto, dtype=torch.float32).reshape(1, 1, 256, 256)   # (lote, canales, alto, ancho)
+w = torch.tensor(sobel_x, dtype=torch.float32).reshape(1, 1, 3, 3)    # (salidas, entradas, kh, kw)
+gx_torch = F.conv2d(x, w)                                             # forma: (1, 1, 254, 254)
+print('forma de la salida:', tuple(gx_torch.shape))
+dif = float(np.abs(gx_torch[0, 0].numpy() - gx).max())
+print('¿diferencia máxima con la nuestra menor que 1e-5?', dif &lt; 1e-5)
+con_relleno = F.conv2d(x, w, stride=2, padding=1)
+print('con stride=2 y padding=1:', tuple(con_relleno.shape))</code></pre>
+<pre class="salida">forma de la salida: (1, 1, 254, 254)
+¿diferencia máxima con la nuestra menor que 1e-5? True
+con stride=2 y padding=1: (1, 1, 128, 128)</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la salida tiene forma (1, 1, 254, 254) y coincide con la nuestra salvo diferencias menores que 1e-5, que vienen de que PyTorch calcula con números de 32 bits y NumPy con 64. Con paso 2 y relleno 1 la imagen de 256 pasa a 128: $\lfloor 255/2 \rfloor + 1 = 128$.</p>
+    </div>
+    <div class="bloque-py" data-bloque="7" data-titulo="¿Correlación o convolución?">
+      <p>La convolución de los matemáticos gira el filtro 180 grados antes de aplicarlo (<code>np.flip</code> lo gira). ¿Cambia algo con Sobel?</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>volteado = np.flip(sobel_x)                    # girar el filtro 180 grados
+conv_matematica = conv2d(foto, volteado)       # la convolución «de libro» voltea el filtro
+print('¿iguales sin voltear?', np.allclose(conv_matematica, gx))
+print('¿iguales cambiando el signo?', np.allclose(conv_matematica, -gx))</code></pre>
+<pre class="salida">¿iguales sin voltear? False
+¿iguales cambiando el signo? True</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> el resultado no es igual, sino igual cambiado de signo: girar Sobel x equivale a multiplicarlo por −1. Como en una red el filtro se aprende, la red aprendería directamente el filtro con el signo adecuado; por eso a las bibliotecas no les importa girar o no.</p>
+    </div>
+    <div class="bloque-py" data-bloque="8" data-titulo="Pesos compartidos: mover la imagen mueve el mapa">
+      <p>Movemos la foto 5 píxeles y aplicamos el filtro. Si la convolución es equivariante, el mapa nuevo debe ser el mapa viejo movido 5 píxeles. Miramos lejos de los bordes, porque <code>np.roll</code> pasa al otro lado lo que sale por un extremo.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>desplazada = np.roll(foto, 5, axis=1)          # la foto, 5 píxeles a la derecha
+mapa_a = conv2d(foto, sobel_x)
+mapa_b = conv2d(desplazada, sobel_x)
+centro = slice(10, -10)                        # lejos de los bordes, donde roll da la vuelta
+print('¿mapa de la foto movida = mapa movido?',
+      np.allclose(mapa_b[centro, centro], np.roll(mapa_a, 5, axis=1)[centro, centro]))
+print('pesos del filtro:', sobel_x.size, '· posiciones donde se aplica:', mapa_a.size)</code></pre>
+<pre class="salida">¿mapa de la foto movida = mapa movido? True
+pesos del filtro: 9 · posiciones donde se aplica: 64516</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> <code>True</code>: el detector no necesita aprender de nuevo un borde desplazado. Y lo hace con 9 pesos usados en 64 516 posiciones.</p>
+    </div>
+    <div class="caja aplicacion"><div class="caja-titulo">Cambia esto y observa</div><ul>
+      <li>En el bloque 3, cambia el filtro por <code>filtro.T</code> (bordes horizontales): el mapa sale todo a 0, porque esta imagen no tiene ningún cambio de arriba abajo.</li>
+      <li>En el bloque 4, pide <code>conv2d(imagen, filtro, 3, 0)</code>: la fórmula da $\lfloor 2/3 \rfloor + 1 = 1$, una sola posición.</li>
+      <li>En el bloque 5, sustituye la caja por el enfoque <code>[[0,-1,0],[-1,5,-1],[0,-1,0]]</code> y dibújalo: los detalles se marcan más.</li>
+    </ul></div>
+  </section>
+
+  <section class="etapa" id="laboratorio" data-corto="Laboratorio"><h2>Laboratorio interactivo</h2>
+    <div class="lab" id="lab-filtro">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 1</span><span class="lab-titulo">Desliza un filtro por una imagen de 7×7</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-filtro-lienzo"></div><div class="lab-panel" id="lab-filtro-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> a la izquierda, la imagen (gris: valores entre 0 y 9) con el filtro encima; a la derecha, el mapa de 5×5 (azul: positivo, rojo: negativo).</p><ul>
+        <li>Con el borde vertical y Sobel x, mueve la ventana: solo responde cuando tapa el cambio. Cambia a Sobel y: el mapa entero queda a 0.</li>
+        <li>Con el cuadrado, Sobel x marca los lados izquierdo (positivo) y derecho (negativo); Sobel y, los de arriba y abajo.</li>
+        <li>Con la caja, el mapa es una versión borrosa de la imagen; los números nunca superan 9.</li>
+      </ul></div>
+    </div>
+    <div class="lab" id="lab-tam">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 2</span><span class="lab-titulo">Tamaño de la salida, paso y relleno</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-tam-lienzo"></div><div class="lab-panel" id="lab-tam-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> una fila de la imagen (casillas claras), el relleno (casillas punteadas) y cada posición del filtro (barras de colores).</p><ul>
+        <li>Con $N = 5$, $F = 3$, prueba las cuatro combinaciones de la ficha: deberías leer 3, 5, 2 y 3.</li>
+        <li>Pon $N = 8$, $F = 3$, $P = 0$, $S = 2$: la fórmula da 3 y la última columna se queda sin usar.</li>
+        <li>Compara los pesos de la lectura «capa densa» con los del filtro al subir $N$.</li>
+      </ul></div>
+    </div>
+  </section>
+
+  <section class="etapa" id="ejemplos" data-corto="Ejemplos"><h2>Ejemplos resueltos</h2>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 1 <span class="nombre">Directo: un mapa de 2×2</span></span></div>
+      <div class="enunciado"><p>Aplica el filtro $\begin{pmatrix} 1 &amp; 0 \\ 0 &amp; -1 \end{pmatrix}$ (2×2, paso 1, sin relleno) a la imagen $\begin{pmatrix} 1 &amp; 2 &amp; 3 \\ 4 &amp; 5 &amp; 6 \\ 7 &amp; 8 &amp; 9 \end{pmatrix}$.</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Tamaño.</strong> $(3 - 2)/1 + 1 = 2$: un mapa de 2×2.</p></div>
+        <div class="paso"><p><strong>Cada casilla.</strong> El filtro calcula «arriba a la izquierda menos abajo a la derecha». Arriba a la izquierda: $1 - 5 = -4$. Arriba a la derecha: $2 - 6 = -4$. Abajo: $4 - 8 = -4$ y $5 - 9 = -4$.</p></div>
+        <div class="paso"><p>Todas iguales, porque la imagen crece de manera uniforme en diagonal. <span class="resultado">$\begin{pmatrix} -4 &amp; -4 \\ -4 &amp; -4 \end{pmatrix}$</span></p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 2 <span class="nombre">Aplicado: el tamaño de una foto tras dos filtros</span></span></div>
+      <div class="enunciado"><p>Una foto de 256×256 pasa por un filtro de 3×3 sin relleno y paso 1, y después por otro de 3×3 con relleno 1 y paso 2. ¿Qué tamaño tiene al final?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Primer filtro.</strong> $(256 - 3)/1 + 1 = 254$, como en el bloque 5.</p></div>
+        <div class="paso"><p><strong>Segundo filtro.</strong> $\lfloor (254 + 2 - 3)/2 \rfloor + 1 = \lfloor 126.5 \rfloor + 1 = 127$.</p></div>
+        <div class="paso"><p>El paso 2 reduce a la mitad, aproximadamente. <span class="resultado">127×127</span></p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 3 <span class="nombre">Al límite: un filtro tan grande como la imagen</span></span></div>
+      <div class="enunciado"><p>Una imagen de 28×28 pasa por 8 filtros de 28×28, sin relleno. ¿Cuántas casillas tiene cada mapa y cuántos pesos (con sesgo) hay en total? ¿A qué se parece esto?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Tamaño.</strong> $(28 - 28)/1 + 1 = 1$: cada filtro cabe en un único sitio y da un único número.</p></div>
+        <div class="paso"><p><strong>Pesos.</strong> Cada filtro tiene $784 + 1 = 785$ números; los 8 juntos, $6280$.</p></div>
+        <div class="paso"><p>Es exactamente una capa densa de 784 entradas y 8 neuronas: sin deslizamiento no hay pesos compartidos ni equivarianza. La convolución gana cuando el filtro es <strong>mucho más pequeño</strong> que la imagen. <span class="resultado">1 casilla por mapa · 6280 pesos · una capa densa</span></p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="etapa" id="errores" data-corto="Errores"><h2>Errores frecuentes y cómo depurarlos</h2>
+    <div class="bloque-py" data-bloque="9" data-titulo="El error de formas más común">
+      <p>Pasamos a <code>F.conv2d</code> la foto como tabla de 256×256, sin las dimensiones de lote y de canal. Lo capturamos con <code>try/except</code> para leer el mensaje.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>try:
+    F.conv2d(torch.tensor(foto, dtype=torch.float32), w)   # imagen 2D, sin lote ni canal
+except RuntimeError as error:
+    print('RuntimeError:', error)</code></pre>
+<pre class="salida">RuntimeError: Expected 3D (unbatched) or 4D (batched) input to conv2d, but got input of size: [256, 256]</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> PyTorch espera 3 dimensiones (sin lote) o 4 (con lote) y ha recibido 2. Se arregla con <code>x.reshape(1, 1, 256, 256)</code> o con <code>x[None, None]</code>.</p>
+    </div>
+    <div class="tabla-scroll"><table class="tabla-datos tabla-errores"><thead><tr><th>Síntoma</th><th>Causa probable</th><th>Cómo comprobarlo</th><th>Arreglo</th></tr></thead><tbody>
+      <tr><td><code>Expected 3D (unbatched) or 4D (batched) input to conv2d</code></td><td>Falta la dimensión de canal o de lote</td><td><code>print(x.shape)</code></td><td><code>x.reshape(1, 1, alto, ancho)</code></td></tr>
+      <tr><td>El mapa sale más pequeño de lo esperado y las formas no encajan con la capa siguiente</td><td>Sin relleno, cada filtro de $F \times F$ recorta $F - 1$ casillas</td><td>Aplica la fórmula $O = \lfloor (N + 2P - F)/S \rfloor + 1$</td><td><code>padding=(F-1)//2</code> con paso 1</td></tr>
+      <tr><td>La imagen desenfocada sale más oscura o más clara que la original</td><td>El filtro no está normalizado (sus números no suman 1)</td><td><code>print(filtro.sum())</code></td><td>Divide el filtro por su suma</td></tr>
+      <tr><td>El mapa de bordes no tiene ningún valor negativo y muestra manchas absurdas</td><td>Los valores son negativos y positivos y <code>imshow</code> los escala mal, o la imagen está en <code>uint8</code> y la resta se desborda</td><td><code>print(img.dtype, mapa.min(), mapa.max())</code></td><td>Convierte a <code>float</code> antes de filtrar; dibuja <code>np.abs(mapa)</code></td></tr>
+      <tr><td>Bordes falsos en el contorno de la imagen</td><td>El relleno de ceros crea un salto artificial</td><td>Mira la primera y la última fila del mapa (bloque 4)</td><td>Ignora los bordes o usa <code>padding_mode='reflect'</code> en <code>nn.Conv2d</code></td></tr>
+    </tbody></table></div>
+  </section>
+
+  <section class="etapa" id="ejercicios" data-corto="Ejercicios"><h2>Ejercicios</h2>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 1</span><span class="nivel nivel-1">básico</span></div>
+      <p>Una imagen de 32×32 pasa por un filtro de 5×5 con paso 1 y sin relleno. ¿Cuál es el lado del mapa?</p>
+      <details class="pista"><summary>Pista</summary><div><p>$O = (N - F)/S + 1$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="28" data-tol="0.001" data-etiqueta="$O=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$(32 - 5)/1 + 1 = 28$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 2</span><span class="nivel nivel-1">básico</span></div>
+      <p>Aplica la caja de 3×3 ($1/9$ en cada casilla) a una ventana con ocho píxeles a 6 y el central a 15.</p>
+      <details class="pista"><summary>Pista</summary><div><p>Es la media de los nueve números.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="7" data-tol="0.001" data-etiqueta="resultado $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$(8 \cdot 6 + 15)/9 = 63/9 = 7$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 3</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Aplica Sobel y ($G_y$, «abajo menos arriba») a la ventana con filas (1, 2, 3), (4, 5, 6), (7, 8, 9).</p>
+      <details class="pista"><summary>Pista</summary><div><p>La fila de arriba va por −1, −2, −1; la de abajo por 1, 2, 1; la central por 0.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="24" data-tol="0.001" data-etiqueta="$G_y=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>Arriba: $-(1 + 4 + 3) = -8$. Abajo: $7 + 16 + 9 = 32$. Total: $24$. El brillo crece hacia abajo tres veces más rápido que hacia la derecha (en 3.3 salía $G_x = 8$).</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 4</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Predice la salida sin ejecutar: <code>F.conv2d(torch.zeros(1, 1, 28, 28), torch.zeros(1, 1, 3, 3), stride=2, padding=1).shape[-1]</code>.</p>
+      <details class="pista"><summary>Pista</summary><div><p>$\lfloor (28 + 2 - 3)/2 \rfloor + 1$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="14" data-tol="0.001" data-etiqueta="último lado $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$\lfloor 27/2 \rfloor + 1 = 13 + 1 = 14$. La imagen se reduce a la mitad.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 5</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Una capa densa convierte una imagen de 64×64 en otra de 64×64 (cada píxel de salida conectado con todos los de entrada, con sesgo). ¿Cuántos números tiene?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Son 4096 entradas y 4096 neuronas.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="16781312" data-tol="0.0001" data-etiqueta="pesos $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$4096 \cdot 4096 + 4096 = 16\,781\,312$, frente a los 10 de un filtro de 3×3.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 6</span><span class="nivel nivel-3">avanzado</span></div>
+      <p>Completa la línea para que un filtro de 7×7 con paso 1 deje la imagen del mismo tamaño: <code>F.conv2d(x, w, padding=___)</code>.</p>
+      <details class="pista"><summary>Pista</summary><div><p>Necesitas $N + 2P - F + 1 = N$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="3" data-tol="0.001" data-etiqueta="padding $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$2P = F - 1 = 6$, así que $P = 3$. (Con filtros de lado par no hay relleno simétrico que lo consiga; por eso se usan filtros de lado impar.)</p></div></details>
+    </div>
+  </section>
+
+  <section class="etapa" id="evaluacion" data-corto="Cuestionario"><h2>Cuestionario</h2>
+    <p>Con un 70 % la clase queda aprobada.</p>
+    <div class="quiz" data-quiz="ia-3.1.1"></div>
+  </section>
+
+  <section id="resumen"><h2>Resumen y siguiente paso</h2>
+    <ul>
+      <li>Un perceptrón necesita un peso por píxel y neurona, y no reconoce un objeto desplazado.</li>
+      <li>Una convolución desliza un filtro pequeño, multiplica casilla a casilla y suma: el resultado es un mapa de características.</li>
+      <li>El tamaño del mapa es $\lfloor (N + 2P - F)/S \rfloor + 1$; el relleno lo conserva y el paso lo reduce.</li>
+      <li>Filtros clásicos: caja y gauss desenfocan, el enfoque resalta, Sobel encuentra bordes en dos direcciones.</li>
+      <li>Los pesos compartidos dan pocos parámetros y equivarianza: si mueves la imagen, el mapa se mueve igual.</li>
+    </ul>
+    <div class="caja definicion"><div class="caja-titulo">Chuleta</div>
+      <p>$S[i,j] = \sum_m \sum_n I[i+m, j+n]\,K[m,n]$ · $O = \lfloor (N + 2P - F)/S \rfloor + 1$ · $G = \sqrt{G_x^2 + G_y^2}$</p>
+      <p><code>(img[i:i+3, j:j+3] * k).sum()</code> · <code>np.pad(img, 1)</code> · <code>F.conv2d(x, w, stride=1, padding=0)</code> con <code>x</code> de forma (lote, canales, alto, ancho) y <code>w</code> de forma (salidas, entradas, alto, ancho)</p></div>
+    <p><strong>Volvemos al problema inicial:</strong> los contornos de la foto se obtienen con dos filtros de Sobel de 3×3 y la magnitud $\sqrt{G_x^2 + G_y^2}$ (bloque 5). Dieciocho números bastan para recorrer 65 536 píxeles.</p>
+    <p><strong>Qué viene después:</strong> en <a href="3-1-2.html">ia-3.1.2</a> dejarás de diseñar filtros a mano. Una red convolucional tendrá decenas de filtros por capa, con varios canales, y los aprenderá con retropropagación.</p>
+  </section>
+
+  <section id="fuentes"><h2>Fuentes</h2>
+    <ul class="referencias">
+      <li><a href="https://es.wikipedia.org/wiki/Convoluci%C3%B3n" target="_blank" rel="noopener">Wikipedia: Convolución</a> — definición de la convolución y su forma discreta.</li>
+      <li><a href="https://es.wikipedia.org/wiki/N%C3%BAcleo_(procesamiento_digital_de_im%C3%A1genes)" target="_blank" rel="noopener">Wikipedia: Núcleo (procesamiento digital de imágenes)</a> — qué es un núcleo, normalización y los núcleos de caja, gauss y enfoque.</li>
+      <li><a href="https://es.wikipedia.org/wiki/Operador_Sobel" target="_blank" rel="noopener">Wikipedia: Operador Sobel</a> — matrices $G_x$, $G_y$ y magnitud del gradiente.</li>
+      <li><a href="https://cs231n.github.io/convolutional-networks/" target="_blank" rel="noopener">CS231n (Stanford): Convolutional Neural Networks</a> — por qué las capas densas no escalan a imágenes, fórmula del tamaño de la salida, paso, relleno y pesos compartidos.</li>
+      <li><a href="https://en.wikipedia.org/wiki/Convolutional_neural_network" target="_blank" rel="noopener">Wikipedia: Convolutional neural network (en inglés)</a> — fórmula del tamaño de la salida, pesos compartidos y equivarianza a la traslación.</li>
+      <li><a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.Conv2d.html" target="_blank" rel="noopener">Documentación de PyTorch: torch.nn.Conv2d</a> — que calcula una correlación cruzada, fórmula de la forma de salida, valores por defecto y <code>padding_mode</code>.</li>
+      <li><a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.functional.conv2d.html" target="_blank" rel="noopener">Documentación de PyTorch: torch.nn.functional.conv2d</a> — firma y formas de la entrada y del filtro.</li>
+      <li><a href="https://scikit-image.org/docs/stable/api/skimage.data.html" target="_blank" rel="noopener">Documentación de scikit-image: skimage.data</a> — la foto <code>camera()</code>: 512×512 en gris, CC0 por su autor, Lav Varshney.</li>
+    </ul>
+  </section>
+</article>
+</main>
+<script>
+Curso.alCargar(function () {
+  'use strict';
+
+  function celdas(q, M, x0, y0, tam, op) { // dibuja una matriz como casillas; fila 0 arriba
+    const n = M.length, max = op.max || 9;
+    for (let i = 0; i < n; i++) for (let j = 0; j < M[i].length; j++) {
+      const v = M[i][j], x = x0 + j * tam, y = y0 + (n - 1 - i) * tam;
+      const col = op.signo ? (v >= 0 ? 'azul' : 'rojo') : 'texto';
+      q.rect(x, y, tam, tam, { color: 'tenue', fill: col, fillAlpha: Math.min(1, Math.abs(v) / max) * 0.6, width: 1 });
+      if (op.numeros !== false) q.text(String(Math.round(v * 100) / 100), x + tam / 2, y + tam / 2 - 0.12, { size: op.size || 11, align: 'center' });
+    }
+  }
+
+  (function () { // figura de la sección 2
+    const I = [[0, 0, 0, 9, 9], [0, 0, 0, 9, 9], [0, 0, 0, 9, 9], [0, 0, 0, 9, 9], [0, 0, 0, 9, 9]];
+    const S = [[0, 27, 27], [0, 27, 27], [0, 27, 27]];
+    const p = new Viz.Plot2D('#fig-desliza', { xmin: -0.3, xmax: 10.5, ymin: -0.5, ymax: 5.8, height: 240, axes: false, grid: false });
+    p.draw = function (q) {
+      celdas(q, I, 0, 0, 1, {});
+      q.rect(1, 2, 3, 3, { color: 'rojo', width: 3 });
+      q.text('imagen 5×5', 2.5, 5.35, { size: 12, align: 'center', bold: true });
+      q.arrow(5.3, 3.5, 6.6, 3.5, { color: 'gris', width: 2 });
+      q.text('× filtro, suma', 5.95, 3.9, { size: 10, align: 'center', color: 'gris' });
+      celdas(q, S, 7, 1, 1, { max: 27, signo: true });
+      q.rect(8, 3, 1, 1, { color: 'rojo', width: 3 });
+      q.text('mapa 3×3', 8.5, 4.35, { size: 12, align: 'center', bold: true });
+    };
+  })();
+
+  (function () { // Lab 1
+    const FILTROS = {
+      sx: [[-1, 0, 1], [-2, 0, 2], [-1, 0, 1]], sy: [[-1, -2, -1], [0, 0, 0], [1, 2, 1]],
+      caja: [[1 / 9, 1 / 9, 1 / 9], [1 / 9, 1 / 9, 1 / 9], [1 / 9, 1 / 9, 1 / 9]],
+      enf: [[0, -1, 0], [-1, 5, -1], [0, -1, 0]], lap: [[-1, -1, -1], [-1, 8, -1], [-1, -1, -1]]
+    };
+    function patron(nombre) {
+      const M = [];
+      for (let i = 0; i < 7; i++) { M.push([]); for (let j = 0; j < 7; j++) {
+        let v = 0;
+        if (nombre === 'vert') v = j >= 4 ? 9 : 0;
+        else if (nombre === 'hor') v = i >= 4 ? 9 : 0;
+        else if (nombre === 'cuad') v = (i >= 2 && i <= 4 && j >= 2 && j <= 4) ? 9 : 0;
+        else if (nombre === 'diag') v = j >= i ? 9 : 0;
+        else v = (i === 3 && j === 3) ? 9 : 0;
+        M[i].push(v);
+      } }
+      return M;
+    }
+    let img = patron('vert'), k = FILTROS.sx, fi = 0, co = 1;
+    const p = new Viz.Plot2D('#lab-filtro-lienzo', { xmin: -0.3, xmax: 13.6, ymin: -0.4, ymax: 7.8, height: 300, axes: false, grid: false });
+    const panel = Viz.panel('#lab-filtro-panel');
+    panel.select({ label: 'Imagen', options: [['vert', 'borde vertical'], ['hor', 'borde horizontal'], ['cuad', 'cuadrado'], ['diag', 'diagonal'], ['punto', 'punto aislado']], value: 'vert', onChange: function (v) { img = patron(v); pintar(); } });
+    panel.select({ label: 'Filtro', options: [['sx', 'Sobel x'], ['sy', 'Sobel y'], ['caja', 'caja (1/9)'], ['enf', 'enfoque'], ['lap', 'bordes (8 en el centro)']], value: 'sx', onChange: function (v) { k = FILTROS[v]; pintar(); } });
+    panel.slider({ label: 'Fila de la ventana', min: 0, max: 4, step: 1, value: fi, onInput: function (v) { fi = v; pintar(); } });
+    panel.slider({ label: 'Columna de la ventana', min: 0, max: 4, step: 1, value: co, onInput: function (v) { co = v; pintar(); } });
+    const lec = panel.readouts([['s', 'Suma en la ventana'], ['mx', 'Máximo del mapa'], ['mn', 'Mínimo del mapa']]);
+    let mapa = [];
+    function pintar() {
+      mapa = [];
+      for (let i = 0; i < 5; i++) { mapa.push([]); for (let j = 0; j < 5; j++) {
+        let s = 0; for (let m = 0; m < 3; m++) for (let n = 0; n < 3; n++) s += img[i + m][j + n] * k[m][n];
+        mapa[i].push(Math.abs(s) < 1e-9 ? 0 : s);
+      } }
+      const todos = [].concat.apply([], mapa);
+      lec.set('s', Curso.fmt(mapa[fi][co], 4));
+      lec.set('mx', Curso.fmt(Math.max.apply(null, todos), 4));
+      lec.set('mn', Curso.fmt(Math.min.apply(null, todos), 4));
+      p.redraw();
+    }
+    p.draw = function (q) {
+      celdas(q, img, 0, 0, 1, { size: 10 });
+      q.rect(co, 7 - fi - 3, 3, 3, { color: 'rojo', width: 3 });
+      q.text('imagen', 3.5, 7.35, { size: 12, align: 'center', bold: true });
+      const vmax = Math.max(1, Math.max.apply(null, [].concat.apply([], mapa).map(Math.abs)));
+      celdas(q, mapa, 8.2, 1, 1, { max: vmax, signo: true, size: 10 });
+      q.rect(8.2 + co, 1 + 4 - fi, 1, 1, { color: 'rojo', width: 3 });
+      q.text('mapa', 10.7, 6.35, { size: 12, align: 'center', bold: true });
+    };
+    pintar();
+  })();
+
+  (function () { // Lab 2
+    let N = 5, F = 3, P = 0, S = 1;
+    const p = new Viz.Plot2D('#lab-tam-lienzo', { xmin: -0.5, xmax: 20, ymin: -6, ymax: 1.6, height: 260, axes: false, grid: false });
+    const panel = Viz.panel('#lab-tam-panel');
+    panel.slider({ label: '$N$ (lado de la imagen)', min: 3, max: 16, step: 1, value: N, onInput: function (v) { N = v; pintar(); } });
+    panel.slider({ label: '$F$ (lado del filtro)', min: 1, max: 7, step: 1, value: F, onInput: function (v) { F = v; pintar(); } });
+    panel.slider({ label: '$P$ (relleno)', min: 0, max: 3, step: 1, value: P, onInput: function (v) { P = v; pintar(); } });
+    panel.slider({ label: '$S$ (paso)', min: 1, max: 4, step: 1, value: S, onInput: function (v) { S = v; pintar(); } });
+    const lec = panel.readouts([['o', 'Lado de la salida $O$'], ['c', 'Casillas del mapa'], ['d', 'Capa densa equivalente'], ['f', 'Pesos del filtro']]);
+    let O = 0;
+    function pintar() {
+      O = Math.floor((N + 2 * P - F) / S) + 1;
+      if (N + 2 * P < F) O = 0;
+      lec.set('o', O > 0 ? String(O) : 'no cabe');
+      lec.set('c', String(O * O));
+      lec.set('d', String(N * N * O * O + O * O) + ' pesos');
+      lec.set('f', String(F * F + 1) + ' pesos');
+      p.redraw();
+    }
+    p.draw = function (q) {
+      const total = N + 2 * P, tam = Math.min(1, 19 / total);
+      for (let c = 0; c < total; c++) {
+        const relleno = c < P || c >= P + N;
+        q.rect(c * tam, 0, tam, tam, { color: relleno ? 'gris' : 'texto', dash: relleno ? [3, 3] : null, fill: relleno ? null : 'texto', fillAlpha: 0.08, width: 1 });
+        q.text(relleno ? '0' : String(c - P + 1), c * tam + tam / 2, tam / 2 - 0.12, { size: 9, align: 'center', color: relleno ? 'gris' : 'texto' });
+      }
+      for (let o = 0; o < Math.min(O, 6 / 0.55); o++) {
+        const y = -0.7 - o * 0.55;
+        q.rect(o * S * tam, y, F * tam, 0.4, { color: o % 8, fill: o % 8, fillAlpha: 0.35, width: 1 });
+        q.text('salida ' + (o + 1), (o * S + F) * tam + 0.15, y + 0.08, { size: 9, color: 'gris' });
+      }
+    };
+    pintar();
+  })();
+});
+</script>
+</body>
+</html>

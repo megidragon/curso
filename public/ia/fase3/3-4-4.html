@@ -1,0 +1,558 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ia-3.4.4 De la difusión a los generadores de imágenes a partir de texto · Redes neuronales e IA</title>
+<link rel="stylesheet" href="../../assets/css/curso.css">
+<script src="../../assets/js/cursos/ia-data.js"></script>
+<script src="../../assets/js/core.js"></script>
+<script src="../../assets/js/num.js"></script>
+<script src="../../assets/js/viz.js"></script>
+<script src="../../assets/js/quiz.js"></script>
+<script src="../../assets/quiz/ia/3-4-4.js"></script>
+</head>
+<body data-id="ia-3.4.4" data-root="../..">
+<main class="contenido">
+<article class="ancho leccion">
+  <header class="leccion-cabecera">
+    <h1>De la difusión a los generadores de imágenes a partir de texto</h1>
+    <p class="subtitulo">En una frase: los generadores de imágenes actuales son modelos de difusión que trabajan sobre una imagen comprimida y a los que una «guía» empuja a obedecer el texto.</p>
+    <div class="chips"><span class="chip">⏱ 2–3 h</span><span class="chip">Nivel: intermedio</span><span class="chip">Necesitas: <a href="3-4-3.html">ia-3.4.3</a> (entrenar y muestrear un modelo de difusión) y <a href="3-3-1.html">ia-3.3.1</a> (autocodificadores)</span></div>
+  </header>
+  <section class="objetivos"><h2>Al terminar sabrás</h2><ul>
+    <li>Explicar qué gana un modelo de difusión al trabajar en un espacio latente comprimido.</li>
+    <li>Describir cómo entra un texto (o una clase) en la red que quita el ruido.</li>
+    <li>Calcular a mano la guía sin clasificador y programarla en un modelo condicionado en 2D.</li>
+    <li>Predecir qué cambia al tocar la semilla, el número de pasos y la fuerza de la guía.</li>
+  </ul></section>
+
+  <section class="etapa" id="para-que" data-corto="¿Para qué?"><h2>¿Para qué sirve?</h2>
+    <p>Escribes «una foto de un astronauta montando a caballo en Marte» (es la frase de ejemplo de la documentación de la biblioteca <em>Diffusers</em>) y, en unos segundos, un programa te devuelve esa imagen. Si lo pruebas en una aplicación, verás además unos mandos con nombres misteriosos: <em>seed</em>, <em>steps</em>, <em>guidance scale</em>.</p>
+    <p><strong>El problema de esta clase:</strong> entender qué hay dentro de ese programa y qué hace cada mando, con lo que ya sabes de <a href="3-4-3.html">ia-3.4.3</a>. Allí el modelo de dígitos generaba un dígito cualquiera: no podías pedirle un 7. Aquí aprenderás a pedirlo. Como un modelo de texto a imagen necesita varios GB y una GPU, la parte ejecutable será un modelo pequeño en 2D al que se le pide «un punto del grupo 0, 1 o 2»; el mecanismo de los mandos es exactamente el mismo.</p>
+  </section>
+
+  <section class="etapa" id="idea" data-corto="La idea"><h2>La idea, sin fórmulas</h2>
+    <p>Piensa en un pintor de murales que trabaja con un ayudante. Pintar el mural entero a tamaño real para cada prueba sería lentísimo, así que el pintor <strong>hace bocetos pequeños</strong> y el ayudante sabe ampliar cualquier boceto a un mural con todo detalle. El pintor también tiene un <strong>cliente</strong> que le dicta lo que quiere. Y tiene una costumbre: cada vez que da una pincelada, piensa «¿qué pintaría si no hubiera cliente?» y «¿qué pintaría con lo que pide el cliente?», y exagera un poco la diferencia, para que el cuadro se parezca todavía más al encargo.</p>
+    <p>Esas tres piezas son las de un generador de imágenes a partir de texto:</p>
+    <ul>
+      <li>los bocetos pequeños son el <strong>espacio latente</strong> de un autocodificador; la difusión trabaja ahí, y el decodificador amplía el resultado a una imagen;</li>
+      <li>el dictado del cliente es el texto convertido en vectores, que entra en la red en cada paso;</li>
+      <li>exagerar la diferencia es la <strong>guía sin clasificador</strong>.</li>
+    </ul>
+    <figure class="figura"><div id="fig-tubo"></div><figcaption>Esquema de un modelo de difusión latente de texto a imagen, con los tamaños de Stable Diffusion v1.5 según su ficha. La red en U se aplica una vez por paso; el decodificador, una sola vez al final.</figcaption></figure>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Espacio latente</span></div>
+      <p><strong>Qué es:</strong> la versión comprimida de un dato que produce el codificador de un autocodificador (<a href="3-3-1.html">ia-3.3.1</a>), de la que el decodificador sabe reconstruirlo. <strong>Ejemplo:</strong> una imagen de 512×512×3 números se resume en 64×64×4. <strong>Por qué importa aquí:</strong> quitar ruido a 16 384 números es mucho más barato que a 786 432.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Condicionar</span></div>
+      <p><strong>Qué es:</strong> darle a la red, además de $x_t$ y $t$, una información $c$ sobre lo que debe generar. <strong>Ejemplo:</strong> $c = 7$ para «un siete», o los vectores de un texto. <strong>Por qué importa aquí:</strong> sin condición, el modelo genera cualquier cosa parecida a los datos; con ella, lo que pides.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Semilla</span></div>
+      <p><strong>Qué es:</strong> el número que fija el generador de azar, como <code>torch.manual_seed(0)</code> en <a href="../fase2/2-4-3.html">ia-2.4.3</a>. <strong>Ejemplo:</strong> la misma semilla da el mismo ruido inicial $x_T$. <strong>Por qué importa aquí:</strong> en difusión, el ruido inicial decide «cuál» de todas las imágenes posibles sale.</p></div>
+    <h3>Un ejemplo diminuto, a mano</h3>
+    <p>Un punto en 2D. La red dice que el ruido que ve es $(0.2, 0.1)$ si no le decimos nada, y $(0.6, -0.3)$ si le decimos «grupo 0». La diferencia, $(0.4, -0.4)$, es lo que la condición «añade». Con guía de fuerza $w = 1$, usamos el ruido condicionado más una vez esa diferencia: $(0.6, -0.3) + (0.4, -0.4) = (1.0, -0.7)$. Ese ruido «exagerado» empuja el punto más hacia la zona del grupo 0 de lo que lo haría la red sola.</p>
+  </section>
+
+  <section class="etapa" id="paso-a-paso" data-corto="Paso a paso"><h2>Paso a paso</h2>
+    <h3 id="s31">3.1 Difundir en un espacio comprimido</h3>
+    <p><strong>La pregunta:</strong> ¿por qué no hacer difusión directamente sobre los píxeles, como en ia-3.4.3? Porque cada paso de generación llama a la red sobre la imagen entera, y hay decenas de pasos. Rombach y cuatro coautores (2021) señalaron que entrenar modelos de difusión potentes en píxeles consume cientos de días de GPU y que generar es caro, y propusieron los <strong>modelos de difusión latente</strong>: entrenar primero un autocodificador y después hacer la difusión en su espacio latente.</p>
+    <p>El autocodificador reduce el lado de la imagen por un factor $f$. En su artículo probaron $f$ de 1 a 32 y encontraron un buen equilibrio entre coste y calidad entre 4 y 16. Stable Diffusion v1.5, según su ficha en Hugging Face, usa $f = 8$ y latentes de 4 canales.</p>
+    <p><strong>Cálculo a mano.</strong> Una imagen de $512 \times 512$ con 3 colores tiene $512 \cdot 512 \cdot 3 = 786\,432$ números. Con $f = 8$, el latente es de $64 \times 64 \times 4 = 16\,384$ números. La red en U trabaja con $786\,432/16\,384 = 48$ veces menos números por paso.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: con $f = 4$ y 3 canales latentes, ¿cuántos números tiene el latente de una imagen de 256×256?</summary><div><p>$64 \cdot 64 \cdot 3 = 12\,288$.</p></div></details>
+
+    <h3 id="s32">3.2 Cómo entra el texto en la red</h3>
+    <p><strong>La pregunta:</strong> la red en U recibe $x_t$ (el latente con ruido) y $t$. ¿Dónde mete el texto? En dos pasos:</p>
+    <ol>
+      <li>Un <strong>codificador de texto</strong> ya entrenado convierte la frase en una lista de vectores, uno por trozo de palabra (los <em>embeddings</em> de <a href="3-3-4.html">ia-3.3.4</a>). Stable Diffusion usa el codificador de texto de CLIP ViT-L/14, congelado: no se entrena con el resto.</li>
+      <li>Esos vectores entran en las capas de la red en U mediante <strong>atención cruzada</strong>, el mecanismo que añadió el artículo de difusión latente para condicionar con texto o con cajas. A grandes rasgos, permite que cada zona de la imagen «consulte» las palabras que más le importan. La atención se estudia a fondo en la Fase 6.</li>
+    </ol>
+    <p>En nuestro modelo 2D, la condición es una clase (0, 1 o 2) y entra de la forma más sencilla: una tabla <code>nn.Embedding</code> convierte cada clase en un vector de 16 números aprendidos, que se concatena con $x_t$ y con la codificación del paso. La documentación de PyTorch describe <code>nn.Embedding</code> como una tabla de búsqueda: das un índice y devuelve su vector.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿qué forma tienen los pesos de <code>nn.Embedding(4, 16)</code>?</summary><div><p>(4, 16): una fila de 16 números para cada uno de los 4 índices posibles.</p></div></details>
+
+    <h3 id="s33">3.3 La guía sin clasificador</h3>
+    <p><strong>La pregunta:</strong> un modelo condicionado ya genera cosas del grupo que pides, pero a menudo se parecen poco a lo pedido. ¿Cómo reforzar la obediencia? Ho y Salimans (2022) propusieron entrenar <strong>una sola red</strong> que sirva a la vez con condición y sin ella: durante el entrenamiento, con probabilidad $p_\text{sin}$ se cambia la condición por un símbolo vacío. Probaron $p_\text{sin} = 0.1$, $0.2$ y $0.5$, y los dos primeros funcionaron igual de bien y mejor que 0.5. La ficha de Stable Diffusion v1.5 dice que se descartó el texto el 10 % de las veces. Al generar se combinan las dos predicciones:</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Guía sin clasificador</span></div>
+      <div class="ff-formula">$$\tilde\varepsilon = (1 + w)\,\varepsilon_\theta(x_t, c) - w\,\varepsilon_\theta(x_t, \varnothing)$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>Una mezcla de la predicción de ruido con condición y sin ella que exagera lo que aporta la condición.</dd>
+        <dt>Cada símbolo</dt><dd>$\varepsilon_\theta(x_t, c)$: el ruido que predice la red sabiendo la condición $c$. $\varepsilon_\theta(x_t, \varnothing)$: el que predice con la condición vacía $\varnothing$. $w \ge 0$: la fuerza de la guía. $\tilde\varepsilon$: el ruido que se usa en el paso de muestreo, en lugar de la predicción normal.</dd>
+        <dt>Cómo trabaja</dt><dd>Reordenando: $\tilde\varepsilon = \varepsilon_\theta(x_t, c) + w\,[\varepsilon_\theta(x_t, c) - \varepsilon_\theta(x_t, \varnothing)]$. Con $\varepsilon_c = 0.6$, $\varepsilon_\varnothing = 0.2$ y $w = 3$: $4 \cdot 0.6 - 3 \cdot 0.2 = 1.8$. Con $w = 0$ queda la predicción condicionada sin más. La biblioteca Diffusers escribe lo mismo como $\varepsilon_\varnothing + s\,(\varepsilon_c - \varepsilon_\varnothing)$ con $s = 1 + w$ (su <code>guidance_scale</code>); $s = 1$ equivale a no usar guía.</dd>
+        <dt>En Python</dt><dd><code>eps = (1 + w) * red(x, t, c) - w * red(x, t, vacia)</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Es el mando «fuerza de la guía» de los bloques 4 y 5, y la <code>guidance_scale</code> de Stable Diffusion.</dd>
+        <dt>Saber más</dt><dd><a href="https://en.wikipedia.org/wiki/Diffusion_model" target="_blank" rel="noopener">Diffusion model en Wikipedia (en inglés)</a>, apartado de guía sin clasificador</dd>
+      </dl>
+    </div>
+    <p>El precio: cada paso llama dos veces a la red. Y un efecto: Ho y Salimans describen la guía como un equilibrio entre calidad de las muestras y diversidad. En el artículo de difusión latente, su modelo de texto a imagen bajó la distancia FID (una medida de lo lejos que están las imágenes generadas de las reales; más baja es mejor) de 23.31 a 12.63 en MS-COCO al usar guía con $s = 1.5$.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: la <code>guidance_scale</code> por defecto de Diffusers en Stable Diffusion es 7.5. ¿Qué $w$ es?</summary><div><p>$s = 1 + w$, así que $w = 6.5$.</p></div></details>
+
+    <h3 id="s34">3.4 Los tres mandos: semilla, pasos y fuerza de la guía</h3>
+    <p><strong>La pregunta:</strong> ¿qué controla cada mando? Con lo que ya sabes:</p>
+    <ul>
+      <li><strong>Semilla.</strong> Fija el ruido inicial $x_T$ (y, en DDPM, el ruido de cada paso). Con un muestreador determinista como DDIM, misma semilla, misma condición y mismos ajustes dan exactamente el mismo resultado; otra semilla da otra imagen igual de válida. La documentación de Diffusers recomienda un <code>torch.Generator</code> con semilla para reproducir resultados, y avisa de que ni siquiera así está garantizado entre máquinas distintas.</li>
+      <li><strong>Número de pasos.</strong> Cuántas veces se llama a la red. Según Diffusers, más pasos suelen dar más calidad a costa de más tiempo; su valor por defecto en Stable Diffusion es 50. Viste en <a href="3-4-3.html">ia-3.4.3</a> que con muy pocos pasos el resultado se rompe.</li>
+      <li><strong>Fuerza de la guía.</strong> Cuánto se exagera la condición. Según Diffusers, un valor alto acerca la imagen al texto a costa de calidad.</li>
+    </ul>
+    <details class="pista"><summary>Comprueba que lo has entendido: generas dos veces con la misma semilla y los mismos ajustes, pero cambias de 50 a 10 pasos. ¿Saldrá la misma imagen?</summary><div><p>Parecida (el ruido inicial es el mismo), pero no idéntica: el camino de vuelta tiene otros pasos. El bloque 6 lo muestra con puntos.</p></div></details>
+  </section>
+
+  <section class="etapa" id="python" data-corto="Python"><h2>Hazlo en Python</h2>
+    <p>El código completo está en <a href="../codigo/3-4-4.py" download>3-4-4.py</a> y tarda menos de un minuto. Es el modelo de difusión de ia-3.4.3 con dos cambios: recibe una clase y se entrena con la clase borrada el 10 % de las veces.</p>
+    <div class="bloque-py" data-bloque="1" data-titulo="Tres grupos de puntos con etiqueta">
+      <p>Inventamos (con semilla) 6 000 puntos repartidos en tres grupos que se solapan, con centros en los vértices de un triángulo. Cada punto lleva su etiqueta 0, 1 o 2.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import numpy as np
+import torch
+from torch import nn
+import matplotlib.pyplot as plt
+
+rng = np.random.default_rng(0)
+centros = np.array([[0.0, 1.2], [-1.04, -0.6], [1.04, -0.6]])     # tres centros en triángulo, forma: (3, 2)
+clase = rng.integers(0, 3, 6000)                                   # forma: (6000,)
+puntos = centros[clase] + 0.7 * rng.normal(size=(6000, 2))        # forma: (6000, 2)
+x_real = torch.tensor(puntos, dtype=torch.float32)
+c_real = torch.tensor(clase)
+print('puntos por clase:', np.bincount(clase))
+cerca = np.linalg.norm(puntos[:, None] - centros[None], axis=2).argmin(axis=1)
+print('fracción de puntos más cerca de su propio centro: %.3f' % (cerca == clase).mean())
+plt.figure(figsize=(4, 4))
+for k, nombre in enumerate(['clase 0', 'clase 1', 'clase 2']):
+    plt.scatter(*puntos[clase == k].T, s=2, label=nombre)
+plt.axis('equal'); plt.legend(markerscale=4); plt.title('6000 puntos inventados con semilla')
+plt.show()</code></pre>
+<pre class="salida">puntos por clase: [1987 2014 1999]
+fracción de puntos más cerca de su propio centro: 0.885</pre>
+<figure class="salida-fig"><img src="../img/3-4-4-b1-1.png" alt="Gráfica que produce el bloque 1: Tres grupos de puntos con etiqueta" width="440" height="440" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> unos 2 000 puntos por clase. Solo el 88.5 % está más cerca de su propio centro que de los otros: los grupos se mezclan en los bordes. Es una versión de juguete de «perro» y «gato»: hay ejemplos ambiguos.</p>
+    </div>
+    <div class="bloque-py" data-bloque="2" data-titulo="Una red que recibe el punto, el paso y la clase">
+      <p>La red de ia-3.4.3 con una entrada más: el vector de 16 números de la clase, sacado de <code>nn.Embedding(4, 16)</code>. El índice 3 es la clase vacía $\varnothing$.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>T = 100
+beta = torch.linspace(1e-3, 0.2, T)                                # el calendario de ia-3.4.3
+alfa = 1 - beta
+alfa_bar = torch.cumprod(alfa, dim=0)
+
+def codificar_paso(t, dim=16):                                     # la codificación sinusoidal de ia-3.4.3
+    frec = torch.exp(-np.log(1000.0) * torch.arange(dim // 2) / (dim // 2))
+    ang = t.float()[:, None] * frec[None, :]
+    return torch.cat([torch.sin(ang), torch.cos(ang)], dim=1)
+
+NULA = 3                                                           # la «clase vacía»: sin condición
+class RedCondicionada(nn.Module):
+    def __init__(self, ancho=128):
+        super().__init__()
+        self.clase = nn.Embedding(4, 16)                           # 0, 1, 2 y la nula → vectores de 16
+        self.red = nn.Sequential(nn.Linear(2 + 16 + 16, ancho), nn.SiLU(),
+                                 nn.Linear(ancho, ancho), nn.SiLU(),
+                                 nn.Linear(ancho, ancho), nn.SiLU(),
+                                 nn.Linear(ancho, 2))
+    def forward(self, x, t, c):
+        return self.red(torch.cat([x, codificar_paso(t), self.clase(c)], dim=1))
+
+torch.manual_seed(0)
+red = RedCondicionada()
+print('parámetros:', sum(p.numel() for p in red.parameters()))
+print('vector de la clase 0:', red.clase(torch.tensor([0]))[0, :4].detach().numpy().round(3), '…')</code></pre>
+<pre class="salida">parámetros: 37826
+vector de la clase 0: [-1.126 -1.152 -0.251 -0.434] …</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> unos 38 000 parámetros; 64 de ellos son la tabla de clases (4 × 16). El vector de la clase 0 empieza siendo aleatorio y se aprende con el resto de la red.</p>
+    </div>
+    <div class="bloque-py" data-bloque="3" data-titulo="Entrenar a la vez con condición y sin ella">
+      <p>El Algoritmo 1 de DDPM con una línea nueva: <code>c[torch.rand(256) &lt; p_sin] = NULA</code> borra la clase del 10 % de los ejemplos del lote. Así, una sola red aprende las dos predicciones que necesita la guía.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>opt = torch.optim.Adam(red.parameters(), lr=2e-3)
+calendario = torch.optim.lr_scheduler.CosineAnnealingLR(opt, 8000)
+p_sin = 0.1                                                        # 10 % de las veces se borra la clase
+historia = []
+for paso in range(1, 8001):
+    i = torch.randint(len(x_real), (256,))
+    x0, c = x_real[i], c_real[i].clone()
+    c[torch.rand(256) &lt; p_sin] = NULA                              # descartar la condición al azar
+    t = torch.randint(1, T + 1, (256,))
+    eps = torch.randn_like(x0)
+    ab = alfa_bar[t - 1][:, None]
+    perdida = ((red(ab.sqrt() * x0 + (1 - ab).sqrt() * eps, t, c) - eps) ** 2).mean()
+    opt.zero_grad(); perdida.backward(); opt.step(); calendario.step()
+    historia.append(perdida.item())
+    if paso % 2000 == 0:
+        print(f'paso {paso} · pérdida media de los últimos 1000: {np.mean(historia[-1000:]):.3f}')</code></pre>
+<pre class="salida">paso 2000 · pérdida media de los últimos 1000: 0.227
+paso 4000 · pérdida media de los últimos 1000: 0.225
+paso 6000 · pérdida media de los últimos 1000: 0.224
+paso 8000 · pérdida media de los últimos 1000: 0.224</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la pérdida se estabiliza en 0.224. La red no tiene una salida especial para «sin clase»: es la misma red con otro vector de entrada.</p>
+    </div>
+    <div class="bloque-py" data-bloque="4" data-titulo="Generar con guía: (1 + w)·ε_c − w·ε_vacío">
+      <p>La función <code>generar</code> usa el paso DDIM de ia-3.4.3 con 50 pasos y la mezcla de la ficha. Para cada fuerza $w$ generamos 1 000 puntos de la clase 0 y medimos qué parte cae más cerca del centro 0 y a qué distancia media de él.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>@torch.no_grad()
+def generar(clase, w, n=1000, pasos=50, semilla=0):
+    g = torch.Generator().manual_seed(semilla)
+    x = torch.randn(n, 2, generator=g)                             # la semilla fija el ruido inicial
+    ts = torch.linspace(T, 1, pasos).round().long().tolist()
+    c = torch.full((n,), clase)
+    vacia = torch.full((n,), NULA)
+    for i, t in enumerate(ts):
+        tt = torch.full((n,), t)
+        eps_c, eps_u = red(x, tt, c), red(x, tt, vacia)            # dos predicciones del ruido
+        eps = (1 + w) * eps_c - w * eps_u                          # la guía sin clasificador
+        ab = alfa_bar[t - 1]
+        x0_est = (x - (1 - ab).sqrt() * eps) / ab.sqrt()
+        ab_sig = alfa_bar[ts[i + 1] - 1] if i + 1 &lt; len(ts) else torch.tensor(1.0)
+        x = ab_sig.sqrt() * x0_est + (1 - ab_sig).sqrt() * eps     # paso DDIM de ia-3.4.3
+    return x.numpy()
+
+def medir(pts, clase):
+    d = np.linalg.norm(pts[:, None] - centros[None], axis=2)       # forma: (n, 3)
+    return (d.argmin(axis=1) == clase).mean(), d[:, clase].mean()
+
+red.eval()
+for w in [0, 1, 3, 7]:
+    a, r = medir(generar(0, w), 0)
+    print(f'w = {w}: {100 * a:5.1f} % de los puntos en la clase 0 · distancia media a su centro {r:.2f}')
+a, r = medir(puntos[clase == 0], 0)
+print(f'datos reales de la clase 0: {100 * a:5.1f} % · distancia media {r:.2f}')</code></pre>
+<pre class="salida">w = 0:  88.2 % de los puntos en la clase 0 · distancia media a su centro 0.85
+w = 1:  99.9 % de los puntos en la clase 0 · distancia media a su centro 0.80
+w = 3: 100.0 % de los puntos en la clase 0 · distancia media a su centro 1.21
+w = 7: 100.0 % de los puntos en la clase 0 · distancia media a su centro 2.12
+datos reales de la clase 0:  88.7 % · distancia media 0.86</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> con $w = 0$, el 88.2 % cae en la clase 0 y la distancia media al centro es 0.85: casi idéntico a los datos reales (88.7 % y 0.86). El modelo condicionado imita a los datos, ambigüedad incluida. Con $w = 1$, el 99.9 % cae en la clase 0 y la distancia baja a 0.80: más obediente. Con $w = 3$ y $w = 7$, el 100 % obedece, pero la distancia sube a 1.21 y 2.12: los puntos se alejan del centro, hacia donde la clase 0 se distingue más de las otras.</p>
+    </div>
+    <div class="bloque-py" data-bloque="5" data-titulo="Las muestras, una al lado de otra">
+      <p>Generamos 300 puntos de cada clase con cuatro fuerzas de guía y los dibujamos sobre los datos (gris).</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>fig, ejes = plt.subplots(1, 4, figsize=(13, 3.3))
+for eje, w in zip(ejes, [0, 1, 3, 7]):
+    eje.scatter(*puntos.T, s=1, c='lightgray')
+    for k in range(3):
+        p = generar(k, w, n=300)
+        eje.scatter(*p.T, s=3)
+    eje.set_xlim(-3, 3); eje.set_ylim(-3, 3); eje.set_aspect('equal'); eje.set_title(f'fuerza de guía w = {w}')
+plt.show()</code></pre>
+<figure class="salida-fig"><img src="../img/3-4-4-b5-1.png" alt="Gráfica que produce el bloque 5: Las muestras, una al lado de otra" width="1430" height="363" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> con $w = 0$ los tres colores se mezclan como los datos. Con $w = 1$ se separan en tres manchas. Con $w = 3$ cada mancha se aleja hacia fuera y se estrecha. Con $w = 7$ los puntos forman tiras finas en el borde: poca variedad y fuera de los datos. Es el equivalente en 2D a lo que avisa Diffusers: más guía, más parecido al texto, menos calidad.</p>
+    </div>
+    <div class="bloque-py" data-bloque="6" data-titulo="La semilla">
+      <p>Tres puntos de la clase 1 con $w = 3$ y distintas semillas (cada fila son tres parejas $(x, y)$), repitiendo la semilla 0. Al final, semilla 0 pero 10 pasos en vez de 50.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>for semilla in [0, 0, 1, 2]:
+    p = generar(1, 3, n=3, semilla=semilla)
+    print(f'semilla {semilla}: primeros tres puntos', p.round(2).reshape(-1))
+p = generar(1, 3, n=3, semilla=0, pasos=10)
+print('semilla 0 con 10 pasos en vez de 50:', p.round(2).reshape(-1))</code></pre>
+<pre class="salida">semilla 0: primeros tres puntos [-1.65 -1.18 -4.03  0.19 -2.05 -1.97]
+semilla 0: primeros tres puntos [-1.65 -1.18 -4.03  0.19 -2.05 -1.97]
+semilla 1: primeros tres puntos [-1.79 -1.06 -1.94 -0.95 -1.99 -1.12]
+semilla 2: primeros tres puntos [-1.83 -1.19 -1.92 -1.72 -1.73 -1.33]
+semilla 0 con 10 pasos en vez de 50: [-1.7  -1.11 -3.95  0.21 -1.89 -1.75]</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> las dos ejecuciones con semilla 0 dan exactamente los mismos números: DDIM es determinista y la semilla fija el ruido inicial. Las semillas 1 y 2 dan otros puntos, todos en la zona de la clase 1. Con 10 pasos y semilla 0 salen puntos cercanos a los de 50 pasos ($-1.70$ frente a $-1.65$…) pero no iguales.</p>
+    </div>
+    <div class="bloque-py" data-bloque="7" data-titulo="El número de pasos">
+      <p>Clase 0, $w = 3$, y de 2 a 100 pasos de DDIM.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>for pasos in [2, 5, 10, 25, 50, 100]:
+    a, r = medir(generar(0, 3, pasos=pasos), 0)
+    print(f'{pasos:3d} pasos: {100 * a:5.1f} % en la clase 0 · distancia media a su centro {r:.2f}')</code></pre>
+<pre class="salida">  2 pasos:  22.7 % en la clase 0 · distancia media a su centro 18.19
+  5 pasos:  99.7 % en la clase 0 · distancia media a su centro 1.37
+ 10 pasos: 100.0 % en la clase 0 · distancia media a su centro 1.10
+ 25 pasos: 100.0 % en la clase 0 · distancia media a su centro 1.20
+ 50 pasos: 100.0 % en la clase 0 · distancia media a su centro 1.21
+100 pasos: 100.0 % en la clase 0 · distancia media a su centro 1.22</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> con 2 pasos el resultado se rompe (22.7 % en la clase 0, distancias enormes), como en ia-3.4.3. Con 5 ya obedece el 99.7 %; de 10 pasos en adelante, los números apenas cambian (distancia entre 1.10 y 1.22). Pasar de 50 a 100 pasos duplica el tiempo sin ganar casi nada.</p>
+    </div>
+    <div class="bloque-py" data-bloque="8" data-titulo="Las cuentas del espacio latente">
+      <p>Las cuentas de 3.1 con los tamaños de Stable Diffusion v1.5.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>lado, f, canales = 512, 8, 4                    # imagen de 512×512, reducción f = 8, latente de 4 canales
+pixeles = lado * lado * 3
+latente = (lado // f) * (lado // f) * canales
+print(f'imagen: {lado}×{lado}×3 = {pixeles} números')
+print(f'latente: {lado // f}×{lado // f}×{canales} = {latente} números')
+print(f'la red en U trabaja con {pixeles / latente:.0f} veces menos números en cada paso')</code></pre>
+<pre class="salida">imagen: 512×512×3 = 786432 números
+latente: 64×64×4 = 16384 números
+la red en U trabaja con 48 veces menos números en cada paso</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> 786 432 números por imagen frente a 16 384 por latente: 48 veces menos trabajo en cada paso de la red en U.</p>
+    </div>
+    <div class="caja aplicacion"><div class="caja-titulo">Cambia esto y observa</div><ul>
+      <li>En el bloque 3, pon <code>p_sin = 0.5</code> y repite el bloque 4: según Ho y Salimans, 0.5 funciona peor que 0.1 y 0.2. ¿Lo notas aquí?</li>
+      <li>En el bloque 3, pon <code>p_sin = 0</code>: la red nunca ve la clase vacía y la predicción $\varepsilon_\theta(x_t, \varnothing)$ no significa nada. ¿Qué pasa con la guía?</li>
+      <li>En el bloque 1, cambia <code>0.7</code> por <code>0.45</code> (grupos que casi no se solapan) y repite el bloque 4: con $w = 0$ el 98.2 % de los puntos ya cae en la clase 0, y la guía aporta menos.</li>
+    </ul></div>
+
+    <h3>Un modelo real de texto a imagen</h3>
+    <div class="caja cuidado"><div class="caja-titulo">Este código no se ha ejecutado para esta clase</div>
+      <p>Necesita descargar varios GB de pesos y, en la práctica, una GPU. Está copiado de la documentación oficial de Diffusers (instalación, la página de Stable Diffusion y la guía de reproducibilidad), citada en Fuentes. No hay galería: lo que salga en tu ordenador será el resultado.</p></div>
+    <p>Instalación, según la documentación de Diffusers (en un entorno virtual):</p>
+    <pre class="codigo" data-lenguaje="texto"><code>uv pip install diffusers["torch"] transformers</code></pre>
+    <p>El ejemplo de la página de Stable Diffusion en Diffusers:</p>
+    <pre class="codigo"><code>import torch
+from diffusers import StableDiffusionPipeline
+
+pipe = StableDiffusionPipeline.from_pretrained(
+    "stable-diffusion-v1-5/stable-diffusion-v1-5", torch_dtype=torch.float16
+)
+pipe = pipe.to("cuda")
+
+prompt = "a photo of an astronaut riding a horse on mars"
+image = pipe(prompt).images[0]</code></pre>
+    <p>Los tres mandos son argumentos de esa llamada, documentados en la misma página: <code>num_inference_steps</code> (por defecto 50), <code>guidance_scale</code> (por defecto 7.5) y <code>generator</code>, un <code>torch.Generator</code> con semilla. La guía de reproducibilidad crea así un generador en la CPU:</p>
+    <pre class="codigo"><code>generator = torch.Generator(device="cpu").manual_seed(0)
+image = pipe(prompt, generator=generator, num_inference_steps=50, guidance_scale=7.5).images[0]</code></pre>
+    <p>Para comparar como en los bloques 4 a 7, se repite esa línea cambiando un solo argumento cada vez y creando un generador nuevo con la misma semilla antes de cada llamada, porque, según la documentación, un generador ya usado da otros resultados.</p>
+  </section>
+
+  <section class="etapa" id="laboratorio" data-corto="Laboratorio"><h2>Laboratorio interactivo</h2>
+    <div class="lab" id="lab-guia">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 1</span><span class="lab-titulo">Los tres mandos, en 2D</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-guia-lienzo"></div><div class="lab-panel" id="lab-guia-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> tres grupos de 40 puntos (gris) con los centros del bloque 1. En lugar de la red entrenada, el lab usa los predictores de ruido <em>ideales</em> con clase (solo los puntos de esa clase) y sin clase (todos), y aplica la guía de la ficha y el paso DDIM del bloque 4. Los números no son los de Python (otros datos y otro azar), pero el comportamiento es el mismo.</p><ul>
+        <li>Con $w = 0$, una parte de los puntos generados cae más cerca de otro centro. Sube $w$ a 1 y a 3: el porcentaje en la clase sube y la distancia al centro cambia.</li>
+        <li>Lleva $w$ a 8: los puntos se van a los puntos de la clase más alejados de las otras.</li>
+        <li>Cambia la semilla sin tocar nada más: otros puntos, mismas estadísticas aproximadas. Baja los pasos a 2: se rompe.</li>
+      </ul></div>
+    </div>
+    <div class="lab" id="lab-vector">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 2</span><span class="lab-titulo">La guía como flecha</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-vector-lienzo"></div><div class="lab-panel" id="lab-vector-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> las predicciones $\varepsilon_\varnothing = (0.2, 0.1)$ (gris) y $\varepsilon_c = (0.6, -0.3)$ (azul) del ejemplo a mano, y el ruido guiado $\tilde\varepsilon$ (rojo).</p><ul>
+        <li>Con $w = 0$, la flecha roja coincide con la azul. Con $w = 1$ llega a $(1.0, -0.7)$, como en el ejemplo a mano.</li>
+        <li>La flecha roja siempre está sobre la recta que une las puntas gris y azul, prolongada: la guía extrapola en la dirección de la condición.</li>
+      </ul></div>
+    </div>
+  </section>
+
+  <section class="etapa" id="ejemplos" data-corto="Ejemplos"><h2>Ejemplos resueltos</h2>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 1 <span class="nombre">Guía a mano en 2D</span></span></div>
+      <div class="enunciado"><p>La red predice $\varepsilon_\varnothing = (0.2, 0.1)$ y $\varepsilon_c = (0.6, -0.3)$. Calcula $\tilde\varepsilon$ con $w = 3$.</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> $\tilde\varepsilon = (1 + w)\,\varepsilon_c - w\,\varepsilon_\varnothing = 4\,\varepsilon_c - 3\,\varepsilon_\varnothing$, componente a componente.</p></div>
+        <div class="paso"><p>Primera: $4 \cdot 0.6 - 3 \cdot 0.2 = 2.4 - 0.6 = 1.8$. Segunda: $4 \cdot (-0.3) - 3 \cdot 0.1 = -1.2 - 0.3 = -1.5$.</p></div>
+        <div class="paso"><p><span class="resultado">$\tilde\varepsilon = (1.8, -1.5)$</span></p></div>
+        <div class="paso"><p><strong>Comentario.</strong> La longitud pasa de $0.67$ (la de $\varepsilon_c$) a $2.34$: el ruido guiado es mucho mayor que cualquier ruido que la red haya visto al entrenar. Con $w$ grande, el muestreador lleva los puntos a sitios raros, como en el bloque 5.</p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 2 <span class="nombre">Elegir la fuerza de la guía</span></span></div>
+      <div class="enunciado"><p>Con los resultados del bloque 4, ¿qué $w$ elegirías para generar puntos de la clase 0 que sean de la clase 0 y, a la vez, se parezcan a los datos reales?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> Dos medidas: el porcentaje en la clase (obediencia) y la distancia media al centro comparada con la real, 0.86 (parecido a los datos).</p></div>
+        <div class="paso"><p>$w = 0$: 88.2 % y 0.85, muy parecido a los datos pero poco obediente. $w = 1$: 99.9 % y 0.80. $w = 3$: 100 % y 1.21. $w = 7$: 100 % y 2.12.</p></div>
+        <div class="paso"><p>$w = 1$ consigue casi toda la obediencia con una distancia todavía cercana a la real. <span class="resultado">$w \approx 1$</span></p></div>
+        <div class="paso"><p><strong>Comentario.</strong> En imágenes no hay una medida tan limpia y la elección se hace mirando muestras; por eso las aplicaciones dejan la guía como un mando, con 7.5 por defecto en Stable Diffusion.</p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 3 <span class="nombre">El coste de un generador de texto a imagen</span></span></div>
+      <div class="enunciado"><p>Una imagen de Stable Diffusion con los valores por defecto de Diffusers (50 pasos, guía activada). ¿Cuántas veces se llama a la red en U? ¿Cuántas veces habría que tratar números de 512×512×3 si se hiciera en píxeles en vez de en latente?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> Con guía, cada paso evalúa la red con texto y sin texto: dos predicciones por paso.</p></div>
+        <div class="paso"><p>$50 \cdot 2 = 100$ evaluaciones de la red en U, cada una sobre 16 384 números. En píxeles serían las mismas 100 evaluaciones sobre 786 432 números: 48 veces más datos cada vez.</p></div>
+        <div class="paso"><p>El decodificador solo se aplica una vez, al final. <span class="resultado">100 evaluaciones sobre latentes, 48 veces más pequeños</span></p></div>
+        <div class="paso"><p><strong>Comentario.</strong> Bajar los pasos o desactivar la guía ($s = 1$) acelera la generación, a cambio de calidad u obediencia: los mismos compromisos que en los bloques 4 y 7.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="etapa" id="errores" data-corto="Errores"><h2>Errores frecuentes y cómo depurarlos</h2>
+    <div class="bloque-py" data-bloque="9" data-titulo="Un error típico: una clase que no existe">
+      <p>Pedimos la clase 4 a una tabla que solo tiene filas 0 a 3, dentro de <code>try/except</code>.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>try:
+    red(torch.zeros(2, 2), torch.tensor([5, 5]), torch.tensor([4, 4]))   # clase 4: la tabla solo tiene 0…3
+except IndexError as error:
+    print('IndexError:', error)</code></pre>
+<pre class="salida">IndexError: index out of range in self</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> <code>nn.Embedding</code> solo tiene vectores para los índices de 0 a 3; el 4 está fuera de la tabla. Es fácil que pase si la clase vacía se numera mal o si se añaden clases sin agrandar la tabla.</p>
+    </div>
+    <div class="tabla-scroll"><table class="tabla-datos tabla-errores"><thead><tr><th>Síntoma</th><th>Causa probable</th><th>Cómo comprobarlo</th><th>Arreglo</th></tr></thead><tbody>
+      <tr><td><code>IndexError: index out of range in self</code></td><td>Índice de clase mayor o igual que el tamaño de <code>nn.Embedding</code></td><td><code>print(c.max(), red.clase.num_embeddings)</code></td><td>Reservar una fila para la clase vacía: <code>nn.Embedding(n_clases + 1, d)</code></td></tr>
+      <tr><td>La guía no cambia nada o empeora todo</td><td>La red nunca vio la condición vacía ($p_\text{sin} = 0$)</td><td>Buscar la línea que borra la condición en el entrenamiento</td><td>$p_\text{sin}$ de 0.1 a 0.2</td></tr>
+      <tr><td>Muestras exageradas, saturadas o fuera de los datos</td><td>Fuerza de la guía demasiado alta</td><td>Generar con varios $w$ y compararlos</td><td>Bajar $w$ (o <code>guidance_scale</code>)</td></tr>
+      <tr><td>Con la misma semilla salen resultados distintos</td><td>Se reutiliza un generador ya consumido, o se cambió otro ajuste</td><td>Crear el generador justo antes de cada llamada</td><td><code>torch.Generator().manual_seed(s)</code> nuevo en cada generación</td></tr>
+      <tr><td>Imagen rota o llena de ruido</td><td>Demasiado pocos pasos</td><td>Repetir con más pasos</td><td>Subir <code>num_inference_steps</code></td></tr>
+      <tr><td>Malentendido: «la semilla elige el estilo»</td><td>La semilla solo fija el ruido inicial; el contenido lo deciden el texto y el modelo</td><td>Fijar la semilla y cambiar el texto</td><td>Usar la semilla para reproducir, el texto para elegir</td></tr>
+    </tbody></table></div>
+  </section>
+
+  <section class="etapa" id="ejercicios" data-corto="Ejercicios"><h2>Ejercicios</h2>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 1</span><span class="nivel nivel-1">básico</span></div>
+      <p>Con $\varepsilon_c = 0.6$, $\varepsilon_\varnothing = 0.2$ y $w = 2$, calcula $\tilde\varepsilon$.</p>
+      <details class="pista"><summary>Pista</summary><div><p>$(1 + 2)\cdot 0.6 - 2 \cdot 0.2$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="1.4" data-tol="0.01" data-etiqueta="$\tilde\varepsilon=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$1.8 - 0.4 = 1.4$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 2</span><span class="nivel nivel-1">básico</span></div>
+      <p>Diffusers usa $s = 1 + w$. Si pones <code>guidance_scale=4</code>, ¿qué $w$ estás usando?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Despeja $w$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="3" data-tol="0.001" data-etiqueta="$w=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$w = s - 1 = 3$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 3</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Un autocodificador con $f = 8$ y 4 canales latentes recibe una imagen de 768×768×3. ¿Cuántas veces menos números tiene el latente que la imagen?</p>
+      <details class="pista"><summary>Pista</summary><div><p>El latente es de 96×96×4.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="48" data-tol="0.001" data-etiqueta="cociente $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$768^2 \cdot 3 / (96^2 \cdot 4) = 1\,769\,472/36\,864 = 48$. El cociente es $f^2 \cdot 3/4 = 64 \cdot 0.75 = 48$, sea cual sea el tamaño.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 4</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Completa la línea que borra la clase del 20 % de los ejemplos de un lote de 256, si la clase vacía es <code>NULA</code>: <code>c[torch.rand(256) &lt; ____] = NULA</code>. Escribe el número.</p>
+      <details class="pista"><summary>Pista</summary><div><p><code>torch.rand</code> da números uniformes entre 0 y 1; ¿qué fracción es menor que $p$?</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="0.2" data-tol="0.001" data-etiqueta="hueco:"></div>
+      <details class="solucion"><summary>Solución</summary><div><p><code>0.2</code>: un número uniforme entre 0 y 1 es menor que 0.2 el 20 % de las veces.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 5</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Generas una imagen con guía, 30 pasos de un muestreador determinista. ¿Cuántas evaluaciones de la red se hacen?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Con guía hay dos predicciones por paso.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="60" data-tol="0.001" data-etiqueta="evaluaciones $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$30 \cdot 2 = 60$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 6</span><span class="nivel nivel-3">abierto</span></div>
+      <p>Añade al bloque 4 una fuerza de guía negativa, $w = -0.5$. Según la fórmula, ¿qué debería pasar con el porcentaje de puntos en la clase 0? Compruébalo.</p>
+      <details class="pista"><summary>Pista</summary><div><p>Con $w$ negativo, la mezcla se acerca a la predicción sin clase.</p></div></details>
+      <details class="solucion"><summary>Solución</summary><div><p>Ejecútalo. $\tilde\varepsilon = 0.5\,\varepsilon_c + 0.5\,\varepsilon_\varnothing$ está a medio camino entre el modelo condicionado y el que no sabe la clase, así que es de esperar que menos puntos caigan en la clase 0 que con $w = 0$.</p></div></details>
+    </div>
+  </section>
+
+  <section class="etapa" id="evaluacion" data-corto="Cuestionario"><h2>Cuestionario</h2>
+    <p>Con un 70 % la clase queda aprobada.</p>
+    <div class="quiz" data-quiz="ia-3.4.4"></div>
+  </section>
+
+  <section id="resumen"><h2>Resumen y siguiente paso</h2>
+    <ul>
+      <li>Un generador de texto a imagen como Stable Diffusion es un modelo de difusión que trabaja en el espacio latente de un autocodificador.</li>
+      <li>El texto se convierte en vectores con un codificador ya entrenado y entra en la red en U por atención cruzada.</li>
+      <li>La guía sin clasificador combina las predicciones con y sin condición: $(1 + w)\,\varepsilon_c - w\,\varepsilon_\varnothing$.</li>
+      <li>Más guía: más obediencia y menos variedad; demasiada, resultados exagerados.</li>
+      <li>La semilla fija el ruido inicial; los pasos, cuántas veces se llama a la red.</li>
+    </ul>
+    <div class="caja definicion"><div class="caja-titulo">Chuleta</div>
+      <p>$\tilde\varepsilon = (1 + w)\,\varepsilon_\theta(x_t, c) - w\,\varepsilon_\theta(x_t, \varnothing)$ · Diffusers: $s = 1 + w$ · latente: $(H/f)\times(W/f)\times 4$</p>
+      <p><code>self.clase = nn.Embedding(n + 1, 16)</code> · <code>c[torch.rand(lote) &lt; 0.1] = NULA</code> · <code>pipe(prompt, generator=torch.Generator("cpu").manual_seed(0), num_inference_steps=50, guidance_scale=7.5)</code></p>
+    </div>
+    <p><strong>Volvemos al problema inicial:</strong> dentro del programa hay un autocodificador (para trabajar en pequeño), un codificador de texto (para entender la frase) y una red en U que quita ruido. <em>Seed</em> fija el ruido de partida, <em>steps</em> cuántas veces se llama a la red y <em>guidance scale</em> cuánto se exagera la diferencia entre la predicción con texto y sin texto. Lo has visto funcionar en 2D con clases en lugar de frases.</p>
+    <p><strong>Lo que viene:</strong> el módulo <a href="3-5-1.html">ia-3.5</a> cierra la Fase 3 con otras familias de redes. El codificador de texto y la atención, piezas que aquí hemos usado como cajas negras, se estudian en las Fases 6 y 7.</p>
+    <p><strong>Para saber más:</strong> <a href="https://en.wikipedia.org/wiki/Text-to-image_model" target="_blank" rel="noopener">Text-to-image model en Wikipedia (en inglés)</a> y <a href="https://es.wikipedia.org/wiki/Stable_Diffusion" target="_blank" rel="noopener">Stable Diffusion en Wikipedia</a>.</p>
+  </section>
+
+  <section id="fuentes"><h2>Fuentes</h2>
+    <ul class="referencias">
+      <li><a href="https://arxiv.org/abs/2112.10752" target="_blank" rel="noopener">Rombach, Blattmann, Lorenz, Esser y Ommer (2021), «High-Resolution Image Synthesis with Latent Diffusion Models», arXiv</a> — difusión en el espacio latente de un autocodificador, factores $f$ de 1 a 32 con buen equilibrio entre 4 y 16, atención cruzada para condicionar con texto, FID de 23.31 a 12.63 en MS-COCO con guía $s = 1.5$.</li>
+      <li><a href="https://arxiv.org/abs/2207.12598" target="_blank" rel="noopener">Ho y Salimans (2022), «Classifier-Free Diffusion Guidance», arXiv</a> — la guía sin clasificador, la ecuación $(1 + w)\varepsilon(z, c) - w\varepsilon(z)$, el entrenamiento conjunto con $p_\text{uncond}$ y la comparación de 0.1, 0.2 y 0.5; equilibrio entre calidad y diversidad.</li>
+      <li><a href="https://huggingface.co/docs/diffusers/main/en/api/pipelines/stable_diffusion/text2img" target="_blank" rel="noopener">Documentación de Diffusers: Stable Diffusion, texto a imagen</a> — el ejemplo de código, los valores por defecto (50 pasos, guía 7.5), qué hacen los pasos, la guía y el generador, 860 M de parámetros de la red en U y codificador de texto CLIP ViT-L/14.</li>
+      <li><a href="https://github.com/huggingface/diffusers/blob/main/src/diffusers/pipelines/stable_diffusion/pipeline_stable_diffusion.py" target="_blank" rel="noopener">Código fuente de Diffusers: pipeline_stable_diffusion.py</a> — la guía como <code>noise_pred_uncond + guidance_scale * (noise_pred_text - noise_pred_uncond)</code> y <code>guidance_scale = 1</code> sin guía.</li>
+      <li><a href="https://huggingface.co/docs/diffusers/main/en/using-diffusers/reusing_seeds" target="_blank" rel="noopener">Documentación de Diffusers: reproducibilidad</a> — el generador con semilla en la CPU y por qué hay que crearlo de nuevo antes de cada llamada.</li>
+      <li><a href="https://huggingface.co/docs/diffusers/main/en/installation" target="_blank" rel="noopener">Documentación de Diffusers: instalación</a> — la orden de instalación.</li>
+      <li><a href="https://huggingface.co/stable-diffusion-v1-5/stable-diffusion-v1-5" target="_blank" rel="noopener">Ficha de Stable Diffusion v1.5 en Hugging Face</a> — factor de reducción 8, latentes de 4 canales, codificador CLIP congelado con atención cruzada, 10 % de texto descartado para la guía, licencia CreativeML OpenRAIL-M.</li>
+      <li><a href="https://en.wikipedia.org/wiki/Text-to-image_model" target="_blank" rel="noopener">Wikipedia: Text-to-image model (en inglés)</a> — qué es un modelo de texto a imagen y sus piezas.</li>
+      <li><a href="https://es.wikipedia.org/wiki/Stable_Diffusion" target="_blank" rel="noopener">Wikipedia: Stable Diffusion</a> — arquitectura (autocodificador variacional, red en U, CLIP ViT-L/14).</li>
+      <li><a href="https://docs.pytorch.org/docs/2.11/generated/torch.nn.Embedding.html" target="_blank" rel="noopener">Documentación de PyTorch: Embedding</a> — la tabla de búsqueda de vectores.</li>
+    </ul>
+  </section>
+</article>
+</main>
+<script>
+Curso.alCargar(function () {
+  'use strict';
+  const T = 100, AB = [];
+  (function () { let p = 1; for (let t = 1; t <= T; t++) { p *= 1 - (1e-3 + (0.2 - 1e-3) * (t - 1) / (T - 1)); AB.push(p); } })();
+  const CENTROS = [[0, 1.2], [-1.04, -0.6], [1.04, -0.6]];
+
+  (function () { // figura de la sección 2
+    const p = new Viz.Plot2D('#fig-tubo', { xmin: 0, xmax: 10, ymin: 0, ymax: 3.6, height: 230, axes: false });
+    function caja(q, x, y, w, h, txt, c) { q.rect(x, y, w, h, { color: c, fill: c, fillAlpha: 0.15 }); txt.forEach(function (s, i) { q.text(s, x + w / 2, y + h / 2 + (txt.length - 1) * 0.17 - i * 0.34, { size: 12 }); }); }
+    p.draw = function (q) {
+      caja(q, 0.1, 2.4, 2.0, 0.9, ['texto', '«un astronauta…»'], 'gris');
+      caja(q, 2.6, 2.4, 2.2, 0.9, ['codificador de texto', '(CLIP, congelado)'], 'violeta');
+      caja(q, 0.1, 0.5, 2.0, 0.9, ['ruido latente', '64×64×4'], 'naranja');
+      caja(q, 2.9, 0.5, 2.6, 0.9, ['red en U × pasos', '(+ guía)'], 'verde');
+      caja(q, 6.1, 0.5, 1.8, 0.9, ['latente limpio', '64×64×4'], 'azul');
+      caja(q, 8.3, 0.5, 1.6, 0.9, ['imagen', '512×512×3'], 'rojo');
+      q.arrow(2.1, 2.85, 2.6, 2.85, { color: 'texto', width: 1.4 }); q.arrow(3.7, 2.4, 3.9, 1.4, { color: 'texto', width: 1.4 });
+      q.text('atención cruzada', 5.0, 1.95, { size: 11.5 });
+      q.arrow(2.1, 0.95, 2.9, 0.95, { color: 'texto', width: 1.4 }); q.arrow(5.5, 0.95, 6.1, 0.95, { color: 'texto', width: 1.4 });
+      q.arrow(7.9, 0.95, 8.3, 0.95, { color: 'texto', width: 1.4 }); q.text('decodificador', 8.6, 1.65, { size: 11.5 });
+    };
+  })();
+
+  (function () { // Lab 1: guía sin clasificador con predictores ideales
+    const rd = Num.rng(5), DATOS = [];
+    for (let k = 0; k < 3; k++) for (let i = 0; i < 40; i++) DATOS.push({ x: CENTROS[k][0] + 0.7 * rd.gauss(), y: CENTROS[k][1] + 0.7 * rd.gauss(), c: k });
+    function epsIdeal(x, t, clase) {
+      const ab = AB[t - 1], a = Math.sqrt(ab), v = 1 - ab, sub = clase < 0 ? DATOS : DATOS.filter(function (d) { return d.c === clase; });
+      let m = -Infinity; const lw = sub.map(function (d) { const dx = x[0] - a * d.x, dy = x[1] - a * d.y, l = -(dx * dx + dy * dy) / (2 * v); if (l > m) m = l; return l; });
+      let sw = 0, mx = 0, my = 0; lw.forEach(function (l, i) { const w = Math.exp(l - m); sw += w; mx += w * sub[i].x; my += w * sub[i].y; });
+      return [(x[0] - a * mx / sw) / Math.sqrt(v), (x[1] - a * my / sw) / Math.sqrt(v)];
+    }
+    let clase = 0, w = 1, pasos = 25, semilla = 1, pts = [];
+    const p = new Viz.Plot2D('#lab-guia-lienzo', { xmin: -3.5, xmax: 3.5, ymin: -3.5, ymax: 3.5, equal: true, height: 340, xlabel: 'x₁', ylabel: 'x₂' });
+    const panel = Viz.panel('#lab-guia-panel');
+    panel.select({ label: 'Clase pedida', options: [['0', 'grupo 0 (arriba)'], ['1', 'grupo 1 (izquierda)'], ['2', 'grupo 2 (derecha)']], value: '0', onChange: function (v) { clase = +v; pintar(); } });
+    panel.slider({ label: 'fuerza de la guía $w$', min: 0, max: 8, step: 0.5, value: w, onChange: function (v) { w = v; pintar(); } });
+    panel.slider({ label: 'pasos', min: 2, max: 50, step: 1, value: pasos, onChange: function (v) { pasos = v; pintar(); } });
+    panel.slider({ label: 'semilla', min: 1, max: 20, step: 1, value: semilla, onChange: function (v) { semilla = v; pintar(); } });
+    const lec = panel.readouts([['a', '% en la clase pedida'], ['d', 'distancia media a su centro'], ['r', 'distancia media real (datos)']]);
+    function pintar() {
+      const r = Num.rng(50 + semilla), N = 200;
+      pts = []; for (let i = 0; i < N; i++) pts.push([r.gauss(), r.gauss()]);
+      const ts = []; for (let i = 0; i < pasos; i++) ts.push(Math.round(T + (1 - T) * i / (pasos - 1)));
+      ts.forEach(function (t, i) {
+        const ab = AB[t - 1], abs = i + 1 < ts.length ? AB[ts[i + 1] - 1] : 1;
+        pts = pts.map(function (x) {
+          const ec = epsIdeal(x, t, clase), eu = epsIdeal(x, t, -1), e = [(1 + w) * ec[0] - w * eu[0], (1 + w) * ec[1] - w * eu[1]];
+          const x0 = [(x[0] - Math.sqrt(1 - ab) * e[0]) / Math.sqrt(ab), (x[1] - Math.sqrt(1 - ab) * e[1]) / Math.sqrt(ab)];
+          return [Math.sqrt(abs) * x0[0] + Math.sqrt(1 - abs) * e[0], Math.sqrt(abs) * x0[1] + Math.sqrt(1 - abs) * e[1]];
+        });
+      });
+      let ok = 0, d = 0;
+      pts.forEach(function (x) { const ds = CENTROS.map(function (c) { return Math.hypot(x[0] - c[0], x[1] - c[1]); }); if (ds.indexOf(Math.min.apply(null, ds)) === clase) ok++; d += ds[clase]; });
+      let dr = 0, nr = 0; DATOS.forEach(function (q) { if (q.c === clase) { dr += Math.hypot(q.x - CENTROS[clase][0], q.y - CENTROS[clase][1]); nr++; } });
+      lec.set('a', (100 * ok / N).toFixed(1) + ' %'); lec.set('d', (d / N).toFixed(2)); lec.set('r', (dr / nr).toFixed(2));
+      p.redraw();
+    }
+    p.draw = function (q) {
+      DATOS.forEach(function (d) { q.point(d.x, d.y, { r: 3, color: 'gris', borde: false }); });
+      pts.forEach(function (x) { q.point(x[0], x[1], { r: 2.4, color: clase, borde: false }); });
+      CENTROS.forEach(function (c, k) { q.point(c[0], c[1], { r: 5, color: k, hueco: true }); });
+    };
+    pintar();
+  })();
+
+  (function () { // Lab 2: la guía como flecha
+    const EU = [0.2, 0.1], EC = [0.6, -0.3];
+    let w = 1;
+    const p = new Viz.Plot2D('#lab-vector-lienzo', { xmin: -0.5, xmax: 5, ymin: -4.5, ymax: 1, equal: true, height: 300, xlabel: 'componente 1', ylabel: 'componente 2' });
+    const panel = Viz.panel('#lab-vector-panel');
+    panel.slider({ label: '$w$', min: 0, max: 10, step: 0.5, value: w, onInput: function (v) { w = v; pintar(); } });
+    const lec = panel.readouts([['e', '$\\tilde\\varepsilon$'], ['n', 'longitud de $\\tilde\\varepsilon$']]);
+    function guiado() { return [(1 + w) * EC[0] - w * EU[0], (1 + w) * EC[1] - w * EU[1]]; }
+    function pintar() { const g = guiado(); lec.set('e', '(' + g[0].toFixed(2) + ', ' + g[1].toFixed(2) + ')'); lec.set('n', Math.hypot(g[0], g[1]).toFixed(2)); p.redraw(); }
+    p.draw = function (q) {
+      const g = guiado();
+      q.line(EU[0], EU[1], EU[0] + 10 * (EC[0] - EU[0]), EU[1] + 10 * (EC[1] - EU[1]), { color: 'tenue', dash: true });
+      q.arrow(0, 0, EU[0], EU[1], { color: 'gris', width: 2 }); q.arrow(0, 0, EC[0], EC[1], { color: 'azul', width: 2 }); q.arrow(0, 0, g[0], g[1], { color: 'rojo', width: 2.5 });
+    };
+    p.legend([{ label: 'ε sin clase', color: 'gris' }, { label: 'ε con clase', color: 'azul' }, { label: 'ε guiado', color: 'rojo' }]);
+    pintar();
+  })();
+});
+</script>
+</body>
+</html>

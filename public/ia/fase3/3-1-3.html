@@ -1,0 +1,563 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ia-3.1.3 Redes muy profundas: VGG, ResNet y las conexiones residuales · Redes neuronales e IA</title>
+<link rel="stylesheet" href="../../assets/css/curso.css">
+<script src="../../assets/js/cursos/ia-data.js"></script>
+<script src="../../assets/js/core.js"></script>
+<script src="../../assets/js/num.js"></script>
+<script src="../../assets/js/viz.js"></script>
+<script src="../../assets/js/quiz.js"></script>
+<script src="../../assets/quiz/ia/3-1-3.js"></script>
+</head>
+<body data-id="ia-3.1.3" data-root="../..">
+<main class="contenido">
+<article class="ancho leccion">
+  <header class="leccion-cabecera">
+    <h1>Redes muy profundas: VGG, ResNet y las conexiones residuales</h1>
+    <p class="subtitulo">En una frase: sumar la entrada de cada bloque a su salida deja pasar el gradiente y permite entrenar redes de decenas o cientos de capas.</p>
+    <div class="chips"><span class="chip">⏱ 3 h</span><span class="chip">Nivel: intermedio</span><span class="chip">Necesitas: <a href="3-1-2.html">ia-3.1.2</a> (red convolucional), <a href="../fase2/2-3-2.html">ia-2.3.2</a> (gradientes que se desvanecen) y <a href="../fase2/2-3-4.html">ia-2.3.4</a> (normalización por lotes)</span></div>
+  </header>
+  <section class="objetivos"><h2>Al terminar sabrás</h2><ul>
+    <li>Contar la historia reciente de las redes convolucionales: AlexNet (2012), VGG (2014) y ResNet (2015), con sus cifras.</li>
+    <li>Explicar por qué añadir capas a una red plana puede empeorar incluso el error de entrenamiento.</li>
+    <li>Escribir un bloque residual en PyTorch y explicar por qué la suma $F(x) + x$ deja pasar el gradiente.</li>
+    <li>Comparar, con los mismos datos, una red plana y una residual de veinte capas y leer sus curvas de entrenamiento.</li>
+  </ul></section>
+
+  <section class="etapa" id="para-que" data-corto="¿Para qué?"><h2>¿Para qué sirve?</h2>
+    <p>En <a href="3-1-2.html">ia-3.1.2</a> una red convolucional de tres bloques acertaba algo más de la mitad de las fotos de CIFAR-10. Para ir más allá parece obvio qué hacer: más capas. Más capas significan campos receptivos más grandes y rasgos más elaborados. Pero cuando pruebas a apilar veinte capas convolucionales, la red aprende <em>más despacio</em> que la de pocas capas, o no aprende nada. ¿Cómo puede ser que una red con más capacidad sea peor?</p>
+    <p>Este fue un problema real de la investigación hacia 2015, y su solución, la conexión residual, es hoy una pieza de casi todas las redes grandes, incluidos los Transformers que estudiarás en la Fase 6. Al final de la clase habrás entrenado las dos versiones de la misma red de veinte capas y sabrás cuál elegir y por qué.</p>
+  </section>
+
+  <section class="etapa" id="idea" data-corto="La idea"><h2>La idea, sin fórmulas</h2>
+    <p>Imagina que copias un dibujo pasándolo de mano en mano por una fila de veinte personas. Cada una mira el dibujo que recibe, lo vuelve a dibujar y lo pasa. Cada copia pierde un poco: al final de la fila, el dibujo es irreconocible. Ahora cambia la regla: cada persona recibe el dibujo, <strong>no lo redibuja</strong>, sino que le añade un retoque con lápiz encima y pasa el mismo papel. Si alguien no sabe qué hacer, no añade nada y el dibujo pasa intacto. Al final de la fila, el dibujo original sigue ahí, con veinte retoques.</p>
+    <p>La primera fila es una <strong>red plana</strong>: cada capa transforma por completo lo que recibe. La segunda es una <strong>red residual</strong>: cada bloque calcula solo una corrección y la suma a lo que recibió. Lo mismo vale al revés, cuando la señal de error viaja desde la salida hacia la primera capa durante la retropropagación: por el papel compartido llega intacta.</p>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Red plana</span></div>
+      <p><strong>Qué es:</strong> una red en la que cada capa recibe solo la salida de la anterior, sin atajos. <strong>Ejemplo:</strong> las redes de <a href="3-1-2.html">ia-3.1.2</a>, LeNet o VGG. <strong>Por qué importa aquí:</strong> es la red con la que comparamos.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Conexión residual (atajo)</span></div>
+      <p><strong>Qué es:</strong> un camino que lleva la entrada de un bloque directamente a su salida, donde se suma. <strong>Ejemplo:</strong> si el bloque recibe $x = 5$ y sus capas calculan $0.3$, la salida es $5.3$. <strong>Por qué importa aquí:</strong> si las capas del bloque no aportan nada, el bloque copia su entrada en lugar de estropearla.</p></div>
+    <figure class="figura"><div id="fig-bloques"></div><figcaption>Izquierda: un bloque plano, $x \to$ capas $\to F(x)$. Derecha: un bloque residual; la flecha curva lleva $x$ por fuera de las capas y el círculo suma: la salida es $F(x) + x$.</figcaption></figure>
+    <h3>Un ejemplo diminuto, a mano</h3>
+    <p>Una «capa» que multiplica por $0.5$ su entrada. Pon diez seguidas: el número $1$ sale como $0.5^{10} \approx 0.001$. Su derivada también es $0.5^{10}$: un cambio en la entrada apenas se nota en la salida, y la primera capa casi no recibe gradiente. Ahora haz cada bloque residual: sale $x + 0.5x = 1.5x$... y tras diez bloques, $1.5^{10} \approx 57.7$. Eso explota. Las redes residuales reales no multiplican por $1.5$: cada bloque aprende una corrección <strong>pequeña</strong>, por ejemplo $F(x) = 0.05x$, y entonces cada bloque multiplica por $1.05$ y diez bloques por $1.05^{10} \approx 1.63$. Ni se apaga ni explota. La clave está en ese «1 +»: el atajo garantiza que el factor de cada bloque esté cerca de 1.</p>
+  </section>
+
+  <section class="etapa" id="paso-a-paso" data-corto="Paso a paso"><h2>Paso a paso</h2>
+    <h3 id="s31">3.1 2012: AlexNet</h3>
+    <p>ImageNet es una base de más de catorce millones de imágenes etiquetadas a mano. Su competición anual, ILSVRC, se celebró de 2010 a 2017 con 1000 categorías y 1 281 167 fotos de entrenamiento. En 2012 la ganó AlexNet, una red convolucional de Alex Krizhevsky, Ilya Sutskever y Geoffrey Hinton, de la Universidad de Toronto, con una diferencia de más de diez puntos sobre el segundo.</p>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Error top-5</span></div>
+      <p><strong>Qué es:</strong> la proporción de imágenes en las que la categoría correcta <strong>no</strong> está entre las cinco que la red considera más probables; era el criterio principal de ILSVRC. <strong>Ejemplo:</strong> si la red dice «gato, lince, perro, zorro, tigre» para una foto de un lince, acierta en top-5 aunque su primera opción falle. <strong>Por qué importa aquí:</strong> es la cifra que se usa para comparar AlexNet, VGG y ResNet.</p></div>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">AlexNet</span></div>
+      <div class="ff-formula">$$\text{imagen} \to \underbrace{\text{C}_1 \to \text{C}_2 \to \text{C}_3 \to \text{C}_4 \to \text{C}_5}_{\text{5 convolucionales (algunas con reducción)}} \to \underbrace{\text{D}_6 \to \text{D}_7 \to \text{D}_8}_{\text{3 densas}} \to 1000 \text{ categorías}$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>El esquema de la red que ganó ILSVRC en 2012: la misma receta de LeNet, mucho más grande.</dd>
+        <dt>Cada símbolo</dt><dd>$\text{C}_i$ son capas convolucionales; $\text{D}_i$, capas densas; la salida da una puntuación para cada una de las 1000 categorías de ILSVRC.</dd>
+        <dt>Cómo trabaja</dt><dd>Ocho capas con pesos y unos 60 millones de parámetros, unas mil veces los 60 000 de LeNet-5. Según Wikipedia, usaba ReLU (entrenaba mejor que la tangente hiperbólica y la sigmoide), <em>dropout</em> con probabilidad 0.5 y se repartía entre dos tarjetas gráficas GTX 580 de 3 GB porque no cabía en una. Se entrenó 90 épocas, durante cinco o seis días, y obtuvo un error top-5 de 15.3 %.</dd>
+        <dt>En Python</dt><dd><code>torchvision.models.alexnet(weights=None)</code> construye la arquitectura sin pesos.</dd>
+        <dt>Para qué la usamos aquí</dt><dd>Como punto de partida de la carrera por la profundidad: 8 capas en 2012, 152 en 2015.</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/AlexNet" target="_blank" rel="noopener">AlexNet en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿qué dos ingredientes de la Fase 2 usaba AlexNet?</summary><div><p>La activación ReLU (<a href="../fase2/2-1-3.html">ia-2.1.3</a>) y el <em>dropout</em> (<a href="../fase2/2-3-3.html">ia-2.3.3</a>).</p></div></details>
+
+    <h3 id="s32">3.2 2014: VGG, solo filtros de 3×3 y más profundidad</h3>
+    <p>Karen Simonyan y Andrew Zisserman, de Oxford, estudiaron qué pasa al aumentar la profundidad con una receta muy simple: <strong>solo filtros de 3×3</strong>, apilados. Llegaron a 16 y 19 capas con pesos (VGG-16 y VGG-19). Su argumento: tres capas de 3×3 seguidas tienen un campo receptivo de 7×7 (la fórmula de <a href="3-1-2.html">ia-3.1.2</a>: $1 + 2 + 2 + 2 = 7$), pero meten tres ReLU en lugar de una y tienen menos pesos. Su entrada en ILSVRC 2014 quedó primera en localización y segunda en clasificación, con un 7.3 % de error top-5 en el conjunto de prueba (un conjunto de siete redes). El precio: VGG-16 tiene unos 138 millones de parámetros, según la tabla 2 de su artículo; en el bloque 7 lo comprobarás.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿cuántos pesos por canal tienen tres filtros de 3×3 frente a uno de 7×7?</summary><div><p>$3 \cdot 9 = 27$ frente a $49$.</p></div></details>
+
+    <h3 id="s33">3.3 El problema: más capas, peor entrenamiento</h3>
+    <p>Kaiming He, Xiangyu Zhang, Shaoqing Ren y Jian Sun, de Microsoft Research, observaron algo extraño. En CIFAR-10, una red plana de 56 capas tenía <strong>más error de entrenamiento</strong> que una de 20 (figura 1 de su artículo). En ImageNet, la red plana de 34 capas tenía un error de validación top-1 de 28.54 %, peor que el 27.94 % de la de 18 (tabla 2).</p>
+    <p>No es sobreajuste, porque el sobreajuste empeora la prueba pero <em>mejora</em> el entrenamiento. Y no debería pasar: la red de 34 capas podría imitar a la de 18 si sus 16 capas extra aprendieran a copiar su entrada sin cambiarla. Los autores llaman a esto el problema de la <strong>degradación</strong> y concluyen que a los optimizadores les cuesta encontrar esa solución «copiar». Sus redes planas usaban normalización por lotes, y comprobaron que los gradientes no se desvanecían; por eso dicen que la degradación difícilmente se debe solo al desvanecimiento. Pero sin normalización, como verás en el bloque 3, el gradiente también se apaga.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: una red tiene más error de entrenamiento que otra más pequeña. ¿Es sobreajuste?</summary><div><p>No. El sobreajuste da poco error de entrenamiento y mucho de prueba. Más error de entrenamiento significa que la red grande se optimiza peor.</p></div></details>
+
+    <h3 id="s34">3.4 La solución: aprender solo la corrección</h3>
+    <p>Si copiar la entrada es difícil, que sea lo que pasa <em>sin hacer nada</em>. En un bloque residual, la salida es la suma de la entrada y de lo que calculan sus capas. Si las capas dan cero, el bloque copia. Las capas solo tienen que aprender cuánto hay que <strong>corregir</strong> la entrada: el «residuo».</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Bloque residual</span></div>
+      <div class="ff-formula">$$y = F(x) + x$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>La salida de un bloque con conexión residual: la entrada más una corrección aprendida.</dd>
+        <dt>Cada símbolo</dt><dd>$x$ es la entrada del bloque (un conjunto de mapas); $F(x)$ es lo que calculan las capas del bloque, en ResNet dos convoluciones de 3×3 con normalización por lotes y ReLU entre medias; $y$ es la salida; el $+$ suma casilla a casilla, así que $F(x)$ y $x$ deben tener la misma forma.</dd>
+        <dt>Cómo trabaja</dt><dd>Con $x = 5$ y $F(x) = 0.3$, $y = 5.3$. Con $F(x) = 0$ (todas las capas a cero), $y = x$: el bloque es la identidad. Si el bloque cambia el número de canales o reduce el lado, $x$ no encaja; entonces el atajo pasa por una convolución de 1×1 que ajusta la forma: $y = F(x) + W_s x$.</dd>
+        <dt>En Python</dt><dd><code>return F.relu(self.capas(x) + self.atajo(x))</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Es la pieza de la red residual que entrenamos en el bloque 4.</dd>
+        <dt>Saber más</dt><dd><a href="https://en.wikipedia.org/wiki/Residual_neural_network" target="_blank" rel="noopener">Residual neural network en Wikipedia (en inglés)</a></dd>
+      </dl>
+    </div>
+    <details class="pista"><summary>Comprueba que lo has entendido: un bloque recibe 16 canales de 32×32 y sus capas devuelven 32 canales de 16×16. ¿Qué atajo necesita?</summary><div><p>Una convolución de 1×1 con 32 filtros y paso 2: lleva $x$ a 32 canales de 16×16 para poder sumar.</p></div></details>
+
+    <h3 id="s35">3.5 Por qué el atajo deja pasar el gradiente</h3>
+    <p>Recuerda la <a href="../fase2/2-2-1.html">regla de la cadena</a>: el gradiente que llega a una capa es el producto de las derivadas de todas las capas que hay detrás. En una red plana, si cada derivada es menor que 1, el producto se apaga (<a href="../fase2/2-3-2.html">ia-2.3.2</a>). En un bloque residual, la derivada de $y = F(x) + x$ es $F'(x) + 1$: aunque $F'$ sea diminuta, queda el 1.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Gradiente a través de una pila de bloques residuales</span></div>
+      <div class="ff-formula">$$\frac{\partial E}{\partial x_\ell} = \frac{\partial E}{\partial x_L}\left(1 + \frac{\partial}{\partial x_\ell}\sum_{i=\ell}^{L-1} F(x_i)\right)$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>Cómo llega el gradiente de la pérdida a un bloque temprano $\ell$ desde un bloque tardío $L$, cuando todos son residuales (sin ReLU tras la suma, como en la forma que analiza Wikipedia).</dd>
+        <dt>Cada símbolo</dt><dd>$E$ es la pérdida; $x_\ell$ es la entrada del bloque $\ell$; $x_L$, la de un bloque posterior; $F(x_i)$ es la corrección del bloque $i$; las fracciones con $\partial$ son <a href="../fase0/0-2-4.html">derivadas parciales</a>.</dd>
+        <dt>Cómo trabaja</dt><dd>Sumando las ecuaciones $x_{i+1} = x_i + F(x_i)$ desde $\ell$ hasta $L-1$, sale $x_L = x_\ell + \sum F(x_i)$, y al derivar aparece el 1. En un caso de una sola variable: si la derivada de las correcciones respecto a $x_\ell$ vale $0.001$ y $\partial E/\partial x_L = 2$, una red plana pasaría algo del orden de $2 \cdot 0.001 = 0.002$, y la residual pasa $2 \cdot (1 + 0.001) = 2.002$. El gradiente de arriba llega <strong>sumado</strong>, no multiplicado por cosas pequeñas.</dd>
+        <dt>En Python</dt><dd><code>modelo[0].weight.grad.norm()</code> mide cuánto gradiente llega a la primera capa (bloque 3).</dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para entender por qué la red plana sin normalización del bloque 6 no aprende nada y la residual sí.</dd>
+        <dt>Saber más</dt><dd><a href="https://en.wikipedia.org/wiki/Residual_neural_network#Backward_propagation" target="_blank" rel="noopener">Residual neural network, apartado sobre la propagación hacia atrás, en Wikipedia (en inglés)</a></dd>
+      </dl>
+    </div>
+    <details class="pista"><summary>Comprueba que lo has entendido: diez capas planas con derivada 0.5 cada una. ¿Qué factor multiplica al gradiente? ¿Y diez bloques residuales con $F' = 0.05$?</summary><div><p>Plana: $0.5^{10} \approx 0.001$. Residual: $1.05^{10} \approx 1.63$.</p></div></details>
+
+    <h3 id="s36">3.6 2015: ResNet, y la idea que se quedó</h3>
+    <p>Con bloques residuales, el equipo de He entrenó redes de hasta 152 capas en ImageNet: ocho veces más profundas que VGG y, aun así, con menos cálculo (su red de 34 capas hace 3600 millones de multiplicaciones y sumas por imagen, el 18 % de VGG-19). Un conjunto de estas redes obtuvo un 3.57 % de error top-5 en la prueba de ImageNet y ganó ILSVRC 2015. En la comparación justa, la versión residual de 34 capas bajó el error top-1 a 25.03 %, frente al 28.54 % de la plana: ahora la red más profunda <em>sí</em> era mejor. También analizaron en CIFAR-10 redes de más de 100 y de 1000 capas.</p>
+    <p>La idea sobrevivió a las redes convolucionales: según Wikipedia, todas las arquitecturas Transformer incluyen conexiones residuales, y los Transformers muy profundos no se pueden entrenar sin ellas. La verás de nuevo en la Fase 6.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿por qué la versión residual de 34 capas tiene los mismos parámetros que la plana?</summary><div><p>Porque cuando las formas coinciden, el atajo es la identidad: sumar $x$ no tiene pesos. El artículo compara así las dos versiones con los mismos parámetros.</p></div></details>
+  </section>
+
+  <section class="etapa" id="python" data-corto="Python"><h2>Hazlo en Python</h2>
+    <p>El código completo está en <a href="../codigo/3-1-3.py" download>3-1-3.py</a>. Para que quepa en un ordenador sin tarjeta gráfica (en total, un par de minutos), las redes son estrechas (8, 16 y 32 filtros) y se entrenan pocas épocas con las 5000 fotos del subconjunto de CIFAR-10 del curso. El artículo de ResNet usaba 16, 32 y 64 filtros, las 50 000 fotos de entrenamiento y decenas de miles de iteraciones en GPU.</p>
+    <div class="bloque-py" data-bloque="1" data-titulo="Un bloque residual">
+      <p>Un bloque con dos convoluciones de 3×3, normalización por lotes y un atajo. Si cambia la forma (más canales o paso 2), el atajo es una convolución de 1×1. Después ponemos a cero la última normalización, para que $F(x) = 0$, y comprobamos que el bloque copia su entrada.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import numpy as np
+import torch
+from torch import nn
+import torch.nn.functional as F
+
+class Bloque(nn.Module):
+    def __init__(self, entrada, salida, paso=1, residual=True, normalizar=True):
+        super().__init__()
+        self.residual = residual
+        norma = nn.BatchNorm2d if normalizar else (lambda c: nn.Identity())
+        self.conv1 = nn.Conv2d(entrada, salida, 3, stride=paso, padding=1)
+        self.norma1 = norma(salida)
+        self.conv2 = nn.Conv2d(salida, salida, 3, padding=1)
+        self.norma2 = norma(salida)
+        if paso == 1 and entrada == salida:
+            self.atajo = nn.Identity()                 # el atajo no hace nada: copia x
+        else:                                          # si cambia la forma, un filtro 1×1 la ajusta
+            self.atajo = nn.Conv2d(entrada, salida, 1, stride=paso)
+
+    def forward(self, x):
+        f = self.norma2(self.conv2(F.relu(self.norma1(self.conv1(x)))))   # F(x): la corrección
+        if self.residual:
+            f = f + self.atajo(x)                      # la suma de la conexión residual
+        return F.relu(f)
+
+torch.manual_seed(0)
+b = Bloque(16, 16)
+x = torch.rand(2, 16, 8, 8)                            # forma: (2, 16, 8, 8), valores positivos
+print('entrada', tuple(x.shape), '-&gt; salida', tuple(b(x).shape))
+with torch.no_grad():
+    b.norma2.weight.zero_()                            # la última normalización multiplica por 0
+    b.norma2.bias.zero_()                              # y no suma nada: F(x) = 0
+print('con F(x) = 0, ¿salida = entrada?', torch.allclose(b(x), x))
+print('bloque que reduce:', tuple(Bloque(16, 32, paso=2)(x).shape))</code></pre>
+<pre class="salida">entrada (2, 16, 8, 8) -&gt; salida (2, 16, 8, 8)
+con F(x) = 0, ¿salida = entrada? True
+bloque que reduce: (2, 32, 4, 4)</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la forma se conserva; con $F(x) = 0$ la salida es exactamente la entrada (la ReLU final no cambia nada porque <code>x</code> es positiva); y el bloque con paso 2 pasa de 16 canales de 8×8 a 32 de 4×4.</p>
+    </div>
+    <div class="bloque-py" data-bloque="2" data-titulo="Una red entera: plana o residual">
+      <p>Una red como la del artículo para CIFAR-10: una convolución inicial, tres etapas de 3 bloques (con 8, 16 y 32 filtros; cada etapa nueva reduce el lado a la mitad con paso 2), una media de cada mapa (<code>AdaptiveAvgPool2d(1)</code>) y una capa densa. La única diferencia entre las dos versiones es si se hace la suma.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def red(bloques_por_etapa=3, residual=True, normalizar=True, anchos=(8, 16, 32)):
+    capas = [nn.Conv2d(3, anchos[0], 3, padding=1),
+             nn.BatchNorm2d(anchos[0]) if normalizar else nn.Identity(), nn.ReLU()]
+    entrada = anchos[0]
+    for etapa, salida in enumerate(anchos):
+        for i in range(bloques_por_etapa):
+            paso = 2 if (i == 0 and etapa &gt; 0) else 1  # al empezar cada etapa, el lado se reduce a la mitad
+            capas.append(Bloque(entrada, salida, paso, residual, normalizar))
+            entrada = salida
+    capas += [nn.AdaptiveAvgPool2d(1), nn.Flatten(), nn.Linear(entrada, 10)]
+    return nn.Sequential(*capas)
+
+def capas_con_pesos(modelo):                           # convoluciones de 3×3 y capas densas
+    return sum((isinstance(m, nn.Conv2d) and m.kernel_size == (3, 3)) or isinstance(m, nn.Linear)
+               for m in modelo.modules())
+
+torch.manual_seed(0)
+plana, residual = red(residual=False), red(residual=True)
+print('capas con pesos (sin contar los atajos 1×1):', capas_con_pesos(plana))
+print('parámetros · plana:', sum(p.numel() for p in plana.parameters()),
+      '· residual:', sum(p.numel() for p in residual.parameters()))</code></pre>
+<pre class="salida">capas con pesos (sin contar los atajos 1×1): 20
+parámetros · plana: 69082 · residual: 69082</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> $1 + 3 \cdot 3 \cdot 2 + 1 = 20$ capas con pesos, como la red plana de 20 capas del artículo ($6n + 2$ con $n = 3$). Las dos tienen 69 082 parámetros: la plana guarda también los atajos de 1×1 aunque no los use, para que la única diferencia sea la suma.</p>
+    </div>
+    <div class="bloque-py" data-bloque="3" data-titulo="¿Llega el gradiente a la primera capa?">
+      <p>Cargamos CIFAR-10, normalizamos cada canal y medimos la norma del gradiente de la primera capa tras un solo <code>backward()</code>, en redes recién creadas de 8, 20 y 56 capas, sin normalización por lotes.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>cifar = np.load('cifar10.npz')
+x_ent = torch.from_numpy(cifar['x_entreno']).float().permute(0, 3, 1, 2) / 255   # forma: (5000, 3, 32, 32)
+y_ent = torch.from_numpy(cifar['y_entreno']).long()
+x_pru = torch.from_numpy(cifar['x_prueba']).float().permute(0, 3, 1, 2) / 255    # forma: (1000, 3, 32, 32)
+y_pru = torch.from_numpy(cifar['y_prueba']).long()
+media, desv = x_ent.mean(dim=(0, 2, 3), keepdim=True), x_ent.std(dim=(0, 2, 3), keepdim=True)
+x_ent, x_pru = (x_ent - media) / desv, (x_pru - media) / desv   # cada canal con media 0 y desviación 1
+
+def gradiente_primera_capa(modelo):
+    modelo.zero_grad()
+    F.cross_entropy(modelo(x_ent[:100]), y_ent[:100]).backward()
+    return modelo[0].weight.grad.norm().item()
+
+print('norma del gradiente en la primera capa, sin normalización por lotes:')
+for n in [1, 3, 9]:
+    torch.manual_seed(0)
+    p = gradiente_primera_capa(red(n, residual=False, normalizar=False))
+    torch.manual_seed(0)
+    r = gradiente_primera_capa(red(n, residual=True, normalizar=False))
+    print(f'  {6 * n + 2:2d} capas · plana {p:.1e} · residual {r:.1e}')</code></pre>
+<pre class="salida">norma del gradiente en la primera capa, sin normalización por lotes:
+   8 capas · plana 2.0e-04 · residual 1.4e-02
+  20 capas · plana 3.4e-09 · residual 2.3e-02
+  56 capas · plana 0.0e+00 · residual 2.9e-02</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> en la red plana, el gradiente se hunde con la profundidad: 2.0e-04 con 8 capas, 3.4e-09 con 20 y exactamente 0 con 56 (el número es tan pequeño que la máquina lo redondea a cero). En la residual se mantiene en torno a 1e-02 sea cual sea la profundidad. Es la ficha de 3.5 hecha número.</p>
+    </div>
+    <div class="bloque-py" data-bloque="4" data-titulo="Entrenar las dos redes de veinte capas">
+      <p>Entrenamos las dos versiones con normalización por lotes, Adam, lotes de 100 y 6 épocas, con la misma semilla.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def entrenar(modelo, epocas, semilla=0):
+    g = torch.Generator().manual_seed(semilla)
+    opt = torch.optim.Adam(modelo.parameters(), lr=1e-3)
+    historia = []
+    for epoca in range(epocas):
+        modelo.train()
+        orden, total = torch.randperm(len(y_ent), generator=g), 0.0
+        for i in range(0, len(y_ent), 100):            # lotes de 100
+            idx = orden[i:i + 100]
+            opt.zero_grad()
+            perdida = F.cross_entropy(modelo(x_ent[idx]), y_ent[idx])
+            perdida.backward()
+            opt.step()
+            total += perdida.item() * len(idx)
+        modelo.eval()
+        with torch.no_grad():
+            acierto = (modelo(x_pru).argmax(dim=1) == y_pru).float().mean().item()
+        historia.append((total / len(y_ent), acierto))
+    return historia
+
+torch.manual_seed(0)
+h_plana = entrenar(red(3, residual=False), epocas=6)
+torch.manual_seed(0)
+h_res = entrenar(red(3, residual=True), epocas=6)
+for e in range(6):
+    print(f'época {e + 1} · pérdida de entreno: plana {h_plana[e][0]:.2f}, residual {h_res[e][0]:.2f}'
+          f' · acierto en prueba: plana {h_plana[e][1]:.2f}, residual {h_res[e][1]:.2f}')</code></pre>
+<pre class="salida">época 1 · pérdida de entreno: plana 2.08, residual 1.97 · acierto en prueba: plana 0.22, residual 0.27
+época 2 · pérdida de entreno: plana 1.86, residual 1.71 · acierto en prueba: plana 0.31, residual 0.29
+época 3 · pérdida de entreno: plana 1.74, residual 1.57 · acierto en prueba: plana 0.32, residual 0.38
+época 4 · pérdida de entreno: plana 1.67, residual 1.46 · acierto en prueba: plana 0.31, residual 0.41
+época 5 · pérdida de entreno: plana 1.62, residual 1.35 · acierto en prueba: plana 0.35, residual 0.44
+época 6 · pérdida de entreno: plana 1.56, residual 1.25 · acierto en prueba: plana 0.37, residual 0.46</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> en todas las épocas la residual tiene menos pérdida de entrenamiento; al final, 1.25 frente a 1.56. El acierto en prueba también termina por delante: 0.46 frente a 0.37. Aunque las dos redes llevan normalización por lotes, la plana se optimiza peor: es la degradación de 3.3 a pequeña escala. Con solo 6 épocas, la residual de 20 capas aún no supera a la red pequeña de la clase anterior, que entrenó 15.</p>
+    </div>
+    <div class="bloque-py" data-bloque="5" data-titulo="Las curvas, lado a lado">
+      <p>Las mismas cifras, dibujadas.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import matplotlib.pyplot as plt
+
+fig, (a1, a2) = plt.subplots(1, 2, figsize=(10, 3.6))
+epocas = range(1, 7)
+a1.plot(epocas, [h[0] for h in h_plana], 'o-', label='plana, 20 capas')
+a1.plot(epocas, [h[0] for h in h_res], 's-', label='residual, 20 capas')
+a1.set_xlabel('época'); a1.set_ylabel('pérdida de entrenamiento'); a1.legend()
+a2.plot(epocas, [h[1] for h in h_plana], 'o-', label='plana')
+a2.plot(epocas, [h[1] for h in h_res], 's-', label='residual')
+a2.set_xlabel('época'); a2.set_ylabel('acierto en prueba'); a2.legend()
+plt.tight_layout()
+plt.show()</code></pre>
+<figure class="salida-fig"><img src="../img/3-1-3-b5-1.png" alt="Gráfica que produce el bloque 5: Las curvas, lado a lado" width="1100" height="396" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la curva de pérdida de la residual baja más deprisa desde la primera época y la distancia crece. El acierto en prueba sube a saltos porque solo hay 1000 fotos de prueba y pocas épocas, pero la tendencia es la misma.</p>
+    </div>
+    <div class="bloque-py" data-bloque="6" data-titulo="Sin normalización por lotes">
+      <p>Repetimos sin normalización por lotes, 4 épocas. Ahora nada compensa la caída del gradiente del bloque 3.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>torch.manual_seed(0)
+h_plana_sn = entrenar(red(3, residual=False, normalizar=False), epocas=4)
+torch.manual_seed(0)
+h_res_sn = entrenar(red(3, residual=True, normalizar=False), epocas=4)
+print('pérdida de entreno, plana:   ', [round(h[0], 3) for h in h_plana_sn])
+print('pérdida de entreno, residual:', [round(h[0], 3) for h in h_res_sn])
+print('acierto final · plana', round(h_plana_sn[-1][1], 2), '· residual', round(h_res_sn[-1][1], 2))
+print('ln(10) =', round(float(np.log(10)), 4))</code></pre>
+<pre class="salida">pérdida de entreno, plana:    [2.306, 2.304, 2.303, 2.303]
+pérdida de entreno, residual: [2.216, 2.001, 1.896, 1.84]
+acierto final · plana 0.1 · residual 0.31
+ln(10) = 2.3026</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la pérdida de la red plana se queda clavada en 2.303, que es $\ln 10$: la pérdida de una red que reparte la misma probabilidad, $1/10$, entre las diez clases. Acierta 0.1, como el azar. No ha aprendido nada. La residual, con los mismos pesos iniciales, baja a 1.84 y acierta 0.31.</p>
+    </div>
+    <div class="bloque-py" data-bloque="7" data-titulo="VGG-16 y ResNet-18, solo la arquitectura">
+      <p><code>torchvision.models</code> construye las arquitecturas famosas. Con <code>weights=None</code> no descarga nada: solo crea la red con pesos al azar, lo justo para contar.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>from torchvision import models
+
+for nombre, constructor in [('VGG-16', models.vgg16), ('ResNet-18', models.resnet18)]:
+    m = constructor(weights=None)                      # sin pesos entrenados: no descarga nada
+    print(f'{nombre:9s} {sum(p.numel() for p in m.parameters()):&gt;12,d} parámetros')</code></pre>
+<pre class="salida">VGG-16     138,357,544 parámetros
+ResNet-18   11,689,512 parámetros</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> VGG-16 tiene 138 357 544 parámetros, los 138 millones de la tabla del artículo; ResNet-18, con 18 capas y conexiones residuales, 11 689 512, casi doce veces menos. En <a href="3-1-4.html">ia-3.1.4</a> usarás una ResNet-18 ya entrenada.</p>
+    </div>
+    <div class="caja aplicacion"><div class="caja-titulo">Cambia esto y observa</div><ul>
+      <li>En el bloque 3, añade <code>n = 15</code> (92 capas): la plana da 0.0e+00 y la residual, 5.9e-02. Sigue recibiendo gradiente.</li>
+      <li>En el bloque 4, entrena 12 épocas en lugar de 6: las cifras cambian, pero vigila el tiempo, que se duplica.</li>
+      <li>En el bloque 1, quita la línea <code>b.norma2.weight.zero_()</code>: $F(x)$ deja de ser cero y la comparación da <code>False</code>.</li>
+    </ul></div>
+  </section>
+
+  <section class="etapa" id="laboratorio" data-corto="Laboratorio"><h2>Laboratorio interactivo</h2>
+    <div class="lab" id="lab-grad">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 1</span><span class="lab-titulo">El viaje del gradiente hacia atrás</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-grad-lienzo"></div><div class="lab-panel" id="lab-grad-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> un modelo de juguete. Cada bloque tiene una derivada $F'$ elegida al azar alrededor del valor típico. La red plana multiplica las $F'$; la residual multiplica los $1 + F'$. El eje vertical es $\log_{10}$ del gradiente que llega a cada capa, empezando por la salida (derecha). Usa <code>Num.rng</code>: las cifras no son las de Python.</p><ul>
+        <li>Con valor típico 0.5 y 20 capas, la plana llega a la primera capa con unos 6 órdenes de magnitud menos.</li>
+        <li>Baja el valor típico a 0.05: la plana se hunde aún más; la residual queda casi plana en 0.</li>
+        <li>Sube la dispersión: la residual se mueve, pero mucho menos que la plana.</li>
+      </ul></div>
+    </div>
+    <div class="lab" id="lab-bloque">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 2</span><span class="lab-titulo">Un bloque de una neurona: plano o residual</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-bloque-lienzo"></div><div class="lab-panel" id="lab-bloque-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> el bloque calcula $F(x) = w_2\,\mathrm{ReLU}(w_1 x + b)$. En naranja, la salida plana $F(x)$; en azul, la residual $F(x) + x$; en gris punteado, la identidad $y = x$.</p><ul>
+        <li>Pon $w_2 = 0$: la plana da 0 en todas partes (borra la señal) y la residual coincide con la identidad.</li>
+        <li>Con $w_2$ pequeño, la residual es la identidad con un retoque: eso es «aprender solo la corrección».</li>
+        <li>¿Qué valores necesitaría la versión plana para copiar $x$ en todo el intervalo? Con una sola ReLU no puede: para $x &lt; 0$ siempre da 0 si $w_1 &gt; 0$.</li>
+      </ul></div>
+    </div>
+  </section>
+
+  <section class="etapa" id="ejemplos" data-corto="Ejemplos"><h2>Ejemplos resueltos</h2>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 1 <span class="nombre">Directo: la salida de un bloque</span></span></div>
+      <div class="enunciado"><p>Un bloque residual recibe el vector $x = (2, -1, 0.5)$ y sus capas calculan $F(x) = (0.1, 0.4, -0.2)$. ¿Qué sale, sin ReLU final? ¿Y con ella?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Suma casilla a casilla.</strong> $(2 + 0.1,\; -1 + 0.4,\; 0.5 - 0.2) = (2.1, -0.6, 0.3)$.</p></div>
+        <div class="paso"><p><strong>Con ReLU.</strong> Los negativos pasan a 0. <span class="resultado">$(2.1, -0.6, 0.3)$; con ReLU, $(2.1, 0, 0.3)$</span></p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 2 <span class="nombre">Aplicado: el atajo de 1×1 y sus parámetros</span></span></div>
+      <div class="enunciado"><p>En el paso de la etapa 1 a la 2 de la red del bloque 2, un bloque recibe 8 canales de 32×32 y devuelve 16 de 16×16. ¿Cuántos parámetros tiene su atajo?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Qué hace.</strong> Una convolución de 1×1 con paso 2: toma un píxel de cada dos (32 → 16) y mezcla los 8 canales en 16.</p></div>
+        <div class="paso"><p><strong>Cuenta.</strong> Con la fórmula $C'(Ck^2 + 1)$ de <a href="3-1-2.html">ia-3.1.2</a>: $16 \cdot (8 \cdot 1 + 1) = 144$.</p></div>
+        <div class="paso"><p>Es poco comparado con las dos convoluciones de 3×3 del bloque: $16(72 + 1) + 16(144 + 1) = 1168 + 2320 = 3488$. <span class="resultado">144 parámetros</span></p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 3 <span class="nombre">Al límite: cien bloques</span></span></div>
+      <div class="enunciado"><p>Una red de 100 bloques, en un modelo de una variable donde todos tienen derivada $F' = 0.02$. ¿Qué factor llega a la primera capa en la versión plana y en la residual? ¿Y si cada $F' = -0.02$?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Plana.</strong> $0.02^{100} = 2^{100} \cdot 10^{-200} \approx 1.27 \cdot 10^{-170}$. En números de 32 bits, el más pequeño representable ronda $10^{-45}$: es un cero.</p></div>
+        <div class="paso"><p><strong>Residual.</strong> $1.02^{100} \approx 7.24$ y $0.98^{100} \approx 0.13$. Con cien bloques el factor se aleja de 1, pero sigue siendo un número manejable.</p></div>
+        <div class="paso"><p>Por eso las ResNet reales combinan atajos con normalización por lotes e inicializaciones cuidadosas: los atajos evitan el cero, y lo demás mantiene $F'$ pequeña y centrada. <span class="resultado">plana ≈ 0 · residual entre 0.13 y 7.24</span></p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="etapa" id="errores" data-corto="Errores"><h2>Errores frecuentes y cómo depurarlos</h2>
+    <div class="bloque-py" data-bloque="8" data-titulo="El atajo necesita la misma forma">
+      <p>Intentamos sumar la salida de un bloque que reduce (32 canales de 16×16) a su entrada (16 canales de 32×32).</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>f_x = torch.rand(1, 32, 16, 16)                        # salida del bloque: 32 canales de 16×16
+x = torch.rand(1, 16, 32, 32)                          # entrada: 16 canales de 32×32
+try:
+    f_x + x
+except RuntimeError as error:
+    print('RuntimeError:', error)
+ajuste = nn.Conv2d(16, 32, kernel_size=1, stride=2)    # el arreglo: un filtro 1×1 con paso 2
+print('con el atajo 1×1:', tuple((f_x + ajuste(x)).shape))</code></pre>
+<pre class="salida">RuntimeError: The size of tensor a (16) must match the size of tensor b (32) at non-singleton dimension 3
+con el atajo 1×1: (1, 32, 16, 16)</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la suma casilla a casilla exige la misma forma; el mensaje señala la dimensión 3 (el ancho: 16 frente a 32). Una convolución de 1×1 con 32 filtros y paso 2 lo arregla.</p>
+    </div>
+    <div class="tabla-scroll"><table class="tabla-datos tabla-errores"><thead><tr><th>Síntoma</th><th>Causa probable</th><th>Cómo comprobarlo</th><th>Arreglo</th></tr></thead><tbody>
+      <tr><td><code>The size of tensor a (16) must match the size of tensor b (32)</code></td><td>El bloque cambia canales o lado y el atajo es la identidad</td><td><code>print(f.shape, x.shape)</code> dentro de <code>forward</code></td><td>Atajo <code>nn.Conv2d(entrada, salida, 1, stride=paso)</code></td></tr>
+      <tr><td>La pérdida se queda en 2.303 desde el principio</td><td>Red plana profunda sin normalización: el gradiente no llega (2.303 = ln 10 con 10 clases)</td><td><code>modelo[0].weight.grad.norm()</code> tras <code>backward()</code></td><td>Atajos residuales, normalización por lotes, o menos capas</td></tr>
+      <tr><td>La red más profunda tiene más error de <strong>entrenamiento</strong> que la pequeña</td><td>Degradación: la red plana se optimiza peor</td><td>Compara las curvas de entrenamiento, no solo las de prueba</td><td>Hazla residual</td></tr>
+      <tr><td>La red residual da valores enormes o <code>nan</code></td><td>Las sumas acumulan: sin normalización, cada bloque agranda la señal</td><td>Imprime <code>x.abs().max()</code> tras cada bloque</td><td>Normalización por lotes en cada bloque; tasa de aprendizaje menor</td></tr>
+      <tr><td>Se pone la ReLU antes de la suma y la red rinde peor de lo esperado</td><td>El orden importa: en el bloque de esta clase, la ReLU va después de sumar</td><td>Revisa el orden en <code>forward</code></td><td>Sigue un diseño probado, como el del bloque 1</td></tr>
+    </tbody></table></div>
+  </section>
+
+  <section class="etapa" id="ejercicios" data-corto="Ejercicios"><h2>Ejercicios</h2>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 1</span><span class="nivel nivel-1">básico</span></div>
+      <p>Un bloque residual recibe $x = 3$ y sus capas calculan $F(x) = -0.4$. ¿Cuál es la salida antes de la ReLU?</p>
+      <details class="pista"><summary>Pista</summary><div><p>$y = F(x) + x$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="2.6" data-tol="0.001" data-etiqueta="$y=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$3 - 0.4 = 2.6$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 2</span><span class="nivel nivel-1">básico</span></div>
+      <p>Una red para CIFAR-10 del artículo de ResNet tiene $6n + 2$ capas. ¿Qué $n$ da 56 capas?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Despeja $n$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="9" data-tol="0.001" data-etiqueta="$n=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$(56 - 2)/6 = 9$, la red de 56 capas del bloque 3.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 3</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Veinte capas planas, cada una con derivada 0.7. ¿Qué factor llega a la primera? Da el resultado con tres cifras significativas.</p>
+      <details class="pista"><summary>Pista</summary><div><p>$0.7^{20}$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="0.000798" data-tol="0.01" data-etiqueta="factor $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$0.7^{20} \approx 0.000798$: menos de una milésima.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 4</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>¿Cuántos parámetros tiene el atajo <code>nn.Conv2d(16, 32, kernel_size=1, stride=2)</code> del bloque 8?</p>
+      <details class="pista"><summary>Pista</summary><div><p>$C'(Ck^2 + 1)$ con $k = 1$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="544" data-tol="0.0001" data-etiqueta="parámetros $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$32 \cdot (16 + 1) = 544$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 5</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Predice la salida: con las redes de esta clase, <code>capas_con_pesos(red(5, residual=False))</code>.</p>
+      <details class="pista"><summary>Pista</summary><div><p>Una convolución inicial, 3 etapas de 5 bloques con 2 convoluciones cada uno y una densa.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="32" data-tol="0.0001" data-etiqueta="capas $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$1 + 3 \cdot 5 \cdot 2 + 1 = 32 = 6 \cdot 5 + 2$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 6</span><span class="nivel nivel-3">avanzado</span></div>
+      <p>Según su artículo, la ResNet de 34 capas hace 3600 millones de operaciones por imagen y VGG-19, 19 600 millones. ¿Qué porcentaje es la primera de la segunda? Redondea a un decimal.</p>
+      <details class="pista"><summary>Pista</summary><div><p>$3.6 / 19.6 \cdot 100$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="18.4" data-tol="0.005" data-etiqueta="porcentaje $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$3.6/19.6 = 0.184$: un 18.4 %, que el artículo redondea a 18 %. Más profunda no significa más cara: ResNet usa menos filtros por capa.</p></div></details>
+    </div>
+  </section>
+
+  <section class="etapa" id="evaluacion" data-corto="Cuestionario"><h2>Cuestionario</h2>
+    <p>Con un 70 % la clase queda aprobada.</p>
+    <div class="quiz" data-quiz="ia-3.1.3"></div>
+  </section>
+
+  <section id="resumen"><h2>Resumen y siguiente paso</h2>
+    <ul>
+      <li>AlexNet (2012, 8 capas), VGG (2014, 16–19 capas de 3×3) y ResNet (2015, hasta 152 capas) marcaron la carrera por la profundidad.</li>
+      <li>Apilar capas en una red plana llega a empeorar el error de entrenamiento: es la degradación, no el sobreajuste.</li>
+      <li>Un bloque residual calcula $y = F(x) + x$: aprende solo la corrección y, si no aporta, copia.</li>
+      <li>La derivada de $F(x) + x$ lleva un «+1»: el gradiente llega a las primeras capas aunque $F'$ sea pequeña.</li>
+      <li>En nuestra prueba de 20 capas, la residual entrena mejor siempre, y sin normalización la plana no aprende nada.</li>
+    </ul>
+    <div class="caja definicion"><div class="caja-titulo">Chuleta</div>
+      <p>$y = F(x) + x$ · $y = F(x) + W_s x$ si cambia la forma · $\partial E/\partial x_\ell = \partial E/\partial x_L \,(1 + \partial_{x_\ell} \sum F)$</p>
+      <p><code>f = self.norma2(self.conv2(F.relu(self.norma1(self.conv1(x)))))</code> · <code>return F.relu(f + self.atajo(x))</code> · <code>nn.Conv2d(entrada, salida, 1, stride=2)</code> · <code>models.resnet18(weights=None)</code></p></div>
+    <p><strong>Volvemos al problema inicial:</strong> la red de veinte capas aprendía peor porque era plana. Con la misma profundidad, los mismos parámetros y los mismos datos, la versión residual baja la pérdida de entrenamiento de 1.56 a 1.25 en seis épocas y, sin normalización por lotes, es la única que aprende.</p>
+    <p><strong>Qué viene después:</strong> entrenar una ResNet grande pide millones de imágenes y días de GPU. En <a href="3-1-4.html">ia-3.1.4</a> tomarás una ResNet-18 ya entrenada en ImageNet y la adaptarás a un problema propio con unas pocas fotos.</p>
+  </section>
+
+  <section id="fuentes"><h2>Fuentes</h2>
+    <ul class="referencias">
+      <li><a href="https://es.wikipedia.org/wiki/AlexNet" target="_blank" rel="noopener">Wikipedia: AlexNet</a> — autores, ILSVRC 2012, 15.3 % de error top-5 y diferencia con el segundo, 8 capas, 60 millones de parámetros, dos GTX 580, ReLU, <em>dropout</em> y 90 épocas.</li>
+      <li><a href="https://en.wikipedia.org/wiki/ImageNet" target="_blank" rel="noopener">Wikipedia: ImageNet (en inglés)</a> — más de 14 millones de imágenes, ILSVRC de 2010 a 2017, 1000 clases y 1 281 167 imágenes de entrenamiento.</li>
+      <li><a href="https://arxiv.org/abs/1409.1556" target="_blank" rel="noopener">Simonyan y Zisserman (2014), Very Deep Convolutional Networks for Large-Scale Image Recognition</a> — filtros de 3×3, 16–19 capas, puestos en ILSVRC 2014, 138 millones de parámetros (tabla 2), 7.3 % de error top-5 en prueba y definición del error top-5.</li>
+      <li><a href="https://arxiv.org/abs/1512.03385" target="_blank" rel="noopener">He, Zhang, Ren y Sun (2015), Deep Residual Learning for Image Recognition</a> — degradación (figura 1, tabla 2), papel de la normalización por lotes, redes de 6n+2 capas para CIFAR-10, 152 capas, 3.57 % de error, ILSVRC 2015 y comparación de operaciones con VGG-19.</li>
+      <li><a href="https://en.wikipedia.org/wiki/Residual_neural_network" target="_blank" rel="noopener">Wikipedia: Residual neural network (en inglés)</a> — $y = F(x) + x$, problema de degradación, fórmula del gradiente hacia atrás y presencia de conexiones residuales en todos los Transformers.</li>
+      <li><a href="https://docs.pytorch.org/vision/stable/models/generated/torchvision.models.resnet18.html" target="_blank" rel="noopener">Documentación de torchvision: resnet18</a> — 11 689 512 parámetros de ResNet-18.</li>
+      <li><a href="https://cave.cs.toronto.edu/kriz/cifar.html" target="_blank" rel="noopener">The CIFAR-10 dataset</a> — origen del conjunto (Krizhevsky, Nair y Hinton). El curso usa un subconjunto de 5000 + 1000 fotos.</li>
+    </ul>
+  </section>
+</article>
+</main>
+<script>
+Curso.alCargar(function () {
+  'use strict';
+
+  (function () { // figura de la sección 2
+    const p = new Viz.Plot2D('#fig-bloques', { xmin: 0, xmax: 12, ymin: -0.3, ymax: 6.3, height: 250, axes: false, grid: false });
+    function caja(q, x, y, t, col) {
+      q.rect(x - 1.1, y - 0.35, 2.2, 0.7, { color: col, fill: col, fillAlpha: 0.15, width: 1.5 });
+      q.text(t, x, y - 0.08, { size: 11, align: 'center' });
+    }
+    p.draw = function (q) {
+      [[2.5, false], [8.5, true]].forEach(function (c) {
+        const x = c[0];
+        q.text('x', x, 5.95, { size: 13, bold: true, align: 'center' });
+        q.arrow(x, 5.7, x, 4.85, { color: 'gris', width: 1.5 });
+        caja(q, x, 4.5, 'conv 3×3 + ReLU', 'azul');
+        q.arrow(x, 4.15, x, 3.35, { color: 'gris', width: 1.5 });
+        caja(q, x, 3, 'conv 3×3', 'azul');
+        q.arrow(x, 2.65, x, c[1] ? 1.75 : 1.2, { color: 'gris', width: 1.5 });
+        if (c[1]) {
+          q.circle(x, 1.5, 0.25, { color: 'rojo', width: 2 });
+          q.text('+', x, 1.42, { size: 14, bold: true, align: 'center', color: 'rojo' });
+          q.path([[x, 5.4], [x + 2, 5.4], [x + 2, 1.5]], { color: 'rojo', width: 2 });
+          q.arrow(x + 2, 1.5, x + 0.27, 1.5, { color: 'rojo', width: 2 });
+          q.text('atajo: x', x + 2.25, 3.3, { size: 11, color: 'rojo' });
+          q.arrow(x, 1.25, x, 0.5, { color: 'gris', width: 1.5 });
+          q.text('F(x) + x', x, 0.1, { size: 12, bold: true, align: 'center' });
+        } else {
+          q.text('F(x)', x, 0.8, { size: 12, bold: true, align: 'center' });
+        }
+      });
+      q.text('plano', 2.5, -0.15, { size: 11, align: 'center', color: 'gris' });
+      q.text('residual', 8.5, -0.15, { size: 11, align: 'center', color: 'gris' });
+    };
+  })();
+
+  (function () { // Lab 1
+    let L = 20, tipico = 0.5, disp = 0.2, semilla = 1;
+    const p = new Viz.Plot2D('#lab-grad-lienzo', { xmin: 0, xmax: 21, ymin: -12, ymax: 4, height: 300, xlabel: 'capa (1 = la primera)', ylabel: 'log₁₀ del gradiente' });
+    const panel = Viz.panel('#lab-grad-panel');
+    panel.slider({ label: 'Capas', min: 2, max: 100, step: 1, value: L, onInput: function (v) { L = v; pintar(); } });
+    panel.slider({ label: "Valor típico de $F'$", min: 0.02, max: 1.2, step: 0.01, value: tipico, onInput: function (v) { tipico = v; pintar(); } });
+    panel.slider({ label: 'Dispersión', min: 0, max: 0.5, step: 0.01, value: disp, onInput: function (v) { disp = v; pintar(); } });
+    panel.buttons([{ label: 'Otro sorteo', onClick: function () { semilla++; pintar(); } }]);
+    const lec = panel.readouts([['p', 'Plana, capa 1'], ['r', 'Residual, capa 1']]);
+    let gp = [], gr = [];
+    function pintar() {
+      const r = Num.rng(semilla);
+      const d = []; for (let i = 0; i < L; i++) d.push(tipico + disp * r.gauss());
+      gp = new Array(L + 1); gr = new Array(L + 1); gp[L] = 0; gr[L] = 0;
+      for (let i = L - 1; i >= 0; i--) {
+        gp[i] = gp[i + 1] + Math.log10(Math.max(Math.abs(d[i]), 1e-300));
+        gr[i] = gr[i + 1] + Math.log10(Math.max(Math.abs(1 + d[i]), 1e-300));
+      }
+      lec.set('p', '$10^{' + gp[0].toFixed(1) + '}$');
+      lec.set('r', '$10^{' + gr[0].toFixed(1) + '}$');
+      p.setView(0, L + 1, Math.min(-2, Math.floor(Math.min(gp[0], gr[0]) - 1)), Math.max(2, Math.ceil(Math.max.apply(null, gr)) + 1));
+      p.redraw();
+    }
+    p.draw = function (q) {
+      const pp = [], pr = [];
+      for (let i = 0; i <= L; i++) { pp.push([i + 1, gp[i]]); pr.push([i + 1, gr[i]]); }
+      q.hline(0, { color: 'tenue', dash: [4, 4] });
+      q.path(pp, { color: 'naranja', width: 2.5 });
+      q.path(pr, { color: 'azul', width: 2.5 });
+      q.legend([{ label: 'plana', color: 'naranja' }, { label: 'residual', color: 'azul' }]);
+    };
+    pintar();
+  })();
+
+  (function () { // Lab 2
+    let w1 = 1, b = 0, w2 = 0.3;
+    const p = new Viz.Plot2D('#lab-bloque-lienzo', { xmin: -3, xmax: 3, ymin: -3, ymax: 3, height: 300, xlabel: 'x', ylabel: 'salida' });
+    const panel = Viz.panel('#lab-bloque-panel');
+    panel.slider({ label: '$w_1$', min: -2, max: 2, step: 0.05, value: w1, onInput: function (v) { w1 = v; pintar(); } });
+    panel.slider({ label: '$b$', min: -2, max: 2, step: 0.05, value: b, onInput: function (v) { b = v; pintar(); } });
+    panel.slider({ label: '$w_2$', min: -2, max: 2, step: 0.05, value: w2, onInput: function (v) { w2 = v; pintar(); } });
+    const lec = panel.readouts([['p', 'Plana en $x = 1$'], ['r', 'Residual en $x = 1$'], ['e', 'Distancia media de la residual a $y = x$']]);
+    function F(x) { return w2 * Math.max(0, w1 * x + b); }
+    function pintar() {
+      let s = 0; const xs = Num.linspace(-3, 3, 121);
+      xs.forEach(function (x) { s += Math.abs(F(x)); });
+      lec.set('p', Curso.fmt(F(1), 4)); lec.set('r', Curso.fmt(F(1) + 1, 4)); lec.set('e', Curso.fmt(s / xs.length, 3));
+      p.redraw();
+    }
+    p.draw = function (q) {
+      q.fn(function (x) { return x; }, { color: 'gris', dash: [5, 4], width: 1.5 });
+      q.fn(F, { color: 'naranja', width: 2.5 });
+      q.fn(function (x) { return F(x) + x; }, { color: 'azul', width: 2.5 });
+      q.legend([{ label: 'plana F(x)', color: 'naranja' }, { label: 'residual F(x) + x', color: 'azul' }, { label: 'identidad', color: 'gris', dash: [5, 4] }]);
+    };
+    pintar();
+  })();
+});
+</script>
+</body>
+</html>

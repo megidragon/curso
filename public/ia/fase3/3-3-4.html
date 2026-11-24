@@ -1,0 +1,548 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ia-3.3.4 Representaciones (embeddings) y aprendizaje contrastivo · Redes neuronales e IA</title>
+<link rel="stylesheet" href="../../assets/css/curso.css">
+<script src="../../assets/js/cursos/ia-data.js"></script>
+<script src="../../assets/js/core.js"></script>
+<script src="../../assets/js/num.js"></script>
+<script src="../../assets/js/viz.js"></script>
+<script src="../../assets/js/quiz.js"></script>
+<script src="../../assets/quiz/ia/3-3-4.js"></script>
+</head>
+<body data-id="ia-3.3.4" data-root="../..">
+<main class="contenido">
+<article class="ancho leccion">
+  <header class="leccion-cabecera">
+    <h1>Representaciones (<em>embeddings</em>) y aprendizaje contrastivo</h1>
+    <p class="subtitulo">En una frase: convertir cosas en vectores de modo que lo parecido quede cerca, y aprender esos vectores sin etiquetas.</p>
+    <div class="chips"><span class="chip">⏱ 3 h</span><span class="chip">Nivel: intermedio-avanzado</span><span class="chip">Necesitas: <a href="3-3-1.html">ia-3.3.1</a> (autocodificadores), <a href="../fase0/0-2-1.html">ia-0.2.1</a> (similitud del coseno) y <a href="3-1-4.html">ia-3.1.4</a> (redes preentrenadas)</span></div>
+  </header>
+  <section class="objetivos"><h2>Al terminar sabrás</h2><ul>
+    <li>Explicar qué es un <em>embedding</em> y por qué se usa como «moneda común» entre modelos.</li>
+    <li>Calcular a mano la similitud del coseno y usarla para buscar los vecinos más parecidos.</li>
+    <li>Extraer <em>embeddings</em> de imágenes con una red preentrenada y construir un buscador de imágenes parecidas.</li>
+    <li>Escribir la pérdida contrastiva NT-Xent y entrenar un codificador sin etiquetas con pares aumentados.</li>
+    <li>Medir la calidad de unos <em>embeddings</em> contando cuántos vecinos son de la misma clase.</li>
+  </ul></section>
+
+  <section class="etapa" id="para-que" data-corto="¿Para qué?"><h2>¿Para qué sirve?</h2>
+    <p>Tienes una colección de mil fotos pequeñas y quieres un botón «buscar imágenes parecidas a esta»: eliges una foto de un caballo y el programa te devuelve las cinco fotos más parecidas. Nadie ha escrito qué hay en cada foto. ¿Cómo se mide que dos fotos «se parecen»?</p>
+    <p>Comparar píxel a píxel no sirve: un caballo mirando a la izquierda y otro mirando a la derecha tienen píxeles muy distintos, y un caballo marrón se parece más, píxel a píxel, a un perro marrón. Hace falta convertir cada foto en una lista de números que describa <em>lo que contiene</em>, no dónde está cada color. Esa lista es un <em>embedding</em>.</p>
+    <p><strong>El problema de esta clase:</strong> construir ese buscador con <em>embeddings</em> de una red preentrenada, medir si funciona mejor que los píxeles y, después, aprender nosotros mismos unos <em>embeddings</em> de dígitos sin ninguna etiqueta, con aprendizaje contrastivo. Los <em>embeddings</em> de palabras de la Fase 6 (<a href="../fase6/6-1-4.html">ia-6.1.4</a>) siguen la misma idea.</p>
+    <p>Las fotos son un subconjunto de <strong>CIFAR-10</strong>, que según su página oficial reunieron Alex Krizhevsky, Vinod Nair y Geoffrey Hinton: 60 000 imágenes en color de 32×32 píxeles de 10 clases (avión, automóvil, pájaro, gato, ciervo, perro, rana, caballo, barco y camión), 50 000 de entrenamiento y 10 000 de prueba. La página pide citar el informe técnico de Krizhevsky de 2009 y no indica licencia. Nuestro <code>cifar10.npz</code> trae 500 y 100 por clase; usaremos 100 por clase como galería y 20 por clase como consultas. Para los dígitos, el subconjunto de MNIST de las clases anteriores.</p>
+  </section>
+
+  <section class="etapa" id="idea" data-corto="La idea"><h2>La idea, sin fórmulas</h2>
+    <p>Piensa en una biblioteca enorme sin catálogo. Un bibliotecario experto lee cada libro y le pega una etiqueta con unas cuantas puntuaciones: «aventura 8, romance 2, humor 5, siglo XIX 9». No le hace falta saber el título para eso. Si dos libros tienen puntuaciones parecidas, probablemente te gustarán los dos. Para buscar «libros como este», basta comparar puntuaciones.</p>
+    <p>Un <strong><em>embedding</em></strong> es esa lista de puntuaciones, pero aprendida por una red y con cientos de números sin nombre. Ya has visto <em>embeddings</em> en este módulo sin llamarlos así: el código del cuello de un autocodificador (<a href="3-3-1.html">ia-3.3.1</a>) es un <em>embedding</em>. Y las capas internas de una red preentrenada para clasificar fotos (<a href="3-1-4.html">ia-3.1.4</a>) también lo son: justo antes de decidir «es un caballo», la red ha convertido la foto en un vector que resume lo que ve.</p>
+    <figure class="figura"><div id="fig-embedding"></div><figcaption>Tres objetos convertidos en vectores de 2 números (inventados). Lo parecido (gato y tigre) apunta en direcciones parecidas; lo distinto (coche), en otra. El ángulo entre flechas mide el parecido.</figcaption></figure>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre"><em>Embedding</em> (representación)</span></div>
+      <p><strong>Qué es:</strong> una lista de números que representa un objeto (una imagen, una palabra, un usuario) de modo que objetos parecidos tengan listas parecidas. Wikipedia lo describe como una técnica que lleva datos complejos y de muchas dimensiones a vectores numéricos compactos, aprendidos de los propios datos. <strong>Ejemplo:</strong> nuestra red convierte cada foto de 32×32×3 = 3 072 números en un vector de 512. <strong>Por qué importa aquí:</strong> una vez que todo es un vector, buscar, agrupar o comparar se reduce a medir ángulos y distancias.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Similitud del coseno (recordatorio)</span></div>
+      <p>Tiene ficha en <a href="../fase0/0-2-1.html">ia-0.2.1</a>: el coseno del ángulo entre dos vectores, $\cos\theta = \frac{\vb{a}\cdot\vb{b}}{\norm{\vb{a}}\,\norm{\vb{b}}}$. Vale 1 si apuntan igual, 0 si son perpendiculares y −1 si son opuestos. No depende de la longitud de los vectores, solo de su dirección. Wikipedia indica que se usa en recuperación de información y minería de textos, y que no es una distancia en sentido estricto.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Aprendizaje autosupervisado</span></div>
+      <p><strong>Qué es:</strong> aprender con una tarea cuyas «respuestas» salen de los propios datos, sin etiquetas puestas por nadie. Wikipedia lo resume así: el modelo genera sus señales de supervisión a partir de los datos. <strong>Ejemplo:</strong> el autocodificador (la respuesta es la propia imagen); o reconocer que dos versiones retocadas de una foto son la misma foto. <strong>Por qué importa aquí:</strong> la segunda mitad de la clase aprende <em>embeddings</em> de esta forma.</p></div>
+    <p><strong>La idea contrastiva.</strong> Coge una foto de un caballo y fabrica dos versiones: una recortada y otra con los colores cambiados. Siguen siendo el mismo caballo. Pide a la red que dé a las dos versiones <em>embeddings</em> muy parecidos (una pareja <strong>positiva</strong>) y que los aleje de los de las demás fotos del lote (parejas <strong>negativas</strong>). Para lograrlo, la red tiene que fijarse en lo que no cambia con los retoques, que es justo «qué hay en la foto». Wikipedia lo describe así: la pérdida acerca las parejas positivas y separa las negativas.</p>
+    <p><strong>Un ejemplo diminuto a mano.</strong> Tres vectores inventados: $\vb{a} = (1, 0)$, $\vb{b} = (0.6, 0.8)$, $\vb{c} = (-1, 1)$. $\cos(\vb{a}, \vb{b}) = \frac{0.6}{1 \cdot 1} = 0.6$; $\cos(\vb{a}, \vb{c}) = \frac{-1}{1 \cdot 1.414} \approx -0.707$; $\cos(\vb{b}, \vb{c}) = \frac{-0.6 + 0.8}{1 \cdot 1.414} \approx 0.141$. Si $\vb{a}$ es la consulta, el vecino más parecido es $\vb{b}$, y $\vb{c}$ es el menos parecido.</p>
+  </section>
+
+  <section class="etapa" id="paso-a-paso" data-corto="Paso a paso"><h2>Paso a paso</h2>
+    <h3 id="s31">3.1 Medir el parecido</h3>
+    <p>Para comparar <em>embeddings</em> se usa casi siempre la similitud del coseno, porque lo que importa es la dirección. Un truco práctico: si primero se divide cada vector por su longitud (se <strong>normaliza</strong> a longitud 1), el coseno es simplemente el producto escalar. Y con una matriz de consultas $A$ (una por fila) y otra de galería $B$, todas normalizadas, el producto $A B^\top$ da de una vez todos los cosenos. Según la documentación de PyTorch, <code>F.cosine_similarity(x1, x2, dim=1)</code> calcula el producto escalar dividido entre las dos normas (con un pequeño <code>eps</code> para no dividir entre cero) a lo largo de la dimensión <code>dim</code>, que por defecto es 1.</p>
+    <p>Wikipedia (en inglés) añade una relación útil: para vectores de longitud 1, la distancia euclídea al cuadrado es $2(1 - \cos\theta)$. Así que, con vectores normalizados, «más coseno» y «menos distancia» ordenan los vecinos igual.</p>
+    <p><strong>Cálculo a mano.</strong> Dos vectores normalizados con $\cos\theta = 0.6$ están a distancia al cuadrado $2(1 - 0.6) = 0.8$; con $\cos\theta = 1$, a distancia 0.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿cuánto vale el coseno entre $(2, 0)$ y $(5, 0)$?</summary><div><p>1: apuntan en la misma dirección. La longitud no cuenta.</p></div></details>
+
+    <h3 id="s32">3.2 <em>Embeddings</em> de una red preentrenada</h3>
+    <p>Usaremos ResNet-18, una red convolucional entrenada para clasificar las fotos de ImageNet en 1 000 categorías. Según la documentación de torchvision, sus pesos <code>IMAGENET1K_V1</code> ocupan 44.7 MB, tiene 11 689 512 parámetros y acierta el 69.758 % de las veces en su primera respuesta sobre ImageNet; la primera vez que se ejecuta el código, PyTorch descarga esos pesos y los guarda en su caché. La misma documentación indica que las imágenes se normalizan con medias (0.485, 0.456, 0.406) y desviaciones (0.229, 0.224, 0.225), una por canal de color.</p>
+    <p>La última capa de ResNet-18, <code>fc</code>, convierte un vector de 512 números en las 1 000 puntuaciones de las categorías. Si la sustituimos por <code>nn.Identity()</code> (una capa que devuelve lo mismo que recibe), la red devuelve el vector de 512: el <em>embedding</em>. Para que el código quepa en un par de minutos sin tarjeta gráfica, ampliamos las fotos de 32×32 a 112×112 en lugar de a los 224×224 que usa la documentación; los <em>embeddings</em> serán algo peores de lo que podrían ser.</p>
+
+    <h3 id="s33">3.3 Buscar por similitud y medir</h3>
+    <p>Buscar es: calcular el <em>embedding</em> de la consulta, su coseno con todos los de la galería y quedarse con los $k$ mayores (<code>topk</code>). Es la regla de los k vecinos más próximos de <a href="../fase0/0-3-3.html">ia-0.3.3</a> con otra forma de medir el parecido.</p>
+    <p>Para medir si un buscador es bueno sin mirar foto a foto, usaremos las etiquetas, solo para evaluar: de los 5 vecinos de cada consulta, ¿qué fracción es de la misma clase? Con 10 clases equilibradas, un buscador al azar acertaría 0.1.</p>
+    <p><strong>Cálculo a mano.</strong> Una consulta de «caballo» devuelve: caballo, caballo, ciervo, caballo, perro. Acierto: $3/5 = 0.6$.</p>
+
+    <h3 id="s34">3.4 La pérdida contrastiva</h3>
+    <p>Para aprender <em>embeddings</em> sin etiquetas seguimos la receta de SimCLR, de Ting Chen, Simon Kornblith, Mohammad Norouzi y Geoffrey Hinton (arXiv, febrero de 2020). Se toma un lote de $N$ imágenes y se fabrican dos versiones aumentadas de cada una (el aumento de datos tiene ficha en <a href="../fase2/2-3-3.html">ia-2.3.3</a>): $2N$ vistas en total. Para cada vista, su pareja es la otra versión de la misma imagen, y las $2(N-1)$ vistas restantes hacen de negativas. Según su resumen, también ayuda poner una pequeña <strong>cabeza de proyección</strong> (unas capas más) entre el <em>embedding</em> y la pérdida; después de entrenar, la cabeza se tira y se usa el <em>embedding</em>.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Pérdida contrastiva NT-Xent</span></div>
+      <div class="ff-formula">$$\ell_{i,j} = -\ln \frac{e^{\,\cos(\vb{z}_i, \vb{z}_j)/\tau}}{\displaystyle\sum_{k \ne i} e^{\,\cos(\vb{z}_i, \vb{z}_k)/\tau}}$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>Lo que paga una vista $i$ si no reconoce a su pareja $j$ entre todas las vistas del lote. El artículo de SimCLR la llama «entropía cruzada normalizada con temperatura» (NT-Xent).</dd>
+        <dt>Cada símbolo</dt><dd>$\vb{z}_i$ es la salida de la cabeza de proyección para la vista $i$; $j$ es la otra vista de la misma imagen; $k$ recorre las $2N$ vistas del lote salvo la propia $i$; $\cos$ es la similitud del coseno; $\tau$ (tau) es la <em>temperatura</em>, un número positivo que agranda las diferencias entre cosenos cuanto más pequeño es; $e$ es la función exponencial. La pérdida total es la media de $\ell_{i,j}$ sobre todas las vistas.</dd>
+        <dt>Cómo trabaja</dt><dd>Es la entropía cruzada de una softmax (con ficha en <a href="../fase1/1-2-3.html">ia-1.2.3</a>) en la que la «clase correcta» es la pareja. Ejemplo: la pareja tiene coseno 0.8 y hay dos negativas con cosenos 0 y −0.5; con $\tau = 0.5$ los cocientes son $1.6$, $0$ y $-1$, y $\ell = -\ln\frac{e^{1.6}}{e^{1.6} + e^{0} + e^{-1}} \approx 0.244$. Si la pareja no se distinguiera en nada de las demás (todos los cosenos iguales), la pérdida sería $\ln(2N - 1)$: con 3 candidatas, $\ln 3 \approx 1.099$. Si la pareja tiene coseno 1 y las negativas −1, la pérdida tiende a 0.</dd>
+        <dt>En Python</dt><dd><code>sim = z @ z.T / tau</code> (con <code>z</code> normalizado), <code>sim.fill_diagonal_(-1e9)</code> y <code>F.cross_entropy(sim, pareja)</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Es la pérdida con la que el bloque 7 enseña a una red a dar el mismo <em>embedding</em> a un dígito aunque esté girado o movido.</dd>
+        <dt>Saber más</dt><dd><a href="https://en.wikipedia.org/wiki/Self-supervised_learning" target="_blank" rel="noopener">Self-supervised learning en Wikipedia (en inglés)</a></dd>
+      </dl>
+    </div>
+    <p>Las versiones aumentadas son la pieza clave: SimCLR usa recortes, cambios de color y desenfoque, y su resumen destaca que la combinación de aumentos es decisiva. Lo que la red aprende a ignorar es exactamente lo que cambian los aumentos. Para los dígitos usaremos giros de hasta 15°, cambios de tamaño del 90 % al 110 %, desplazamientos de hasta 3 píxeles y un poco de ruido.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: en un lote de 250 imágenes, ¿cuántas candidatas compiten por ser la pareja de cada vista?</summary><div><p>$2 \cdot 250 - 1 = 499$: todas las vistas menos ella misma. Una de ellas es la pareja; las 498 restantes, negativas.</p></div></details>
+  </section>
+
+  <section class="etapa" id="python" data-corto="Python"><h2>Hazlo en Python</h2>
+    <p>El código completo de la clase está en <a href="../codigo/3-3-4.py" download>3-3-4.py</a>. La primera vez descarga los pesos de ResNet-18 (44.7 MB); después tarda menos de un minuto en un ordenador normal.</p>
+    <div class="bloque-py" data-bloque="1" data-titulo="La similitud del coseno, a mano y con PyTorch">
+      <p>Tres vectores inventados de 3 números, «gato», «tigre» y «coche». Programamos el coseno desde cero y lo comparamos con <code>F.cosine_similarity</code>.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import numpy as np
+import torch
+from torch import nn
+import torch.nn.functional as F
+
+def coseno(a, b):
+    return a @ b / (np.linalg.norm(a) * np.linalg.norm(b))
+
+gato = np.array([0.9, 0.8, 0.1])                        # vectores inventados de 3 números
+tigre = np.array([0.7, 0.9, 0.3])
+coche = np.array([0.1, 0.2, 0.9])
+print(f'gato-tigre {coseno(gato, tigre):.4f} · gato-coche {coseno(gato, coche):.4f} · tigre-coche {coseno(tigre, coche):.4f}')
+print(f'gato frente a 10 × gato: {coseno(gato, 10 * gato):.4f}')     # la longitud no importa
+t = torch.tensor(np.stack([gato, tigre, coche]), dtype=torch.float32)  # forma: (3, 3)
+print('con PyTorch:', F.cosine_similarity(t[0:1], t, dim=1).numpy().round(4))</code></pre>
+<pre class="salida">gato-tigre 0.9687 · gato-coche 0.3034 · tigre-coche 0.4756
+gato frente a 10 × gato: 1.0000
+con PyTorch: [1.     0.9687 0.3034]</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> gato y tigre, 0.9687; gato y coche, 0.3034. Multiplicar un vector por 10 no cambia nada (1.0000). PyTorch da los mismos números, con la consulta comparada contra las tres filas a la vez (la primera, consigo misma: 1).</p>
+    </div>
+    <div class="bloque-py" data-bloque="2" data-titulo="Imágenes de CIFAR-10 convertidas en embeddings">
+      <p>Separamos la galería (100 fotos por clase) y las consultas (20 por clase), cargamos ResNet-18 con sus pesos, le quitamos la última capa y pasamos las fotos ampliadas y normalizadas, de 100 en 100.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>from torchvision.models import resnet18, ResNet18_Weights
+
+datos = np.load('cifar10.npz')
+nombres = ['avión', 'automóvil', 'pájaro', 'gato', 'ciervo', 'perro', 'rana', 'caballo', 'barco', 'camión']
+def primeras(x, y, n):                                  # las n primeras imágenes de cada clase
+    idx = np.concatenate([np.where(y == c)[0][:n] for c in range(10)])
+    return x[idx], y[idx]
+gal_x, gal_y = primeras(datos['x_entreno'], datos['y_entreno'], 100)   # galería: (1000, 32, 32, 3)
+con_x, con_y = primeras(datos['x_prueba'], datos['y_prueba'], 20)      # consultas: (200, 32, 32, 3)
+
+red = resnet18(weights=ResNet18_Weights.IMAGENET1K_V1)
+red.fc = nn.Identity()                                  # quitamos la última capa: queda el embedding
+red.eval()
+media = torch.tensor([0.485, 0.456, 0.406]).view(1, 3, 1, 1)
+desv = torch.tensor([0.229, 0.224, 0.225]).view(1, 3, 1, 1)
+def embeddings(x):
+    x = torch.from_numpy(x).permute(0, 3, 1, 2).float() / 255          # forma: (n, 3, 32, 32)
+    x = F.interpolate(x, size=112, mode='bilinear', align_corners=False)  # ampliamos a 112×112
+    with torch.no_grad():
+        return torch.cat([red((x[i:i + 100] - media) / desv) for i in range(0, len(x), 100)])
+e_gal, e_con = embeddings(gal_x), embeddings(con_x)
+print('galería:', tuple(e_gal.shape), '· consultas:', tuple(e_con.shape))
+print('primeros 5 números del embedding de la primera consulta:', e_con[0, :5].numpy().round(3))</code></pre>
+<pre class="salida">galería: (1000, 512) · consultas: (200, 512)
+primeros 5 números del embedding de la primera consulta: [0.252 0.24  0.    0.159 0.049]</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> cada foto es ahora un vector de 512 números. Los números sueltos no significan nada por sí solos; lo que importa es cómo se comparan con los de otras fotos.</p>
+    </div>
+    <div class="bloque-py" data-bloque="3" data-titulo="El buscador de imágenes parecidas">
+      <p>Normalizamos, multiplicamos las matrices para obtener todos los cosenos y nos quedamos con los 5 mayores. Mostramos cuatro consultas con sus resultados; el título de cada resultado dice su clase y su coseno con la consulta.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import matplotlib.pyplot as plt
+
+def buscar(e_consultas, e_galeria, k=5):
+    a = F.normalize(e_consultas, dim=1)                 # cada fila con longitud 1
+    b = F.normalize(e_galeria, dim=1)
+    similitud = a @ b.T                                 # cosenos, forma: (consultas, galería)
+    return similitud.topk(k, dim=1)                     # los k más parecidos de cada consulta
+
+sim, idx = buscar(e_con, e_gal)
+fig, ejes = plt.subplots(4, 6, figsize=(8, 5.6))
+for fila, q in enumerate([3, 47, 101, 165]):            # cuatro consultas de clases distintas
+    ejes[fila, 0].imshow(con_x[q]); ejes[fila, 0].set_title('consulta: ' + nombres[con_y[q]], fontsize=8)
+    for j in range(5):
+        g = idx[q, j].item()
+        ejes[fila, j + 1].imshow(gal_x[g])
+        ejes[fila, j + 1].set_title(f'{nombres[gal_y[g]]} · {sim[q, j]:.2f}', fontsize=8)
+for eje in ejes.flat:
+    eje.axis('off')
+plt.show()</code></pre>
+<figure class="salida-fig"><img src="../img/3-3-4-b3-1.png" alt="Gráfica que produce el bloque 3: El buscador de imágenes parecidas" width="880" height="616" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> el pájaro encuentra 5 pájaros; el perro, 4 perros y un gato; el barco, 3 barcos, un automóvil y un pájaro; el avión, 2 aviones, 2 camiones y un automóvil. Los fallos tienen sentido: vehículos grandes sobre fondo claro se confunden entre sí, y un gato de colores parecidos se cuela entre los perros. Los cosenos van de 0.65 a 0.79: con 512 números, incluso fotos parecidas apuntan en direcciones algo distintas.</p>
+    </div>
+    <div class="bloque-py" data-bloque="4" data-titulo="¿Cuántos vecinos son de la misma clase?">
+      <p>Medimos el acierto de los 5 vecinos para las 200 consultas, comparando con buscar directamente por píxeles (3 072 números por foto).</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def acierto_vecinos(e_consultas, y_consultas, e_galeria, y_galeria, k=5):
+    _, idx = buscar(e_consultas, e_galeria, k)
+    return (y_galeria[idx.numpy()] == y_consultas[:, None]).mean()
+
+pix_gal = torch.from_numpy(gal_x.reshape(1000, -1).astype(np.float32))   # píxeles en bruto, forma: (1000, 3072)
+pix_con = torch.from_numpy(con_x.reshape(200, -1).astype(np.float32))
+print(f'vecinos de la misma clase (de 5) · con píxeles: {acierto_vecinos(pix_con, con_y, pix_gal, gal_y):.3f} · con ResNet-18: {acierto_vecinos(e_con, con_y, e_gal, gal_y):.3f}')
+print('al azar se esperaría 0.100')</code></pre>
+<pre class="salida">vecinos de la misma clase (de 5) · con píxeles: 0.216 · con ResNet-18: 0.593
+al azar se esperaría 0.100</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> por píxeles, 0.216 de los vecinos son de la misma clase, poco más que el azar (0.1). Con los <em>embeddings</em> de ResNet-18, 0.593: casi tres veces más, sin haber entrenado nada con CIFAR-10. La red aprendió en ImageNet a describir fotos, y esa descripción sirve aquí. Con las fotos a 224×224, como recomienda la documentación, o con una red mayor, el resultado mejoraría; no lo hemos medido.</p>
+    </div>
+    <div class="bloque-py" data-bloque="5" data-titulo="La pérdida contrastiva, a mano">
+      <p>Programamos NT-Xent desde cero en pocas líneas y la probamos con dos datos de 2 números y sus «vistas», con $\tau = 0.5$.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def nt_xent(z1, z2, tau=0.5):                           # z1, z2: forma (n, d), fila i = dos vistas del dato i
+    z = F.normalize(torch.cat([z1, z2]), dim=1)         # forma: (2n, d)
+    sim = z @ z.T / tau                                 # cosenos divididos por la temperatura
+    sim.fill_diagonal_(-1e9)                            # nadie se compara consigo mismo
+    n = len(z1)
+    pareja = torch.cat([torch.arange(n, 2 * n), torch.arange(0, n)])   # el índice de la otra vista
+    return F.cross_entropy(sim, pareja)                 # softmax: la pareja debe ganar a las demás
+
+a = torch.tensor([[1.0, 0.0], [0.0, 1.0]])
+print(f'parejas iguales y datos distintos: {nt_xent(a, a):.4f}')
+print(f'parejas cruzadas (cada vista se parece a la del otro dato): {nt_xent(a, a.flip(0)):.4f}')
+print(f'todo igual: {nt_xent(torch.ones(2, 2), torch.ones(2, 2)):.4f} · log(3) = {np.log(3):.4f}')</code></pre>
+<pre class="salida">parejas iguales y datos distintos: 0.2395
+parejas cruzadas (cada vista se parece a la del otro dato): 2.2395
+todo igual: 1.0986 · log(3) = 1.0986</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> cuando cada vista coincide con su pareja y es perpendicular a las demás, la pérdida es 0.2395; si las parejas se cruzan, 2.2395. Si todo es igual, la red no distingue a la pareja entre 3 candidatas y la pérdida es exactamente $\ln 3 = 1.0986$.</p>
+    </div>
+    <div class="bloque-py" data-bloque="6" data-titulo="Dos vistas de cada dígito">
+      <p>La función <code>aumentar</code> gira, escala y desplaza cada imagen al azar con <code>affine_grid</code> y <code>grid_sample</code> (que aplican una transformación geométrica a un lote de imágenes) y añade ruido. Veamos dos vistas de seis dígitos.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>mn = np.load('mnist.npz')
+x_ent = torch.from_numpy(mn['x_entreno'][:10000].astype(np.float32) / 255)   # forma: (10000, 28, 28)
+x_pru = torch.from_numpy(mn['x_prueba'][:1000].astype(np.float32) / 255)     # forma: (1000, 28, 28)
+y_ent, y_pru = mn['y_entreno'][:10000], mn['y_prueba'][:1000]
+
+def aumentar(x):                                        # una versión distinta de cada imagen
+    n = len(x)
+    giro = (torch.rand(n) * 2 - 1) * 15 * np.pi / 180   # hasta 15 grados
+    escala = 0.9 + 0.2 * torch.rand(n)                  # del 90 % al 110 %
+    dx, dy = (torch.rand(n) * 2 - 1) * 0.2, (torch.rand(n) * 2 - 1) * 0.2   # hasta 3 píxeles
+    c, s = escala * torch.cos(giro), escala * torch.sin(giro)
+    theta = torch.stack([torch.stack([c, -s, dx], 1), torch.stack([s, c, dy], 1)], 1)   # forma: (n, 2, 3)
+    rejilla = F.affine_grid(theta, (n, 1, 28, 28), align_corners=False)
+    x = F.grid_sample(x[:, None], rejilla, align_corners=False)[:, 0]               # forma: (n, 28, 28)
+    return (x + 0.1 * torch.randn_like(x)).clamp(0, 1).reshape(n, 784)
+
+torch.manual_seed(0)
+v1, v2 = aumentar(x_ent[:6]), aumentar(x_ent[:6])       # dos vistas de las mismas 6 imágenes
+fig, ejes = plt.subplots(3, 6, figsize=(7, 3.6))
+for j in range(6):
+    for i, img in enumerate([x_ent[j].reshape(784), v1[j], v2[j]]):
+        ejes[i, j].imshow(img.reshape(28, 28), cmap='gray_r', vmin=0, vmax=1)
+        ejes[i, j].axis('off')
+plt.suptitle('Arriba, el original; debajo, dos vistas aumentadas al azar')
+plt.show()</code></pre>
+<figure class="salida-fig"><img src="../img/3-3-4-b6-1.png" alt="Gráfica que produce el bloque 6: Dos vistas de cada dígito" width="770" height="396" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> cada columna es un mismo dígito; las dos vistas de abajo están inclinadas, movidas o algo más grandes o pequeñas, pero siguen siendo el mismo dígito. Eso es lo que la red tendrá que reconocer.</p>
+    </div>
+    <div class="bloque-py" data-bloque="7" data-titulo="Aprender embeddings de dígitos sin etiquetas">
+      <p>Un codificador 784 → 256 → 64 (el <em>embedding</em>) con una cabeza de proyección 64 → 32. Guardamos una copia sin entrenar para comparar. En cada lote de 250 imágenes fabricamos dos vistas, las pasamos por la red y aplicamos NT-Xent con $\tau = 0.1$. Veinte épocas.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>codificador = nn.Sequential(nn.Linear(784, 256), nn.ReLU(), nn.Linear(256, 64))   # el embedding
+proyeccion = nn.Sequential(nn.ReLU(), nn.Linear(64, 32))                           # solo para la pérdida
+azar = nn.Sequential(nn.Linear(784, 256), nn.ReLU(), nn.Linear(256, 64))           # sin entrenar, para comparar
+azar.load_state_dict(codificador.state_dict())          # mismo punto de partida
+opt = torch.optim.Adam(list(codificador.parameters()) + list(proyeccion.parameters()), lr=1e-3)
+for epoca in range(20):
+    orden, total = torch.randperm(10000), 0.0
+    for i in range(0, 10000, 250):
+        xb = x_ent[orden[i:i + 250]]                    # 250 imágenes, sin etiquetas
+        z1 = proyeccion(codificador(aumentar(xb)))      # primera vista
+        z2 = proyeccion(codificador(aumentar(xb)))      # segunda vista
+        perdida = nt_xent(z1, z2, tau=0.1)
+        opt.zero_grad(); perdida.backward(); opt.step()
+        total += perdida.item()
+    if epoca in (0, 4, 9, 19):
+        print(f'época {epoca + 1:2d} · pérdida contrastiva {total / 40:.3f}')
+print(f'si no distinguiera nada, la pérdida sería log(499) = {np.log(499):.3f}')</code></pre>
+<pre class="salida">época  1 · pérdida contrastiva 4.061
+época  5 · pérdida contrastiva 1.935
+época 10 · pérdida contrastiva 1.565
+época 20 · pérdida contrastiva 1.222
+si no distinguiera nada, la pérdida sería log(499) = 6.213</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la pérdida baja de 4.061 a 1.222. Si la red no distinguiera a la pareja entre las 499 candidatas, valdría $\ln 499 = 6.213$; ahora la pareja gana con claridad a casi todas. En ningún momento ha visto una etiqueta.</p>
+    </div>
+    <div class="bloque-py" data-bloque="8" data-titulo="¿Ha aprendido algo? Vecinos del mismo dígito">
+      <p>Buscamos los 5 vecinos de 1 000 dígitos de prueba entre los 10 000 de entrenamiento, con tres representaciones: los píxeles, la red sin entrenar y la red contrastiva. Lo hacemos dos veces: con las consultas tal cual y con las consultas giradas y movidas por <code>aumentar</code>.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>torch.manual_seed(1)
+x_pru_aum = aumentar(x_pru)                             # consultas giradas y desplazadas, forma: (1000, 784)
+planas_ent, planas_pru = x_ent.reshape(-1, 784), x_pru.reshape(-1, 784)
+with torch.no_grad():
+    e = {'píxeles': lambda x: x, 'red sin entrenar': azar, 'red contrastiva': codificador}
+    for nombre, f in e.items():
+        limpio = acierto_vecinos(f(planas_pru), y_pru, f(planas_ent), y_ent)
+        movido = acierto_vecinos(f(x_pru_aum), y_pru, f(planas_ent), y_ent)
+        print(f'{nombre:17s} · vecinos del mismo dígito (de 5) · consultas tal cual {limpio:.3f} · giradas y movidas {movido:.3f}')</code></pre>
+<pre class="salida">píxeles           · vecinos del mismo dígito (de 5) · consultas tal cual 0.925 · giradas y movidas 0.625
+red sin entrenar  · vecinos del mismo dígito (de 5) · consultas tal cual 0.868 · giradas y movidas 0.463
+red contrastiva   · vecinos del mismo dígito (de 5) · consultas tal cual 0.906 · giradas y movidas 0.832</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> con las consultas tal cual, los píxeles ya funcionan muy bien en MNIST (0.925), porque los dígitos están centrados; la red contrastiva se queda cerca (0.906) y supera a la red sin entrenar (0.868). La diferencia aparece al girar y mover las consultas: los píxeles caen a 0.625 y la red sin entrenar a 0.463, mientras que la red contrastiva mantiene 0.832. Ha aprendido justo lo que le pedimos: que un dígito girado o movido sigue siendo el mismo.</p>
+    </div>
+    <div class="bloque-py" data-bloque="9" data-titulo="El mapa de los embeddings antes y después">
+      <p>Reducimos los <em>embeddings</em> normalizados de 64 números a 2 con PCA (<a href="../fase1/1-3-2.html">ia-1.3.2</a>) y los coloreamos por dígito.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>from sklearn.decomposition import PCA
+
+fig, ejes = plt.subplots(1, 2, figsize=(10, 4.2))
+with torch.no_grad():
+    for eje, nombre in zip(ejes, ['red sin entrenar', 'red contrastiva']):
+        emb = F.normalize(e[nombre](planas_pru), dim=1).numpy()          # forma: (1000, 64)
+        p2 = PCA(n_components=2).fit_transform(emb)                      # forma: (1000, 2)
+        eje.scatter(p2[:, 0], p2[:, 1], c=y_pru, cmap='tab10', s=6)
+        for d in range(10):
+            cx, cy = np.median(p2[y_pru == d], axis=0)
+            eje.text(cx, cy, str(d), fontsize=13, weight='bold', ha='center', va='center')
+        eje.set_title(nombre + ' (PCA a 2D)')
+plt.show()</code></pre>
+<figure class="salida-fig"><img src="../img/3-3-4-b9-1.png" alt="Gráfica que produce el bloque 9: El mapa de los embeddings antes y después" width="1100" height="462" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> en los dos mapas el 1 queda aparte y el 0 hacia la izquierda, y en el centro los demás dígitos se mezclan. En la red contrastiva el 1 forma un grupo más compacto y el 6 y el 4 se van arriba, pero en 2D la diferencia es pequeña: dos dimensiones de PCA solo muestran una sombra de las 64. La medida fiable es la del bloque 8.</p>
+    </div>
+    <div class="caja aplicacion"><div class="caja-titulo">Cambia esto y observa</div><ul>
+      <li>En el bloque 5, calcula <code>nt_xent(a, a, tau=0.2)</code>: la pérdida de las «parejas iguales» baja de 0.2395 a 0.0134, porque una temperatura pequeña agranda la ventaja de la pareja (puedes comprobarlo también en el Lab 2).</li>
+      <li>En el bloque 3, cambia las consultas <code>[3, 47, 101, 165]</code> por otras entre 0 y 199 y mira qué clases confunde el buscador.</li>
+      <li>En el bloque 4, prueba <code>k=1</code> en <code>acierto_vecinos</code>: solo cuenta el vecino más parecido.</li>
+      <li>En el bloque 6, quita el giro (pon <code>15</code> a <code>0</code>), vuelve a entrenar y repite el bloque 8: ¿se mantiene el acierto con consultas giradas?</li>
+    </ul></div>
+  </section>
+
+  <section class="etapa" id="laboratorio" data-corto="Laboratorio"><h2>Laboratorio interactivo</h2>
+    <p>Los dos laboratorios trabajan con vectores de 2 números. El primero usa puntos inventados en el navegador con <code>Num.rng</code>; el segundo reproduce la fórmula del bloque 5.</p>
+    <div class="lab" id="lab-buscador">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 1</span><span class="lab-titulo">Un buscador en un espacio de embeddings</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-buscador-lienzo"></div><div class="lab-panel" id="lab-buscador-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> 90 <em>embeddings</em> inventados de tres clases (colores). Arrastra la consulta Q; los $k$ vecinos más parecidos se rodean.</p><ul>
+        <li>Con «coseno», solo importa la dirección de Q: aléjala del origen sin girarla y los vecinos no cambian.</li>
+        <li>Cambia a «distancia euclídea» y repite: ahora la longitud sí cuenta y los vecinos cambian.</li>
+        <li>Pon Q entre dos clases: el acierto de los vecinos baja, como con las fotos ambiguas del bloque 3.</li>
+      </ul></div>
+    </div>
+    <div class="lab" id="lab-ntxent">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 2</span><span class="lab-titulo">La pérdida contrastiva de una vista</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-ntxent-lienzo"></div><div class="lab-panel" id="lab-ntxent-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> la flecha azul es una vista, la verde su pareja y las rojas, negativas. La pérdida es la de la ficha.</p><ul>
+        <li>Pulsa «Caso del bloque 5»: pareja en la misma dirección, dos negativas perpendiculares y $\tau = 0.5$. La pérdida es 0.2395, como en Python.</li>
+        <li>Gira la pareja hasta 90°: ya no se distingue de las negativas y la pérdida sube a $\ln 3 \approx 1.099$.</li>
+        <li>Con la pareja a 0°, baja $\tau$: la pérdida cae hacia 0. Súbelo: la pérdida se acerca a $\ln 3$ aunque la pareja sea perfecta.</li>
+        <li>Añade negativas: con más candidatas es más difícil reconocer a la pareja y la pérdida crece.</li>
+      </ul></div>
+    </div>
+  </section>
+
+  <section class="etapa" id="ejemplos" data-corto="Ejemplos"><h2>Ejemplos resueltos</h2>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 1 <span class="nombre">Directo: ¿cuál es el más parecido?</span></span></div>
+      <div class="enunciado"><p>Consulta $\vb{q} = (1, 1)$. Galería: $\vb{g}_1 = (2, 2)$, $\vb{g}_2 = (1, 0)$, $\vb{g}_3 = (0, -3)$. Ordénalos por similitud del coseno.</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p>$\norm{\vb{q}} = \sqrt{2} \approx 1.414$. $\cos(\vb{q}, \vb{g}_1) = \frac{4}{1.414 \cdot 2.828} = 1$; $\cos(\vb{q}, \vb{g}_2) = \frac{1}{1.414 \cdot 1} \approx 0.707$; $\cos(\vb{q}, \vb{g}_3) = \frac{-3}{1.414 \cdot 3} \approx -0.707$.</p></div>
+        <div class="paso"><p>$\vb{g}_1$ apunta igual que $\vb{q}$ aunque sea el doble de largo. <span class="resultado">$\vb{g}_1$, $\vb{g}_2$, $\vb{g}_3$</span></p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 2 <span class="nombre">Aplicado: la pérdida de una vista</span></span></div>
+      <div class="enunciado"><p>Una vista tiene coseno 0.9 con su pareja y −0.2, 0.1 y 0.3 con tres negativas. Con $\tau = 0.5$, ¿cuánto vale $\ell$?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p>Cocientes: $1.8$, $-0.4$, $0.2$, $0.6$. Exponenciales: $6.050$, $0.670$, $1.221$, $1.822$; suma $9.763$.</p></div>
+        <div class="paso"><p>$\ell = -\ln(6.050/9.763) = -\ln 0.6197 \approx 0.479$. <span class="resultado">$\ell \approx 0.479$</span></p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 3 <span class="nombre">Al límite: el atajo del colapso</span></span></div>
+      <div class="enunciado"><p>¿Qué pasaría si entrenaras solo con parejas positivas, pidiendo que las dos vistas se parezcan, sin negativas?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> Busca la forma más barata de cumplir la tarea.</p></div>
+        <div class="paso"><p>La red puede devolver <em>el mismo vector para todas las imágenes</em>: así cualquier pareja tiene coseno 1 y la pérdida es mínima. Pero esos <em>embeddings</em> no sirven para nada: todo se parece a todo.</p></div>
+        <div class="paso"><p>Las negativas lo impiden: obligan a que imágenes distintas queden lejos. En el bloque 5 se ve el otro extremo: si todo es igual, NT-Xent no da 0, sino $\ln 3$. <span class="resultado">Sin negativas (o algún otro freno), los <em>embeddings</em> colapsan en uno solo</span></p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="etapa" id="errores" data-corto="Errores"><h2>Errores frecuentes y cómo depurarlos</h2>
+    <div class="bloque-py" data-bloque="10" data-titulo="Dos errores típicos">
+      <p>Dos errores al usar <code>F.cosine_similarity</code>: pasar vectores sueltos y comparar <em>embeddings</em> de modelos distintos.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>try:
+    F.cosine_similarity(torch.tensor([1.0, 2.0]), torch.tensor([2.0, 4.0]))   # vectores sueltos, dim=1 por defecto
+except IndexError as error:
+    print('IndexError:', error)
+with torch.no_grad():
+    try:
+        F.cosine_similarity(e_con[:1], codificador(planas_pru[:1]))          # embeddings de dos modelos distintos
+    except RuntimeError as error:
+        print('RuntimeError:', error)</code></pre>
+<pre class="salida">IndexError: Dimension out of range (expected to be in range of [-1, 0], but got 1)
+RuntimeError: The size of tensor a (512) must match the size of tensor b (64) at non-singleton dimension 1</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> el primero falla porque <code>dim=1</code> es el valor por defecto y un vector suelto solo tiene la dimensión 0: usa <code>dim=0</code> o dale forma (1, n). El segundo compara un <em>embedding</em> de ResNet-18 (512 números) con uno de la red de dígitos (64): no se pueden comparar, y aunque tuvieran el mismo tamaño, cada modelo tiene su propio «idioma».</p>
+    </div>
+    <div class="tabla-scroll"><table class="tabla-datos tabla-errores"><thead><tr><th>Síntoma</th><th>Causa probable</th><th>Cómo comprobarlo</th><th>Arreglo</th></tr></thead><tbody>
+      <tr><td><code>IndexError: Dimension out of range ... but got 1</code></td><td>Vectores de una dimensión con <code>dim=1</code> por defecto</td><td><code>print(a.shape)</code></td><td><code>dim=0</code> o <code>a.unsqueeze(0)</code></td></tr>
+      <tr><td><code>The size of tensor a (512) must match the size of tensor b (64)</code></td><td><em>Embeddings</em> de modelos distintos</td><td>Compara <code>shape</code> y de dónde sale cada uno</td><td>Calcula todos con el mismo modelo</td></tr>
+      <tr><td>El buscador devuelve siempre las mismas fotos «brillantes»</td><td>Se compara con producto escalar sin normalizar: los vectores largos ganan siempre</td><td><code>print(e.norm(dim=1))</code></td><td><code>F.normalize(e, dim=1)</code> antes del producto</td></tr>
+      <tr><td>Los <em>embeddings</em> de una red preentrenada funcionan mal</td><td>Imágenes sin la normalización de los pesos, o en otro orden de ejes</td><td>Comprueba forma (n, 3, alto, ancho) y valores</td><td>Aplica la media y la desviación de la documentación</td></tr>
+      <tr><td>La pérdida contrastiva no baja de $\ln(2N-1)$</td><td>Las dos vistas son idénticas o la diagonal no se anula, o falta normalizar</td><td>Comprueba <code>sim.diagonal()</code> y que las vistas difieren</td><td><code>fill_diagonal_(-1e9)</code> y aumentos al azar distintos para cada vista</td></tr>
+    </tbody></table></div>
+  </section>
+
+  <section class="etapa" id="ejercicios" data-corto="Ejercicios"><h2>Ejercicios</h2>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 1</span><span class="nivel nivel-1">básico</span></div>
+      <p>Calcula la similitud del coseno entre $(3, 4)$ y $(4, 3)$.</p>
+      <details class="pista"><summary>Pista</summary><div><p>Producto escalar $24$; las dos normas valen $5$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="0.96" data-tol="0.001" data-etiqueta="$\cos\theta=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$24/25 = 0.96$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 2</span><span class="nivel nivel-1">básico</span></div>
+      <p>Una consulta de «barco» devuelve: barco, avión, barco, barco, camión. ¿Qué fracción de los 5 vecinos es de la misma clase?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Cuenta los barcos.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="0.6" data-tol="0.001" data-etiqueta="acierto $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$3/5 = 0.6$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 3</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Dos vectores de longitud 1 tienen similitud del coseno 0.75. ¿Cuánto vale su distancia euclídea al cuadrado?</p>
+      <details class="pista"><summary>Pista</summary><div><p>$2(1 - \cos\theta)$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="0.5" data-tol="0.001" data-etiqueta="$d^2=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$2 \cdot 0.25 = 0.5$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 4</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Una vista tiene coseno 1 con su pareja y 0 con su única negativa. Con $\tau = 1$, calcula $\ell$.</p>
+      <details class="pista"><summary>Pista</summary><div><p>$\ell = -\ln\frac{e^1}{e^1 + e^0}$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="ln(1+exp(-1))" data-tol="0.002" data-etiqueta="$\ell=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$\ln(1 + e^{-1}) \approx 0.3133$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 5</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Con lotes de 128 imágenes, ¿cuál sería la pérdida NT-Xent de una red que diera el mismo <em>embedding</em> a todo?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Todos los cosenos son iguales: la pareja es una de $2N - 1$ candidatas igual de probables.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="ln(255)" data-tol="0.002" data-etiqueta="$\ell=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$\ln 255 \approx 5.541$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 6</span><span class="nivel nivel-3">avanzado</span></div>
+      <p>Predice la salida: <code>F.cosine_similarity(torch.tensor([[1.0, 0.0]]), torch.tensor([[0.0, 2.0], [3.0, 0.0]]), dim=1)</code> devuelve un tensor de dos números. ¿Cuánto vale la suma de los dos?</p>
+      <details class="pista"><summary>Pista</summary><div><p>La fila de la consulta se compara con cada fila de la otra matriz.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="1" data-tol="0.001" data-etiqueta="suma $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>Devuelve <code>tensor([0., 1.])</code>: perpendicular con la primera fila, misma dirección que la segunda. Suma: 1.</p></div></details>
+    </div>
+  </section>
+
+  <section class="etapa" id="evaluacion" data-corto="Cuestionario"><h2>Cuestionario</h2>
+    <p>Con un 70 % la clase queda aprobada.</p>
+    <div class="quiz" data-quiz="ia-3.3.4"></div>
+  </section>
+
+  <section id="resumen"><h2>Resumen y siguiente paso</h2>
+    <ul>
+      <li>Un <em>embedding</em> es un vector que representa un objeto de modo que lo parecido queda cerca.</li>
+      <li>El parecido se mide con la similitud del coseno; con vectores normalizados, todas a la vez con $AB^\top$.</li>
+      <li>Las capas internas de una red preentrenada dan buenos <em>embeddings</em> sin entrenar nada más.</li>
+      <li>El aprendizaje contrastivo acerca dos vistas aumentadas de un dato y las separa de las demás, sin etiquetas.</li>
+      <li>Lo que la red aprende a ignorar es lo que cambian los aumentos.</li>
+    </ul>
+    <div class="caja definicion"><div class="caja-titulo">Chuleta</div>
+      <p>$\cos\theta = \frac{\vb{a}\cdot\vb{b}}{\norm{\vb{a}}\norm{\vb{b}}}$ · $\ell_{i,j} = -\ln\frac{e^{\cos(\vb{z}_i,\vb{z}_j)/\tau}}{\sum_{k\ne i} e^{\cos(\vb{z}_i,\vb{z}_k)/\tau}}$</p>
+      <p><code>red.fc = nn.Identity()</code> · <code>sim = F.normalize(a, dim=1) @ F.normalize(b, dim=1).T</code> · <code>sim.topk(5, dim=1)</code><br>
+      <code>perdida = nt_xent(proy(cod(aumentar(xb))), proy(cod(aumentar(xb))), tau=0.1)</code></p></div>
+    <p><strong>Volvemos al problema inicial:</strong> el buscador con <em>embeddings</em> de ResNet-18 devuelve vecinos de la misma clase el 59.3 % de las veces, frente al 21.6 % buscando por píxeles, sin entrenar nada con CIFAR-10. Y con aprendizaje contrastivo, sin una sola etiqueta, una red pequeña aprendió <em>embeddings</em> de dígitos que siguen encontrando el mismo dígito aunque la consulta esté girada y movida (0.832, frente a 0.625 de los píxeles). Para comparar con los modelos grandes: el resumen de SimCLR informa de un 76.5 % de acierto en ImageNet con un clasificador lineal sobre sus <em>embeddings</em>, a costa de lotes y entrenamientos mucho mayores.</p>
+    <p><strong>Qué viene después:</strong> el módulo <a href="3-4-1.html">ia-3.4</a> pasa de representar imágenes a generarlas. En la Fase 6, los <em>embeddings</em> de palabras (<a href="../fase6/6-1-4.html">ia-6.1.4</a>) aplican estas mismas ideas al lenguaje.</p>
+  </section>
+
+  <section id="fuentes"><h2>Fuentes</h2>
+    <ul class="referencias">
+      <li><a href="https://en.wikipedia.org/wiki/Embedding_(machine_learning)" target="_blank" rel="noopener">Wikipedia (en inglés): Embedding (machine learning)</a> — definición de <em>embedding</em>, conceptos parecidos en vectores cercanos, coseno y producto escalar.</li>
+      <li><a href="https://es.wikipedia.org/wiki/Similitud_coseno" target="_blank" rel="noopener">Wikipedia: Similitud coseno</a> — rango de −1 a 1, usos en recuperación de información y minería de textos, no es una métrica.</li>
+      <li><a href="https://en.wikipedia.org/wiki/Cosine_similarity" target="_blank" rel="noopener">Wikipedia (en inglés): Cosine similarity</a> — fórmula y relación con la distancia euclídea para vectores de longitud 1.</li>
+      <li><a href="https://en.wikipedia.org/wiki/Self-supervised_learning" target="_blank" rel="noopener">Wikipedia (en inglés): Self-supervised learning</a> — aprendizaje autosupervisado, parejas positivas y negativas, aumentos.</li>
+      <li><a href="https://arxiv.org/abs/2002.05709" target="_blank" rel="noopener">Chen, Kornblith, Norouzi y Hinton: A Simple Framework for Contrastive Learning of Visual Representations (arXiv:2002.05709)</a> — pérdida NT-Xent, temperatura, $2N$ vistas y negativas, aumentos, cabeza de proyección y 76.5 % en ImageNet.</li>
+      <li><a href="https://docs.pytorch.org/vision/stable/models/generated/torchvision.models.resnet18.html" target="_blank" rel="noopener">Documentación de torchvision: resnet18</a> — pesos IMAGENET1K_V1 (44.7 MB, 11 689 512 parámetros, 69.758 %), normalización de entrada.</li>
+      <li><a href="https://docs.pytorch.org/docs/2.15/generated/torch.nn.functional.cosine_similarity.html" target="_blank" rel="noopener">Documentación de PyTorch: F.cosine_similarity</a> — fórmula, <code>dim=1</code> y <code>eps</code> por defecto.</li>
+      <li><a href="https://cave.cs.toronto.edu/kriz/cifar.html" target="_blank" rel="noopener">The CIFAR-10 dataset (Universidad de Toronto)</a> — autores, número de imágenes, tamaño, clases y cita.</li>
+    </ul>
+  </section>
+</article>
+</main>
+<script>
+Curso.alCargar(function () {
+  'use strict';
+
+  (function () { // figura: tres embeddings en 2D
+    const v = [['gato', 0.9, 0.8, 'azul'], ['tigre', 0.7, 0.95, 'verde'], ['coche', 0.15, -0.9, 'rojo']];
+    const p = new Viz.Plot2D('#fig-embedding', { xmin: -0.4, xmax: 1.4, ymin: -1.1, ymax: 1.2, height: 260, equal: true, axes: 'center' });
+    p.draw = function (q) {
+      v.forEach(function (a) { q.arrow(0, 0, a[1], a[2], { color: a[3], width: 2.5 }); q.text(a[0], a[1] + 0.05, a[2] + 0.06, { size: 12, bold: true, color: a[3] }); });
+    };
+  })();
+
+  (function () { // Lab 1: buscador
+    const r = Num.rng(21), pts = [];
+    [[0.4, 'azul'], [2.0, 'verde'], [3.9, 'naranja']].forEach(function (c, ci) {
+      for (let i = 0; i < 30; i++) { const ang = c[0] + 0.35 * r.gauss(), len = 0.6 + 2.6 * r(); pts.push({ x: len * Math.cos(ang), y: len * Math.sin(ang), c: ci, col: c[1] }); }
+    });
+    let k = 5, metrica = 'cos';
+    const p = new Viz.Plot2D('#lab-buscador-lienzo', { xmin: -3.6, xmax: 3.6, ymin: -3.6, ymax: 3.6, height: 340, equal: true, axes: 'center' });
+    const hq = p.handle({ x: 1.5, y: 1.2, color: 'texto', label: 'Q', onDrag: function () { pintar(); } });
+    const panel = Viz.panel('#lab-buscador-panel');
+    panel.slider({ label: 'k (vecinos)', min: 1, max: 15, step: 1, value: k, onInput: function (v) { k = v; pintar(); } });
+    panel.select({ label: 'parecido', options: [['cos', 'similitud del coseno'], ['euc', 'distancia euclídea']], value: 'cos', onChange: function (v) { metrica = v; pintar(); } });
+    const lec = panel.readouts([['c', 'Clase mayoritaria de los vecinos'], ['a', 'Fracción de la clase mayoritaria'], ['s', 'Parecido del vecino más cercano']]);
+    let vecinos = [];
+    function puntuar(pt) {
+      if (metrica === 'cos') return (pt.x * hq.x + pt.y * hq.y) / (Math.hypot(pt.x, pt.y) * Math.hypot(hq.x, hq.y) || 1);
+      return -Math.hypot(pt.x - hq.x, pt.y - hq.y);
+    }
+    function pintar() {
+      vecinos = pts.map(function (pt) { return { pt: pt, s: puntuar(pt) }; }).sort(function (a, b) { return b.s - a.s; }).slice(0, k);
+      const cuenta = [0, 0, 0]; vecinos.forEach(function (v) { cuenta[v.pt.c]++; });
+      const m = cuenta.indexOf(Math.max.apply(null, cuenta));
+      lec.set('c', ['azul', 'verde', 'naranja'][m]);
+      lec.set('a', Curso.fmt(cuenta[m] / k, 3));
+      lec.set('s', metrica === 'cos' ? 'coseno ' + Curso.fmt(vecinos[0].s, 3) : 'distancia ' + Curso.fmt(-vecinos[0].s, 3));
+      p.redraw();
+    }
+    p.draw = function (q) {
+      if (metrica === 'cos') q.line(0, 0, 5 * hq.x / Math.hypot(hq.x, hq.y), 5 * hq.y / Math.hypot(hq.x, hq.y), { color: 'gris', dash: [4, 4] });
+      pts.forEach(function (pt) { q.point(pt.x, pt.y, { r: 3.5, color: pt.col }); });
+      vecinos.forEach(function (v) { q.circle(v.pt.x, v.pt.y, 0.14, { color: 'texto', width: 1.5 }); });
+    };
+    pintar();
+  })();
+
+  (function () { // Lab 2: NT-Xent de una vista
+    let angPar = 0, tau = 0.5, nNeg = 2;
+    const r = Num.rng(8); let angNeg = [90, 270];
+    for (let i = 0; i < 10; i++) angNeg.push(Math.round(360 * r()));
+    const p = new Viz.Plot2D('#lab-ntxent-lienzo', { xmin: -1.3, xmax: 1.3, ymin: -1.3, ymax: 1.3, height: 320, equal: true, axes: 'center' });
+    const panel = Viz.panel('#lab-ntxent-panel');
+    const sP = panel.slider({ label: 'ángulo de la pareja (°)', min: 0, max: 180, step: 1, value: angPar, onInput: function (v) { angPar = v; pintar(); } });
+    const sT = panel.slider({ label: 'temperatura $\\tau$', min: 0.05, max: 2, step: 0.05, value: tau, onInput: function (v) { tau = v; pintar(); } });
+    const sN = panel.slider({ label: 'número de negativas', min: 1, max: 12, step: 1, value: nNeg, onInput: function (v) { nNeg = v; pintar(); } });
+    panel.buttons([{ label: 'Caso del bloque 5', primary: true, onClick: function () { angPar = 0; tau = 0.5; nNeg = 2; sP.set(0); sT.set(0.5); sN.set(2); pintar(); } }]);
+    const lec = panel.readouts([['l', 'Pérdida $\\ell$'], ['p', 'Probabilidad que la softmax da a la pareja'], ['b', 'Referencia: $\\ln$(candidatas)']]);
+    function cosg(g) { return Math.cos(g * Math.PI / 180); }
+    function pintar() {
+      const sPar = Math.exp(cosg(angPar) / tau); let suma = sPar;
+      for (let i = 0; i < nNeg; i++) suma += Math.exp(cosg(angNeg[i]) / tau);
+      lec.set('l', Curso.fmt(-Math.log(sPar / suma), 4));
+      lec.set('p', Curso.fmt(sPar / suma, 4));
+      lec.set('b', Curso.fmt(Math.log(nNeg + 1), 4));
+      p.redraw();
+    }
+    p.draw = function (q) {
+      q.circle(0, 0, 1, { color: 'tenue', width: 1 });
+      for (let i = 0; i < nNeg; i++) { const g = angNeg[i] * Math.PI / 180; q.arrow(0, 0, Math.cos(g), Math.sin(g), { color: 'rojo', width: 1.5 }); }
+      const gp = angPar * Math.PI / 180; q.arrow(0, 0, Math.cos(gp), Math.sin(gp), { color: 'verde', width: 3 });
+      q.arrow(0, 0, 1, 0, { color: 'azul', width: 2 });
+      q.legend([{ label: 'vista', color: 'azul' }, { label: 'pareja', color: 'verde' }, { label: 'negativas', color: 'rojo' }]);
+    };
+    pintar();
+  })();
+});
+</script>
+</body>
+</html>

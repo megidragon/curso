@@ -1,0 +1,550 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ia-3.3.1 Autocodificadores: comprimir para entender · Redes neuronales e IA</title>
+<link rel="stylesheet" href="../../assets/css/curso.css">
+<script src="../../assets/js/cursos/ia-data.js"></script>
+<script src="../../assets/js/core.js"></script>
+<script src="../../assets/js/num.js"></script>
+<script src="../../assets/js/viz.js"></script>
+<script src="../../assets/js/quiz.js"></script>
+<script src="../../assets/quiz/ia/3-3-1.js"></script>
+</head>
+<body data-id="ia-3.3.1" data-root="../..">
+<main class="contenido">
+<article class="ancho leccion">
+  <header class="leccion-cabecera">
+    <h1>Autocodificadores: comprimir para entender</h1>
+    <p class="subtitulo">En una frase: una red que aprende a resumir los datos sin que nadie le dé etiquetas, obligándose a reconstruirlos a partir de su propio resumen.</p>
+    <div class="chips"><span class="chip">⏱ 3 h</span><span class="chip">Nivel: intermedio</span><span class="chip">Necesitas: <a href="../fase2/2-4-2.html">ia-2.4.2</a> (el bucle de entrenamiento en PyTorch) y <a href="../fase1/1-3-2.html">ia-1.3.2</a> (análisis de componentes principales)</span></div>
+  </header>
+  <section class="objetivos"><h2>Al terminar sabrás</h2><ul>
+    <li>Describir un autocodificador como un codificador, un cuello estrecho y un decodificador.</li>
+    <li>Escribir su pérdida de reconstrucción y explicar por qué no necesita etiquetas.</li>
+    <li>Programar y entrenar un autocodificador de dígitos en PyTorch.</li>
+    <li>Comparar sus reconstrucciones con las del análisis de componentes principales (PCA) y explicar en qué se parecen.</li>
+    <li>Dibujar un espacio latente de 2 dimensiones y leer qué ha aprendido la red.</li>
+  </ul></section>
+
+  <section class="etapa" id="para-que" data-corto="¿Para qué?"><h2>¿Para qué sirve?</h2>
+    <p>Tienes 10 000 imágenes de dígitos escritos a mano. Cada una es una rejilla de 28×28 píxeles, es decir, una lista de 784 números. Nadie las ha etiquetado: no sabes cuál es un 3 y cuál un 7. Aun así quieres <strong>resumir cada imagen en muy pocos números</strong>, por ejemplo 32, o incluso 2, de modo que con ese resumen se pueda volver a dibujar el dígito, y de modo que dos dígitos parecidos tengan resúmenes parecidos.</p>
+    <p>Un resumen así sirve para guardar menos datos, para dibujar en un plano una colección enorme y ver cómo se agrupa, para limpiar imágenes con ruido o para detectar las que son raras (lo verás en <a href="3-3-2.html">ia-3.3.2</a>). Y es el primer paso hacia las redes que <em>generan</em> imágenes nuevas (<a href="3-3-3.html">ia-3.3.3</a>).</p>
+    <p><strong>El problema de esta clase:</strong> comprimir los dígitos de 784 números a 32 y reconstruirlos; después, comprimirlos a solo 2 números para poder dibujar el «mapa» de todos los dígitos; y comparar ambos resultados con el análisis de componentes principales que ya conoces.</p>
+    <p>Los datos son un subconjunto de <strong>MNIST</strong>, la base de dígitos que, según Wikipedia, se atribuye a Yann LeCun, Corinna Cortes y Christopher Burges y que combina dos colecciones del NIST de Estados Unidos; la original tiene 60 000 imágenes de entrenamiento y 10 000 de prueba, de 28×28 píxeles en escala de grises. Nuestro archivo <code>mnist.npz</code> trae 20 000 + 4 000; aquí usamos 10 000 para entrenar y 2 000 para probar.</p>
+  </section>
+
+  <section class="etapa" id="idea" data-corto="La idea"><h2>La idea, sin fórmulas</h2>
+    <p>Imagina que tienes que dictar por teléfono un dibujo a un amigo, pero solo te dejan decir 32 palabras. Tendrás que escoger muy bien qué decir: «un círculo arriba, un trazo que baja curvándose a la izquierda, bastante inclinado». Tu amigo, con esas 32 palabras, dibuja lo que puede. Si hacéis esto miles de veces y después de cada intento comparáis su dibujo con el original, los dos iréis mejorando: tú aprenderás qué palabras dicen más y él aprenderá a interpretarlas.</p>
+    <p>Un <strong>autocodificador</strong> es exactamente ese par de personas convertido en una red neuronal. Una mitad, el <strong>codificador</strong>, recibe la imagen y la resume en pocos números. La otra mitad, el <strong>decodificador</strong>, recibe solo ese resumen e intenta reconstruir la imagen. Entre las dos hay un <strong>cuello de botella</strong>: una capa con muy pocas neuronas por la que tiene que pasar toda la información. La red tiene forma de reloj de arena.</p>
+    <figure class="figura"><div id="fig-reloj"></div><figcaption>El autocodificador de esta clase: 784 píxeles entran, se estrechan hasta un código de 32 números y vuelven a abrirse hasta 784. El número de cada caja es cuántas neuronas tiene la capa.</figcaption></figure>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Autocodificador</span></div>
+      <p><strong>Qué es:</strong> una red neuronal entrenada para devolver a su salida lo mismo que recibe en su entrada, pasando por una capa intermedia estrecha. <strong>Ejemplo:</strong> entra un 7 de 784 píxeles, sale un 7 un poco borroso de 784 píxeles. <strong>Por qué importa aquí:</strong> para conseguirlo, la red tiene que descubrir por sí sola qué es lo esencial de los datos.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Codificador y decodificador</span></div>
+      <p><strong>Qué son:</strong> las dos mitades de la red. El codificador es un perceptrón multicapa (lo construiste en <a href="../fase2/2-4-2.html">ia-2.4.2</a>) que va de muchos números a pocos; el decodificador es otro que va de pocos a muchos. <strong>Ejemplo:</strong> 784 → 256 → 32 y 32 → 256 → 784. <strong>Por qué importa aquí:</strong> después de entrenar se pueden usar por separado: el codificador para resumir, el decodificador para dibujar.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Código y espacio latente</span></div>
+      <p><strong>Qué son:</strong> el <em>código</em> es el resumen que sale del cuello, una lista corta de números; el <em>espacio latente</em> es el conjunto de todos los códigos posibles. «Latente» significa «oculto»: son variables que no se ven en los datos, pero los describen. <strong>Ejemplo:</strong> con un cuello de 2 neuronas, cada imagen se convierte en un punto $(z_1, z_2)$ de un plano. <strong>Por qué importa aquí:</strong> si dígitos parecidos caen cerca en ese plano, la red ha aprendido algo sobre su forma sin que nadie le dijera qué dígito era cada uno.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Aprendizaje no supervisado</span></div>
+      <p><strong>Qué es:</strong> aprender de datos que no traen etiquetas. <strong>Ejemplo:</strong> el k-medias de la Fase 1 agrupaba puntos sin saber a qué grupo pertenecía cada uno. <strong>Por qué importa aquí:</strong> el autocodificador no usa las etiquetas de MNIST para nada: la «respuesta correcta» de cada imagen es la propia imagen.</p></div>
+    <p><strong>Un ejemplo diminuto a mano.</strong> Imagina «imágenes» de solo 2 píxeles, y que en tus datos el segundo píxel vale siempre la mitad que el primero: (2, 1), (4, 2), (−2, −1). Te basta un número para describir cada una: el primero. El codificador guarda $z = 2$, $z = 4$, $z = -2$, y el decodificador reconstruye $(z, z/2)$. Has comprimido 2 números en 1 sin perder nada, porque los datos tenían una regularidad. Si los datos no la tuvieran exactamente, aparecería un pequeño error, y entrenar consistiría en elegir la regla de compresión que lo hace más pequeño. Con los dígitos pasa lo mismo a lo grande: los 784 píxeles no son independientes (los trazos son continuos, el fondo es blanco), y eso es lo que el cuello aprovecha.</p>
+  </section>
+
+  <section class="etapa" id="paso-a-paso" data-corto="Paso a paso"><h2>Paso a paso</h2>
+    <h3 id="s31">3.1 Dos mitades y un cuello</h3>
+    <p>Llamemos $\vb{x}$ a una imagen, escrita como una lista de 784 números entre 0 (blanco) y 1 (negro). El codificador es una función $f$ con pesos que se aprenden; produce el código $\vb{z} = f(\vb{x})$, con $d$ números. El decodificador es otra función $g$ con sus propios pesos; produce la reconstrucción $\hat{\vb{x}} = g(\vb{z})$, otra vez con 784 números. El sombrero en $\hat{\vb{x}}$ («x gorro») indica que es una estimación de $\vb{x}$.</p>
+    <p>La clave es que $d$ es mucho menor que 784. Si $d$ fuera 784 o más, la red podría limitarse a copiar la entrada y no aprendería nada útil; Wikipedia advierte precisamente de que un autocodificador con demasiada capacidad puede aprender la función identidad y volverse inútil. Cuando $d$ es menor, se dice que el autocodificador es <em>subcompleto</em>, y su código se interpreta como una compresión.</p>
+    <p><strong>Cálculo a mano.</strong> Con 784 píxeles y un código de 32, cada imagen se guarda con $784/32 = 24.5$ veces menos números. Con un código de 2, con $784/2 = 392$ veces menos.</p>
+
+    <h3 id="s32">3.2 La pérdida de reconstrucción</h3>
+    <p>Para entrenar hace falta una función de pérdida (la viste en <a href="../fase1/1-1-2.html">ia-1.1.2</a>): un número que diga lo mal que lo hace la red. Aquí comparamos la imagen original con la reconstruida píxel a píxel, con el error cuadrático medio (ECM, con ficha en <a href="../fase1/1-1-1.html">ia-1.1.1</a>). La novedad no es la fórmula, sino <em>con qué se compara</em>: el objetivo ya no es una etiqueta, sino la propia entrada.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Autocodificador</span></div>
+      <div class="ff-formula">$$\hat{\vb{x}} = g\big(f(\vb{x})\big), \qquad L(\vb{x}) = \frac{1}{n}\sum_{i=1}^{n} \left(x_i - \hat{x}_i\right)^2$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>La receta de un autocodificador: pasar la entrada por el codificador $f$ y el decodificador $g$, y medir cuánto se parece lo que sale a lo que entró.</dd>
+        <dt>Cada símbolo</dt><dd>$\vb{x}$ es la entrada, una lista de $n$ números $x_1, \dots, x_n$ (aquí $n = 784$ píxeles); $f$ es el codificador y $\vb{z} = f(\vb{x})$ el código, con $d$ números, $d \lt n$; $g$ es el decodificador; $\hat{\vb{x}}$ es la reconstrucción, con componentes $\hat{x}_i$; $L$ es la pérdida de reconstrucción: la media de los cuadrados de las diferencias, píxel a píxel.</dd>
+        <dt>Cómo trabaja</dt><dd>Una «imagen» de 4 píxeles $\vb{x} = (0, 1, 1, 0)$. Un codificador lineal con pesos $(0, 0.5, 0.5, 0)$ da el código $z = 0 \cdot 0 + 0.5 \cdot 1 + 0.5 \cdot 1 + 0 \cdot 0 = 1$. Un decodificador que multiplica $z$ por $(0.1, 0.9, 0.8, 0)$ devuelve $\hat{\vb{x}} = (0.1, 0.9, 0.8, 0)$. Las diferencias son $-0.1, 0.1, 0.2, 0$; sus cuadrados, $0.01, 0.01, 0.04, 0$; la media, $0.06/4 = 0.015$. Si la reconstrucción fuera perfecta, $L = 0$; si la red devolviera siempre una imagen en blanco, $L$ sería la media de los $x_i^2$, aquí $0.5$.</dd>
+        <dt>En Python</dt><dd><code>perdida = nn.MSELoss()(modelo(x), x)</code>; a mano, <code>((x - x_rec) ** 2).mean()</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Es lo que minimiza el entrenamiento en todos los bloques de esta clase. La red nunca ve una etiqueta: solo esta pérdida.</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Autocodificador" target="_blank" rel="noopener">Autocodificador en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <details class="pista"><summary>Comprueba que lo has entendido: si $\vb{x} = (1, 0)$ y la reconstrucción es $(0.8, 0.2)$, ¿cuánto vale $L$?</summary><div><p>Diferencias $0.2$ y $-0.2$; cuadrados $0.04$ y $0.04$; media $L = 0.04$.</p></div></details>
+
+    <h3 id="s33">3.3 Entrenar igual que siempre</h3>
+    <p>El entrenamiento usa el mismo bucle de cinco líneas de <a href="../fase2/2-4-2.html">ia-2.4.2</a>: borrar gradientes, propagar hacia delante, calcular la pérdida, retropropagar y dar un paso con el optimizador (aquí Adam, con ficha en <a href="../fase2/2-3-1.html">ia-2.3.1</a>). La única línea que cambia es la de la pérdida: <code>perdida_fn(modelo(xb), xb)</code>, con <code>xb</code> en los dos lados. Los gradientes recorren el decodificador y, a través del cuello, el codificador: las dos mitades se ajustan a la vez, como los dos amigos del teléfono.</p>
+    <p>La última capa del decodificador lleva una sigmoide (con ficha en <a href="../fase1/1-2-2.html">ia-1.2.2</a>), que aprieta cualquier número al intervalo de 0 a 1, el mismo en el que viven los píxeles. El código del cuello, en cambio, no lleva activación: puede ser cualquier número real.</p>
+    <p><strong>Cálculo a mano.</strong> Una capa <code>nn.Linear(784, 256)</code> tiene $784 \times 256 = 200\,704$ pesos y 256 sesgos: $200\,960$ parámetros. Sumando las cuatro capas de nuestra red (784→256→32→256→784) salen $419\,120$, el número que imprimirá el bloque 3.</p>
+
+    <h3 id="s34">3.4 El primo lineal: PCA</h3>
+    <p>En <a href="../fase1/1-3-2.html">ia-1.3.2</a> resumiste muchas columnas en pocas con el análisis de componentes principales (PCA): buscar las direcciones en las que los datos varían más, proyectar cada dato sobre ellas y, si quieres, volver atrás. Eso <em>también</em> es comprimir y reconstruir. De hecho, según Wikipedia, si un autocodificador solo usa operaciones lineales, la mejor solución que puede encontrar está muy relacionada con el PCA; y la ventaja del autocodificador es la no linealidad, que le permite conservar más información con el mismo tamaño de código. La misma página cuenta que Kramer lo propuso en 1991 como una generalización no lineal del PCA, y que Hinton y Salakhutdinov mostraron en 2006 que un autocodificador profundo podía reducir datos mejor que el PCA.</p>
+    <p>Lo comprobaremos dos veces: en el bloque 2, con un autocodificador lineal diminuto que redescubre la componente principal; en el bloque 6, con dígitos, midiendo el error de los dos métodos con el mismo tamaño de resumen.</p>
+    <p><strong>Cálculo a mano.</strong> Datos de 2 números a lo largo de la dirección $\vb{u} = (0.6, 0.8)$ (que tiene longitud 1, porque $0.36 + 0.64 = 1$). Para el punto $(3, 4)$, el código es $z = 0.6 \cdot 3 + 0.8 \cdot 4 = 5$, y la reconstrucción $z\,\vb{u} = (3, 4)$: sin error, porque el punto está sobre la recta. Para $(4, 3)$, $z = 2.4 + 2.4 = 4.8$ y la reconstrucción es $(2.88, 3.84)$: se pierde la parte del punto que se sale de la recta.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿por qué un autocodificador puede ganar al PCA con el mismo tamaño de código?</summary><div><p>Porque sus capas tienen activaciones no lineales (ReLU, sigmoide): puede «doblar» el espacio, mientras que el PCA solo puede proyectar sobre un plano recto.</p></div></details>
+
+    <h3 id="s35">3.5 Leer el espacio latente</h3>
+    <p>Si el cuello tiene 2 neuronas, cada imagen se convierte en un punto de un plano y podemos dibujar todas a la vez. Las etiquetas no se usan para entrenar, pero sí <em>después</em>, para colorear los puntos y ver si la red ha separado los dígitos por su cuenta. Para medir esa separación con un número usaremos la regla de los k vecinos más próximos (con ficha en <a href="../fase0/0-3-3.html">ia-0.3.3</a>): si con solo los 2 números del código cada imagen de prueba se clasifica bien mirando a sus 5 vecinos de entrenamiento, es que imágenes del mismo dígito han caído juntas.</p>
+  </section>
+
+  <section class="etapa" id="python" data-corto="Python"><h2>Hazlo en Python</h2>
+    <p>El código completo de la clase está en <a href="../codigo/3-3-1.py" download>3-3-1.py</a>. Tarda menos de un minuto en un ordenador normal, sin tarjeta gráfica.</p>
+    <div class="bloque-py" data-bloque="1" data-titulo="Los dígitos, como vectores de 784 números">
+      <p>Cargamos 10 000 imágenes de entrenamiento y 2 000 de prueba, las aplanamos a 784 números y las pasamos a valores entre 0 y 1. Guardamos las etiquetas solo para mirar después.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import numpy as np
+import torch
+from torch import nn
+
+datos = np.load('mnist.npz')
+x_np = datos['x_entreno'][:10000].reshape(-1, 784).astype(np.float32) / 255   # forma: (10000, 784)
+y_np = datos['y_entreno'][:10000]                                             # forma: (10000,)
+xp_np = datos['x_prueba'][:2000].reshape(-1, 784).astype(np.float32) / 255    # forma: (2000, 784)
+yp_np = datos['y_prueba'][:2000]                                              # forma: (2000,)
+x_ent, x_pru = torch.from_numpy(x_np), torch.from_numpy(xp_np)
+print('entrenamiento:', tuple(x_ent.shape), '· prueba:', tuple(x_pru.shape))
+print('dígitos de cada tipo en entrenamiento:', np.bincount(y_np).tolist())
+print('valores entre', x_ent.min().item(), 'y', x_ent.max().item())</code></pre>
+<pre class="salida">entrenamiento: (10000, 784) · prueba: (2000, 784)
+dígitos de cada tipo en entrenamiento: [1025, 1015, 981, 989, 987, 963, 1017, 981, 1029, 1013]
+valores entre 0.0 y 1.0</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> hay unas mil imágenes de cada dígito y todos los píxeles quedan entre 0.0 y 1.0, el intervalo que devolverá la sigmoide del decodificador.</p>
+    </div>
+    <div class="bloque-py" data-bloque="2" data-titulo="Un autocodificador diminuto, a mano: de 2 números a 1">
+      <p>Antes de usar PyTorch, el caso más pequeño posible, desde cero con NumPy: 200 puntos inventados que se agrupan cerca de una recta, un codificador que es un producto escalar $z = \vb{w} \cdot \vb{p}$ y un decodificador $\vb{p}' = z\,\vb{v}$. Bajamos por el gradiente de la pérdida 300 pasos y comparamos la dirección aprendida con la primera componente principal.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>rng = np.random.default_rng(0)
+t = rng.normal(0, 1, 200)                               # posición a lo largo de una recta
+P = np.c_[2 * t, t] + rng.normal(0, 0.3, (200, 2))      # puntos inventados, forma: (200, 2)
+P = P - P.mean(axis=0)                                  # centrados en el origen
+w = np.array([1.0, 0.0])                                # codificador: z = w · p
+v = np.array([1.0, 0.0])                                # decodificador: p' = z · v
+for paso in range(300):
+    z = P @ w                                           # códigos, forma: (200,)
+    R = np.outer(z, v)                                  # reconstrucciones, forma: (200, 2)
+    E = R - P                                           # errores, forma: (200, 2)
+    grad_v = 2 * (E * z[:, None]).mean(axis=0)          # derivada de la pérdida respecto a v
+    grad_w = 2 * ((E @ v)[:, None] * P).mean(axis=0)    # derivada respecto a w
+    v -= 0.05 * grad_v
+    w -= 0.05 * grad_w
+    if paso in (0, 10, 299):
+        print(f'paso {paso:3d} · pérdida {(E ** 2).mean():.4f}')
+direccion = v / np.linalg.norm(v)
+pc1 = np.linalg.svd(P, full_matrices=False)[2][0]       # primera componente principal
+print('dirección aprendida:', direccion.round(3), '· componente principal:', pc1.round(3))</code></pre>
+<pre class="salida">paso   0 · pérdida 0.5460
+paso  10 · pérdida 0.0556
+paso 299 · pérdida 0.0460
+dirección aprendida: [0.884 0.467] · componente principal: [-0.884 -0.468]</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la pérdida baja de 0.5460 a 0.0460, y la dirección aprendida, (0.884, 0.467), es la componente principal con el signo cambiado (las dos direcciones describen la misma recta). Un autocodificador lineal redescubre el PCA sin que se lo digamos. Lo que queda de pérdida es la dispersión de los puntos alrededor de la recta, que un solo número no puede guardar.</p>
+    </div>
+    <div class="bloque-py" data-bloque="3" data-titulo="El reloj de arena en PyTorch">
+      <p>Ahora con la biblioteca. Definimos la red como un <code>nn.Module</code> con dos piezas <code>nn.Sequential</code>, una por mitad, y un tamaño de código <code>d_latente</code> que podremos cambiar.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>class Autocodificador(nn.Module):
+    def __init__(self, d_latente):
+        super().__init__()
+        self.codificador = nn.Sequential(               # 784 -&gt; 256 -&gt; d_latente
+            nn.Linear(784, 256), nn.ReLU(),
+            nn.Linear(256, d_latente))
+        self.decodificador = nn.Sequential(             # d_latente -&gt; 256 -&gt; 784
+            nn.Linear(d_latente, 256), nn.ReLU(),
+            nn.Linear(256, 784), nn.Sigmoid())          # píxeles entre 0 y 1
+    def forward(self, x):                               # x: forma (lote, 784)
+        z = self.codificador(x)                         # forma: (lote, d_latente)
+        return self.decodificador(z)                    # forma: (lote, 784)
+
+torch.manual_seed(0)
+ac = Autocodificador(32)
+print(ac)
+print('parámetros:', sum(p.numel() for p in ac.parameters()))
+print('código de una imagen:', tuple(ac.codificador(x_ent[:1]).shape), '· reconstrucción:', tuple(ac(x_ent[:1]).shape))</code></pre>
+<pre class="salida">Autocodificador(
+  (codificador): Sequential(
+    (0): Linear(in_features=784, out_features=256, bias=True)
+    (1): ReLU()
+    (2): Linear(in_features=256, out_features=32, bias=True)
+  )
+  (decodificador): Sequential(
+    (0): Linear(in_features=32, out_features=256, bias=True)
+    (1): ReLU()
+    (2): Linear(in_features=256, out_features=784, bias=True)
+    (3): Sigmoid()
+  )
+)
+parámetros: 419120
+código de una imagen: (1, 32) · reconstrucción: (1, 784)</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> 419 120 parámetros, como en el cálculo a mano de la sección 3.3. Una imagen produce un código de forma (1, 32) y una reconstrucción de forma (1, 784): la misma forma que la entrada, como debe ser.</p>
+    </div>
+    <div class="bloque-py" data-bloque="4" data-titulo="Entrenar sin etiquetas">
+      <p>El bucle de siempre, con una diferencia: el <code>TensorDataset</code> solo contiene imágenes y la pérdida compara la salida con la entrada. Quince épocas con Adam.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>from torch.utils.data import DataLoader, TensorDataset
+
+def entrenar(modelo, x, epocas=15, semilla=0):
+    torch.manual_seed(semilla)
+    cargador = DataLoader(TensorDataset(x), batch_size=128, shuffle=True)
+    opt = torch.optim.Adam(modelo.parameters(), lr=1e-3)
+    perdida_fn = nn.MSELoss()                           # error cuadrático medio por píxel
+    historia = []
+    for epoca in range(epocas):
+        total = 0.0
+        for (xb,) in cargador:                          # solo imágenes: no hay etiquetas
+            opt.zero_grad()
+            perdida = perdida_fn(modelo(xb), xb)        # el objetivo es la propia entrada
+            perdida.backward()
+            opt.step()
+            total += perdida.item() * len(xb)
+        historia.append(total / len(x))
+    return historia
+
+historia = entrenar(ac, x_ent)
+for i, p in enumerate(historia):
+    print(f'época {i + 1} · pérdida de reconstrucción {p:.4f}')</code></pre>
+<pre class="salida">época 1 · pérdida de reconstrucción 0.0850
+época 2 · pérdida de reconstrucción 0.0486
+época 3 · pérdida de reconstrucción 0.0347
+época 4 · pérdida de reconstrucción 0.0278
+época 5 · pérdida de reconstrucción 0.0238
+época 6 · pérdida de reconstrucción 0.0206
+época 7 · pérdida de reconstrucción 0.0181
+época 8 · pérdida de reconstrucción 0.0162
+época 9 · pérdida de reconstrucción 0.0148
+época 10 · pérdida de reconstrucción 0.0138
+época 11 · pérdida de reconstrucción 0.0131
+época 12 · pérdida de reconstrucción 0.0124
+época 13 · pérdida de reconstrucción 0.0119
+época 14 · pérdida de reconstrucción 0.0114
+época 15 · pérdida de reconstrucción 0.0111</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la pérdida media por píxel baja de 0.0850 en la primera época a 0.0111 en la última, y todavía no se ha estancado: con más épocas seguiría bajando un poco.</p>
+    </div>
+    <div class="bloque-py" data-bloque="5" data-titulo="Reconstrucciones: autocodificador frente a PCA">
+      <p>Reconstruimos 2 000 imágenes de prueba, que la red no ha visto, con el autocodificador y con un PCA de 32 componentes (<code>PCA.inverse_transform</code> devuelve los datos al espacio original, según la documentación de scikit-learn). Arriba, el original; en medio, el autocodificador; abajo, el PCA.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import matplotlib.pyplot as plt
+from sklearn.decomposition import PCA
+
+pca = PCA(n_components=32).fit(x_np)                    # PCA con el mismo tamaño de resumen
+rec_pca = pca.inverse_transform(pca.transform(xp_np))   # forma: (2000, 784)
+ac.eval()
+with torch.no_grad():
+    rec_ac = ac(x_pru).numpy()                          # forma: (2000, 784)
+print(f'error en prueba con 32 números · autocodificador {((rec_ac - xp_np) ** 2).mean():.4f} · PCA {((rec_pca - xp_np) ** 2).mean():.4f}')
+
+fig, ejes = plt.subplots(3, 8, figsize=(8, 3.3))
+for j in range(8):
+    for i, (img, nombre) in enumerate([(xp_np, 'original'), (rec_ac, 'autocod.'), (rec_pca, 'PCA')]):
+        ejes[i, j].imshow(img[j].reshape(28, 28), cmap='gray_r', vmin=0, vmax=1)
+        ejes[i, j].axis('off')
+        if j == 0:
+            ejes[i, j].text(-4, 14, nombre, ha='right', va='center', fontsize=9)
+plt.suptitle('784 números comprimidos a 32 y reconstruidos')
+plt.show()</code></pre>
+<pre class="salida">error en prueba con 32 números · autocodificador 0.0111 · PCA 0.0168</pre>
+<figure class="salida-fig"><img src="../img/3-3-1-b5-1.png" alt="Gráfica que produce el bloque 5: Reconstrucciones: autocodificador frente a PCA" width="880" height="363" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> con 32 números, el autocodificador tiene un error de 0.0111 y el PCA de 0.0168. En la figura los dos reconocen el dígito, pero el PCA deja una «niebla» gris alrededor de los trazos y el autocodificador los dibuja más limpios, aunque algo más borrosos que el original. El cuarto dígito, un 7 escrito de forma poco habitual, sale mal en los dos: lo raro se comprime peor, una idea que aprovecharemos en <a href="3-3-2.html">ia-3.3.2</a> para detectar anomalías.</p>
+    </div>
+    <div class="bloque-py" data-bloque="6" data-titulo="¿Cuánto se puede estrechar el cuello?">
+      <p>Entrenamos dos autocodificadores más, con cuellos de 2 y de 8, y medimos todos contra un PCA del mismo tamaño.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>resultados = []
+for d in [2, 8, 32]:
+    if d == 32:
+        modelo = ac                                     # ya entrenado en el bloque 4
+    else:
+        torch.manual_seed(0)
+        modelo = Autocodificador(d)
+        entrenar(modelo, x_ent)
+    modelo.eval()
+    with torch.no_grad():
+        e_ac = ((modelo(x_pru).numpy() - xp_np) ** 2).mean()
+    p = PCA(n_components=d).fit(x_np)
+    e_pca = ((p.inverse_transform(p.transform(xp_np)) - xp_np) ** 2).mean()
+    resultados.append((d, e_ac, e_pca))
+    if d == 2:
+        ac2 = modelo                                    # lo guardamos para dibujar su espacio latente
+    print(f'cuello de {d:2d} · autocodificador {e_ac:.4f} · PCA {e_pca:.4f} · compresión {784 / d:.0f} a 1')</code></pre>
+<pre class="salida">cuello de  2 · autocodificador 0.0471 · PCA 0.0557 · compresión 392 a 1
+cuello de  8 · autocodificador 0.0237 · PCA 0.0375 · compresión 98 a 1
+cuello de 32 · autocodificador 0.0111 · PCA 0.0168 · compresión 24 a 1</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> cuanto más estrecho el cuello, mayor el error, en los dos métodos. El autocodificador gana en los tres tamaños, y la ventaja relativa es mayor con 8 números (0.0237 frente a 0.0375) que con 32 (0.0111 frente a 0.0168). Con solo 2 números el error se cuadruplica respecto a 32: apenas cabe más que «qué dígito es, más o menos».</p>
+    </div>
+    <div class="bloque-py" data-bloque="7" data-titulo="El espacio latente en 2D, coloreado por dígito">
+      <p>Codificamos las imágenes de prueba con el autocodificador de cuello 2 y con un PCA de 2 componentes, y dibujamos cada imagen como un punto coloreado por su dígito. El número grande marca el centro (la mediana) de cada dígito.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>with torch.no_grad():
+    z_ac = ac2.codificador(x_pru).numpy()               # forma: (2000, 2)
+z_pca = PCA(n_components=2).fit(x_np).transform(xp_np)  # forma: (2000, 2)
+
+fig, ejes = plt.subplots(1, 2, figsize=(10, 4.6))
+for eje, z, titulo in [(ejes[0], z_pca, 'PCA (lineal)'), (ejes[1], z_ac, 'autocodificador')]:
+    puntos = eje.scatter(z[:, 0], z[:, 1], c=yp_np, cmap='tab10', s=5)
+    for dig in range(10):                               # el número de cada dígito en su centro
+        cx, cy = np.median(z[yp_np == dig], axis=0)
+        eje.text(cx, cy, str(dig), fontsize=13, weight='bold', ha='center', va='center')
+    eje.set_title(titulo)
+    eje.set_xlabel('$z_1$')
+    eje.set_ylabel('$z_2$')
+plt.colorbar(puntos, ax=ejes, ticks=range(10), label='dígito (no se usó al entrenar)')
+plt.show()</code></pre>
+<figure class="salida-fig"><img src="../img/3-3-1-b7-1.png" alt="Gráfica que produce el bloque 7: El espacio latente en 2D, coloreado por dígito" width="1100" height="506" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> en los dos mapas aparecen grupos, aunque nadie le dijo a ninguno de los métodos qué dígito era cada imagen. En el del PCA, el 1 y el 0 quedan a los lados, pero el centro es una mezcla de casi todos los demás. El autocodificador aparta el 0 abajo a la izquierda y lleva el 4, el 7 y el 9 a una zona propia arriba a la derecha; dentro de esa zona los tres siguen mezclados, igual que el 3, el 5 y el 8 en la suya, porque se escriben de forma parecida.</p>
+    </div>
+    <div class="bloque-py" data-bloque="8" data-titulo="¿Qué tan separados quedan? Un vecino lo dice">
+      <p>Para pasar de la impresión visual a un número, clasificamos cada imagen de prueba con sus 5 vecinos más próximos en el mapa de 2 números.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>from sklearn.neighbors import KNeighborsClassifier
+
+with torch.no_grad():
+    z_ac_ent = ac2.codificador(x_ent).numpy()           # forma: (10000, 2)
+pca2 = PCA(n_components=2).fit(x_np)
+for nombre, ze, zp in [('PCA', pca2.transform(x_np), z_pca), ('autocodificador', z_ac_ent, z_ac)]:
+    knn = KNeighborsClassifier(n_neighbors=5).fit(ze, y_np)
+    print(f'acierto de 5 vecinos con solo 2 números ({nombre}): {knn.score(zp, yp_np):.3f}')</code></pre>
+<pre class="salida">acierto de 5 vecinos con solo 2 números (PCA): 0.419
+acierto de 5 vecinos con solo 2 números (autocodificador): 0.532</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> con el mapa del autocodificador acierta 0.532 de las veces y con el del PCA, 0.419; al azar sería 0.1. Dos números aprendidos sin etiquetas guardan bastante información sobre el dígito, y más la versión no lineal.</p>
+    </div>
+    <div class="caja aplicacion"><div class="caja-titulo">Cambia esto y observa</div><ul>
+      <li>En el bloque 4, entrena con <code>epocas=5</code> en vez de 15: la pérdida de la última época es la de la quinta línea de la salida del bloque 4, 0.0238, más del doble que con 15.</li>
+      <li>En el bloque 3, quita las dos <code>nn.ReLU()</code> y vuelve a entrenar con cuello 32: el error en prueba sale 0.0105, todavía por debajo del PCA (0.0168). La sigmoide final basta para que la red no sea lineal: obliga a los píxeles a quedarse entre 0 y 1, mientras que el PCA puede devolver valores negativos o mayores que 1.</li>
+      <li>En el bloque 6, añade <code>16</code> a la lista <code>[2, 8, 32]</code>: su error en prueba sale 0.0157, entre el de 8 y el de 32.</li>
+          </ul></div>
+  </section>
+
+  <section class="etapa" id="laboratorio" data-corto="Laboratorio"><h2>Laboratorio interactivo</h2>
+    <p>Este laboratorio reproduce el bloque 2: un autocodificador lineal que resume puntos de 2 números en 1. Los puntos se generan en el navegador con <code>Num.rng</code>, así que no son los mismos que los de Python, aunque siguen la misma receta (una recta de pendiente 1/2 con ruido).</p>
+    <div class="lab" id="lab-cuello">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 1</span><span class="lab-titulo">Elige la dirección del código y mira el error</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-cuello-lienzo"></div><div class="lab-panel" id="lab-cuello-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> cada punto azul se codifica como un solo número (su posición a lo largo de la recta roja) y se reconstruye en el punto naranja; el segmento gris es lo que se pierde.</p><ul>
+        <li>Gira la recta con el deslizador: ¿con qué ángulo es mínimo el error? Pulsa «Dirección del PCA» y compara.</li>
+        <li>Gira la recta 90° desde ese mínimo: el error se dispara, porque guardas justo la dirección en la que los datos apenas cambian.</li>
+        <li>Sube el ruido: incluso con la mejor dirección, el error mínimo crece. Esa parte no cabe en un solo número.</li>
+        <li>Mira la lectura «varianza conservada»: es la fracción de la información que sobrevive al cuello.</li>
+      </ul></div>
+    </div>
+  </section>
+
+  <section class="etapa" id="ejemplos" data-corto="Ejemplos"><h2>Ejemplos resueltos</h2>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 1 <span class="nombre">Directo: contar lo que se guarda</span></span></div>
+      <div class="enunciado"><p>Quieres guardar 10 000 dígitos de 784 píxeles. ¿Cuántos números ocupan las imágenes y cuántos sus códigos de 32? ¿Qué más hay que guardar para poder recuperar las imágenes?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> Multiplicar imágenes por números por imagen.</p></div>
+        <div class="paso"><p>Imágenes: $10\,000 \times 784 = 7\,840\,000$ números. Códigos: $10\,000 \times 32 = 320\,000$.</p></div>
+        <div class="paso"><p>Para recuperar las imágenes hace falta el decodificador: sus capas 32→256 y 256→784 tienen $32 \cdot 256 + 256 + 256 \cdot 784 + 784 = 209\,936$ parámetros. En total, $529\,936$ números, unas 15 veces menos que las imágenes, a cambio de reconstrucciones algo borrosas. <span class="resultado">$320\,000$ números de código $+$ $209\,936$ del decodificador</span></p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 2 <span class="nombre">Aplicado: ¿qué reconstrucción es mejor?</span></span></div>
+      <div class="enunciado"><p>Una imagen de 3 píxeles vale $(0.2, 0.6, 0.9)$. Un autocodificador la reconstruye como $(0.3, 0.5, 0.9)$ y un PCA como $(0.2, 0.3, 0.9)$. ¿Cuál tiene menor pérdida?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Autocodificador.</strong> Diferencias $-0.1, 0.1, 0$; cuadrados $0.01, 0.01, 0$; media $0.02/3 \approx 0.00667$.</p></div>
+        <div class="paso"><p><strong>PCA.</strong> Diferencias $0, 0.3, 0$; cuadrados $0, 0.09, 0$; media $0.09/3 = 0.03$.</p></div>
+        <div class="paso"><p>El ECM castiga mucho un error grande en un píxel (por el cuadrado), más que dos errores pequeños repartidos. <span class="resultado">Gana el autocodificador: $0.00667$ frente a $0.03$</span></p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 3 <span class="nombre">Al límite: un cuello más ancho que la entrada</span></span></div>
+      <div class="enunciado"><p>Un compañero propone un «autocodificador» 784 → 1000 → 784 y presume de que su pérdida es casi 0. ¿Ha aprendido un buen resumen?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> ¿Qué le obliga a la red a buscar regularidades?</p></div>
+        <div class="paso"><p>Solo el cuello estrecho. Con 1000 neuronas en medio cabe una copia de los 784 píxeles, y la red puede aprender algo muy parecido a la función identidad: devolver lo que entra. Su pérdida es baja, pero el «código» es más largo que la imagen.</p></div>
+        <div class="paso"><p>Una pérdida baja no basta: hay que mirar también cuánto se ha comprimido. Wikipedia menciona que los autocodificadores sobrecompletos pueden aprender cosas útiles, pero solo si se les impone otra restricción (por ejemplo, que pocas neuronas estén activas a la vez). <span class="resultado">No: sin cuello estrecho ni otra restricción, puede limitarse a copiar</span></p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="etapa" id="errores" data-corto="Errores"><h2>Errores frecuentes y cómo depurarlos</h2>
+    <div class="bloque-py" data-bloque="9" data-titulo="Dos errores típicos">
+      <p>Dos errores de formas que aparecen al usar un autocodificador. Los capturamos con <code>try/except</code> para imprimir el mensaje.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>imagenes = torch.from_numpy(datos['x_prueba'][:4].astype(np.float32) / 255)   # forma: (4, 28, 28)
+try:
+    ac(imagenes)                                        # sin aplanar a 784
+except RuntimeError as error:
+    print('RuntimeError:', error)
+try:
+    ac.decodificador(torch.zeros(4, 2))                 # un código de 2 números en un decodificador de 32
+except RuntimeError as error:
+    print('RuntimeError:', error)</code></pre>
+<pre class="salida">RuntimeError: mat1 and mat2 shapes cannot be multiplied (112x28 and 784x256)
+RuntimeError: mat1 and mat2 shapes cannot be multiplied (4x2 and 32x256)</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> en el primero, las imágenes llegan como (4, 28, 28) y la capa lineal ve 112 filas de 28 números («112x28») en lugar de 4 filas de 784. En el segundo, el decodificador espera códigos de 32 números y recibe códigos de 2 («4x2 and 32x256»).</p>
+    </div>
+    <div class="tabla-scroll"><table class="tabla-datos tabla-errores"><thead><tr><th>Síntoma</th><th>Causa probable</th><th>Cómo comprobarlo</th><th>Arreglo</th></tr></thead><tbody>
+      <tr><td><code>mat1 and mat2 shapes cannot be multiplied (112x28 and 784x256)</code></td><td>Imágenes sin aplanar</td><td><code>print(x.shape)</code> antes de llamar al modelo</td><td><code>x.reshape(-1, 784)</code></td></tr>
+      <tr><td>Código de tamaño equivocado en el decodificador</td><td>Se mezclan modelos con cuellos distintos</td><td><code>print(modelo.decodificador[0])</code> muestra <code>in_features</code></td><td>Usa el codificador y el decodificador del mismo modelo</td></tr>
+      <tr><td>La pérdida se queda clavada en miles (con nuestro modelo, unos 7254 época tras época)</td><td>Píxeles de 0 a 255 en lugar de 0 a 1, con una sigmoide a la salida que nunca llega a 255</td><td><code>print(x.max())</code></td><td>Divide entre 255 al cargar</td></tr>
+      <tr><td>Pérdida casi 0 desde el principio</td><td>El cuello es tan ancho como la entrada y la red copia</td><td>Mira <code>d_latente</code> frente a 784</td><td>Estrecha el cuello</td></tr>
+      <tr><td><code>The size of tensor a (784) must match the size of tensor b (28)</code> en la pérdida, precedido de un aviso <code>Using a target size ... that is different to the input size</code></td><td>Se compara la salida (784) con la imagen sin aplanar (28×28)</td><td><code>print(modelo(x).shape, x.shape)</code></td><td>Compara siempre tensores con la misma forma</td></tr>
+    </tbody></table></div>
+  </section>
+
+  <section class="etapa" id="ejercicios" data-corto="Ejercicios"><h2>Ejercicios</h2>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 1</span><span class="nivel nivel-1">básico</span></div>
+      <p>¿Cuántas veces menos números ocupa el código de un autocodificador con cuello de 16 que la imagen de 784 píxeles?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Divide.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="49" data-tol="0.001" data-etiqueta="factor $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$784 / 16 = 49$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 2</span><span class="nivel nivel-1">básico</span></div>
+      <p>Una imagen de 4 píxeles es $(1, 0, 0, 1)$ y su reconstrucción $(0.9, 0.1, 0.2, 0.8)$. Calcula la pérdida de reconstrucción (ECM).</p>
+      <details class="pista"><summary>Pista</summary><div><p>Diferencias: $0.1, -0.1, -0.2, 0.2$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="0.025" data-tol="0.001" data-etiqueta="$L=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>Cuadrados $0.01, 0.01, 0.04, 0.04$; suma $0.10$; media $0.10/4 = 0.025$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 3</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>¿Cuántos parámetros tiene un autocodificador 784 → 128 → 16 → 128 → 784 con capas <code>nn.Linear</code> (pesos y sesgos)?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Una capa de $a$ entradas y $b$ salidas tiene $a \cdot b + b$ parámetros. Hay cuatro capas.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="205856" data-tol="0.0001" data-etiqueta="parámetros $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$784\cdot128+128 = 100\,480$; $128\cdot16+16 = 2\,064$; $16\cdot128+128 = 2\,176$; $128\cdot784+784 = 101\,136$. Total: $205\,856$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 4</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Con el modelo <code>ac</code> del bloque 3 (cuello de 32), ¿cuál es el segundo número de la forma que imprime <code>print(ac.codificador(x_ent[:5]).shape)</code>?</p>
+      <details class="pista"><summary>Pista</summary><div><p>La forma es (imágenes, números del código).</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="32" data-tol="0.001" data-etiqueta="segundo número $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>Imprime <code>torch.Size([5, 32])</code>: 5 imágenes, 32 números cada una.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 5</span><span class="nivel nivel-3">avanzado</span></div>
+      <p>Un autocodificador lineal resume puntos 2D con la dirección $\vb{u} = (0.8, 0.6)$: código $z = \vb{u}\cdot\vb{p}$, reconstrucción $z\,\vb{u}$. ¿Cuál es el error cuadrático (la suma de los dos cuadrados, sin dividir) al reconstruir el punto $(1, 2)$?</p>
+      <details class="pista"><summary>Pista 1</summary><div><p>$z = 0.8 + 1.2 = 2$; la reconstrucción es $(1.6, 1.2)$.</p></div></details>
+      <details class="pista"><summary>Pista 2</summary><div><p>Diferencias: $1 - 1.6$ y $2 - 1.2$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="1" data-tol="0.001" data-etiqueta="error $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$(-0.6)^2 + 0.8^2 = 0.36 + 0.64 = 1$. Es el cuadrado de la distancia del punto a la recta.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 6</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Completa la línea de la pérdida en el bucle de entrenamiento de un autocodificador, donde <code>xb</code> es un lote de imágenes: <code>perdida = perdida_fn(modelo(xb), ___)</code>. Escribe lo que va en el hueco.</p>
+      <details class="pista"><summary>Pista</summary><div><p>¿Cuál es la «respuesta correcta» para un autocodificador?</p></div></details>
+      <div class="comprobar" data-tipo="texto" data-respuesta="xb" data-aceptar="xb|xb.clone()" data-etiqueta="hueco:"></div>
+      <details class="solucion"><summary>Solución</summary><div><p><code>xb</code>: la propia entrada. Por eso no hacen falta etiquetas.</p></div></details>
+    </div>
+  </section>
+
+  <section class="etapa" id="evaluacion" data-corto="Cuestionario"><h2>Cuestionario</h2>
+    <p>Con un 70 % la clase queda aprobada.</p>
+    <div class="quiz" data-quiz="ia-3.3.1"></div>
+  </section>
+
+  <section id="resumen"><h2>Resumen y siguiente paso</h2>
+    <ul>
+      <li>Un autocodificador es un codificador, un cuello estrecho y un decodificador, entrenados juntos para devolver la entrada.</li>
+      <li>Su pérdida compara la salida con la propia entrada: no necesita etiquetas.</li>
+      <li>El cuello obliga a la red a guardar lo esencial; si es demasiado ancho, la red puede limitarse a copiar.</li>
+      <li>Un autocodificador lineal redescubre el PCA; con activaciones no lineales reconstruye mejor con el mismo tamaño de código.</li>
+      <li>Con un cuello de 2 se dibuja el espacio latente, donde los dígitos se agrupan solos.</li>
+    </ul>
+    <div class="caja definicion"><div class="caja-titulo">Chuleta</div>
+      <p>$\hat{\vb{x}} = g(f(\vb{x}))$ · $L = \frac{1}{n}\sum (x_i - \hat{x}_i)^2$</p>
+      <p><code>codificador = nn.Sequential(nn.Linear(784, 256), nn.ReLU(), nn.Linear(256, d))</code><br>
+      <code>decodificador = nn.Sequential(nn.Linear(d, 256), nn.ReLU(), nn.Linear(256, 784), nn.Sigmoid())</code><br>
+      <code>perdida = nn.MSELoss()(modelo(xb), xb)</code> · <code>z = modelo.codificador(x)</code></p></div>
+    <p><strong>Volvemos al problema inicial:</strong> con 32 números por imagen, el autocodificador reconstruye los dígitos de prueba con un error de 0.0111 por píxel, frente a 0.0168 del PCA. Con solo 2 números el error sube a 0.0471, pero el mapa resultante agrupa los dígitos lo bastante bien como para acertar 0.532 de las veces con 5 vecinos, sin haber visto nunca una etiqueta.</p>
+    <p><strong>Qué viene después:</strong> en <a href="3-3-2.html">ia-3.3.2</a> usarás autocodificadores para quitar ruido, detectar imágenes raras y transformar un 3 en un 8 paseando por el espacio latente. Allí verás también sus huecos, que resolverá el autocodificador variacional de <a href="3-3-3.html">ia-3.3.3</a>.</p>
+  </section>
+
+  <section id="fuentes"><h2>Fuentes</h2>
+    <ul class="referencias">
+      <li><a href="https://es.wikipedia.org/wiki/Autocodificador" target="_blank" rel="noopener">Wikipedia: Autocodificador</a> — definición, codificador y decodificador, pérdida de reconstrucción, riesgo de aprender la identidad, relación con el PCA, Kramer (1991) y Hinton y Salakhutdinov (2006).</li>
+      <li><a href="https://es.wikipedia.org/wiki/Base_de_datos_MNIST" target="_blank" rel="noopener">Wikipedia: Base de datos MNIST</a> — autores, origen en el NIST, número y tamaño de las imágenes.</li>
+      <li><a href="https://scikit-learn.org/stable/modules/generated/sklearn.decomposition.PCA.html" target="_blank" rel="noopener">Documentación de scikit-learn: PCA</a> — <code>n_components</code>, <code>transform</code> e <code>inverse_transform</code>.</li>
+      <li><a href="https://docs.pytorch.org/docs/2.15/generated/torch.nn.MSELoss.html" target="_blank" rel="noopener">Documentación de PyTorch: nn.MSELoss</a> — fórmula del error cuadrático medio y reducción por defecto (la media).</li>
+    </ul>
+  </section>
+</article>
+</main>
+<script>
+Curso.alCargar(function () {
+  'use strict';
+
+  (function () { // figura: el reloj de arena
+    const capas = [[784, 0.5], [256, 2.2], [32, 3.9], [256, 5.6], [784, 7.3]];
+    const p = new Viz.Plot2D('#fig-reloj', { xmin: -0.3, xmax: 8.1, ymin: -2.6, ymax: 2.6, height: 240, axes: false, grid: false });
+    p.draw = function (q) {
+      const alto = function (n) { return 0.35 + 1.9 * Math.sqrt(n / 784); };
+      for (let i = 0; i < capas.length - 1; i++) {
+        const a = capas[i], b = capas[i + 1], ha = alto(a[0]), hb = alto(b[0]);
+        q.polygon([[a[1] + 0.3, ha], [b[1] - 0.3, hb], [b[1] - 0.3, -hb], [a[1] + 0.3, -ha]], { color: i < 2 ? 'azul' : 'naranja', fill: i < 2 ? 'azul' : 'naranja', fillAlpha: 0.12, width: 1 });
+      }
+      capas.forEach(function (c, i) {
+        const h = alto(c[0]);
+        q.rect(c[1] - 0.3, -h, 0.6, 2 * h, { color: i === 2 ? 'rojo' : 'texto', fill: i === 2 ? 'rojo' : 'gris', fillAlpha: 0.2, width: 1.5 });
+        q.text(String(c[0]), c[1], 0, { size: 12, bold: true, align: 'center' });
+      });
+      q.text('entrada x', 0.5, -2.45, { size: 11, align: 'center' });
+      q.text('codificador f', 2.2, 2.4, { size: 11, align: 'center', color: 'azul' });
+      q.text('código z', 3.9, -2.45, { size: 11, align: 'center', color: 'rojo' });
+      q.text('decodificador g', 5.6, 2.4, { size: 11, align: 'center', color: 'naranja' });
+      q.text('reconstrucción x̂', 7.3, -2.45, { size: 11, align: 'center' });
+    };
+  })();
+
+  (function () { // Lab 1: autocodificador lineal 2 -> 1 -> 2
+    let angulo = 0, ruido = 0.3, P = [];
+    const p = new Viz.Plot2D('#lab-cuello-lienzo', { xmin: -6, xmax: 6, ymin: -4.5, ymax: 4.5, height: 340, equal: true, xlabel: 'p₁', ylabel: 'p₂' });
+    const panel = Viz.panel('#lab-cuello-panel');
+    const sAng = panel.slider({ label: 'ángulo de la recta (°)', min: -90, max: 90, step: 1, value: 0, onInput: function (v) { angulo = v; pintar(); } });
+    panel.slider({ label: 'ruido', min: 0, max: 1.5, step: 0.05, value: ruido, onInput: function (v) { ruido = v; generar(); pintar(); } });
+    panel.buttons([{ label: 'Dirección del PCA', primary: true, onClick: function () { angulo = Math.round(anguloPCA() * 10) / 10; sAng.set(angulo); pintar(); } }]);
+    const lec = panel.readouts([['e', 'Error medio (ECM)'], ['m', 'Error mínimo (PCA)'], ['a', 'Ángulo del PCA'], ['v', 'Varianza conservada']]);
+    function generar() {
+      const r = Num.rng(7); P = [];
+      for (let i = 0; i < 120; i++) { const t = r.gauss(); P.push([2 * t + ruido * r.gauss(), t + ruido * r.gauss()]); }
+      const mx = Num.mean(P.map(function (a) { return a[0]; })), my = Num.mean(P.map(function (a) { return a[1]; }));
+      P = P.map(function (a) { return [a[0] - mx, a[1] - my]; });
+    }
+    function error(ang) {
+      const u = [Math.cos(ang * Math.PI / 180), Math.sin(ang * Math.PI / 180)];
+      let s = 0;
+      P.forEach(function (a) { const z = a[0] * u[0] + a[1] * u[1]; s += (a[0] - z * u[0]) ** 2 + (a[1] - z * u[1]) ** 2; });
+      return s / (2 * P.length);                // media por número, como nn.MSELoss
+    }
+    function anguloPCA() {
+      let sxx = 0, syy = 0, sxy = 0;
+      P.forEach(function (a) { sxx += a[0] * a[0]; syy += a[1] * a[1]; sxy += a[0] * a[1]; });
+      return 0.5 * Math.atan2(2 * sxy, sxx - syy) * 180 / Math.PI;
+    }
+    function total() { let s = 0; P.forEach(function (a) { s += a[0] * a[0] + a[1] * a[1]; }); return s / (2 * P.length); }
+    function pintar() {
+      const e = error(angulo), em = error(anguloPCA());
+      lec.set('e', Curso.fmt(e, 4));
+      lec.set('m', Curso.fmt(em, 4));
+      lec.set('a', Curso.fmt(anguloPCA(), 4) + '°');
+      lec.set('v', Curso.fmt(100 * (1 - e / total()), 3) + ' %');
+      p.redraw();
+    }
+    p.draw = function (q) {
+      const u = [Math.cos(angulo * Math.PI / 180), Math.sin(angulo * Math.PI / 180)];
+      q.line(-8 * u[0], -8 * u[1], 8 * u[0], 8 * u[1], { color: 'rojo', width: 2 });
+      P.forEach(function (a) {
+        const z = a[0] * u[0] + a[1] * u[1];
+        q.line(a[0], a[1], z * u[0], z * u[1], { color: 'gris', width: 1 });
+      });
+      P.forEach(function (a) {
+        const z = a[0] * u[0] + a[1] * u[1];
+        q.point(z * u[0], z * u[1], { r: 2.5, color: 'naranja' });
+        q.point(a[0], a[1], { r: 3, color: 'azul' });
+      });
+    };
+    generar(); pintar();
+  })();
+});
+</script>
+</body>
+</html>

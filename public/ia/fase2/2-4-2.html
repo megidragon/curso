@@ -1,0 +1,648 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ia-2.4.2 Modelos, datos y el bucle de entrenamiento · Redes neuronales e IA</title>
+<link rel="stylesheet" href="../../assets/css/curso.css">
+<script src="../../assets/js/cursos/ia-data.js"></script>
+<script src="../../assets/js/core.js"></script>
+<script src="../../assets/js/num.js"></script>
+<script src="../../assets/js/viz.js"></script>
+<script src="../../assets/js/quiz.js"></script>
+<script src="../../assets/quiz/ia/2-4-2.js"></script>
+</head>
+<body data-id="ia-2.4.2" data-root="../..">
+<main class="contenido">
+<article class="ancho leccion">
+  <header class="leccion-cabecera">
+    <h1>Modelos, datos y el bucle de entrenamiento</h1>
+    <p class="subtitulo">En una frase: el esqueleto de cinco líneas con el que se entrena cualquier red en PyTorch, y las piezas que lo rodean.</p>
+    <div class="chips"><span class="chip">⏱ 3 h</span><span class="chip">Nivel: intermedio</span><span class="chip">Necesitas: <a href="2-4-1.html">ia-2.4.1</a> (tensores y <code>backward</code>) y <a href="2-2-4.html">ia-2.2.4</a> (la red de dígitos en NumPy)</span></div>
+  </header>
+  <section class="objetivos"><h2>Al terminar sabrás</h2><ul>
+    <li>Envolver tus datos en un <code>Dataset</code> y servirlos por lotes barajados con un <code>DataLoader</code>.</li>
+    <li>Definir una red como una clase de <code>nn.Module</code> con capas <code>nn.Linear</code> y activaciones.</li>
+    <li>Escribir las cinco líneas del paso de entrenamiento y explicar qué cambia cada una.</li>
+    <li>Escribir un bucle de validación correcto, con <code>model.eval()</code> y <code>torch.no_grad()</code>.</li>
+    <li>Reutilizar una plantilla de entrenamiento y evaluación en cualquier problema de clasificación.</li>
+  </ul></section>
+
+  <section class="etapa" id="para-que" data-corto="¿Para qué?"><h2>¿Para qué sirve?</h2>
+    <p>En <a href="2-2-4.html">ia-2.2.4</a> construiste con NumPy una red 784-128-10 que reconoce dígitos escritos a mano. Tuviste que programar todo: la inicialización, la propagación hacia delante, la softmax con entropía cruzada, la retropropagación capa por capa, la actualización de cada matriz y el reparto de los datos en minilotes. Funcionaba, pero cambiar algo (otra capa, otra activación) obligaba a reescribir derivadas.</p>
+    <p><strong>El problema de esta clase:</strong> reescribir esa misma red en PyTorch, con un esqueleto que sirva para cualquier red del resto del curso, y comprobar que llega al mismo acierto. Para que la comparación sea limpia, entrenaremos también una versión de NumPy en esta misma clase (no usaremos cifras de ia-2.2.4).</p>
+    <p>Los datos son un subconjunto de <strong>MNIST</strong>, la base de datos de dígitos que, según Wikipedia, crearon Yann LeCun, Corinna Cortes y Christopher Burges, con 60 000 imágenes de entrenamiento y 10 000 de prueba de 28×28 píxeles en escala de grises. Nuestro archivo <code>mnist.npz</code> tiene 20 000 de entrenamiento y 4 000 de prueba, las mismas para cada dígito.</p>
+  </section>
+
+  <section class="etapa" id="idea" data-corto="La idea"><h2>La idea, sin fórmulas</h2>
+    <p>Piensa en un restaurante. La <strong>despensa</strong> sabe cuántos ingredientes tiene y te da el que le pidas por su número. Un <strong>camarero</strong> llena bandejas con unos cuantos platos, cada vez en un orden distinto, y las lleva a la cocina. El <strong>cocinero</strong> prepara cada bandeja con su receta. Un <strong>crítico</strong> prueba los platos y pone una nota de lo mal que han salido. Y un <strong>jefe de cocina</strong> lee las notas y ajusta un poco la receta antes de la siguiente bandeja.</p>
+    <p>En PyTorch, cada personaje es una pieza:</p>
+    <ul>
+      <li>La despensa es el <code>Dataset</code>; el camarero, el <code>DataLoader</code>; cada bandeja, un <strong>lote</strong>.</li>
+      <li>El cocinero es el modelo, una clase de <code>nn.Module</code>.</li>
+      <li>El crítico es la función de pérdida, por ejemplo <code>nn.CrossEntropyLoss</code>.</li>
+      <li>El jefe de cocina es el optimizador, por ejemplo <code>torch.optim.SGD</code>.</li>
+    </ul>
+    <figure class="figura"><div id="fig-bucle"></div><figcaption>El paso de entrenamiento: el <code>DataLoader</code> entrega un lote, el modelo produce sus logits, la pérdida los compara con las etiquetas, <code>backward()</code> calcula los gradientes y el optimizador mueve los pesos. Después, otro lote.</figcaption></figure>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Dataset</span></div>
+      <p><strong>Qué es:</strong> un objeto que sabe cuántos ejemplos hay y devuelve el ejemplo número <code>i</code> como una pareja (entrada, etiqueta). <strong>Ejemplo:</strong> <code>datos[0]</code> devuelve la primera imagen y su dígito. <strong>Por qué importa aquí:</strong> separa «dónde están los datos» de «cómo se entrena».</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">DataLoader</span></div>
+      <p><strong>Qué es:</strong> un objeto que recorre un <code>Dataset</code> y lo entrega en lotes, barajado si se le pide. <strong>Ejemplo:</strong> con 18 000 imágenes y lotes de 64 entrega 282 lotes por época. <strong>Por qué importa aquí:</strong> sustituye al bucle de minilotes que escribiste a mano en <a href="../fase1/1-1-2.html">ia-1.1.2</a> e ia-2.2.4.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Logits</span></div>
+      <p><strong>Qué es:</strong> las diez puntuaciones que da la red, una por dígito, antes de pasarlas por la <a href="../fase1/1-2-3.html">softmax</a>. Pueden ser negativas y no suman 1. <strong>Ejemplo:</strong> $(1.2, -0.3, 4.1, \dots)$: gana el tercer dígito, el 2. <strong>Por qué importa aquí:</strong> en PyTorch la red devuelve logits y la pérdida se encarga de la softmax.</p></div>
+    <p><strong>Un ejemplo diminuto, a mano.</strong> Tenemos 18 000 imágenes de entrenamiento y lotes de 64. Como $18\,000 = 281\cdot 64 + 16$, una época son 281 lotes llenos y uno más con las 16 imágenes que sobran: 282 lotes. En cada uno el optimizador da un paso, así que en una época los pesos cambian 282 veces.</p>
+  </section>
+
+  <section class="etapa" id="paso-a-paso" data-corto="Paso a paso"><h2>Paso a paso</h2>
+    <p>No hay fórmulas nuevas. Usaremos la <a href="../fase1/1-2-3.html">softmax</a> y la <a href="../fase1/1-2-2.html">entropía cruzada</a>, que ya tienen ficha, y el descenso de gradiente por minilotes de <a href="../fase1/1-1-2.html">ia-1.1.2</a>.</p>
+
+    <h3 id="s31">3.1 Dataset y TensorDataset</h3>
+    <p>La documentación de <code>torch.utils.data</code> llama <em>de tipo mapa</em> a los conjuntos de datos que implementan dos métodos especiales de Python:</p>
+    <ul>
+      <li><code>__len__(self)</code>: devuelve cuántos ejemplos hay. Python lo llama cuando escribes <code>len(datos)</code>.</li>
+      <li><code>__getitem__(self, i)</code>: devuelve el ejemplo número <code>i</code>. Python lo llama cuando escribes <code>datos[i]</code>.</li>
+    </ul>
+    <p>Basta con crear una clase que herede de <code>Dataset</code> y escribir esos dos métodos. En el bloque 2 lo harás para ver que no hay magia. Cuando los datos ya son tensores, PyTorch trae uno hecho: <code>TensorDataset(x, y)</code> envuelve varios tensores y, según su documentación, cada ejemplo se obtiene indexando todos ellos por la primera dimensión. Por eso todos deben tener el mismo tamaño en esa dimensión.</p>
+    <p><strong>Cálculo a mano.</strong> Con <code>x</code> de forma (18000, 784) e <code>y</code> de forma (18000,), <code>TensorDataset(x, y)[5]</code> devuelve <code>(x[5], y[5])</code>: un tensor de forma (784,) y un número.</p>
+
+    <h3 id="s32">3.2 DataLoader: lotes, barajado y semillas</h3>
+    <p><code>DataLoader(datos, batch_size=64, shuffle=True)</code> recorre el <code>Dataset</code> y apila los ejemplos de cada lote en un solo tensor: 64 imágenes de forma (784,) se convierten en un tensor de forma (64, 784). Según la documentación, sus valores por defecto son:</p>
+    <ul>
+      <li><code>batch_size=1</code>: si no dices nada, entrega los ejemplos de uno en uno.</li>
+      <li><code>shuffle=False</code>: si no lo pides, no baraja. Para entrenar conviene barajar en cada época; para validar da igual.</li>
+      <li><code>drop_last=False</code>: el último lote, aunque sea más pequeño, se entrega.</li>
+      <li><code>generator=None</code>: el azar del barajado. Si le pasas un <code>torch.Generator</code> con semilla, el orden se repite en cada ejecución.</li>
+    </ul>
+    <p>Un <code>DataLoader</code> se recorre con <code>for xb, yb in cargador:</code>. Si solo quieres un lote, <code>next(iter(cargador))</code> te da el primero: <code>iter</code> prepara el recorrido y <code>next</code> pide el siguiente elemento.</p>
+    <p><strong>Cálculo a mano.</strong> Con 2 000 imágenes de validación y lotes de 500, hay $2000/500 = 4$ lotes exactos. Con 18 000 y lotes de 256: $18\,000/256 = 70.3$, así que 70 lotes llenos y uno de $18\,000 - 70\cdot 256 = 80$; en total 71.</p>
+
+    <h3 id="s33">3.3 El modelo: nn.Module y nn.Linear</h3>
+    <p>Un modelo de PyTorch es una clase que hereda de <code>nn.Module</code>. El tutorial «Build the Neural Network» explica el reparto: en <code>__init__</code> se crean las capas y en <code>forward</code> se dice qué se hace con la entrada. Además, <code>nn.Module</code> lleva la cuenta de todos los pesos de las capas que guardes como atributos (<code>self.oculta = …</code>), y te los da con <code>modelo.parameters()</code>.</p>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Clase y herencia</span></div>
+      <p><strong>Qué es:</strong> una clase es un molde para crear objetos con datos y funciones propias (sus métodos). Heredar (<code>class Red(nn.Module)</code>) significa empezar con todo lo que ya sabe hacer el molde padre. <strong>Ejemplo:</strong> <code>Red</code> hereda de <code>nn.Module</code> la capacidad de listar sus pesos o de moverse a la GPU. <strong>Por qué importa aquí:</strong> la primera línea de <code>__init__</code>, <code>super().__init__()</code>, prepara esa parte heredada; sin ella, <code>nn.Module</code> no funciona.</p></div>
+    <p>La capa básica es <code>nn.Linear(entradas, salidas)</code>. Su documentación da la cuenta que hace: $y = x A^{\mathsf T} + b$, donde $A$ es su matriz de pesos, de forma (salidas, entradas), y $b$ su vector de sesgos, de forma (salidas,). Es la capa densa de <a href="2-1-4.html">ia-2.1.4</a>; la única diferencia es que PyTorch guarda la matriz «tumbada» (salidas por entradas) y la traspone al usarla. Por defecto, pesos y sesgos empiezan al azar con una distribución uniforme entre $-\sqrt{k}$ y $\sqrt{k}$, con $k = 1/\text{entradas}$.</p>
+    <p>Para usar el modelo se escribe <code>modelo(x)</code>, no <code>modelo.forward(x)</code>: el tutorial pide expresamente no llamar a <code>forward</code> directamente, porque la llamada normal hace además algunas operaciones de fondo.</p>
+    <p><strong>Cálculo a mano.</strong> La capa oculta tiene $784\cdot 128 = 100\,352$ pesos y 128 sesgos; la de salida, $128\cdot 10 = 1280$ pesos y 10 sesgos. Total: $100\,352 + 128 + 1280 + 10 = 101\,770$ parámetros.</p>
+
+    <h3 id="s34">3.4 La pérdida y el optimizador</h3>
+    <p><strong>La pérdida.</strong> <code>nn.CrossEntropyLoss()</code> junta en una pieza la softmax y la entropía cruzada. Su documentación dice tres cosas importantes:</p>
+    <ul>
+      <li>La entrada deben ser los <strong>logits sin normalizar</strong>: la pérdida aplica por dentro el logaritmo de la softmax. Si pones tú una softmax al final de la red, la aplicarías dos veces.</li>
+      <li>Las etiquetas son los <strong>números de clase</strong> (0 a 9), no codificación <em>one-hot</em>, y deben ser de tipo entero largo (<code>int64</code>, que PyTorch llama <code>Long</code>).</li>
+      <li>Por defecto devuelve la <strong>media</strong> sobre el lote (<code>reduction='mean'</code>).</li>
+    </ul>
+    <p><strong>El optimizador.</strong> <code>torch.optim.SGD(modelo.parameters(), lr=0.1)</code> recibe la lista de pesos que debe mover y la tasa de aprendizaje. Hace el mismo paso que tu código: peso menos tasa por gradiente. Su firma trae <code>lr=0.001</code>, <code>momentum=0</code> y <code>weight_decay=0</code> por defecto. Hay otros optimizadores con la misma forma de uso; el más conocido, <code>torch.optim.Adam</code>, lo estudias en <a href="2-3-1.html">ia-2.3.1</a> y su tasa por defecto es <code>lr=0.001</code>.</p>
+    <p><strong>Cálculo a mano.</strong> Antes de entrenar, la red reparte la probabilidad casi por igual entre los diez dígitos, cerca de $1/10$ cada uno. La entropía cruzada de un ejemplo es entonces $-\ln(1/10) = \ln 10 \approx 2.303$, y el acierto, cerca de una de cada diez. El bloque 6 dará 2.303 y 0.096.</p>
+
+    <h3 id="s35">3.5 Las cinco líneas del paso de entrenamiento</h3>
+    <p>Este es el corazón de todos los programas del resto del curso. Para cada lote <code>xb</code>, <code>yb</code>:</p>
+    <pre class="codigo" data-lenguaje="texto"><code>optimizador.zero_grad()          # 1. vaciar los gradientes del paso anterior
+logits = modelo(xb)              # 2. propagación hacia delante
+perdida = perdida_fn(logits, yb) # 3. ¿cuánto se equivoca en este lote?
+perdida.backward()               # 4. retropropagación: rellena .grad de cada peso
+optimizador.step()               # 5. cada peso, un paso cuesta abajo</code></pre>
+    <ol>
+      <li><code>zero_grad()</code> pone a cero (o a <code>None</code>) el <code>.grad</code> de todos los pesos. En ia-2.4.1 viste que, si no, se acumulan. El tutorial «Optimizing Model Parameters» lo coloca en otro sitio del bucle (después de <code>step</code>); da igual, mientras se vacíe antes del siguiente <code>backward</code>.</li>
+      <li><code>modelo(xb)</code> construye el grafo mientras calcula. Es tu <code>forward</code> de ia-2.2.4.</li>
+      <li>La pérdida es un número suelto: el que vamos a derivar.</li>
+      <li><code>backward()</code> sustituye a toda tu retropropagación de NumPy.</li>
+      <li><code>step()</code> sustituye a tus líneas <code>W -= tasa * dW</code>, para todas las matrices a la vez.</li>
+    </ol>
+    <p><strong>Cálculo a mano.</strong> Un modelo de un solo peso, $\hat y = w\cdot x$, con un ejemplo $x = 2$, $y = 6$, pérdida $(\hat y - y)^2$ y tasa 0.05. Empezando en $w = 0$: la predicción es 0, la pérdida 36, el gradiente $2(0 - 6)\cdot 2 = -24$ y el paso deja $w = 0 + 0.05\cdot 24 = 1.2$. En la segunda vuelta: predicción 2.4, pérdida 12.96, gradiente $-14.4$ y $w = 1.92$. El laboratorio 2 hace estas cuentas botón a botón.</p>
+
+    <h3 id="s36">3.6 El bucle de validación</h3>
+    <p>Para saber si la red aprende de verdad, al final de cada época se mide en datos que no usa para entrenar: la <strong>validación</strong> (en <a href="../fase1/1-1-4.html">ia-1.1.4</a> viste por qué). Ese bucle tiene tres diferencias con el de entrenamiento:</p>
+    <ul>
+      <li><code>modelo.eval()</code> pone el modelo en modo evaluación y <code>modelo.train()</code> lo devuelve al de entrenamiento. Con nuestra red no cambia nada, pero el tutorial lo recomienda siempre, porque capas como la normalización por lotes y el <em>dropout</em> se comportan distinto en cada modo. Lo verás en <a href="2-4-3.html">ia-2.4.3</a>.</li>
+      <li>Todo va dentro de <code>with torch.no_grad():</code>: no vamos a derivar, así que no hace falta grafo.</li>
+      <li>No hay <code>zero_grad</code>, ni <code>backward</code>, ni <code>step</code>: solo se mide.</li>
+    </ul>
+    <p>El acierto se calcula con <code>logits.argmax(dim=1)</code>, que da, para cada fila, la posición del logit mayor: el dígito que elige la red. Y como el último lote puede ser más pequeño, la pérdida media se calcula pesando cada lote por su tamaño.</p>
+    <p><strong>Cálculo a mano.</strong> Dos lotes: uno de 500 con pérdida media 0.2 y otro de 100 con 0.8. La media correcta es $(500\cdot 0.2 + 100\cdot 0.8)/600 = 180/600 = 0.3$, no $(0.2 + 0.8)/2 = 0.5$.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿qué pasa si en el bucle de validación pones <code>optimizador.step()</code>?</summary><div><p>Si no hay <code>backward()</code> dentro de <code>no_grad</code>, los gradientes están vacíos y <code>step</code> no hace nada útil; pero si quedaran gradientes del último lote de entrenamiento, ¡movería los pesos con ellos! En validación solo se mide: nunca se llama al optimizador.</p></div></details>
+  </section>
+
+  <section class="etapa" id="python" data-corto="Python"><h2>Hazlo en Python</h2>
+    <p>El código completo está en <a href="../codigo/2-4-2.py" download>2-4-2.py</a>. Los bloques 6 y 7 forman la <strong>plantilla</strong> que reutilizarás en el resto del curso.</p>
+    <div class="bloque-py" data-bloque="1" data-titulo="Los dígitos, listos para PyTorch">
+      <p>Cargamos <code>mnist.npz</code>, aplanamos cada imagen de 28×28 en un vector de 784, pasamos los píxeles de 0–255 a 0–1 y convertimos a tensores. Reservamos 2 000 imágenes de entrenamiento, al azar, para validar.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import numpy as np
+import torch
+from torch import nn
+
+datos = np.load('mnist.npz')
+x_np = datos['x_entreno'].reshape(-1, 784).astype(np.float32) / 255   # forma: (20000, 784)
+y_np = datos['y_entreno'].astype(np.int64)                            # forma: (20000,)
+xp_np = datos['x_prueba'].reshape(-1, 784).astype(np.float32) / 255   # forma: (4000, 784)
+yp_np = datos['y_prueba'].astype(np.int64)                            # forma: (4000,)
+
+torch.manual_seed(0)
+orden = torch.randperm(20000)                     # barajamos para separar validación
+x_todo, y_todo = torch.from_numpy(x_np), torch.from_numpy(y_np)
+x_val, y_val = x_todo[orden[:2000]], y_todo[orden[:2000]]          # forma: (2000, 784)
+x_ent, y_ent = x_todo[orden[2000:]], y_todo[orden[2000:]]          # forma: (18000, 784)
+x_pru, y_pru = torch.from_numpy(xp_np), torch.from_numpy(yp_np)    # forma: (4000, 784)
+print('entrenamiento:', tuple(x_ent.shape), '· validación:', tuple(x_val.shape), '· prueba:', tuple(x_pru.shape))
+print('tipos:', x_ent.dtype, y_ent.dtype, '· valores de x entre', x_ent.min().item(), 'y', x_ent.max().item())</code></pre>
+<pre class="salida">entrenamiento: (18000, 784) · validación: (2000, 784) · prueba: (4000, 784)
+tipos: torch.float32 torch.int64 · valores de x entre 0.0 y 1.0</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> 18 000 imágenes para aprender, 2 000 para validar y 4 000 de prueba, que no tocaremos hasta el final. Las imágenes son <code>float32</code>, el tipo de los pesos de <code>nn.Linear</code>, y las etiquetas <code>int64</code>, el que pide la pérdida. Hacemos las conversiones de tipo en NumPy (<code>astype</code>) antes de pasar a PyTorch.</p>
+    </div>
+    <div class="bloque-py" data-bloque="2" data-titulo="Un Dataset hecho a mano">
+      <p>Escribimos la despensa con sus dos métodos y la comparamos con <code>TensorDataset</code>.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>from torch.utils.data import Dataset, TensorDataset
+
+class Digitos(Dataset):
+    def __init__(self, x, y):
+        self.x, self.y = x, y                     # guardamos los tensores
+    def __len__(self):
+        return len(self.y)                        # cuántos ejemplos hay
+    def __getitem__(self, i):
+        return self.x[i], self.y[i]               # el ejemplo número i: (imagen, etiqueta)
+
+propio = Digitos(x_ent, y_ent)
+imagen, etiqueta = propio[0]
+print(len(propio), tuple(imagen.shape), etiqueta.item())
+ya_hecho = TensorDataset(x_ent, y_ent)            # lo mismo, sin escribir la clase
+imagen2, etiqueta2 = ya_hecho[0]
+print(len(ya_hecho), tuple(imagen2.shape), etiqueta2.item(), torch.equal(imagen, imagen2))</code></pre>
+<pre class="salida">18000 (784,) 8
+18000 (784,) 8 True</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> las dos dicen que hay 18 000 ejemplos y devuelven lo mismo para el 0: un vector de 784 números y la etiqueta 8. <code>torch.equal</code> confirma que las dos imágenes son idénticas. A partir de aquí usaremos <code>TensorDataset</code>; escribirás tu propio <code>Dataset</code> cuando los datos no quepan en un tensor, por ejemplo imágenes sueltas en disco.</p>
+    </div>
+    <div class="bloque-py" data-bloque="3" data-titulo="El DataLoader sirve lotes">
+      <p>Creamos el cargador de entrenamiento (lotes de 64, barajados con semilla) y el de validación (lotes de 500, sin barajar).</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>from torch.utils.data import DataLoader
+
+g = torch.Generator().manual_seed(1)              # azar propio para barajar, con semilla
+cargador = DataLoader(ya_hecho, batch_size=64, shuffle=True, generator=g)
+cargador_val = DataLoader(TensorDataset(x_val, y_val), batch_size=500)
+print('lotes por época:', len(cargador), '· de validación:', len(cargador_val))
+xb, yb = next(iter(cargador))                     # el primer lote
+print('primer lote:', tuple(xb.shape), tuple(yb.shape))
+print('etiquetas del primer lote:', yb[:12].tolist())
+tamanos = [len(yb) for xb, yb in cargador]
+print('tamaño del último lote:', tamanos[-1], '· ejemplos servidos:', sum(tamanos))</code></pre>
+<pre class="salida">lotes por época: 282 · de validación: 4
+primer lote: (64, 784) (64,)
+etiquetas del primer lote: [4, 9, 2, 8, 1, 9, 7, 4, 5, 3, 2, 8]
+tamaño del último lote: 16 · ejemplos servidos: 18000</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> 282 lotes de entrenamiento y 4 de validación, como calculamos a mano. El primer lote es un tensor de forma (64, 784) con sus 64 etiquetas, mezcladas. El último lote tiene 16 imágenes y, en total, se sirven las 18 000: ninguna se pierde ni se repite.</p>
+    </div>
+    <div class="bloque-py" data-bloque="4" data-titulo="La red como nn.Module">
+      <p>La red de ia-2.2.4: 784 entradas, 128 neuronas ocultas con ReLU (<a href="2-1-3.html">ia-2.1.3</a>) y 10 salidas. <code>torch.relu</code> aplica la ReLU a cada número. Imprimimos el modelo, la forma de cada parámetro y la salida para el primer lote.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>class Red(nn.Module):
+    def __init__(self):
+        super().__init__()                        # prepara la maquinaria de nn.Module
+        self.oculta = nn.Linear(784, 128)         # pesos (128, 784) y sesgos (128,)
+        self.salida = nn.Linear(128, 10)          # pesos (10, 128) y sesgos (10,)
+    def forward(self, x):                         # x: forma (lote, 784)
+        h = torch.relu(self.oculta(x))            # forma: (lote, 128)
+        return self.salida(h)                     # logits, forma: (lote, 10)
+
+torch.manual_seed(2)
+modelo = Red()
+print(modelo)
+for nombre, p in modelo.named_parameters():
+    print(f'{nombre:15s} {tuple(p.shape)}')
+print('parámetros en total:', sum(p.numel() for p in modelo.parameters()))
+print('salida para el primer lote:', tuple(modelo(xb).shape))</code></pre>
+<pre class="salida">Red(
+  (oculta): Linear(in_features=784, out_features=128, bias=True)
+  (salida): Linear(in_features=128, out_features=10, bias=True)
+)
+oculta.weight   (128, 784)
+oculta.bias     (128,)
+salida.weight   (10, 128)
+salida.bias     (10,)
+parámetros en total: 101770
+salida para el primer lote: (64, 10)</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> PyTorch imprime las capas por su nombre. Los pesos de la capa oculta tienen forma (128, 784), «tumbados» como dice la documentación, y hay 101 770 parámetros, como el cálculo a mano. Para un lote de 64 imágenes, la red devuelve una matriz (64, 10): diez logits por imagen.</p>
+    </div>
+    <div class="bloque-py" data-bloque="5" data-titulo="Un paso de entrenamiento, línea a línea">
+      <p>Las cinco líneas, repetidas tres veces con el mismo lote para ver que la pérdida baja.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>perdida_fn = nn.CrossEntropyLoss()                # softmax + entropía cruzada, en una pieza
+optimizador = torch.optim.SGD(modelo.parameters(), lr=0.1)
+for paso in range(3):                             # tres pasos con el mismo lote, para ver el efecto
+    optimizador.zero_grad()                       # 1. borrar los gradientes viejos
+    logits = modelo(xb)                           # 2. propagación hacia delante
+    perdida = perdida_fn(logits, yb)              # 3. comparar con las etiquetas
+    perdida.backward()                            # 4. retropropagación: rellena .grad
+    optimizador.step()                            # 5. mover cada peso cuesta abajo
+    print(f'paso {paso + 1}: pérdida del lote = {perdida.item():.4f}')</code></pre>
+<pre class="salida">paso 1: pérdida del lote = 2.3212
+paso 2: pérdida del lote = 2.2838
+paso 3: pérdida del lote = 2.2503</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la pérdida empieza en 2.3212, cerca de $\ln 10 \approx 2.303$, y baja en cada paso: 2.2838 y 2.2503. Son pasos pequeños con un solo lote, pero ya en la buena dirección. No hemos escrito ninguna derivada.</p>
+    </div>
+    <div class="bloque-py" data-bloque="6" data-titulo="La plantilla: entrenar una época y evaluar">
+      <p>Metemos el paso en una función que recorre todos los lotes de una época, y escribimos la función de evaluación de 3.6. Las probamos con una red sin entrenar.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def entrenar_una_epoca(modelo, cargador, perdida_fn, optimizador):
+    modelo.train()                                # modo entrenamiento
+    total, n = 0.0, 0
+    for xb, yb in cargador:                       # un lote cada vez
+        optimizador.zero_grad()
+        perdida = perdida_fn(modelo(xb), yb)
+        perdida.backward()
+        optimizador.step()
+        total += perdida.item() * len(yb)         # sumamos la pérdida de cada ejemplo
+        n += len(yb)
+    return total / n                              # pérdida media de la época
+
+def evaluar(modelo, cargador, perdida_fn):
+    modelo.eval()                                 # modo evaluación
+    total, aciertos, n = 0.0, 0, 0
+    with torch.no_grad():                         # aquí no se aprende: sin grafo
+        for xb, yb in cargador:
+            logits = modelo(xb)
+            total += perdida_fn(logits, yb).item() * len(yb)
+            aciertos += (logits.argmax(dim=1) == yb).sum().item()
+            n += len(yb)
+    return total / n, aciertos / n                # pérdida media y acierto
+
+print('antes de entrenar, en validación: pérdida %.3f, acierto %.3f' % evaluar(Red(), cargador_val, perdida_fn))</code></pre>
+<pre class="salida">antes de entrenar, en validación: pérdida 2.303, acierto 0.096</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> una red recién creada tiene una pérdida de 2.303 en validación, $\ln 10$, y acierta el 9.6 % de los dígitos: lo que esperábamos de una red que reparte la probabilidad casi a partes iguales. Las dos funciones reciben el modelo, el cargador, la pérdida y el optimizador como argumentos: no dependen de que sean dígitos.</p>
+    </div>
+    <div class="bloque-py" data-bloque="7" data-titulo="El bucle completo">
+      <p>Diez épocas con SGD y tasa 0.1. En cada una entrenamos y validamos.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>torch.manual_seed(2)
+modelo = Red()
+optimizador = torch.optim.SGD(modelo.parameters(), lr=0.1)
+g.manual_seed(1)                                  # el mismo orden de lotes en cada ejecución
+historia = []
+for epoca in range(1, 11):
+    p_ent = entrenar_una_epoca(modelo, cargador, perdida_fn, optimizador)
+    p_val, a_val = evaluar(modelo, cargador_val, perdida_fn)
+    historia.append((p_ent, p_val, a_val))
+    print(f'época {epoca:2d} · pérdida entreno {p_ent:.3f} · pérdida val {p_val:.3f} · acierto val {a_val:.3f}')</code></pre>
+<pre class="salida">época  1 · pérdida entreno 0.756 · pérdida val 0.379 · acierto val 0.889
+época  2 · pérdida entreno 0.341 · pérdida val 0.379 · acierto val 0.895
+época  3 · pérdida entreno 0.286 · pérdida val 0.264 · acierto val 0.923
+época  4 · pérdida entreno 0.250 · pérdida val 0.237 · acierto val 0.926
+época  5 · pérdida entreno 0.220 · pérdida val 0.223 · acierto val 0.932
+época  6 · pérdida entreno 0.197 · pérdida val 0.194 · acierto val 0.941
+época  7 · pérdida entreno 0.176 · pérdida val 0.186 · acierto val 0.942
+época  8 · pérdida entreno 0.160 · pérdida val 0.167 · acierto val 0.950
+época  9 · pérdida entreno 0.145 · pérdida val 0.161 · acierto val 0.951
+época 10 · pérdida entreno 0.133 · pérdida val 0.200 · acierto val 0.934</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> tras la primera época ya acierta el 88.9 % en validación. El acierto sube hasta 0.951 en la época 9 y baja a 0.934 en la 10, mientras la pérdida de entrenamiento sigue bajando (0.133). Ese bache es ruido del descenso por minilotes con una tasa algo grande: un lote desafortunado al final de la época mueve los pesos hacia un sitio peor. Por eso se mira la curva entera y no solo la última época.</p>
+    </div>
+    <div class="bloque-py" data-bloque="8" data-titulo="Las curvas de aprendizaje">
+      <p>Dibujamos la pérdida de entrenamiento y la de validación por época.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import matplotlib.pyplot as plt
+
+epocas = range(1, 11)
+plt.plot(epocas, [h[0] for h in historia], 'o-', label='entrenamiento')
+plt.plot(epocas, [h[1] for h in historia], 's-', label='validación')
+plt.xlabel('época')
+plt.ylabel('pérdida (entropía cruzada)')
+plt.legend()
+plt.title('Red 784-128-10 en PyTorch')
+plt.show()</code></pre>
+<figure class="salida-fig"><img src="../img/2-4-2-b8-1.png" alt="Gráfica que produce el bloque 8: Las curvas de aprendizaje" width="704" height="528" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> las dos curvas bajan juntas, sin que la de validación se separe hacia arriba: no hay sobreajuste visible en diez épocas. El salto de la época 10 en validación es el bache del bloque anterior. En <a href="2-3-5.html">ia-2.3.5</a> aprendes a leer estas curvas a fondo.</p>
+    </div>
+    <div class="bloque-py" data-bloque="9" data-titulo="El examen final y la red de NumPy como referencia">
+      <p>Medimos la red en las 4 000 imágenes de prueba. Después entrenamos, con los mismos datos, las mismas diez épocas, lotes de 64 y tasa 0.1, una red de NumPy: la de ia-2.2.4, resumida en una función. La retropropagación es la que conoces: el gradiente de softmax con entropía cruzada es «probabilidad menos <em>one-hot</em>», dividido entre el tamaño del lote.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>cargador_pru = DataLoader(TensorDataset(x_pru, y_pru), batch_size=500)
+_, a_torch = evaluar(modelo, cargador_pru, perdida_fn)
+
+def red_numpy(X, Y, epocas=10, tasa=0.1, lote=64):     # la red de ia-2.2.4, resumida
+    rng = np.random.default_rng(0)
+    W1 = rng.normal(0, np.sqrt(2 / 784), (784, 128)); b1 = np.zeros(128)
+    W2 = rng.normal(0, np.sqrt(2 / 128), (128, 10)); b2 = np.zeros(10)
+    for _ in range(epocas):
+        orden = rng.permutation(len(X))
+        for i in range(0, len(X), lote):
+            x, y = X[orden[i:i + lote]], Y[orden[i:i + lote]]
+            z1 = x @ W1 + b1; h = np.maximum(z1, 0); z2 = h @ W2 + b2
+            p = np.exp(z2 - z2.max(axis=1, keepdims=True)); p /= p.sum(axis=1, keepdims=True)
+            p[np.arange(len(y)), y] -= 1; d2 = p / len(y)          # gradiente de softmax + entropía
+            dh = d2 @ W2.T; dh[z1 &lt;= 0] = 0                        # hacia atrás por la ReLU
+            W2 -= tasa * h.T @ d2; b2 -= tasa * d2.sum(axis=0)
+            W1 -= tasa * x.T @ dh; b1 -= tasa * dh.sum(axis=0)
+    return W1, b1, W2, b2
+
+W1, b1, W2, b2 = red_numpy(x_ent.numpy(), y_ent.numpy())
+pred = (np.maximum(xp_np @ W1 + b1, 0) @ W2 + b2).argmax(axis=1)
+print(f'acierto en prueba · PyTorch: {a_torch:.3f} · NumPy: {(pred == yp_np).mean():.3f}')</code></pre>
+<pre class="salida">acierto en prueba · PyTorch: 0.930 · NumPy: 0.956</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> PyTorch acierta el 93.0 % y NumPy el 95.6 %. No es lo mismo. ¿Hemos hecho algo mal? No: las dos redes no empiezan igual. La de NumPy inicializa los pesos con una normal de desviación $\sqrt{2/\text{entradas}}$ (la inicialización de He, que estudias en <a href="2-3-2.html">ia-2.3.2</a>), y <code>nn.Linear</code> usa por defecto la uniforme de 3.3, cuyos pesos son más pequeños. Con diez épocas, el punto de partida todavía se nota.</p>
+    </div>
+    <div class="bloque-py" data-bloque="10" data-titulo="El mismo punto de partida">
+      <p>Creamos una red de PyTorch y, antes de entrenar, copiamos en ella los pesos iniciales de la de NumPy (traspuestos, porque <code>nn.Linear</code> los guarda al revés). La copia va dentro de <code>torch.no_grad()</code>: es cambiar pesos, no aprender.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>rng = np.random.default_rng(0)                    # los mismos pesos iniciales que red_numpy
+W1_ini = rng.normal(0, np.sqrt(2 / 784), (784, 128))
+W2_ini = rng.normal(0, np.sqrt(2 / 128), (128, 10))
+gemela = Red()
+with torch.no_grad():                             # copiar pesos no es aprender
+    gemela.oculta.weight.copy_(torch.from_numpy(W1_ini.T))   # nn.Linear guarda (salidas, entradas)
+    gemela.salida.weight.copy_(torch.from_numpy(W2_ini.T))
+    gemela.oculta.bias.zero_()
+    gemela.salida.bias.zero_()
+optimizador = torch.optim.SGD(gemela.parameters(), lr=0.1)
+for epoca in range(10):
+    entrenar_una_epoca(gemela, cargador, perdida_fn, optimizador)
+_, a_gemela = evaluar(gemela, cargador_pru, perdida_fn)
+print(f'acierto en prueba · PyTorch con los pesos iniciales de NumPy: {a_gemela:.3f}')</code></pre>
+<pre class="salida">acierto en prueba · PyTorch con los pesos iniciales de NumPy: 0.955</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> 95.5 % frente al 95.6 % de NumPy. La décima que falta se explica porque el orden de los lotes es distinto (cada versión baraja con su propio generador) y porque PyTorch trabaja en <code>float32</code> y NumPy en <code>float64</code>. Es el mismo algoritmo.</p>
+    </div>
+    <p><strong>¿Cuánto código nos ahorramos?</strong> En la función <code>red_numpy</code>, el bucle de cada lote tiene siete líneas (y varias con dos o tres instrucciones separadas por <code>;</code>); cuatro de ellas son derivadas y actualizaciones escritas a mano. En PyTorch esas cuatro se convierten en <code>perdida.backward()</code> y <code>optimizador.step()</code>, y valen igual para cualquier red: si añades una capa, solo cambias <code>__init__</code> y <code>forward</code>. Además, el reparto en lotes lo hace el <code>DataLoader</code>. En proyectos con redes más grandes, esa diferencia es la que hace posible trabajar.</p>
+    <div class="caja aplicacion"><div class="caja-titulo">Cambia esto y observa</div><ul>
+      <li>En el bloque 3, pon <code>batch_size=256</code>: hay 71 lotes por época, como el cálculo de 3.2. Con <code>batch_size=64, drop_last=True</code> hay 281: el lote de 16 se descarta.</li>
+      <li>En el bloque 7, baja la tasa a <code>lr=0.01</code>: tras diez épocas el acierto de validación es 0.900. Con <code>lr=0.5</code> llega a 0.951.</li>
+      <li>En el bloque 7, cambia el optimizador por <code>torch.optim.Adam(modelo.parameters(), lr=1e-3)</code>, sin tocar nada más: el acierto de validación tras diez épocas sube a 0.970. Solo has cambiado una línea; eso es lo que da la plantilla.</li>
+    </ul></div>
+  </section>
+
+  <section class="etapa" id="laboratorio" data-corto="Laboratorio"><h2>Laboratorio interactivo</h2>
+    <div class="lab" id="lab-lotes">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 1</span><span class="lab-titulo">Cómo reparte el DataLoader</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-lotes-lienzo"></div><div class="lab-panel" id="lab-lotes-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> cada columna es un lote y cada casilla, un ejemplo, con su número. El color indica a qué décima parte del conjunto pertenece el ejemplo (los 10 primeros, los 10 siguientes…). El barajado del laboratorio usa <code>Num.rng</code>: su orden no es el del generador de PyTorch, pero las cuentas de lotes sí coinciden.</p><ul>
+        <li>Con 100 ejemplos y lotes de 16: 7 lotes, el último de 4. Marca <code>drop_last</code>: 6 lotes y 96 ejemplos servidos.</li>
+        <li>Sin barajar, cada lote es un trozo seguido: si los datos vinieran ordenados por dígito, un lote tendría solo ceros. Marca <code>shuffle</code> y pulsa «Nueva época»: cada lote mezcla todo el conjunto.</li>
+        <li>Pon lotes de 1: es el valor por defecto de <code>batch_size</code>. Un paso por ejemplo.</li>
+      </ul></div>
+    </div>
+    <div class="lab" id="lab-cinco">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 2</span><span class="lab-titulo">Las cinco líneas, botón a botón</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-cinco-lienzo"></div><div class="lab-panel" id="lab-cinco-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> el modelo de un peso de 3.5, $\hat y = w\cdot x$, con un ejemplo $x = 2$, $y = 6$ y tasa 0.05. La gráfica muestra la pérdida $(2w - 6)^2$ en función de $w$, el punto actual y, en verde, la recta con la pendiente que hay guardada en <code>w.grad</code>. Pulsa las cinco líneas en orden.</p><ul>
+        <li>Primera vuelta desde $w = 0$: pérdida 36, <code>w.grad</code> $= -24$ y, tras <code>step()</code>, $w = 1.2$. Segunda vuelta: pérdida 12.96, gradiente $-14.4$, $w = 1.92$.</li>
+        <li>Reinicia y, en la segunda vuelta, sáltate <code>zero_grad()</code>: el gradiente vale $-24 - 14.4 = -38.4$ y el paso te lleva a $w = 3.12$, más allá del mínimo ($w = 3$).</li>
+        <li>Pulsa <code>step()</code> dos veces seguidas: usa el mismo gradiente dos veces. Y si pulsas <code>backward()</code> sin un <code>forward</code> nuevo, el laboratorio te avisa, como PyTorch, de que el grafo ya se liberó.</li>
+      </ul></div>
+    </div>
+  </section>
+
+  <section class="etapa" id="ejemplos" data-corto="Ejemplos"><h2>Ejemplos resueltos</h2>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 1 <span class="nombre">Directo: contar lotes</span></span></div>
+      <div class="enunciado"><p>Tienes 4 000 imágenes de prueba y un <code>DataLoader</code> con <code>batch_size=300</code>. ¿Cuántos lotes entrega y de qué tamaño es el último? ¿Y con <code>drop_last=True</code>?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> $4000 = 13\cdot 300 + 100$.</p></div>
+        <div class="paso"><p>Sin <code>drop_last</code>: 13 lotes llenos y uno de 100, 14 en total. Con <code>drop_last=True</code>: 13 lotes, y 100 imágenes no se usan. <span class="resultado">14 lotes (el último de 100); 13 con <code>drop_last</code></span></p></div>
+        <div class="paso"><p>Por eso para evaluar nunca se usa <code>drop_last=True</code>: medirías solo una parte de la prueba.</p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 2 <span class="nombre">Una red más profunda</span></span></div>
+      <div class="enunciado"><p>Quieres una red 784-256-64-10 con ReLU entre capas. Escribe su <code>__init__</code> y su <code>forward</code>, y cuenta sus parámetros.</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Las capas.</strong> En <code>__init__</code>: <code>self.c1 = nn.Linear(784, 256)</code>, <code>self.c2 = nn.Linear(256, 64)</code>, <code>self.c3 = nn.Linear(64, 10)</code>.</p></div>
+        <div class="paso"><p><strong>El cálculo.</strong> En <code>forward</code>: <code>h = torch.relu(self.c1(x))</code>, <code>h = torch.relu(self.c2(h))</code> y <code>return self.c3(h)</code>. Sin ReLU en la última: la pérdida quiere logits.</p></div>
+        <div class="paso"><p><strong>Parámetros.</strong> $784\cdot 256 + 256 = 200\,960$; $256\cdot 64 + 64 = 16\,448$; $64\cdot 10 + 10 = 650$. Total: $218\,058$. <span class="resultado">218 058 parámetros</span></p></div>
+        <div class="paso"><p>El resto de la plantilla (cargadores, pérdida, optimizador, bucle) no cambia ni una letra.</p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 3 <span class="nombre">Al límite: la softmax de más</span></span></div>
+      <div class="enunciado"><p>Una compañera termina su <code>forward</code> con <code>return torch.softmax(self.salida(h), dim=1)</code> y usa <code>nn.CrossEntropyLoss</code>. Su red aprende, pero muy despacio. ¿Por qué?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Qué espera la pérdida.</strong> Según su documentación, <code>CrossEntropyLoss</code> espera logits sin normalizar y aplica por dentro el logaritmo de la softmax.</p></div>
+        <div class="paso"><p><strong>Qué recibe.</strong> Probabilidades, números entre 0 y 1. La pérdida les aplica otra softmax. Con entradas tan juntas (todas entre 0 y 1), la segunda softmax da probabilidades casi iguales: con diez clases, ninguna puede pasar de $e^1/(e^1 + 9e^0) \approx 0.23$.</p></div>
+        <div class="paso"><p><strong>La consecuencia.</strong> La pérdida nunca puede bajar de $-\ln 0.23 \approx 1.46$ aunque la red acierte todo, y los gradientes que llegan a los pesos son pequeños. <span class="resultado">Quitar la softmax del <code>forward</code>; aplicarla solo si se quieren probabilidades para mostrarlas</span></p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="etapa" id="errores" data-corto="Errores"><h2>Errores frecuentes y cómo depurarlos</h2>
+    <div class="bloque-py" data-bloque="11" data-titulo="Dos errores típicos">
+      <p>Dos fallos que verás muchas veces: pasar imágenes sin aplanar y pasar las etiquetas como números reales. Para ver los dos mensajes en un solo bloque usamos <code>try</code> y <code>except</code>: Python intenta ejecutar lo que va dentro de <code>try</code> y, si salta un error del tipo indicado, en lugar de pararse ejecuta el bloque <code>except</code>, que aquí solo imprime el mensaje.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>imagenes = torch.from_numpy(datos['x_prueba'][:8].astype(np.float32) / 255)  # forma: (8, 28, 28)
+try:                                              # intenta ejecutar esto…
+    modelo(imagenes)                              # imágenes sin aplanar
+except RuntimeError as error:                     # …y si falla, guarda el error
+    print('RuntimeError:', error)
+try:
+    perdida_fn(modelo(xb), yb.float())            # etiquetas como números reales
+except RuntimeError as error:
+    print('RuntimeError:', error)</code></pre>
+<pre class="salida">RuntimeError: mat1 and mat2 shapes cannot be multiplied (224x28 and 784x128)
+RuntimeError: expected scalar type Long but found Float</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> el primer mensaje dice que no puede multiplicar una matriz de 224×28 por otra de 784×128. Las 8 imágenes de 28×28 se trataron como $8\cdot 28 = 224$ filas de 28 números. El arreglo es <code>imagenes.reshape(-1, 784)</code>, o una capa <code>nn.Flatten()</code> al principio del modelo. El segundo dice que esperaba enteros (<code>Long</code>) y encontró reales (<code>Float</code>): las etiquetas deben ser <code>int64</code>.</p>
+    </div>
+    <div class="tabla-scroll"><table class="tabla-datos tabla-errores"><thead><tr><th>Síntoma</th><th>Causa probable</th><th>Cómo comprobarlo</th><th>Arreglo</th></tr></thead><tbody>
+      <tr><td><code>RuntimeError: mat1 and mat2 shapes cannot be multiplied (224x28 and 784x128)</code></td><td>Las imágenes llegan sin aplanar</td><td><code>print(xb.shape)</code> justo antes de <code>modelo(xb)</code></td><td><code>reshape(-1, 784)</code> o <code>nn.Flatten()</code></td></tr>
+      <tr><td><code>RuntimeError: expected scalar type Long but found Float</code></td><td>Etiquetas como reales</td><td><code>print(yb.dtype)</code></td><td><code>y.astype(np.int64)</code> en NumPy o <code>yb.long()</code></td></tr>
+      <tr><td>La pérdida baja despacio y se estanca alta</td><td>Una softmax al final del <code>forward</code>, antes de <code>CrossEntropyLoss</code></td><td>Mira la última línea de <code>forward</code></td><td>Devolver logits</td></tr>
+      <tr><td>El acierto de validación cambia aunque la red no entrene, o la red empeora al validar</td><td>Falta <code>model.eval()</code>, o se llama al optimizador dentro del bucle de validación</td><td>Revisa que el bucle de validación no tenga <code>step()</code> y empiece con <code>eval()</code></td><td>Usar la función <code>evaluar</code> de la plantilla</td></tr>
+      <tr><td>Los resultados cambian en cada ejecución</td><td>Barajado sin semilla o pesos iniciales sin semilla</td><td>Ejecuta dos veces y compara la primera pérdida</td><td><code>torch.manual_seed</code> y <code>generator=torch.Generator().manual_seed(…)</code></td></tr>
+      <tr><td>La red no mejora nada, la pérdida se queda en 2.30</td><td>Falta <code>optimizador.step()</code>, o el optimizador recibió los parámetros de otro modelo</td><td>Compara un peso antes y después de un paso</td><td>Crear el optimizador con <code>modelo.parameters()</code> del modelo que entrenas</td></tr>
+    </tbody></table></div>
+  </section>
+
+  <section class="etapa" id="ejercicios" data-corto="Ejercicios"><h2>Ejercicios</h2>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 1</span><span class="nivel nivel-1">básico</span></div>
+      <p>¿Cuántos lotes por época entrega un <code>DataLoader</code> con 18 000 ejemplos y <code>batch_size=100</code>?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Divide. ¿Sobra algo?</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="180" data-tol="0.001" data-etiqueta="lotes $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$18\,000/100 = 180$ exactos; no sobra nada.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 2</span><span class="nivel nivel-1">básico</span></div>
+      <p>¿Cuántos parámetros tiene <code>nn.Linear(784, 32)</code>?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Una matriz de pesos (32, 784) y un vector de sesgos (32,).</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="25120" data-tol="0.0001" data-etiqueta="parámetros $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$784\cdot 32 + 32 = 25\,088 + 32 = 25\,120$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 3</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Completa la línea que falta en el paso de entrenamiento (la número 4):</p>
+      <pre class="codigo" data-lenguaje="texto"><code>optimizador.zero_grad()
+perdida = perdida_fn(modelo(xb), yb)
+______________
+optimizador.step()</code></pre>
+      <details class="pista"><summary>Pista</summary><div><p>Hay que rellenar el <code>.grad</code> de cada peso antes de que el optimizador lo use.</p></div></details>
+      <div class="comprobar" data-tipo="texto" data-respuesta="perdida.backward()" data-aceptar="perdida.backward()" data-etiqueta="línea:"></div>
+      <details class="solucion"><summary>Solución</summary><div><p><code>perdida.backward()</code>. Sin ella, <code>step()</code> no tiene gradientes que usar.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 4</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Predice la forma de la salida: <code>modelo = Red()</code> (la del bloque 4) y <code>x = torch.zeros(32, 784)</code>. ¿Cuántos números tiene <code>modelo(x)</code> en total?</p>
+      <details class="pista"><summary>Pista</summary><div><p>La forma es (lote, 10).</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="320" data-tol="0.001" data-etiqueta="números $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>Forma (32, 10): $320$ números, diez logits por cada una de las 32 entradas.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 5</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>En validación tienes tres lotes: 500 ejemplos con pérdida media 0.30, 500 con 0.20 y 200 con 0.50. ¿Cuál es la pérdida media de toda la validación?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Pesa cada lote por su tamaño, como la función <code>evaluar</code>.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="0.3333333" data-tol="0.002" data-etiqueta="pérdida media $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$(500\cdot 0.30 + 500\cdot 0.20 + 200\cdot 0.50)/1200 = (150 + 100 + 100)/1200 = 350/1200 \approx 0.333$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 6</span><span class="nivel nivel-3">avanzado</span></div>
+      <p>Una red de 10 clases sin entrenar da logits casi iguales. ¿Qué pérdida <code>CrossEntropyLoss</code> esperas para un problema de <strong>4</strong> clases en esa situación? Da tres decimales.</p>
+      <details class="pista"><summary>Pista</summary><div><p>Si las probabilidades son iguales, cada una vale $1/4$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="1.3863" data-tol="0.002" data-etiqueta="pérdida $\approx$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$-\ln(1/4) = \ln 4 \approx 1.386$. Es un buen chequeo: si la pérdida inicial de tu red se aleja mucho de $\ln(\text{clases})$, algo está raro.</p></div></details>
+    </div>
+  </section>
+
+  <section class="etapa" id="evaluacion" data-corto="Cuestionario"><h2>Cuestionario</h2>
+    <p>Con un 70 % la clase queda aprobada.</p>
+    <div class="quiz" data-quiz="ia-2.4.2"></div>
+  </section>
+
+  <section id="resumen"><h2>Resumen y siguiente paso</h2>
+    <ul>
+      <li><code>Dataset</code> da el ejemplo <code>i</code>; <code>DataLoader</code> lo sirve en lotes, barajados con semilla si se le pide.</li>
+      <li>Un modelo es una clase de <code>nn.Module</code>: capas en <code>__init__</code>, cálculo en <code>forward</code>; se usa como <code>modelo(x)</code>.</li>
+      <li><code>CrossEntropyLoss</code> quiere logits y etiquetas enteras; el optimizador recibe <code>modelo.parameters()</code>.</li>
+      <li>Paso de entrenamiento: <code>zero_grad</code>, <code>forward</code>, pérdida, <code>backward</code>, <code>step</code>.</li>
+      <li>Validación: <code>eval()</code>, <code>no_grad()</code>, solo medir, pérdida pesada por el tamaño del lote.</li>
+    </ul>
+    <div class="caja definicion"><div class="caja-titulo">Chuleta: la plantilla</div>
+      <p><code>cargador = DataLoader(TensorDataset(x, y), batch_size=64, shuffle=True, generator=torch.Generator().manual_seed(1))</code></p>
+      <p><code>class Red(nn.Module): __init__ (capas) · forward (cálculo)</code></p>
+      <p><code>perdida_fn = nn.CrossEntropyLoss()</code> · <code>optimizador = torch.optim.SGD(modelo.parameters(), lr=0.1)</code></p>
+      <p><code>for epoca …: entrenar_una_epoca(…); evaluar(…)</code></p>
+    </div>
+    <p><strong>Volvemos al problema inicial:</strong> la red de dígitos en PyTorch acierta el 93.0 % en prueba con la inicialización por defecto, y el 95.5 % con los mismos pesos iniciales que la de NumPy, que acierta el 95.6 %. Es el mismo algoritmo, sin una sola derivada a mano, y la plantilla vale para cualquier red.</p>
+    <p><strong>Lo que viene:</strong> en <a href="2-4-3.html">ia-2.4.3</a>, cómo usar una GPU si la hay, guardar y cargar modelos, reanudar un entrenamiento y conseguir resultados reproducibles. En <a href="2-4-4.html">ia-2.4.4</a> usarás esta plantilla en un proyecto completo.</p>
+  </section>
+
+  <section id="fuentes"><h2>Fuentes</h2>
+    <ul class="referencias">
+      <li><a href="https://docs.pytorch.org/docs/2.11/data.html" target="_blank" rel="noopener">PyTorch 2.11: torch.utils.data</a> — conjuntos de tipo mapa con <code>__getitem__</code> y <code>__len__</code>, <code>TensorDataset</code>, valores por defecto de <code>DataLoader</code> (<code>batch_size</code>, <code>shuffle</code>, <code>drop_last</code>, <code>generator</code>).</li>
+      <li><a href="https://docs.pytorch.org/tutorials/beginner/basics/buildmodel_tutorial.html" target="_blank" rel="noopener">PyTorch: tutorial «Build the Neural Network»</a> — subclases de <code>nn.Module</code>, <code>__init__</code> y <code>forward</code>, no llamar a <code>forward</code> directamente, <code>parameters()</code> y <code>named_parameters()</code>.</li>
+      <li><a href="https://docs.pytorch.org/docs/2.11/generated/torch.nn.Linear.html" target="_blank" rel="noopener">PyTorch 2.11: nn.Linear</a> — la cuenta $y = xA^{\mathsf T} + b$, formas de pesos y sesgos e inicialización uniforme por defecto.</li>
+      <li><a href="https://docs.pytorch.org/docs/2.11/generated/torch.nn.CrossEntropyLoss.html" target="_blank" rel="noopener">PyTorch 2.11: nn.CrossEntropyLoss</a> — logits sin normalizar, etiquetas enteras de tipo <code>Long</code>, media por defecto.</li>
+      <li><a href="https://docs.pytorch.org/docs/2.11/generated/torch.optim.SGD.html" target="_blank" rel="noopener">PyTorch 2.11: torch.optim.SGD</a> y <a href="https://docs.pytorch.org/docs/2.11/generated/torch.optim.Adam.html" target="_blank" rel="noopener">torch.optim.Adam</a> — firmas y valores por defecto.</li>
+      <li><a href="https://docs.pytorch.org/tutorials/beginner/basics/optimization_tutorial.html" target="_blank" rel="noopener">PyTorch: tutorial «Optimizing Model Parameters»</a> — <code>zero_grad</code>, <code>backward</code> y <code>step</code>; <code>train()</code> y <code>eval()</code>; <code>no_grad</code> en el bucle de prueba.</li>
+      <li><a href="https://en.wikipedia.org/wiki/MNIST_database" target="_blank" rel="noopener">Wikipedia: MNIST database</a> (en inglés) — autores y tamaño original (60 000 + 10 000 imágenes de 28×28).</li>
+      <li><a href="https://docs.python.org/es/3/tutorial/errors.html" target="_blank" rel="noopener">Tutorial de Python: errores y excepciones</a> — cómo funcionan <code>try</code> y <code>except … as</code>.</li>
+    </ul>
+  </section>
+</article>
+</main>
+<script>
+Curso.alCargar(function () {
+  'use strict';
+
+  (function () { // figura de la sección 2: el ciclo del paso de entrenamiento
+    const cajas = [
+      { t: 'DataLoader', s: 'lote xb, yb', x: 1, y: 2.2 },
+      { t: 'modelo(xb)', s: 'logits', x: 3.6, y: 2.2 },
+      { t: 'perdida_fn', s: 'un número', x: 6.2, y: 2.2 },
+      { t: 'backward()', s: 'rellena .grad', x: 6.2, y: 0.5 },
+      { t: 'optimizador.step()', s: 'mueve los pesos', x: 3.6, y: 0.5 },
+      { t: 'zero_grad()', s: 'vacía .grad', x: 1, y: 0.5 }
+    ];
+    const p = new Viz.Plot2D('#fig-bucle', { xmin: -0.3, xmax: 7.6, ymin: -0.2, ymax: 2.9, height: 240, axes: false, grid: false });
+    p.draw = function (q) {
+      [[0, 1], [1, 2], [2, 3], [3, 4], [4, 5], [5, 0]].forEach(function (ar) {
+        const a = cajas[ar[0]], b = cajas[ar[1]];
+        if (a.y === b.y) q.arrow(a.x + (b.x > a.x ? 0.95 : -0.95), a.y, b.x + (b.x > a.x ? -0.95 : 0.95), b.y, { color: 'gris', width: 1.5 });
+        else q.arrow(a.x, a.y + (b.y > a.y ? 0.35 : -0.35), b.x, b.y + (b.y > a.y ? -0.35 : 0.35), { color: 'gris', width: 1.5 });
+      });
+      cajas.forEach(function (c, i) {
+        q.rect(c.x - 0.95, c.y - 0.32, 1.9, 0.64, { color: i === 4 ? 'rojo' : 'azul', fill: i === 4 ? 'rojo' : 'azul', fillAlpha: 0.12, width: 1.5 });
+        q.text(c.t, c.x, c.y + 0.08, { size: 12, bold: true, align: 'center' });
+        q.text(c.s, c.x, c.y - 0.18, { size: 11, align: 'center', color: 'gris' });
+      });
+    };
+  })();
+
+  (function () { // Lab 1: reparto en lotes
+    let N = 100, B = 16, barajar = false, descartar = false, semilla = 1;
+    const p = new Viz.Plot2D('#lab-lotes-lienzo', { xmin: 0, xmax: 10, ymin: 0, ymax: 10, height: 320, axes: false, grid: false });
+    const panel = Viz.panel('#lab-lotes-panel');
+    panel.slider({ label: 'ejemplos', min: 10, max: 120, step: 1, value: N, onInput: function (v) { N = v; pintar(); } });
+    panel.slider({ label: 'batch_size', min: 1, max: 40, step: 1, value: B, onInput: function (v) { B = v; pintar(); } });
+    panel.checkbox({ label: 'shuffle', value: false, onChange: function (v) { barajar = v; pintar(); } });
+    panel.checkbox({ label: 'drop_last', value: false, onChange: function (v) { descartar = v; pintar(); } });
+    panel.buttons([{ label: 'Nueva época', primary: true, onClick: function () { semilla++; pintar(); } }]);
+    const lec = panel.readouts([['l', 'Lotes por época'], ['u', 'Tamaño del último lote'], ['s', 'Ejemplos servidos']]);
+    let lotes = [];
+    function pintar() {
+      let idx = []; for (let i = 0; i < N; i++) idx.push(i);
+      if (barajar) idx = Num.rng(semilla).shuffle(idx);
+      lotes = [];
+      for (let i = 0; i < N; i += B) lotes.push(idx.slice(i, i + B));
+      if (descartar && lotes.length && lotes[lotes.length - 1].length < B) lotes.pop();
+      const servidos = lotes.reduce(function (s, l) { return s + l.length; }, 0);
+      lec.set('l', String(lotes.length));
+      lec.set('u', lotes.length ? String(lotes[lotes.length - 1].length) : '—');
+      lec.set('s', String(servidos) + ' de ' + N);
+      p.redraw();
+    }
+    p.draw = function (q) {
+      const nl = Math.max(lotes.length, 1), ancho = 10 / nl, alto = 9.4 / B;
+      lotes.forEach(function (l, j) {
+        l.forEach(function (e, k) {
+          const col = Math.floor(10 * e / N) % 8;
+          q.rect(j * ancho + 0.05 * ancho, 9.6 - (k + 1) * alto, 0.9 * ancho, 0.9 * alto, { color: col, fill: col, fillAlpha: 0.55, width: 0 });
+          if (alto > 0.45 && ancho > 0.7) q.text(String(e), j * ancho + 0.5 * ancho, 9.6 - (k + 0.5) * alto, { size: 9, align: 'center' });
+        });
+        if (ancho > 0.5) q.text('lote ' + (j + 1), j * ancho + 0.5 * ancho, 9.85, { size: 9, align: 'center', color: 'gris' });
+      });
+    };
+    pintar();
+  })();
+
+  (function () { // Lab 2: las cinco líneas
+    const X = 2, Y = 6;
+    let w = 0, tasa = 0.05, grad = 0, pred = null, perd = null, grafo = false, vuelta = 0;
+    const p = new Viz.Plot2D('#lab-cinco-lienzo', { xmin: -1, xmax: 5, ymin: -2, ymax: 70, height: 300, xlabel: 'w', ylabel: 'pérdida' });
+    const panel = Viz.panel('#lab-cinco-panel');
+    const lec = panel.readouts([['w', '$w$'], ['p', 'predicción'], ['l', 'pérdida'], ['g', 'w.grad'], ['m', 'Mensaje']]);
+    panel.buttons([
+      { label: '1 · zero_grad()', onClick: function () { grad = 0; aviso('gradiente vaciado'); } },
+      { label: '2 · modelo(x)', onClick: function () { pred = w * X; perd = null; grafo = true; aviso('predicción calculada'); } },
+      { label: '3 · pérdida', onClick: function () { if (pred === null) { aviso('primero modelo(x)'); return; } perd = (pred - Y) * (pred - Y); aviso('pérdida calculada'); } },
+      { label: '4 · backward()', onClick: function () {
+        if (perd === null) { aviso('no hay pérdida que derivar'); return; }
+        if (!grafo) { aviso('RuntimeError: el grafo ya se liberó; repite modelo(x) y la pérdida'); return; }
+        grad += 2 * (pred - Y) * X; grafo = false; aviso('gradiente sumado a w.grad'); } },
+      { label: '5 · step()', primary: true, onClick: function () { w -= tasa * grad; vuelta++; pred = null; perd = null; aviso('paso dado (vuelta ' + vuelta + ')'); } },
+      { label: 'Reiniciar', onClick: function () { w = 0; grad = 0; pred = null; perd = null; grafo = false; vuelta = 0; aviso('—'); } }
+    ]);
+    function aviso(t) { lec.set('m', t); pintar(); }
+    function pintar() {
+      lec.set('w', Curso.fmt(w, 5));
+      lec.set('p', pred === null ? '—' : Curso.fmt(pred, 5));
+      lec.set('l', perd === null ? '—' : Curso.fmt(perd, 5));
+      lec.set('g', Curso.fmt(grad, 5));
+      p.redraw();
+    }
+    p.draw = function (q) {
+      q.fn(function (v) { return (X * v - Y) * (X * v - Y); }, { color: 'azul', width: 2.5 });
+      const l0 = (X * w - Y) * (X * w - Y);
+      if (grad !== 0) q.fn(function (v) { return l0 + grad * (v - w); }, { color: 'verde', width: 1.5, dash: [5, 4], from: w - 1.2, to: w + 1.2 });
+      q.point(w, l0, { r: 6, color: 'rojo' });
+      q.vline(3, { color: 'tenue', dash: [3, 3] });
+    };
+    aviso('—');
+  })();
+});
+</script>
+</body>
+</html>

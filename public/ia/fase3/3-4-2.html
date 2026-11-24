@@ -1,0 +1,524 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ia-3.4.2 Modelos de difusión: la idea · Redes neuronales e IA</title>
+<link rel="stylesheet" href="../../assets/css/curso.css">
+<script src="../../assets/js/cursos/ia-data.js"></script>
+<script src="../../assets/js/core.js"></script>
+<script src="../../assets/js/num.js"></script>
+<script src="../../assets/js/viz.js"></script>
+<script src="../../assets/js/quiz.js"></script>
+<script src="../../assets/quiz/ia/3-4-2.js"></script>
+</head>
+<body data-id="ia-3.4.2" data-root="../..">
+<main class="contenido">
+<article class="ancho leccion">
+  <header class="leccion-cabecera">
+    <h1>Modelos de difusión: la idea</h1>
+    <p class="subtitulo">En una frase: para aprender a crear imágenes, primero se les añade ruido poco a poco hasta destruirlas, y después se enseña a una red a deshacer cada paso.</p>
+    <div class="chips"><span class="chip">⏱ 2–3 h</span><span class="chip">Nivel: intermedio</span><span class="chip">Necesitas: <a href="3-4-1.html">ia-3.4.1</a> (GAN y sus problemas) y <a href="../fase0/0-2-5.html">ia-0.2.5</a> (distribución normal)</span></div>
+  </header>
+  <section class="objetivos"><h2>Al terminar sabrás</h2><ul>
+    <li>Describir el proceso directo (añadir ruido) y el inverso (quitarlo) de un modelo de difusión.</li>
+    <li>Calcular a mano un paso de ruido y la fórmula que salta del dato original a cualquier paso de golpe.</li>
+    <li>Programar con NumPy el proceso directo sobre puntos y sobre una foto, con dos calendarios de ruido.</li>
+    <li>Comprobar numéricamente que el salto directo da lo mismo que cien o quinientos pasos pequeños.</li>
+    <li>Explicar por qué este enfoque es más estable que el juego entre dos redes de una GAN.</li>
+  </ul></section>
+
+  <section class="etapa" id="para-que" data-corto="¿Para qué?"><h2>¿Para qué sirve?</h2>
+    <p>En <a href="3-4-1.html">ia-3.4.1</a> conseguiste que una red inventara dígitos, pero con dos redes peleándose: la pérdida no decía si las muestras eran buenas, el entrenamiento podía romperse y apareció el colapso de modos. Querríamos un generador que se entrene como cualquier red de la Fase 2: una sola red, una pérdida que baja y que mide algo con sentido.</p>
+    <p><strong>El problema de esta clase:</strong> tienes 1 000 puntos que dibujan una espiral. Destruir la espiral es fácil: basta con mover cada punto un poco al azar, muchas veces. ¿Se puede convertir esa destrucción, que no necesita ninguna red, en la receta para entrenar un generador? Para responder hay que entender muy bien cómo se destruye. Esta clase se dedica a eso, y la siguiente, <a href="3-4-3.html">ia-3.4.3</a>, entrena la red.</p>
+  </section>
+
+  <section class="etapa" id="idea" data-corto="La idea"><h2>La idea, sin fórmulas</h2>
+    <p>Deja caer una gota de tinta en un vaso de agua. Al principio es una mancha con forma. Segundo a segundo, cada partícula de tinta se mueve un poco al azar, la mancha se deshilacha y, al cabo de un rato, el agua queda de un color uniforme. Ya no queda rastro de la forma inicial. A ese proceso se le llama <strong>difusión</strong>.</p>
+    <p>Ahora imagina que lo grabas y proyectas la película <strong>al revés</strong>: del agua uniforme surge, poco a poco, una gota con forma. Nadie ha visto que eso pase en un vaso de verdad, pero cada fotograma de la película invertida se parece mucho al anterior. Si una red aprendiera a adivinar el fotograma anterior a partir del actual, podría empezar por agua uniforme (ruido) y, paso a paso, «desdifundirlo» hasta una gota (un dato).</p>
+    <p>Esa es la idea de los modelos de difusión, que Sohl-Dickstein y tres coautores presentaron en 2015 inspirándose en la física estadística: un proceso hacia delante destruye la estructura de los datos poco a poco, y se aprende un proceso inverso que la reconstruye. En 2020, Ho, Jain y Abbeel lo simplificaron (los «DDPM») y obtuvieron imágenes de calidad comparable a las de las mejores GAN de entonces.</p>
+    <figure class="figura"><div class="fig-grid"><div><div id="fig-d0"></div><div class="fig-pie">t = 0</div></div><div><div id="fig-d1"></div><div class="fig-pie">t = 150</div></div><div><div id="fig-d2"></div><div class="fig-pie">t = 1000</div></div></div><figcaption>Una espiral de 300 puntos sometida al proceso directo con el calendario lineal (cálculo hecho en tu navegador). De izquierda a derecha: los datos, una espiral emborronada y ruido puro. El modelo de difusión aprende a recorrer el camino de derecha a izquierda.</figcaption></figure>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Proceso directo</span></div>
+      <p><strong>Qué es:</strong> la receta fija que añade un poco de ruido a un dato, una y otra vez, durante $T$ pasos. <strong>Ejemplo:</strong> mover cada punto de la espiral una distancia pequeña al azar, mil veces. <strong>Por qué importa aquí:</strong> no tiene nada que aprender; es lo que fabrica los ejemplos de entrenamiento.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Proceso inverso</span></div>
+      <p><strong>Qué es:</strong> el camino de vuelta, del ruido al dato, dando los pasos al revés. <strong>Ejemplo:</strong> partir de una nube de puntos al azar y moverlos poco a poco hasta que forman una espiral. <strong>Por qué importa aquí:</strong> es lo que hace la red entrenada cuando genera.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Paso $t$</span></div>
+      <p><strong>Qué es:</strong> un contador de 0 a $T$ que dice cuánto ruido lleva el dato: $x_0$ es el dato limpio y $x_T$ es casi ruido puro. <strong>Ejemplo:</strong> con $T = 1000$, $x_{150}$ es una espiral borrosa. <strong>Por qué importa aquí:</strong> la red tendrá que saber en qué paso está para saber cuánto ruido quitar.</p></div>
+    <h3>Un ejemplo diminuto, a mano</h3>
+    <p>Un solo número, $x_0 = 1.5$. En cada paso lo encogemos un poquito y le sumamos un poquito de ruido: $x_1 = 0.99 \cdot 1.5 + 0.14 \cdot \varepsilon$, donde $\varepsilon$ es un número al azar. Si sale $\varepsilon = 0.5$, entonces $x_1 = 1.485 + 0.071 = 1.556$. Repite esto mil veces: el factor 0.99 se multiplica por sí mismo una y otra vez y el 1.5 original se va borrando, mientras que el ruido acumulado no crece sin control porque en cada paso también se encoge. Al final queda un número al azar que ya no recuerda el 1.5.</p>
+  </section>
+
+  <section class="etapa" id="paso-a-paso" data-corto="Paso a paso"><h2>Paso a paso</h2>
+    <h3 id="s31">3.1 El ingrediente: ruido gaussiano</h3>
+    <p><strong>La pregunta:</strong> ¿qué ruido añadimos? El más sencillo de manejar: números sacados de una distribución normal de media 0 y desviación típica 1, la de <a href="../fase0/0-2-5.html">ia-0.2.5</a>.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Ruido gaussiano</span></div>
+      <div class="ff-formula">$$\varepsilon \sim \mathcal{N}(0, \mathbf{I})$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>Ruido cuyos valores siguen una distribución normal (de Gauss): la mayoría cerca de 0 y muy pocos lejos.</dd>
+        <dt>Cada símbolo</dt><dd>$\varepsilon$ (épsilon) es el vector de ruido, con tantos números como el dato (2 para un punto, 16 384 para una foto de 128×128). $\sim$ se lee «se saca de». $\mathcal{N}(0, \mathbf{I})$ es la normal de media 0 en cada número, desviación típica 1 y números independientes entre sí ($\mathbf{I}$ es la matriz identidad).</dd>
+        <dt>Cómo trabaja</dt><dd>Con 100 000 muestras, la media sale 0.001 y la desviación típica 1.001. El 68 % de los valores cae entre −1 y 1, el 95.5 % entre −2 y 2 y el 99.7 % entre −3 y 3. Multiplicar por un número $c$ cambia la desviación típica a $c$: $0.14\,\varepsilon$ tiene desviación 0.14.</dd>
+        <dt>En Python</dt><dd><code>np.random.default_rng(0).normal(size=(n, 2))</code> o, en PyTorch, <code>torch.randn(n, 2)</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Es lo que se suma en cada paso del proceso directo y el punto de partida, $x_T$, del proceso inverso.</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Ruido_gaussiano" target="_blank" rel="noopener">Ruido gaussiano en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <details class="pista"><summary>Comprueba que lo has entendido: si $\varepsilon \sim \mathcal{N}(0, 1)$, ¿qué desviación típica tiene $0.3\,\varepsilon$?</summary><div><p>0.3: multiplicar por 0.3 escala la desviación típica por 0.3.</p></div></details>
+
+    <h3 id="s32">3.2 Un paso del proceso directo</h3>
+    <p><strong>La pregunta:</strong> ¿cuánto encoger y cuánto ruido sumar en cada paso? DDPM usa un número pequeño $\beta_t$ (beta) para cada paso y la receta de la ficha. Las raíces cuadradas no son un capricho: hacen que, si el dato tiene desviación típica 1, la siga teniendo después del paso. Las varianzas de dos cosas independientes se suman: $(1 - \beta_t)\cdot 1 + \beta_t \cdot 1 = 1$.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Modelo de difusión: un paso del proceso directo</span></div>
+      <div class="ff-formula">$$x_t = \sqrt{1 - \beta_t}\; x_{t-1} + \sqrt{\beta_t}\; \varepsilon$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>La regla que da el dato con un poco más de ruido a partir del dato del paso anterior.</dd>
+        <dt>Cada símbolo</dt><dd>$x_{t-1}$: el dato en el paso anterior. $x_t$: el dato en el paso $t$. $\beta_t$: cuánto ruido se añade en el paso $t$ (un número pequeño, entre 0.0001 y 0.02 en DDPM). $\sqrt{1 - \beta_t}$: cuánto se encoge el dato. $\varepsilon$: ruido gaussiano nuevo en cada paso.</dd>
+        <dt>Cómo trabaja</dt><dd>Con $x_{t-1} = 1.5$, $\beta_t = 0.02$ y $\varepsilon = 0.5$: $\sqrt{0.98} \cdot 1.5 = 1.485$ y $\sqrt{0.02}\cdot 0.5 = 0.071$, así que $x_t = 1.556$. Si $\beta_t = 0$, nada cambia. Si $\beta_t = 1$, el dato desaparece de golpe y solo queda ruido.</dd>
+        <dt>En Python</dt><dd><code>np.sqrt(1 - b) * x + np.sqrt(b) * rng.normal(size=x.shape)</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Es la definición del proceso directo; repetida $T$ veces, convierte cualquier dato en ruido.</dd>
+        <dt>Saber más</dt><dd><a href="https://en.wikipedia.org/wiki/Diffusion_model" target="_blank" rel="noopener">Diffusion model en Wikipedia (en inglés)</a></dd>
+      </dl>
+    </div>
+    <details class="pista"><summary>Comprueba que lo has entendido: con $x_{t-1} = 2$, $\beta_t = 0.19$ y $\varepsilon = 0$, ¿cuánto vale $x_t$?</summary><div><p>$\sqrt{0.81}\cdot 2 + 0 = 0.9 \cdot 2 = 1.8$.</p></div></details>
+
+    <h3 id="s33">3.3 El calendario de ruido</h3>
+    <p><strong>La pregunta:</strong> ¿cuánto vale $\beta_t$ en cada paso? La lista $\beta_1, \beta_2, \dots, \beta_T$ se llama <strong>calendario de ruido</strong>. DDPM usó $T = 1000$ pasos y un calendario <strong>lineal</strong>: $\beta$ crece en línea recta desde $\beta_1 = 0.0001$ hasta $\beta_T = 0.02$. Pasos pequeños al principio, cuando todavía hay estructura fina que conservar, y más grandes al final, cuando ya casi todo es ruido.</p>
+    <p>Para seguir la cuenta de cuánto dato queda se usan dos abreviaturas: $\alpha_t = 1 - \beta_t$ y su producto acumulado $\bar\alpha_t = \alpha_1 \cdot \alpha_2 \cdots \alpha_t$ (se lee «alfa barra»). $\bar\alpha_t$ va de casi 1 (dato intacto) a casi 0 (dato borrado). <strong>Cálculo a mano</strong> con tres pasos de juguete, $\beta = 0.1, 0.2, 0.3$: $\alpha = 0.9, 0.8, 0.7$ y $\bar\alpha_3 = 0.9 \cdot 0.8 \cdot 0.7 = 0.504$.</p>
+    <p>En 2021, Nichol y Dhariwal observaron que con el calendario lineal los últimos pasos son casi ruido puro y aportan poco, y propusieron un calendario <strong>coseno</strong> que destruye la información más despacio.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Calendario de ruido coseno</span></div>
+      <div class="ff-formula">$$\bar\alpha_t = \frac{f(t)}{f(0)}, \qquad f(t) = \cos^2\!\left(\frac{t/T + s}{1 + s}\cdot\frac{\pi}{2}\right)$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>Una forma de elegir cuánto dato queda en cada paso para que baje suavemente, como un coseno, en lugar de desplomarse a mitad de camino.</dd>
+        <dt>Cada símbolo</dt><dd>$t$: el paso; $T$: el número total de pasos. $s$: un desplazamiento pequeño, $s = 0.008$ en el artículo, para que el ruido no sea demasiado pequeño cerca de $t = 0$. $f(t)$: la curva coseno al cuadrado. Dividir por $f(0)$ hace que $\bar\alpha_0 = 1$. Los $\beta_t$ se recuperan como $\beta_t = 1 - \bar\alpha_t/\bar\alpha_{t-1}$, limitados a 0.999 como máximo, como en el artículo.</dd>
+        <dt>Cómo trabaja</dt><dd>A mitad de camino, $t/T = 0.5$: $\frac{0.508}{1.008}\cdot\frac{\pi}{2} = 0.792$, $\cos^2(0.792) = 0.4938$ y $f(0) = \cos^2(0.0125) \approx 0.99984$, así que $\bar\alpha_{500} \approx 0.4938$: queda la mitad de la señal. Con el lineal, en el paso 500 queda $\bar\alpha = 0.0786$. En $t = T$, $f(T) = \cos^2(\pi/2) = 0$: ruido puro.</dd>
+        <dt>En Python</dt><dd><code>f = np.cos((t / T + s) / (1 + s) * np.pi / 2) ** 2; ab = f / f[0]</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para comparar en el bloque 6 y en la foto del bloque 7 cómo de rápido destruyen los datos los dos calendarios.</dd>
+        <dt>Saber más</dt><dd><a href="https://en.wikipedia.org/wiki/Diffusion_model" target="_blank" rel="noopener">Diffusion model en Wikipedia (en inglés)</a>, apartado sobre calendarios de ruido</dd>
+      </dl>
+    </div>
+    <details class="pista"><summary>Comprueba que lo has entendido: con $\beta = 0.5$ y $0.5$ en dos pasos, ¿cuánto vale $\bar\alpha_2$?</summary><div><p>$\alpha = 0.5$ en los dos pasos: $\bar\alpha_2 = 0.5 \cdot 0.5 = 0.25$.</p></div></details>
+
+    <h3 id="s34">3.4 La fórmula que salta a cualquier paso</h3>
+    <p><strong>La pregunta:</strong> para entrenar, necesitaremos millones de ejemplos «dato con ruido del paso $t$». ¿Hay que dar $t$ pasos cada vez? No. Una propiedad de las normales (sumar dos ruidos gaussianos independientes da otro ruido gaussiano, con la suma de las varianzas) permite juntar todos los pasos en uno. El artículo de DDPM lo escribe así:</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Salto directo del proceso de difusión</span></div>
+      <div class="ff-formula">$$x_t = \sqrt{\bar\alpha_t}\; x_0 + \sqrt{1 - \bar\alpha_t}\; \varepsilon$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>La manera de obtener de un tirón el dato con el ruido del paso $t$, sin pasar por los pasos intermedios.</dd>
+        <dt>Cada símbolo</dt><dd>$x_0$: el dato limpio. $x_t$: el dato en el paso $t$. $\bar\alpha_t$: la fracción de varianza que queda del dato (3.3). $\sqrt{\bar\alpha_t}$: cuánto queda del dato; $\sqrt{1 - \bar\alpha_t}$: cuánto ruido hay. $\varepsilon$: un único ruido gaussiano.</dd>
+        <dt>Cómo trabaja</dt><dd>Con el calendario lineal, $\bar\alpha_{250} = 0.524$: $\sqrt{0.524} = 0.724$ y $\sqrt{0.476} = 0.690$. Un dato $x_0 = 2$ con $\varepsilon = -1$ queda en $0.724 \cdot 2 - 0.690 = 0.758$. Si $\bar\alpha_t = 1$, $x_t = x_0$; si $\bar\alpha_t = 0$, $x_t = \varepsilon$. Y $(\sqrt{\bar\alpha_t})^2 + (\sqrt{1 - \bar\alpha_t})^2 = 1$: la varianza se conserva.</dd>
+        <dt>En Python</dt><dd><code>np.sqrt(ab) * x0 + np.sqrt(1 - ab) * rng.normal(size=x0.shape)</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Es la pieza que hace barato el entrenamiento de <a href="3-4-3.html">ia-3.4.3</a>: se elige un paso al azar y se salta directamente a él.</dd>
+        <dt>Saber más</dt><dd><a href="https://en.wikipedia.org/wiki/Diffusion_model" target="_blank" rel="noopener">Diffusion model en Wikipedia (en inglés)</a></dd>
+      </dl>
+    </div>
+    <p>Fíjate en que la fórmula no dice que $x_t$ sea siempre el mismo número: dice que, si repites el proceso muchas veces con el mismo $x_0$, los $x_t$ se reparten como una normal de media $\sqrt{\bar\alpha_t}\,x_0$ y desviación típica $\sqrt{1 - \bar\alpha_t}$. El bloque 5 lo comprueba con 20 000 repeticiones.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: con $x_0 = 1.5$ y $\bar\alpha_t = 0.897$ (paso 100 del lineal), ¿cuál es la media de $x_t$?</summary><div><p>$\sqrt{0.897} \cdot 1.5 = 0.947 \cdot 1.5 = 1.421$.</p></div></details>
+
+    <h3 id="s35">3.5 El proceso inverso y por qué es más estable que una GAN</h3>
+    <p><strong>La pregunta:</strong> ¿qué tendrá que aprender la red? A deshacer <em>un</em> paso: mirar $x_t$ y estimar qué ruido se le añadió, para restarlo. Cuando el paso es pequeño, ese problema es manejable; por eso se usan cientos de pasos. Con la fórmula de salto, fabricar un ejemplo de entrenamiento cuesta lo mismo para $t = 3$ que para $t = 900$: se elige $x_0$, $t$ y $\varepsilon$ al azar y se calcula $x_t$. La red recibe $x_t$ y $t$, y su respuesta se compara con el $\varepsilon$ que de verdad usamos.</p>
+    <p>Comparado con una GAN:</p>
+    <ul>
+      <li>Hay <strong>una sola red</strong>, sin rival, y una pérdida de regresión (el <a href="../fase1/1-1-1.html">error cuadrático medio de ia-1.1.1</a>) que baja cuando la red mejora. No hay un equilibrio que se pueda romper.</li>
+      <li>Cada ejemplo de entrenamiento tiene una <strong>respuesta correcta conocida</strong> (el ruido que se añadió), así que la red no puede «engañar» a nadie colapsando en un solo tipo de dato.</li>
+      <li>Nichol y Dhariwal compararon modelos de difusión y GAN con medidas de precisión y cobertura, y encontraron que, con calidad parecida, los de difusión cubren una parte mucho mayor de la distribución de los datos.</li>
+    </ul>
+    <p>El precio es la lentitud al generar: hay que llamar a la red una vez por paso. El artículo de DDPM cuenta que su modelo de CIFAR-10 tardaba 17 segundos en generar un lote de 256 imágenes en un TPU v3-8 (parecido a 8 GPU V100), con $T = 1000$.</p>
+  </section>
+
+  <section class="etapa" id="python" data-corto="Python"><h2>Hazlo en Python</h2>
+    <p>El código completo está en <a href="../codigo/3-4-2.py" download>3-4-2.py</a>. Esta clase solo usa NumPy, Matplotlib y una foto de scikit-image: aquí no se entrena nada, solo se destruye.</p>
+    <div class="bloque-py" data-bloque="1" data-titulo="Una espiral de puntos">
+      <p>Inventamos (con semilla) 1 000 puntos sobre una espiral de vuelta y cuarto, con un poco de grosor. Son nuestros datos $x_0$.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import numpy as np
+import matplotlib.pyplot as plt
+
+rng = np.random.default_rng(0)
+s = rng.uniform(1.5, 3 * np.pi, 1000)                       # posición a lo largo de la espiral
+espiral = np.stack([s * np.cos(s), s * np.sin(s)], axis=1) / (1.5 * np.pi)   # forma: (1000, 2)
+espiral += 0.03 * rng.normal(size=espiral.shape)            # un poco de grosor
+print('forma:', espiral.shape)
+print('media: %.2f, %.2f · desviación típica: %.2f, %.2f' % (*espiral.mean(axis=0), *espiral.std(axis=0)))
+plt.figure(figsize=(4, 4))
+plt.scatter(espiral[:, 0], espiral[:, 1], s=3)
+plt.axis('equal'); plt.title('1000 puntos en espiral (inventados con semilla)')
+plt.show()</code></pre>
+<pre class="salida">forma: (1000, 2)
+media: -0.04, 0.26 · desviación típica: 0.90, 0.87</pre>
+<figure class="salida-fig"><img src="../img/3-4-2-b1-1.png" alt="Gráfica que produce el bloque 1: Una espiral de puntos" width="440" height="440" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la espiral ocupa una zona de radio 2 alrededor del origen, con desviación típica cercana a 0.9 en cada eje. Esa escala parecida a 1 no es casualidad: el ruido que vamos a sumar tiene desviación 1.</p>
+    </div>
+    <div class="bloque-py" data-bloque="2" data-titulo="Ruido gaussiano">
+      <p>Sacamos 100 000 parejas de números de una normal estándar y comprobamos sus propiedades.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>eps = rng.normal(size=(100000, 2))                          # forma: (100000, 2)
+print('media: %.3f · desviación típica: %.3f' % (eps.mean(), eps.std()))
+dentro = (np.abs(eps[:, 0]) &lt; 1).mean(), (np.abs(eps[:, 0]) &lt; 2).mean(), (np.abs(eps[:, 0]) &lt; 3).mean()
+print('fracción a menos de 1, 2 y 3 desviaciones: %.3f, %.3f, %.3f' % dentro)
+print('tres muestras:', eps[:3].round(2).tolist())</code></pre>
+<pre class="salida">media: 0.001 · desviación típica: 1.001
+fracción a menos de 1, 2 y 3 desviaciones: 0.681, 0.955, 0.997
+tres muestras: [[0.37, 0.58], [-1.34, -0.66], [0.52, 1.02]]</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> media 0.001 y desviación 1.001, como debe ser. El 68.1 %, el 95.5 % y el 99.7 % caen a menos de 1, 2 y 3 desviaciones: los porcentajes de la ficha.</p>
+    </div>
+    <div class="bloque-py" data-bloque="3" data-titulo="El calendario de ruido lineal">
+      <p>Construimos el calendario de DDPM: 1 000 valores de $\beta$ entre 0.0001 y 0.02, sus $\alpha$ y el producto acumulado $\bar\alpha$ con <code>np.cumprod</code>.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>T = 1000
+beta = np.linspace(1e-4, 0.02, T)                           # β_1 … β_T, forma: (1000,)
+alfa = 1 - beta                                             # α_t = 1 - β_t
+alfa_bar = np.cumprod(alfa)                                 # ᾱ_t = α_1·α_2·…·α_t
+for t in [1, 10, 100, 250, 500, 750, 1000]:
+    print(f't = {t:4d} · β_t = {beta[t - 1]:.5f} · ᾱ_t = {alfa_bar[t - 1]:.5f} · '
+          f'√ᾱ_t = {np.sqrt(alfa_bar[t - 1]):.3f} · √(1-ᾱ_t) = {np.sqrt(1 - alfa_bar[t - 1]):.3f}')</code></pre>
+<pre class="salida">t =    1 · β_t = 0.00010 · ᾱ_t = 0.99990 · √ᾱ_t = 1.000 · √(1-ᾱ_t) = 0.010
+t =   10 · β_t = 0.00028 · ᾱ_t = 0.99811 · √ᾱ_t = 0.999 · √(1-ᾱ_t) = 0.044
+t =  100 · β_t = 0.00207 · ᾱ_t = 0.89702 · √ᾱ_t = 0.947 · √(1-ᾱ_t) = 0.321
+t =  250 · β_t = 0.00506 · ᾱ_t = 0.52409 · √ᾱ_t = 0.724 · √(1-ᾱ_t) = 0.690
+t =  500 · β_t = 0.01004 · ᾱ_t = 0.07859 · √ᾱ_t = 0.280 · √(1-ᾱ_t) = 0.960
+t =  750 · β_t = 0.01502 · ᾱ_t = 0.00335 · √ᾱ_t = 0.058 · √(1-ᾱ_t) = 0.998
+t = 1000 · β_t = 0.02000 · ᾱ_t = 0.00004 · √ᾱ_t = 0.006 · √(1-ᾱ_t) = 1.000</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> $\bar\alpha$ baja despacio al principio (0.897 en el paso 100) y se desploma a mitad de camino: 0.524 en el paso 250, 0.079 en el 500 y 0.00004 en el 1 000. En los últimos 250 pasos, $\sqrt{\bar\alpha_t}$ es menor que 0.06: el dato es casi invisible.</p>
+    </div>
+    <div class="bloque-py" data-bloque="4" data-titulo="El proceso directo, paso a paso">
+      <p>Aplicamos la regla de 3.2 mil veces a toda la espiral y guardamos cinco fotos.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def un_paso(x, b, rng):
+    # x_t = √(1-β_t) · x_{t-1} + √β_t · ε
+    return np.sqrt(1 - b) * x + np.sqrt(b) * rng.normal(size=x.shape)
+
+rng = np.random.default_rng(1)
+x = espiral.copy()
+fotos = {0: x.copy()}
+for t in range(1, T + 1):
+    x = un_paso(x, beta[t - 1], rng)
+    if t in (50, 150, 300, 1000):
+        fotos[t] = x.copy()
+fig, ejes = plt.subplots(1, 5, figsize=(14, 3))
+for eje, (t, pts) in zip(ejes, fotos.items()):
+    eje.scatter(pts[:, 0], pts[:, 1], s=2)
+    eje.set_xlim(-3.5, 3.5); eje.set_ylim(-3.5, 3.5); eje.set_aspect('equal'); eje.set_title(f't = {t}')
+plt.show()
+print('t = 1000 · media: %.2f, %.2f · desviación típica: %.2f, %.2f' % (*x.mean(axis=0), *x.std(axis=0)))</code></pre>
+<pre class="salida">t = 1000 · media: 0.06, 0.02 · desviación típica: 1.00, 1.02</pre>
+<figure class="salida-fig"><img src="../img/3-4-2-b4-1.png" alt="Gráfica que produce el bloque 4: El proceso directo, paso a paso" width="1540" height="330" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> en $t = 50$ la espiral apenas ha cambiado; en $t = 150$ está borrosa; en $t = 300$ solo se intuye; en $t = 1000$ es una nube redonda con media cercana a 0 y desviación 1.00 y 1.02: ruido gaussiano. Hemos hecho la película de la gota de tinta.</p>
+    </div>
+    <div class="bloque-py" data-bloque="5" data-titulo="El salto directo: de x_0 a x_t de una vez">
+      <p>Partimos 20 000 veces del mismo $x_0 = 1.5$. Por un lado damos $t$ pasos pequeños; por otro, un solo salto con la fórmula de 3.4. Comparamos medias y desviaciones con lo que dice la fórmula.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def salto(x0, t, rng):
+    # x_t = √ᾱ_t · x_0 + √(1-ᾱ_t) · ε
+    ab = alfa_bar[t - 1]
+    return np.sqrt(ab) * x0 + np.sqrt(1 - ab) * rng.normal(size=x0.shape)
+
+x0 = np.full((20000, 1), 1.5)                               # el mismo punto x_0 = 1.5, repetido
+rng = np.random.default_rng(2)
+for t in [100, 500]:
+    xa = x0.copy()
+    for k in range(1, t + 1):                               # camino largo: t pasos pequeños
+        xa = un_paso(xa, beta[k - 1], rng)
+    xb = salto(x0, t, rng)                                  # camino corto: un solo salto
+    print(f't = {t}: paso a paso → media {xa.mean():.3f}, desv. {xa.std():.3f} · '
+          f'salto → media {xb.mean():.3f}, desv. {xb.std():.3f} · '
+          f'fórmula → media {np.sqrt(alfa_bar[t - 1]) * 1.5:.3f}, desv. {np.sqrt(1 - alfa_bar[t - 1]):.3f}')</code></pre>
+<pre class="salida">t = 100: paso a paso → media 1.422, desv. 0.322 · salto → media 1.422, desv. 0.322 · fórmula → media 1.421, desv. 0.321
+t = 500: paso a paso → media 0.413, desv. 0.957 · salto → media 0.412, desv. 0.965 · fórmula → media 0.421, desv. 0.960</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> en $t = 100$, los tres caminos dan media 1.42 y desviación 0.32. En $t = 500$, la media ronda 0.41–0.42 y la desviación 0.96. Las diferencias en el tercer decimal son el azar de usar 20 000 muestras y no infinitas. Cien o quinientos pasos y un solo salto llevan al mismo sitio.</p>
+    </div>
+    <div class="bloque-py" data-bloque="6" data-titulo="Lineal frente a coseno">
+      <p>Programamos el calendario coseno de la ficha y comparamos su $\bar\alpha$ con el del lineal.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def calendario_coseno(T, s=0.008):
+    t = np.arange(T + 1)
+    f = np.cos((t / T + s) / (1 + s) * np.pi / 2) ** 2
+    ab = f / f[0]                                           # ᾱ_t = f(t) / f(0)
+    b = np.minimum(1 - ab[1:] / ab[:-1], 0.999)             # β_t a partir de ᾱ
+    return b, np.cumprod(1 - b)
+
+beta_cos, alfa_bar_cos = calendario_coseno(T)
+for t in [100, 250, 500, 750, 1000]:
+    print(f't = {t:4d} · ᾱ lineal = {alfa_bar[t - 1]:.4f} · ᾱ coseno = {alfa_bar_cos[t - 1]:.4f}')
+print('paso en que ᾱ baja de 0.5 · lineal: %d · coseno: %d' % (np.argmax(alfa_bar &lt; 0.5) + 1, np.argmax(alfa_bar_cos &lt; 0.5) + 1))
+plt.figure(figsize=(5, 3))
+plt.plot(range(1, T + 1), alfa_bar, label='lineal')
+plt.plot(range(1, T + 1), alfa_bar_cos, label='coseno')
+plt.xlabel('paso t'); plt.ylabel('ᾱ_t (señal que queda)'); plt.legend()
+plt.show()</code></pre>
+<pre class="salida">t =  100 · ᾱ lineal = 0.8970 · ᾱ coseno = 0.9721
+t =  250 · ᾱ lineal = 0.5241 · ᾱ coseno = 0.8470
+t =  500 · ᾱ lineal = 0.0786 · ᾱ coseno = 0.4938
+t =  750 · ᾱ lineal = 0.0034 · ᾱ coseno = 0.1443
+t = 1000 · ᾱ lineal = 0.0000 · ᾱ coseno = 0.0000
+paso en que ᾱ baja de 0.5 · lineal: 260 · coseno: 497</pre>
+<figure class="salida-fig"><img src="../img/3-4-2-b6-1.png" alt="Gráfica que produce el bloque 6: Lineal frente a coseno" width="550" height="330" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> con el lineal, la mitad de la señal se ha ido en el paso 260; con el coseno, en el 497. A mitad de camino el lineal conserva 0.079 y el coseno 0.494. En la gráfica, la curva del coseno baja como una pendiente suave y la del lineal como un precipicio que se queda en 0 durante el último tercio.</p>
+    </div>
+    <div class="bloque-py" data-bloque="7" data-titulo="Emborronar una foto">
+      <p>Lo mismo con una imagen: la foto «camera» de scikit-image, reducida a 128×128 y llevada a $[-1, 1]$. Para comparar con justicia usamos el mismo ruido $\varepsilon$ en todas las casillas y solo cambiamos $\bar\alpha_t$.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>from skimage import data
+from skimage.transform import resize
+
+foto = resize(data.camera(), (128, 128), anti_aliasing=True)   # valores 0..1, forma: (128, 128)
+foto = foto * 2 - 1                                             # a -1..1, como en los modelos de difusión
+rng = np.random.default_rng(3)
+ruido = rng.normal(size=foto.shape)                             # el mismo ruido para todas las fotos
+pasos = [0, 50, 150, 300, 600, 1000]
+fig, ejes = plt.subplots(2, 6, figsize=(13, 4.6))
+for fila, (nombre, ab) in enumerate([('lineal', alfa_bar), ('coseno', alfa_bar_cos)]):
+    for eje, t in zip(ejes[fila], pasos):
+        a = 1.0 if t == 0 else ab[t - 1]
+        eje.imshow(np.sqrt(a) * foto + np.sqrt(1 - a) * ruido, cmap='gray', vmin=-2, vmax=2)
+        eje.set_title(f'{nombre} · t = {t}', fontsize=9); eje.axis('off')
+plt.show()</code></pre>
+<figure class="salida-fig"><img src="../img/3-4-2-b7-1.png" alt="Gráfica que produce el bloque 7: Emborronar una foto" width="1430" height="506" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> con el lineal, en $t = 300$ ya solo se adivina la silueta y en $t = 600$ no queda nada. Con el coseno, en $t = 300$ aún se ve el fotógrafo y en $t = 600$ se distingue su silueta. El coseno reparte la destrucción de forma más pareja entre los pasos.</p>
+    </div>
+    <div class="caja aplicacion"><div class="caja-titulo">Cambia esto y observa</div><ul>
+      <li>En el bloque 3, cambia <code>0.02</code> por <code>0.01</code>: en el paso 1 000 queda $\bar\alpha = 0.0063$, y el dato pesa $\sqrt{\bar\alpha} = 0.079$ en vez de 0.006: trece veces más dato al final. El calendario tiene que acabar en ruido para que la generación pueda empezar desde ruido.</li>
+      <li>En el bloque 5, usa <code>x0 = np.full((20000, 1), -3.0)</code>: la media del salto pasa a ser $-3\sqrt{\bar\alpha_t}$, pero la desviación no cambia. El ruido no depende de dónde empieces.</li>
+      <li>En el bloque 7, cambia <code>data.camera()</code> por <code>data.coins()</code> y compara en qué paso se pierden las monedas con cada calendario.</li>
+    </ul></div>
+  </section>
+
+  <section class="etapa" id="laboratorio" data-corto="Laboratorio"><h2>Laboratorio interactivo</h2>
+    <div class="lab" id="lab-espiral">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 1</span><span class="lab-titulo">Emborrona la espiral</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-espiral-lienzo"></div><div class="lab-panel" id="lab-espiral-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> 400 puntos en espiral pasan al paso $t$ con la fórmula de salto. Las lecturas de $\bar\alpha_t$ y sus raíces son exactamente las del bloque 3 (lineal) o el bloque 6 (coseno). Los puntos y su ruido salen del generador de azar del navegador, así que no son los de Python.</p><ul>
+        <li>Con el lineal, ¿en qué paso dejas de reconocer la espiral? Repite con el coseno.</li>
+        <li>La desviación típica de la nube empieza cerca de 0.9 y acaba cerca de 1: no crece más.</li>
+        <li>Pon $t = 500$ y cambia de calendario: el coseno conserva $\bar\alpha = 0.49$ frente a $0.08$ del lineal.</li>
+      </ul></div>
+    </div>
+    <div class="lab" id="lab-salto">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 2</span><span class="lab-titulo">Mil pasos o un salto</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-salto-lienzo"></div><div class="lab-panel" id="lab-salto-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> 3 000 copias de un mismo número $x_0$ recorren $t$ pasos del calendario lineal (barras). La curva es la normal que predice la fórmula de salto.</p><ul>
+        <li>Con $x_0 = 1.5$ y $t = 100$, compara las lecturas con el bloque 5: media cerca de 1.42 y desviación cerca de 0.32.</li>
+        <li>Lleva $t$ a 1 000 con distintos $x_0$: todas las nubes acaban iguales, una normal de media 0 y desviación 1.</li>
+      </ul></div>
+    </div>
+  </section>
+
+  <section class="etapa" id="ejemplos" data-corto="Ejemplos"><h2>Ejemplos resueltos</h2>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 1 <span class="nombre">Tres pasos a mano y un salto</span></span></div>
+      <div class="enunciado"><p>Un calendario de juguete tiene $\beta = 0.1, 0.2, 0.3$. Calcula $\bar\alpha_3$ y, con $x_0 = 2$ y $\varepsilon = -1$, el valor de $x_3$ por la fórmula de salto.</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> $\alpha_t = 1 - \beta_t$ y $\bar\alpha_3$ es su producto. Después, $x_3 = \sqrt{\bar\alpha_3}\,x_0 + \sqrt{1 - \bar\alpha_3}\,\varepsilon$.</p></div>
+        <div class="paso"><p>$\bar\alpha_3 = 0.9 \cdot 0.8 \cdot 0.7 = 0.504$. $\sqrt{0.504} = 0.710$ y $\sqrt{0.496} = 0.704$.</p></div>
+        <div class="paso"><p>$x_3 = 0.710 \cdot 2 + 0.704\cdot(-1) = 1.420 - 0.704 = 0.716$. <span class="resultado">$\bar\alpha_3 = 0.504$, $x_3 \approx 0.716$</span></p></div>
+        <div class="paso"><p><strong>Comentario.</strong> Con solo tres pasos grandes ya queda la mitad de la varianza: por eso los calendarios reales usan $\beta$ mucho más pequeños.</p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 2 <span class="nombre">¿Cuánta foto queda?</span></span></div>
+      <div class="enunciado"><p>En la foto del bloque 7, con el calendario lineal, ¿qué parte de lo que se ve en $t = 250$ es foto y qué parte es ruido? Usa los números del bloque 3.</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> La fórmula de salto multiplica la foto por $\sqrt{\bar\alpha_t}$ y el ruido por $\sqrt{1 - \bar\alpha_t}$. Comparamos las varianzas: $\bar\alpha_t$ frente a $1 - \bar\alpha_t$.</p></div>
+        <div class="paso"><p>El bloque 3 da $\bar\alpha_{250} = 0.524$: un 52.4 % de la varianza viene de la foto y un 47.6 % del ruido.</p></div>
+        <div class="paso"><p>Con el coseno, el bloque 6 da $\bar\alpha_{250} = 0.847$: un 84.7 % es foto. <span class="resultado">Lineal: 52 % foto; coseno: 85 % foto</span></p></div>
+              </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 3 <span class="nombre">Un calendario que no llega al final</span></span></div>
+      <div class="enunciado"><p>Alguien usa un calendario constante $\beta_t = 0.001$ con $T = 1000$ pasos. ¿Cuánto vale $\bar\alpha_{1000}$? ¿Qué problema tendrá al generar?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> Todos los $\alpha_t$ valen 0.999, así que $\bar\alpha_{1000} = 0.999^{1000}$.</p></div>
+        <div class="paso"><p>$0.999^{1000} = e^{1000 \ln 0.999} \approx e^{-1.0005} \approx 0.368$. Al final queda un 36.8 % de la varianza del dato.</p></div>
+        <div class="paso"><p>Al generar, el proceso inverso empieza con ruido puro, pero durante el entrenamiento la red nunca vio un $x_{1000}$ que fuera ruido puro: siempre quedaba un 37 % de dato. Empieza en una situación que no conoce. <span class="resultado">$\bar\alpha_{1000} \approx 0.368$: el calendario no acaba en ruido</span></p></div>
+        <div class="paso"><p><strong>Comentario.</strong> Por eso los calendarios se diseñan para que $\bar\alpha_T$ sea prácticamente 0: 0.00004 en el lineal de DDPM.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="etapa" id="errores" data-corto="Errores"><h2>Errores frecuentes y cómo depurarlos</h2>
+    <div class="bloque-py" data-bloque="8" data-titulo="Un error de formas al dar un paso distinto a cada punto">
+      <p>Al entrenar se elige un paso distinto para cada punto del lote. Los $\bar\alpha$ forman entonces un vector de forma (500,) y los puntos una matriz (500, 2). Este bloque muestra qué pasa si se multiplican sin más, usando <code>try/except</code> para ver el mensaje.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>t_lote = rng.integers(1, T + 1, size=500)                    # un paso al azar por punto, forma: (500,)
+x0_lote = espiral[:500]                                      # forma: (500, 2)
+ab = alfa_bar[t_lote - 1]                                    # forma: (500,)
+try:
+    xt = np.sqrt(ab) * x0_lote                               # (500,) con (500, 2): no encaja
+except ValueError as error:
+    print('ValueError:', error)
+xt = np.sqrt(ab)[:, None] * x0_lote + np.sqrt(1 - ab)[:, None] * rng.normal(size=x0_lote.shape)
+print('con [:, None] la forma (500, 1) se estira a (500, 2):', xt.shape)</code></pre>
+<pre class="salida">ValueError: operands could not be broadcast together with shapes (500,) (500,2) 
+con [:, None] la forma (500, 1) se estira a (500, 2): (500, 2)</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> NumPy no sabe emparejar 500 números con una matriz de 500×2 alineando las formas por la derecha. Con <code>[:, None]</code>, el vector pasa a ser una columna (500, 1) y se estira a lo ancho: cada punto se multiplica por su propio $\sqrt{\bar\alpha}$.</p>
+    </div>
+    <div class="tabla-scroll"><table class="tabla-datos tabla-errores"><thead><tr><th>Síntoma</th><th>Causa probable</th><th>Cómo comprobarlo</th><th>Arreglo</th></tr></thead><tbody>
+      <tr><td><code>ValueError: operands could not be broadcast together with shapes (500,) (500,2)</code></td><td>Un $\bar\alpha$ por punto sin columna</td><td><code>print(ab.shape, x0.shape)</code></td><td><code>ab[:, None]</code></td></tr>
+      <tr><td>La nube de $t = T$ tiene desviación mucho mayor que 1</td><td>Se suma ruido sin encoger el dato (falta $\sqrt{1 - \beta}$)</td><td>Imprimir la desviación típica cada 100 pasos</td><td>Usar las dos raíces de la ficha</td></tr>
+      <tr><td>En el paso $T$ todavía se ve el dato</td><td>Calendario que no llega a ruido ($\bar\alpha_T$ grande)</td><td><code>print(alfa_bar[-1])</code></td><td>Más pasos o $\beta$ mayores</td></tr>
+      <tr><td>Desfase de un paso en todas las cuentas</td><td>Los arrays empiezan en 0 y los pasos en 1</td><td>Comprobar que <code>alfa_bar[0]</code> es $\bar\alpha_1$</td><td>Indexar con <code>t - 1</code>, como en los bloques</td></tr>
+    </tbody></table></div>
+  </section>
+
+  <section class="etapa" id="ejercicios" data-corto="Ejercicios"><h2>Ejercicios</h2>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 1</span><span class="nivel nivel-1">básico</span></div>
+      <p>Da un paso del proceso directo con $x_{t-1} = 1.5$, $\beta_t = 0.02$ y $\varepsilon = 0.5$.</p>
+      <details class="pista"><summary>Pista</summary><div><p>$\sqrt{0.98} \approx 0.98995$ y $\sqrt{0.02} \approx 0.14142$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="1.5556" data-tol="0.005" data-etiqueta="$x_t=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$0.98995 \cdot 1.5 + 0.14142 \cdot 0.5 = 1.4849 + 0.0707 = 1.5556$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 2</span><span class="nivel nivel-1">básico</span></div>
+      <p>Un calendario de cuatro pasos tiene $\beta = 0.1$ en todos. Calcula $\bar\alpha_4$.</p>
+      <details class="pista"><summary>Pista</summary><div><p>$\alpha = 0.9$ en cada paso.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="0.6561" data-tol="0.002" data-etiqueta="$\bar\alpha_4=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$0.9^4 = 0.6561$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 3</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Con $\bar\alpha_t = 0.36$, ¿qué desviación típica tiene $x_t$ alrededor de su media, sea cual sea $x_0$?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Es el número que multiplica a $\varepsilon$ en la fórmula de salto.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="0.8" data-tol="0.005" data-etiqueta="desviación $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$\sqrt{1 - 0.36} = \sqrt{0.64} = 0.8$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 4</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Predice la salida sin ejecutar: <code>print(np.cumprod(1 - np.array([0.5, 0.5, 0.5]))[-1])</code>.</p>
+      <details class="pista"><summary>Pista</summary><div><p><code>np.cumprod</code> devuelve los productos acumulados; <code>[-1]</code> se queda con el último.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="0.125" data-tol="0.001" data-etiqueta="salida:"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$0.5 \cdot 0.5 \cdot 0.5 = 0.125$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 5</span><span class="nivel nivel-3">avanzado</span></div>
+      <p>Con un calendario constante $\beta_t = 0.001$, ¿cuántos pasos hacen falta, como mínimo, para que $\bar\alpha_t$ baje de 0.01?</p>
+      <details class="pista"><summary>Pista</summary><div><p>$0.999^t \lt 0.01$ equivale a $t \gt \ln 0.01 / \ln 0.999$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="4603" data-tol="0.001" data-etiqueta="$t=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$\ln 0.01/\ln 0.999 = -4.6052/-0.0010005 = 4602.9$, así que hacen falta 4 603 pasos. Un $\beta$ constante y pequeño obliga a muchísimos pasos: por eso los calendarios crecen.</p></div></details>
+    </div>
+  </section>
+
+  <section class="etapa" id="evaluacion" data-corto="Cuestionario"><h2>Cuestionario</h2>
+    <p>Con un 70 % la clase queda aprobada.</p>
+    <div class="quiz" data-quiz="ia-3.4.2"></div>
+  </section>
+
+  <section id="resumen"><h2>Resumen y siguiente paso</h2>
+    <ul>
+      <li>El proceso directo añade ruido gaussiano poco a poco hasta que el dato es ruido puro; no tiene nada que aprender.</li>
+      <li>Cada paso encoge el dato con $\sqrt{1 - \beta_t}$ y suma ruido con $\sqrt{\beta_t}$, lo que conserva la escala.</li>
+      <li>El calendario ($\beta_t$, o $\bar\alpha_t$) decide a qué ritmo se destruye; el coseno es más gradual que el lineal.</li>
+      <li>La fórmula de salto da $x_t$ desde $x_0$ en una sola cuenta, y lleva al mismo reparto que los $t$ pasos.</li>
+      <li>La red solo tendrá que deshacer pasos pequeños con una pérdida de regresión: más estable que el juego de una GAN, pero más lenta al generar.</li>
+    </ul>
+    <div class="caja definicion"><div class="caja-titulo">Chuleta</div>
+      <p>$x_t = \sqrt{1 - \beta_t}\,x_{t-1} + \sqrt{\beta_t}\,\varepsilon$ · $\alpha_t = 1 - \beta_t$, $\bar\alpha_t = \prod_{s \le t} \alpha_s$ · $x_t = \sqrt{\bar\alpha_t}\,x_0 + \sqrt{1 - \bar\alpha_t}\,\varepsilon$</p>
+      <p><code>beta = np.linspace(1e-4, 0.02, 1000)</code> · <code>alfa_bar = np.cumprod(1 - beta)</code> · <code>np.sqrt(ab)[:, None] * x0 + np.sqrt(1 - ab)[:, None] * eps</code></p>
+    </div>
+    <p><strong>Volvemos al problema inicial:</strong> sí, la destrucción sirve de receta. Con la fórmula de salto podemos fabricar en un instante millones de parejas «espiral con ruido del paso $t$ / ruido que se le añadió». Una red que aprenda a adivinar ese ruido podrá recorrer la película al revés.</p>
+    <p><strong>Lo que viene:</strong> en <a href="3-4-3.html">ia-3.4.3</a> entrenarás esa red, primero para la espiral y después para dígitos, y verás la película de la generación.</p>
+  </section>
+
+  <section id="fuentes"><h2>Fuentes</h2>
+    <ul class="referencias">
+      <li><a href="https://arxiv.org/abs/1503.03585" target="_blank" rel="noopener">Sohl-Dickstein, Weiss, Maheswaranathan y Ganguli (2015), «Deep Unsupervised Learning using Nonequilibrium Thermodynamics», arXiv</a> — origen de los modelos de difusión, inspirados en la física estadística: destruir la estructura con un proceso directo y aprender el inverso.</li>
+      <li><a href="https://arxiv.org/abs/2006.11239" target="_blank" rel="noopener">Ho, Jain y Abbeel (2020), «Denoising Diffusion Probabilistic Models», arXiv</a> — paso del proceso directo, fórmula de salto, $T = 1000$ y calendario lineal, calidad comparable a ProgressiveGAN y tiempo de muestreo.</li>
+      <li><a href="https://arxiv.org/abs/2102.09672" target="_blank" rel="noopener">Nichol y Dhariwal (2021), «Improved Denoising Diffusion Probabilistic Models», arXiv</a> — el calendario coseno con $s = 0.008$ y $\beta$ limitado a 0.999; mayor cobertura (recall) que las GAN con calidad parecida.</li>
+      <li><a href="https://en.wikipedia.org/wiki/Diffusion_model" target="_blank" rel="noopener">Wikipedia: Diffusion model (en inglés)</a> — procesos directo e inverso, calendarios de ruido.</li>
+      <li><a href="https://es.wikipedia.org/wiki/Ruido_gaussiano" target="_blank" rel="noopener">Wikipedia: Ruido gaussiano</a> — definición y la regla de las tres desviaciones.</li>
+      <li><a href="https://scikit-image.org/docs/stable/api/skimage.data.html" target="_blank" rel="noopener">Documentación de scikit-image: skimage.data</a> — la foto <code>camera</code> (512×512, de Lav Varshney, publicada bajo CC0).</li>
+    </ul>
+  </section>
+</article>
+</main>
+<script>
+Curso.alCargar(function () {
+  'use strict';
+  const T = 1000;
+  // Los dos calendarios, con las mismas cuentas que los bloques 3 y 6.
+  const abLin = [], abCos = [];
+  (function () {
+    let p = 1;
+    for (let t = 1; t <= T; t++) { const b = 1e-4 + (0.02 - 1e-4) * (t - 1) / (T - 1); p *= 1 - b; abLin.push(p); }
+    const f = function (t) { return Math.pow(Math.cos((t / T + 0.008) / 1.008 * Math.PI / 2), 2); };
+    p = 1; let prev = 1;
+    for (let t = 1; t <= T; t++) { const ab = f(t) / f(0); const b = Math.min(1 - ab / prev, 0.999); p *= 1 - b; abCos.push(p); prev = ab; }
+  })();
+  function espiral(n, semilla) {
+    const r = Num.rng(semilla), pts = [];
+    for (let i = 0; i < n; i++) { const s = r.uniform(1.5, 3 * Math.PI); pts.push([s * Math.cos(s) / (1.5 * Math.PI) + 0.03 * r.gauss(), s * Math.sin(s) / (1.5 * Math.PI) + 0.03 * r.gauss()]); }
+    return pts;
+  }
+  function ruido(n, semilla) { const r = Num.rng(semilla), e = []; for (let i = 0; i < n; i++) e.push([r.gauss(), r.gauss()]); return e; }
+  function saltar(x0, eps, ab) { const a = Math.sqrt(ab), b = Math.sqrt(1 - ab); return x0.map(function (p, i) { return [a * p[0] + b * eps[i][0], a * p[1] + b * eps[i][1]]; }); }
+
+  (function () { // figura de la sección 2
+    const x0 = espiral(300, 4), eps = ruido(300, 5);
+    [['#fig-d0', 0], ['#fig-d1', 150], ['#fig-d2', 1000]].forEach(function (c) {
+      const pts = c[1] === 0 ? x0 : saltar(x0, eps, abLin[c[1] - 1]);
+      const p = new Viz.Plot2D(c[0], { xmin: -3.2, xmax: 3.2, ymin: -3.2, ymax: 3.2, equal: true, height: 200, axes: 'box' });
+      p.draw = function (q) { pts.forEach(function (u) { q.point(u[0], u[1], { r: 2, color: 0, borde: false }); }); };
+    });
+  })();
+
+  (function () { // Lab 1: la espiral en el paso t
+    const x0 = espiral(400, 7), eps = ruido(400, 8);
+    let t = 150, cal = 'lin';
+    const p = new Viz.Plot2D('#lab-espiral-lienzo', { xmin: -3.5, xmax: 3.5, ymin: -3.5, ymax: 3.5, equal: true, height: 340, xlabel: 'x₁', ylabel: 'x₂' });
+    const panel = Viz.panel('#lab-espiral-panel');
+    panel.select({ label: 'Calendario', options: [['lin', 'lineal (DDPM)'], ['cos', 'coseno']], value: cal, onChange: function (v) { cal = v; pintar(); } });
+    panel.slider({ label: 'paso $t$', min: 0, max: 1000, step: 10, value: t, onInput: function (v) { t = v; pintar(); } });
+    const lec = panel.readouts([['ab', '$\\bar\\alpha_t$'], ['a', '$\\sqrt{\\bar\\alpha_t}$ (dato)'], ['b', '$\\sqrt{1-\\bar\\alpha_t}$ (ruido)'], ['s', 'desviación típica de la nube']]);
+    let pts = x0;
+    function pintar() {
+      const ab = t === 0 ? 1 : (cal === 'lin' ? abLin : abCos)[t - 1];
+      pts = saltar(x0, eps, ab);
+      const todos = []; pts.forEach(function (u) { todos.push(u[0], u[1]); });
+      lec.set('ab', ab.toFixed(5)); lec.set('a', Math.sqrt(ab).toFixed(3)); lec.set('b', Math.sqrt(1 - ab).toFixed(3)); lec.set('s', Num.std(todos).toFixed(2));
+      p.redraw();
+    }
+    p.draw = function (q) { pts.forEach(function (u) { q.point(u[0], u[1], { r: 2.2, color: 0, borde: false }); }); };
+    pintar();
+  })();
+
+  (function () { // Lab 2: muchos pasos frente a la fórmula de salto
+    const N = 3000, BETA = [];
+    for (let t = 1; t <= T; t++) BETA.push(1e-4 + (0.02 - 1e-4) * (t - 1) / (T - 1));
+    let x0 = 1.5, t = 100, hist = null, media = 0, desv = 1;
+    const p = new Viz.Plot2D('#lab-salto-lienzo', { xmin: -4, xmax: 4, ymin: 0, ymax: 1.6, height: 300, xlabel: 'x_t', ylabel: 'densidad' });
+    const panel = Viz.panel('#lab-salto-panel');
+    panel.slider({ label: '$x_0$', min: -3, max: 3, step: 0.1, value: x0, onChange: function (v) { x0 = v; pintar(); } });
+    panel.slider({ label: 'paso $t$', min: 10, max: 1000, step: 10, value: t, onChange: function (v) { t = v; pintar(); } });
+    const lec = panel.readouts([['m', 'media de los 3000 caminos'], ['s', 'su desviación típica'], ['mf', 'media según la fórmula'], ['sf', 'desviación según la fórmula']]);
+    function pintar() {
+      const r = Num.rng(11), xs = new Float64Array(N).fill(x0);
+      for (let k = 0; k < t; k++) { const a = Math.sqrt(1 - BETA[k]), b = Math.sqrt(BETA[k]); for (let i = 0; i < N; i++) xs[i] = a * xs[i] + b * r.gauss(); }
+      const arr = Array.from(xs); media = Num.mean(arr); desv = Num.std(arr);
+      const ab = abLin[t - 1];
+      lec.set('m', media.toFixed(3)); lec.set('s', desv.toFixed(3)); lec.set('mf', (Math.sqrt(ab) * x0).toFixed(3)); lec.set('sf', Math.sqrt(1 - ab).toFixed(3));
+      const ancho = 0.1, cajas = {}; arr.forEach(function (v) { const k = Math.floor(v / ancho); cajas[k] = (cajas[k] || 0) + 1; });
+      hist = Object.keys(cajas).map(function (k) { return [(+k + 0.5) * ancho, cajas[k] / (N * ancho)]; });
+      p.redraw();
+    }
+    p.draw = function (q) {
+      if (!hist) return;
+      q.bars(hist.map(function (h) { return h[0]; }), hist.map(function (h) { return h[1]; }), 0.1, { color: 0 });
+      const ab = abLin[t - 1], m = Math.sqrt(ab) * x0, s = Math.sqrt(1 - ab);
+      q.fn(function (x) { return Math.exp(-0.5 * Math.pow((x - m) / s, 2)) / (s * Math.sqrt(2 * Math.PI)); }, { color: 'rojo', width: 2.5 });
+    };
+    p.legend([{ label: 'paso a paso (histograma)', color: 0 }, { label: 'fórmula de salto', color: 'rojo' }]);
+    pintar();
+  })();
+});
+</script>
+</body>
+</html>

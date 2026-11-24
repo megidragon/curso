@@ -1,0 +1,548 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ia-2.1.4 El perceptrón multicapa · Redes neuronales e IA</title>
+<link rel="stylesheet" href="../../assets/css/curso.css">
+<script src="../../assets/js/cursos/ia-data.js"></script>
+<script src="../../assets/js/core.js"></script>
+<script src="../../assets/js/num.js"></script>
+<script src="../../assets/js/viz.js"></script>
+<script src="../../assets/js/quiz.js"></script>
+<script src="../../assets/quiz/ia/2-1-4.js"></script>
+</head>
+<body data-id="ia-2.1.4" data-root="../..">
+<main class="contenido">
+<article class="ancho leccion">
+  <header class="leccion-cabecera">
+    <h1>El perceptrón multicapa: propagación hacia delante</h1>
+    <p class="subtitulo">En una frase: una red neuronal completa es una cadena de pasos «matriz por vector, más sesgo, más activación», y con suficientes neuronas esa cadena puede imitar casi cualquier curva.</p>
+    <div class="chips"><span class="chip">⏱ 2–3 h</span><span class="chip">Nivel: intermedio</span><span class="chip">Necesitas: <a href="2-1-3.html">ia-2.1.3</a> (activaciones), <a href="2-1-2.html">ia-2.1.2</a> (capa oculta), <a href="../fase0/0-2-1.html">ia-0.2.1</a> (matrices)</span></div>
+  </header>
+  <section class="objetivos"><h2>Al terminar sabrás</h2><ul>
+    <li>Nombrar las capas de entrada, ocultas y de salida de un perceptrón multicapa y escribir cada capa como $g(W\vb{x} + \vb{b})$.</li>
+    <li>Propagar a mano una entrada por una red pequeña, como una 2-3-1.</li>
+    <li>Seguir la forma de los datos capa a capa y contar los parámetros de cualquier red, por ejemplo una 784-128-10.</li>
+    <li>Programar una función <code>adelante</code> con NumPy que sirva para cualquier número de capas y comprobarla con scikit-learn.</li>
+    <li>Explicar con dibujos qué dice el teorema de aproximación universal, qué no garantiza y por qué la profundidad suele ayudar.</li>
+  </ul></section>
+
+  <section class="etapa" id="para-que" data-corto="¿Para qué?"><h2>¿Para qué sirve?</h2>
+    <p>Más adelante en esta fase (<a href="2-2-4.html">ia-2.2.4</a>) construirás una red que reconoce dígitos escritos a mano. Cada imagen tiene 28 × 28 = 784 píxeles, y la red debe devolver diez números: la probabilidad de cada dígito, del 0 al 9. Antes de enseñarle nada, hay que saber responder a tres preguntas muy concretas: <strong>¿qué cuentas hace la red para pasar de 784 números a 10?</strong>, <strong>¿cuántos números (parámetros) tiene que aprender?</strong> y <strong>¿por qué deberíamos creer que una red así es capaz de aprender algo tan complicado?</strong></p>
+    <p>Las tres respuestas están en esta clase: la <em>propagación hacia delante</em>, una cuenta de multiplicar y sumar, y el teorema de aproximación universal, que veremos con dibujos y sin exagerar lo que dice.</p>
+  </section>
+
+  <section class="etapa" id="idea" data-corto="La idea"><h2>La idea, sin fórmulas</h2>
+    <p>Imagina una cadena de montaje. Por la entrada llegan las piezas en bruto (los píxeles). Cada puesto es una capa: un grupo de operarios (neuronas) que miran todo lo que sale del puesto anterior, lo combinan y pasan el resultado al siguiente. El último puesto empaqueta la respuesta. Los puestos intermedios son las <strong>capas ocultas</strong>: hacen su trabajo dentro de la fábrica, sin que el cliente lo vea.</p>
+    <p>Lo bonito es que todos los puestos hacen el mismo tipo de trabajo: cada operario calcula una suma con pesos de lo que recibe, le añade su sesgo y aplica la activación, exactamente como la neurona de <a href="2-1-1.html">ia-2.1.1</a> con la activación de <a href="2-1-3.html">ia-2.1.3</a>. Lo único que cambia de una capa a otra son los números. Por eso una red entera se puede escribir como el mismo paso repetido: «matriz, sesgo, activación».</p>
+    <figure class="figura">
+      <svg viewBox="0 0 720 260" role="img" aria-label="Esquema de una red 2-3-1: dos círculos de entrada, tres círculos ocultos y uno de salida, con flechas de cada neurona a todas las de la capa siguiente">
+        <g style="stroke: var(--text-2); stroke-width: 1.5; fill: none">
+          <path d="M150 90 L340 50"></path><path d="M150 90 L340 130"></path><path d="M150 90 L340 210"></path>
+          <path d="M150 170 L340 50"></path><path d="M150 170 L340 130"></path><path d="M150 170 L340 210"></path>
+          <path d="M380 50 L560 130"></path><path d="M380 130 L560 130"></path><path d="M380 210 L560 130"></path>
+        </g>
+        <g style="fill: var(--bg-elev); stroke: var(--border-strong); stroke-width: 2">
+          <circle cx="130" cy="90" r="22"></circle><circle cx="130" cy="170" r="22"></circle>
+          <circle cx="360" cy="50" r="22" style="fill: var(--primary-bg); stroke: var(--primary)"></circle>
+          <circle cx="360" cy="130" r="22" style="fill: var(--primary-bg); stroke: var(--primary)"></circle>
+          <circle cx="360" cy="210" r="22" style="fill: var(--primary-bg); stroke: var(--primary)"></circle>
+          <circle cx="580" cy="130" r="22"></circle>
+        </g>
+        <g style="fill: var(--text); font-family: var(--font); font-size: 15px" text-anchor="middle">
+          <text x="130" y="95">x₁</text><text x="130" y="175">x₂</text>
+          <text x="360" y="55">h₁</text><text x="360" y="135">h₂</text><text x="360" y="215">h₃</text>
+          <text x="580" y="135">y</text>
+          <text x="130" y="245" style="font-weight: 700">entrada (2)</text>
+          <text x="360" y="252" style="font-weight: 700">capa oculta (3)</text>
+          <text x="580" y="245" style="font-weight: 700">salida (1)</text>
+          <text x="245" y="20">pesos W₁ (3×2), sesgos b₁</text>
+          <text x="480" y="60">pesos W₂ (1×3), sesgo b₂</text>
+        </g>
+      </svg>
+      <figcaption>Una red 2-3-1: dos entradas, una capa oculta de tres neuronas y una neurona de salida. Cada neurona está conectada con todas las de la capa siguiente.</figcaption>
+    </figure>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Perceptrón multicapa</span></div>
+      <p><strong>Qué es:</strong> una red de neuronas organizadas en capas, donde cada neurona de una capa recibe la salida de todas las de la capa anterior (capas <em>densas</em> o totalmente conectadas). Se abrevia MLP, del inglés <em>multilayer perceptron</em>. <strong>Ejemplo:</strong> la red 2-3-1 del dibujo. <strong>Por qué importa aquí:</strong> es la red neuronal básica de toda esta fase.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Propagación hacia delante</span></div>
+      <p><strong>Qué es:</strong> calcular la salida de la red pasando la entrada por las capas en orden, de la primera a la última. <strong>Ejemplo:</strong> entrada → capa oculta → salida. <strong>Por qué importa aquí:</strong> es lo que hace la red cada vez que predice; aprender (módulo 2.2) consistirá en recorrer el camino al revés.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Parámetro</span></div>
+      <p><strong>Qué es:</strong> cada número de la red que se ajusta al entrenar: todos los pesos y todos los sesgos. <strong>Ejemplo:</strong> una neurona con 2 entradas tiene 3 parámetros (2 pesos y 1 sesgo). <strong>Por qué importa aquí:</strong> el número de parámetros mide el tamaño de la red: cuánta memoria ocupa y cuántos datos suele necesitar.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Arquitectura «2-3-1»</span></div>
+      <p><strong>Qué es:</strong> una forma corta de describir una red: el número de neuronas de cada capa, de la entrada a la salida. <strong>Ejemplo:</strong> 784-128-10 tiene 784 entradas, una capa oculta de 128 neuronas y 10 salidas. <strong>Por qué importa aquí:</strong> con estos números se sabe la forma de todas las matrices.</p></div>
+
+    <h3>Un ejemplo diminuto, a mano</h3>
+    <p>Una red 1-2-1 con ReLU. Neuronas ocultas: $h_1 = \operatorname{ReLU}(x)$ y $h_2 = \operatorname{ReLU}(x - 1)$. Salida: $y = h_1 - 2h_2$. Para $x = 0.5$: $h_1 = 0.5$, $h_2 = 0$, $y = 0.5$. Para $x = 2$: $h_1 = 2$, $h_2 = 1$, $y = 2 - 2 = 0$. Para $x = 3$: $h_1 = 3$, $h_2 = 2$, $y = -1$. La salida sube hasta $x = 1$ y luego baja: dos neuronas ya dibujan un pico. Esa es la semilla del teorema de la sección 3.5.</p>
+  </section>
+
+  <section class="etapa" id="paso-a-paso" data-corto="Paso a paso"><h2>Paso a paso</h2>
+    <h3 id="s31">3.1 Las capas: entrada, ocultas y salida</h3>
+    <p>La <strong>capa de entrada</strong> no calcula nada: son los datos tal cual (2 números en la 2-3-1, 784 píxeles en la red de dígitos). Las <strong>capas ocultas</strong> son las que transforman: cada una toma el vector que sale de la anterior y produce otro, normalmente con ReLU como activación. La <strong>capa de salida</strong> da la respuesta, con la activación que pida la tarea (<a href="2-1-3.html">ia-2.1.3</a>): ninguna (la identidad) para predecir un número, sigmoide para «sí o no» y softmax para elegir entre varias clases (<a href="../fase1/1-2-3.html">ia-1.2.3</a>).</p>
+    <p>Cuando se dice que una red tiene «dos capas», normalmente se cuentan las capas que tienen pesos (ocultas más salida), no la de entrada. La 2-3-1 tiene dos capas de pesos.</p>
+
+    <h3 id="s32">3.2 Una capa es «matriz por vector, más sesgo, más activación»</h3>
+    <p>Una capa de 3 neuronas con 2 entradas son 3 neuronas como las de <a href="2-1-1.html">ia-2.1.1</a>, cada una con 2 pesos y un sesgo. Si ponemos los pesos de cada neurona en una fila, tenemos una matriz $W$ de 3 filas y 2 columnas, y las tres sumas ponderadas son el producto $W\vb{x}$ (<a href="../fase0/0-2-1.html">ia-0.2.1</a>). Así se escribe la red entera:</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Perceptrón multicapa (propagación hacia delante)</span></div>
+      <div class="ff-formula">$$\vb{a}^{(0)} = \vb{x}, \qquad \vb{a}^{(l)} = g_l\!\left(W^{(l)}\,\vb{a}^{(l-1)} + \vb{b}^{(l)}\right) \ \ \text{para } l = 1, \dots, L, \qquad \hat{\vb{y}} = \vb{a}^{(L)}$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>La receta para calcular la salida de una red de $L$ capas: cada capa recibe el vector de la anterior, lo multiplica por su matriz de pesos, suma su sesgo y aplica su activación.</dd>
+        <dt>Cada símbolo</dt><dd>$\vb{x}$: la entrada. $l$: el número de la capa (el superíndice entre paréntesis no es una potencia, es una etiqueta). $\vb{a}^{(l)}$: el vector de activaciones que sale de la capa $l$; $\vb{a}^{(0)}$ es la propia entrada. $W^{(l)}$: matriz de pesos de la capa $l$, con una fila por neurona de esa capa y una columna por neurona de la capa anterior. $\vb{b}^{(l)}$: vector de sesgos, uno por neurona. $g_l$: la activación de la capa, aplicada a cada componente. $L$: el número de capas con pesos. $\hat{\vb{y}}$: la salida de la red.</dd>
+        <dt>Cómo trabaja</dt><dd>Red 2-3-1 con $\vb{x} = (1, 2)$, $W^{(1)} = \begin{pmatrix}1 & 0\\ -1 & 1\\ 0.5 & -1\end{pmatrix}$, $\vb{b}^{(1)} = (0, -2, 1)$, ReLU, $W^{(2)} = (1\ \ 2\ \ {-1})$, $b^{(2)} = 0.5$ e identidad. Primera capa: $W^{(1)}\vb{x} = (1,\ -1 + 2,\ 0.5 - 2) = (1, 1, -1.5)$; más el sesgo, $(1, -1, -0.5)$; ReLU: $\vb{a}^{(1)} = (1, 0, 0)$. Segunda capa: $1\cdot 1 + 2\cdot 0 - 1\cdot 0 + 0.5 = 1.5$. Salida: $\hat y = 1.5$.</dd>
+        <dt>En Python</dt><dd><code>a = g(W @ a + b)</code> repetido capa a capa; con un lote de ejemplos en filas, <code>A = g(A @ W.T + b)</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Es la definición de la red: la función <code>adelante</code> del bloque 2 la programa tal cual.</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Perceptrón_multicapa" target="_blank" rel="noopener">Perceptrón multicapa en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <p>Dos de las tres neuronas ocultas acabaron en 0: ReLU las apagó para esta entrada. Con otra entrada se encenderán otras.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: con la misma red, ¿qué salida da la entrada $\vb{x} = (0, 0)$?</summary><div><p>$W^{(1)}\vb{x} = (0, 0, 0)$; más el sesgo, $(0, -2, 1)$; ReLU: $(0, 0, 1)$. Salida: $1\cdot 0 + 2\cdot 0 - 1\cdot 1 + 0.5 = -0.5$.</p></div></details>
+
+    <h3 id="s33">3.3 Seguir las formas capa a capa</h3>
+    <p>El error más común al programar redes es equivocarse de forma. La regla para no perderse: si la capa $l$ tiene $n_l$ neuronas y la anterior $n_{l-1}$, entonces $W^{(l)}$ tiene forma $(n_l, n_{l-1})$, $\vb{b}^{(l)}$ tiene $n_l$ componentes y $\vb{a}^{(l)}$ también. Las columnas de $W$ «se comen» la capa anterior y las filas «fabrican» la nueva.</p>
+    <p>En la práctica no se pasa un ejemplo cada vez, sino un <strong>lote</strong> (los minilotes de <a href="../fase1/1-1-2.html">ia-1.1.2</a>): una matriz $X$ con un ejemplo por fila, de forma $(n, n_0)$. Entonces cada capa se calcula como $A^{(l)} = g(A^{(l-1)}\,W^{(l)\top} + \vb{b}^{(l)})$, con forma $(n, n_l)$: una fila por ejemplo, una columna por neurona. El símbolo $\top$ es la traspuesta (cambiar filas por columnas), que en NumPy es <code>.T</code>, y el sesgo se suma a cada fila. Para la red de dígitos, con un lote de 5 imágenes:</p>
+    <div class="tabla-scroll"><table class="tabla-datos"><thead><tr><th>Paso</th><th>Matriz de pesos</th><th>Resultado</th></tr></thead><tbody>
+      <tr><td>entrada</td><td>—</td><td>$(5, 784)$</td></tr>
+      <tr><td>capa 1 (ReLU)</td><td>$W^{(1)}$: $(128, 784)$</td><td>$(5, 784)\cdot(784, 128) \to (5, 128)$</td></tr>
+      <tr><td>capa 2 (softmax)</td><td>$W^{(2)}$: $(10, 128)$</td><td>$(5, 128)\cdot(128, 10) \to (5, 10)$</td></tr>
+    </tbody></table></div>
+    <details class="pista"><summary>Comprueba que lo has entendido: en una red 64-32-10, ¿qué forma tiene $W^{(1)}$ y qué forma tiene la salida de la capa oculta para un lote de 100 ejemplos?</summary><div><p>$W^{(1)}$: $(32, 64)$. Capa oculta: $(100, 32)$.</p></div></details>
+
+    <h3 id="s34">3.4 Contar los parámetros</h3>
+    <p>Cada capa tiene $n_{l-1}\cdot n_l$ pesos (uno por cada pareja de neuronas conectadas) y $n_l$ sesgos. Sumando todas las capas:</p>
+    $$\text{parámetros} = \sum_{l=1}^{L} \left(n_{l-1}\, n_l + n_l\right).$$
+    <p>Para la 784-128-10: primera capa, $784\cdot 128 + 128 = 100\,352 + 128 = 100\,480$; segunda, $128\cdot 10 + 10 = 1\,290$. Total: $101\,770$ parámetros. Casi todos están en la primera capa, la que se conecta con los 784 píxeles. Para la 2-3-1: $2\cdot 3 + 3 + 3\cdot 1 + 1 = 13$.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿cuántos parámetros tiene una red 3-4-2?</summary><div><p>$3\cdot 4 + 4 = 16$ y $4\cdot 2 + 2 = 10$: en total $26$.</p></div></details>
+
+    <h3 id="s35">3.5 Sumar escalones para imitar cualquier curva</h3>
+    <p>¿Qué funciones puede calcular un perceptrón multicapa? Hagamos un experimento mental con una sola entrada $x$. Una neurona sigmoide con un peso grande, $\sigma(k(x - a))$ con $k = 50$, es casi un escalón que sube en $x = a$. Otra igual que sube en $x = c$, restada a la primera, da un <strong>bulto</strong>: vale casi 0 fuera del tramo $[a, c]$ y casi 1 dentro. Son dos neuronas ocultas y una de salida que las resta. Multiplicando por una altura, el bulto sube o baja.</p>
+    <p>Ahora, parte el eje en tramos y pon en cada uno un bulto con la altura de la curva que quieras imitar en ese tramo. La suma es una escalera que sigue la curva. Con más tramos, la escalera se pega más. Es la idea que hay detrás del teorema:</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Teorema de aproximación universal</span></div>
+      <div class="ff-formula">$$\text{para toda } f \text{ continua en } K \text{ y todo } \varepsilon \gt 0 \text{ existen } N, v_i, \vb{w}_i, b_i: \quad \left|\, f(\vb{x}) - \sum_{i=1}^{N} v_i\, \sigma(\vb{w}_i\cdot\vb{x} + b_i) \right| \lt \varepsilon \ \text{ para todo } \vb{x} \in K$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>Un teorema que dice que una red con <strong>una sola capa oculta</strong> y una activación adecuada puede acercarse tanto como se quiera a cualquier función continua, dentro de una región acotada.</dd>
+        <dt>Cada símbolo</dt><dd>$f$: la función que queremos imitar (continua: sin saltos). $K$: una región cerrada y acotada de entradas (por ejemplo, $x$ entre 0 y 1). $\varepsilon$ (épsilon): el error máximo que estamos dispuestos a tolerar. $N$: el número de neuronas ocultas. $\vb{w}_i$, $b_i$: pesos y sesgo de la neurona oculta $i$. $v_i$: el peso de esa neurona en la salida. $\sigma$: la activación (en la versión de Cybenko, una sigmoide; en general vale cualquier activación que no sea un polinomio, ReLU incluida).</dd>
+        <dt>Cómo trabaja</dt><dd>Con $f(x) = \sin(2\pi x) + 0.5x$ en $[0, 1]$ y la construcción de los bultos (bloque 7): con 10 neuronas ocultas el error máximo es 0.353; con 20, 0.192; con 40, 0.093; con 80, 0.048. Cada vez que duplicamos las neuronas, el error se reduce aproximadamente a la mitad. El teorema asegura que, pidas el $\varepsilon$ que pidas, algún $N$ lo consigue.</dd>
+        <dt>En Python</dt><dd><code>sum(v[i] * sigmoide(w[i] * x + b[i]) for i in range(N))</code>, que es <code>sigmoide(np.outer(x, w) + b) @ v</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para entender por qué una red de capas densas es una herramienta tan general.</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Teorema_de_aproximación_universal" target="_blank" rel="noopener">Teorema de aproximación universal en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <div class="caja cuidado"><div class="caja-titulo">Cuidado <span class="nombre">Lo que el teorema no dice</span></div>
+      <p>George Cybenko lo demostró en 1989 para sigmoides, y Kurt Hornik mostró en 1991 que lo importante es la arquitectura de capas, no la activación concreta. Es un teorema de <strong>existencia</strong>, y eso tiene tres consecuencias:</p>
+      <ul>
+        <li><strong>No dice cuántas neuronas hacen falta.</strong> Pueden ser muchísimas; ningún tamaño fijo, digamos 10 000 neuronas, está garantizado.</li>
+        <li><strong>No dice cómo encontrar los pesos.</strong> El entrenamiento puede quedarse atascado lejos de la solución que el teorema promete.</li>
+        <li><strong>Solo habla de la región $K$.</strong> Fuera de los datos para los que se construyó, la red puede hacer cualquier cosa.</li>
+      </ul>
+      <p>Tampoco dice nada de generalizar a ejemplos nuevos (<a href="../fase1/1-1-4.html">ia-1.1.4</a>): imitar perfectamente los datos de entrenamiento puede ser simplemente sobreajuste.</p></div>
+
+    <h3 id="s36">3.6 ¿Más ancha o más profunda?</h3>
+    <p>El teorema habla de una sola capa oculta muy ancha. Entonces, ¿para qué apilar varias capas? Porque «se puede» no significa «sale barato». Hay resultados que muestran que la profundidad ahorra neuronas: Matus Telgarsky demostró en 2016 que existen funciones que una red profunda calcula con pocos nodos por capa y que cualquier red mucho menos profunda solo puede aproximar si tiene un número exponencialmente mayor de nodos. La intuición: cada capa reutiliza lo que construyó la anterior, como en el XOR (<a href="2-1-2.html">ia-2.1.2</a>), donde la salida trabajó sobre las piezas «O» e «Y» de la capa oculta.</p>
+    <p>Pero más profundidad también trae problemas de entrenamiento, como los gradientes que se desvanecen de <a href="2-3-2.html">ia-2.3.2</a>. Es una ventaja, no una garantía.</p>
+  </section>
+
+  <section class="etapa" id="python" data-corto="Python"><h2>Hazlo en Python</h2>
+    <p>El código completo de la clase está en <a href="../codigo/2-1-4.py" download>2-1-4.py</a>. Los bloques comparten variables: ejecútalos en orden.</p>
+    <div class="bloque-py" data-bloque="1" data-titulo="Una red 2-3-1 propagada paso a paso">
+      <p>La red de la ficha, con los mismos números. Calculamos por separado la suma de la capa oculta <code>z1</code>, su activación <code>h</code> y la salida <code>y</code>. Esperamos $(1, -1, -0.5)$, $(1, 0, 0)$ y $1.5$.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import numpy as np
+
+def relu(z):
+    return np.maximum(0, z)
+
+x = np.array([1.0, 2.0])                       # forma: (2,)   la entrada
+W1 = np.array([[1.0, 0.0],
+               [-1.0, 1.0],
+               [0.5, -1.0]])                   # forma: (3, 2) una fila por neurona oculta
+b1 = np.array([0.0, -2.0, 1.0])                # forma: (3,)
+W2 = np.array([[1.0, 2.0, -1.0]])              # forma: (1, 3) una fila: la neurona de salida
+b2 = np.array([0.5])                           # forma: (1,)
+
+z1 = W1 @ x + b1                               # forma: (3,)
+h = relu(z1)                                   # forma: (3,)
+y = W2 @ h + b2                                # forma: (1,)   salida sin activación
+print('z1 =', z1, '| h =', h, '| y =', y)</code></pre>
+<pre class="salida">z1 = [ 1.  -1.  -0.5] | h = [1. 0. 0.] | y = [1.5]</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> coincide con el cálculo a mano: $\vb{z}_1 = (1, -1, -0.5)$, ReLU deja $(1, 0, 0)$ y la salida es 1.5.</p>
+    </div>
+    <div class="bloque-py" data-bloque="2" data-titulo="Una función «adelante» para cualquier número de capas">
+      <p>La ficha convertida en código. <code>adelante</code> recibe un lote <code>X</code> (un ejemplo por fila), una lista de capas <code>(W, b)</code> y una lista de activaciones, y aplica <code>A = g(A @ W.T + b)</code> una vez por capa. <code>reshape(1, -1)</code> convierte el vector <code>x</code> en un lote de un solo ejemplo, de forma (1, 2). Después probamos con un lote de cuatro entradas.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def adelante(X, capas, activaciones):
+    """X: (n_ejemplos, n_entradas). capas: lista de (W, b) con W de forma (salidas, entradas)."""
+    A = X
+    for (W, b), g in zip(capas, activaciones):
+        A = g(A @ W.T + b)                     # una capa: matriz, sesgo, activación
+    return A
+
+identidad = lambda z: z
+red = [(W1, b1), (W2, b2)]
+print(adelante(x.reshape(1, -1), red, [relu, identidad]))      # el mismo ejemplo: (1, 2)
+lote = np.array([[1.0, 2.0], [0.0, 0.0], [3.0, -1.0], [-1.0, 1.0]])   # forma: (4, 2)
+print(adelante(lote, red, [relu, identidad]))                  # forma: (4, 1)</code></pre>
+<pre class="salida">[[1.5]]
+[[ 1.5]
+ [-0.5]
+ [ 0. ]
+ [ 0.5]]</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> el primer resultado, 1.5, es el del bloque 1. Con el lote de cuatro sale una columna de cuatro salidas, una por fila: 1.5, −0.5 (la de la pregunta rápida de 3.2), 0 y 0.5. La misma función servirá para una red de diez capas: solo cambia la lista.</p>
+    </div>
+    <div class="bloque-py" data-bloque="3" data-titulo="Seguir las formas en una red 784-128-10">
+      <p>Creamos una red 784-128-10 con pesos al azar (pequeños, con semilla) y le pasamos cinco «imágenes» de ruido. No predice nada útil, porque no está entrenada; queremos ver las formas. La salida usa softmax (<a href="../fase1/1-2-3.html">ia-1.2.3</a>): restamos el máximo de cada fila antes de la exponencial para evitar desbordamientos, lo que no cambia el resultado.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>rng = np.random.default_rng(0)
+tamanos = [784, 128, 10]
+capas = [(rng.normal(0, 0.05, (s, e)), np.zeros(s)) for e, s in zip(tamanos[:-1], tamanos[1:])]
+def softmax(Z):
+    E = np.exp(Z - Z.max(axis=1, keepdims=True))
+    return E / E.sum(axis=1, keepdims=True)
+
+X = rng.uniform(0, 1, (5, 784))                # forma: (5, 784)  cinco «imágenes» al azar
+A = X
+print('entrada      ', A.shape)
+for i, ((W, b), g) in enumerate(zip(capas, [relu, softmax]), start=1):
+    A = g(A @ W.T + b)
+    print(f'tras la capa {i}', A.shape, '  W:', W.shape, ' b:', b.shape)
+print('cada fila suma', A.sum(axis=1).round(6))</code></pre>
+<pre class="salida">entrada       (5, 784)
+tras la capa 1 (5, 128)   W: (128, 784)  b: (128,)
+tras la capa 2 (5, 10)   W: (10, 128)  b: (10,)
+cada fila suma [1. 1. 1. 1. 1.]</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> $(5, 784) \to (5, 128) \to (5, 10)$, exactamente la tabla de 3.3. Las matrices tienen forma (neuronas de la capa, neuronas de la anterior). Cada fila de la salida suma 1: son diez probabilidades, una por dígito.</p>
+    </div>
+    <div class="bloque-py" data-bloque="4" data-titulo="Contar los parámetros">
+      <p>La fórmula de 3.4 en una línea, aplicada a varias arquitecturas. Al final comprobamos el recuento con los arrays de verdad del bloque 3: <code>.size</code> da el número de elementos de un array.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def contar_parametros(tamanos):
+    return sum(e * s + s for e, s in zip(tamanos[:-1], tamanos[1:]))   # pesos + sesgos
+
+for t in [[2, 3, 1], [784, 128, 10], [784, 256, 128, 10], [784, 32, 32, 32, 10]]:
+    print(t, '-&gt;', contar_parametros(t), 'parámetros')
+print('comprobación:', sum(W.size + b.size for W, b in capas))</code></pre>
+<pre class="salida">[2, 3, 1] -&gt; 13 parámetros
+[784, 128, 10] -&gt; 101770 parámetros
+[784, 256, 128, 10] -&gt; 235146 parámetros
+[784, 32, 32, 32, 10] -&gt; 27562 parámetros
+comprobación: 101770</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> 13 parámetros para la 2-3-1 y 101 770 para la 784-128-10, como a mano, y los arrays reales del bloque 3 suman lo mismo. Fíjate en la última: tres capas ocultas de 32 neuronas tienen solo 27 562 parámetros, casi cuatro veces menos que una sola capa de 128. Más profunda no significa más grande.</p>
+    </div>
+    <div class="bloque-py" data-bloque="5" data-titulo="Comparar con una red de scikit-learn">
+      <p>Entrenamos un <code>MLPClassifier</code> con una capa oculta de 32 neuronas sobre los dígitos de 8 × 8 píxeles que trae scikit-learn (<code>load_digits</code>: 1797 imágenes, 64 entradas). Cómo aprende lo veremos en el módulo 2.2; aquí solo nos interesa comprobar que hace la misma propagación que nuestra <code>adelante</code>. Sus matrices están guardadas con una fila por <em>entrada</em>, así que las trasponemos antes de usarlas.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>from sklearn.datasets import load_digits
+from sklearn.neural_network import MLPClassifier
+
+Xd, yd = load_digits(return_X_y=True)          # forma: (1797, 64)  dígitos de 8x8
+Xd = Xd / 16.0                                 # píxeles de 0 a 1
+mlp = MLPClassifier(hidden_layer_sizes=(32,), max_iter=1000, random_state=0).fit(Xd, yd)
+print('formas de coefs_:', [W.shape for W in mlp.coefs_])
+print('activación de salida:', mlp.out_activation_)
+capas_sk = [(W.T, b) for W, b in zip(mlp.coefs_, mlp.intercepts_)]   # trasponemos a (salidas, entradas)
+P = adelante(Xd[:3], capas_sk, [relu, softmax])
+print('nuestra adelante:', P.argmax(axis=1), '| predict:', mlp.predict(Xd[:3]))
+print('¿mismas probabilidades?', np.allclose(P, mlp.predict_proba(Xd[:3])))</code></pre>
+<pre class="salida">formas de coefs_: [(64, 32), (32, 10)]
+activación de salida: softmax
+nuestra adelante: [0 1 2] | predict: [0 1 2]
+¿mismas probabilidades? True</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> <code>coefs_</code> tiene formas (64, 32) y (32, 10), las traspuestas de las nuestras. La activación de salida es softmax y la de las ocultas, ReLU (la de por defecto). Nuestra <code>adelante</code>, con sus pesos, da las mismas clases que <code>predict</code> y las mismas probabilidades que <code>predict_proba</code> (<code>np.allclose</code> compara con una pequeña tolerancia): por dentro hace la misma cadena.</p>
+    </div>
+    <div class="bloque-py" data-bloque="6" data-titulo="Un «bulto» hecho con dos neuronas">
+      <p>La función <code>bulto</code> es una red 1-2-1 escrita a mano: dos neuronas ocultas sigmoide, $\sigma(k(x - a))$ y $\sigma(k(x - c))$, y una salida que las resta y multiplica por una altura. Dibujamos el bulto entre 0.4 y 0.6 con tres pendientes $k$. Recortamos $z$ entre −500 y 500 dentro de la sigmoide para que <code>np.exp</code> no avise de desbordamiento con pesos grandes.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import matplotlib.pyplot as plt
+
+def sigmoide(z):
+    return 1 / (1 + np.exp(-np.clip(z, -500, 500)))   # recortar evita el aviso de desbordamiento
+
+def bulto(x, a, c, k=50.0, altura=1.0):
+    """Dos neuronas ocultas: escalón suave que sube en a y otro que sube en c; la salida los resta."""
+    return altura * (sigmoide(k * (x - a)) - sigmoide(k * (x - c)))
+
+xs = np.linspace(0, 1, 500)                    # forma: (500,)
+plt.figure(figsize=(7, 3.2))
+for k in [10, 50, 200]:
+    plt.plot(xs, bulto(xs, 0.4, 0.6, k), label=f'k = {k}')
+plt.xlabel('x'); plt.ylabel('salida'); plt.legend(); plt.grid(alpha=0.3)
+plt.show()
+print('altura en el centro (k = 50):', round(float(bulto(0.5, 0.4, 0.6)), 4))</code></pre>
+<pre class="salida">altura en el centro (k = 50): 0.9866</pre>
+<figure class="salida-fig"><img src="../img/2-1-4-b6-1.png" alt="Gráfica que produce el bloque 6: Un «bulto» hecho con dos neuronas" width="770" height="352" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> con $k = 10$ es una loma suave y baja; con $k = 50$ ya es casi rectangular (altura 0.9866 en el centro); con $k = 200$, un rectángulo casi perfecto. El peso $k$ controla lo afilado de los bordes; los sesgos, $-ka$ y $-kc$, dónde están.</p>
+    </div>
+    <div class="bloque-py" data-bloque="7" data-titulo="Sumar bultos para imitar una curva">
+      <p>Imitamos $f(x) = \sin(2\pi x) + 0.5x$ en $[0, 1]$. Partimos el intervalo en $n$ tramos y ponemos en cada uno un bulto con la altura de $f$ en el centro del tramo, con $k = 20n$ para que los bordes se afilen al estrecharse los tramos. Cada bulto son dos neuronas ocultas. Medimos el error máximo sin contar las 25 muestras de cada extremo, donde el primer y el último bulto solo tienen medio borde.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>f = lambda x: np.sin(2 * np.pi * x) + 0.5 * x  # la curva que queremos imitar
+def aproximar(x, n, k):
+    bordes = np.linspace(0, 1, n + 1)          # n tramos de igual anchura
+    centros = (bordes[:-1] + bordes[1:]) / 2
+    return sum(bulto(x, a, c, k, f(m)) for a, c, m in zip(bordes[:-1], bordes[1:], centros))
+
+for n in [5, 10, 20, 40]:
+    error = np.max(np.abs(aproximar(xs, n, 20 * n) - f(xs))[25:-25])   # sin los bordes
+    print(f'{n:2d} bultos ({2 * n:2d} neuronas ocultas): error máximo {error:.3f}')
+
+plt.figure(figsize=(7, 3.2))
+plt.plot(xs, f(xs), 'k', lw=3, label='curva objetivo')
+for n in [5, 20]:
+    plt.plot(xs, aproximar(xs, n, 20 * n), label=f'{n} bultos')
+plt.xlabel('x'); plt.legend(); plt.grid(alpha=0.3)
+plt.show()</code></pre>
+<pre class="salida"> 5 bultos (10 neuronas ocultas): error máximo 0.353
+10 bultos (20 neuronas ocultas): error máximo 0.192
+20 bultos (40 neuronas ocultas): error máximo 0.093
+40 bultos (80 neuronas ocultas): error máximo 0.048</pre>
+<figure class="salida-fig"><img src="../img/2-1-4-b7-1.png" alt="Gráfica que produce el bloque 7: Sumar bultos para imitar una curva" width="770" height="352" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> el error máximo pasa de 0.353 con 5 bultos a 0.048 con 40: duplicar las neuronas lo divide aproximadamente por dos. En la gráfica, con 5 bultos se ve una escalera tosca; con 20, la escalera ya abraza la curva. Es el teorema en acción, con su letra pequeña: 80 neuronas para una curva sencilla, y con pesos puestos a mano.</p>
+    </div>
+    <div class="caja aplicacion"><div class="caja-titulo">Cambia esto y observa</div><ul>
+      <li>En el bloque 4, añade <code>[784, 1000, 10]</code>: son 795 010 parámetros. Una sola capa oculta ancha dispara el tamaño.</li>
+      <li>En el bloque 7, cambia <code>20 * n</code> por <code>2 * n</code> en las dos llamadas: los bultos se vuelven suaves y se solapan. Con 5 bultos el error sube a 0.430, pero con 40 baja a 0.011: muchos bultos suaves se funden en una curva lisa que se pega mejor que la escalera. La forma de las piezas importa.</li>
+    </ul></div>
+  </section>
+
+  <section class="etapa" id="laboratorio" data-corto="Laboratorio"><h2>Laboratorio interactivo</h2>
+    <div class="lab" id="lab-red">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 1</span><span class="lab-titulo">Mira circular los números por una red 2-3-1</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-red-lienzo"></div><div class="lab-panel" id="lab-red-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> es la red de la ficha. Mueve la entrada y mira el valor de cada neurona; las neuronas ocultas apagadas por ReLU (valor 0) se ven en gris. El grosor de cada conexión es proporcional al valor absoluto de su peso.</p><ul>
+        <li>Con $\vb{x} = (1, 2)$ la salida es 1.5 y solo $h_1$ está encendida, como en el bloque 1.</li>
+        <li>Lleva $\vb{x}$ a $(0, 0)$: la salida es −0.5 y la que se enciende es $h_3$.</li>
+        <li>Prueba $(3, -3)$: se encienden $h_1$ y $h_3$ y la salida es −2. ¿Puedes encender las tres a la vez? No: $h_2$ necesita $x_2 \gt x_1 + 2$ y $h_3$ necesita $x_2 \lt 0.5x_1 + 1$, y con $x_1 \gt 0$ (lo que pide $h_1$) la primera cota queda por encima de la segunda.</li>
+      </ul></div>
+    </div>
+    <div class="lab" id="lab-bultos">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 2</span><span class="lab-titulo">Aproxima una curva sumando bultos</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-bultos-lienzo"></div><div class="lab-panel" id="lab-bultos-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> la construcción del bloque 7. La curva gruesa es $f(x) = \sin(2\pi x) + 0.5x$; la azul, la suma de los bultos. El error máximo se mide igual que en Python (500 puntos, sin 25 en cada extremo).</p><ul>
+        <li>Con 5, 10, 20 y 40 bultos y pendiente 20 por bulto, el error es 0.353, 0.192, 0.093 y 0.048, como en el bloque 7.</li>
+        <li>Activa «ver bultos sueltos» con pocos bultos: cada uno es la salida de dos neuronas ocultas.</li>
+        <li>Baja la pendiente a 2: con 5 bultos la suma se ablanda y se aplasta (error 0.430), pero con 40 se funde en una curva lisa con error 0.011. Súbela mucho con pocos bultos: escalones muy marcados.</li>
+        <li>Elige la curva «escalón», que no es continua: con pendiente 20, el error máximo baja muy despacio (0.450 con 10 bultos, 0.310 con 40), porque junto al salto la suma de sigmoides pasa por valores intermedios. El teorema solo habla de funciones continuas.</li>
+      </ul></div>
+    </div>
+  </section>
+
+  <section class="etapa" id="ejemplos" data-corto="Ejemplos"><h2>Ejemplos resueltos</h2>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 1 <span class="nombre">Directo: contar los parámetros de la red de dígitos</span></span></div>
+      <div class="enunciado"><p>¿Cuántos parámetros tiene una red 784-128-10? ¿Qué parte está en la primera capa?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Capa 1.</strong> $784\cdot 128 = 100\,352$ pesos y $128$ sesgos: $100\,480$.</p></div>
+        <div class="paso"><p><strong>Capa 2.</strong> $128\cdot 10 = 1\,280$ pesos y $10$ sesgos: $1\,290$.</p></div>
+        <div class="paso"><p><strong>Total.</strong> $100\,480 + 1\,290 = 101\,770$. La primera capa tiene $100\,480/101\,770 \approx 98.7\,\%$. <span class="resultado">$101\,770$ parámetros, casi todos en la primera capa</span></p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 2 <span class="nombre">Aplicado: propagar un lote con formas</span></span></div>
+      <div class="enunciado"><p>Pasamos un lote de 32 imágenes por una red 784-256-128-10. Da la forma de cada matriz de pesos y de cada resultado intermedio.</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Entrada.</strong> $X$: $(32, 784)$.</p></div>
+        <div class="paso"><p><strong>Capa 1.</strong> $W^{(1)}$: $(256, 784)$. $X W^{(1)\top}$: $(32, 784)\cdot(784, 256) = (32, 256)$.</p></div>
+        <div class="paso"><p><strong>Capa 2.</strong> $W^{(2)}$: $(128, 256)$; resultado $(32, 128)$. <strong>Capa 3.</strong> $W^{(3)}$: $(10, 128)$; resultado $(32, 10)$. <span class="resultado">$(32,784)\to(32,256)\to(32,128)\to(32,10)$</span></p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 3 <span class="nombre">Al límite: el valor absoluto con dos ReLU</span></span></div>
+      <div class="enunciado"><p>Construye una red 1-2-1 con ReLU que calcule exactamente $|x|$, para cualquier $x$. ¿Cuántos bultos de sigmoides harían falta para imitar $|x|$ en todo el eje real?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Idea.</strong> $|x| = \max(0, x) + \max(0, -x)$: si $x \gt 0$ solo el primero es distinto de 0; si $x \lt 0$, solo el segundo.</p></div>
+        <div class="paso"><p><strong>Red.</strong> Neurona oculta 1: peso $1$, sesgo $0$. Neurona oculta 2: peso $-1$, sesgo $0$. Salida: pesos $(1, 1)$, sesgo $0$. Para $x = -3$: $h = (0, 3)$ y la salida es 3. <span class="resultado">$W^{(1)} = \begin{pmatrix}1\\-1\end{pmatrix}$, $\vb{b}^{(1)} = \vb{0}$, $W^{(2)} = (1\ \ 1)$, $b^{(2)} = 0$</span></p></div>
+        <div class="paso"><p><strong>El límite.</strong> Con bultos de sigmoides, cada bulto tiene altura fija y la suma está acotada, mientras que $|x|$ crece sin fin. Ningún número finito de bultos la imita en todo el eje: por eso el teorema pide una región acotada $K$. Con ReLU bastan dos neuronas, porque la activación encaja con la función.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="etapa" id="errores" data-corto="Errores"><h2>Errores frecuentes y cómo depurarlos</h2>
+    <div class="bloque-py" data-bloque="8" data-titulo="Un error frecuente: la matriz sin trasponer">
+      <p>Si guardas la matriz de pesos con una fila por entrada (como scikit-learn) y se la das a <code>adelante</code>, que espera una fila por neurona, el producto falla. Este bloque falla a propósito.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>W_mal = W1.T                                   # forma: (2, 3) ¡una fila por entrada!
+print(adelante(lote, [(W_mal, b1)], [relu]))</code></pre>
+<pre class="salida error">Traceback (most recent call last):
+  File "2-1-4.py", line 113, in &lt;module&gt;
+    print(adelante(lote, [(W_mal, b1)], [relu]))
+          ~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "2-1-4.py", line 28, in adelante
+    A = g(A @ W.T + b)                     # una capa: matriz, sesgo, activación
+          ~~^~~~~
+ValueError: matmul: Input operand 1 has a mismatch in its core dimension 0, with gufunc signature (n?,k),(k,m?)-&gt;(n?,m?) (size 3 is different from 2)</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> el mensaje señala la línea de <code>adelante</code> donde se multiplica y dice «size 3 is different from 2»: el lote tiene 2 columnas, pero <code>W_mal.T</code> tiene 3 filas. Cuando veas este error, imprime las formas de <code>A</code> y de <code>W</code> justo antes de la línea que falla.</p>
+    </div>
+    <div class="tabla-scroll"><table class="tabla-datos tabla-errores"><thead><tr><th>Síntoma</th><th>Causa probable</th><th>Cómo comprobarlo</th><th>Arreglo</th></tr></thead><tbody>
+      <tr><td><code>ValueError: matmul: ... mismatch in its core dimension</code></td><td>Una matriz con filas y columnas cambiadas</td><td><code>print(A.shape, W.shape)</code> en cada capa</td><td>Mantener un convenio (aquí, $(n_l, n_{l-1})$) y trasponer al importar pesos de otro sitio</td></tr>
+      <tr><td><code>ValueError: operands could not be broadcast together</code> al sumar el sesgo</td><td>El sesgo tiene la longitud de la capa anterior, no la de esta</td><td><code>print(b.shape)</code>: debe ser <code>(n_l,)</code></td><td>Crear el sesgo con <code>np.zeros(n_salidas)</code></td></tr>
+      <tr><td>Con un solo ejemplo, la salida tiene una forma rara o falla</td><td>Se pasó un vector <code>(2,)</code> donde se esperaba un lote <code>(1, 2)</code></td><td><code>print(x.ndim)</code></td><td><code>x.reshape(1, -1)</code></td></tr>
+      <tr><td>La red da la misma salida para todas las entradas</td><td>Todas las ReLU ocultas están apagadas (sesgos muy negativos) o los pesos son todos 0</td><td>Imprimir <code>(A &gt; 0).mean()</code> tras cada capa oculta</td><td>Revisar la inicialización de pesos y sesgos</td></tr>
+    </tbody></table></div>
+  </section>
+
+  <section class="etapa" id="ejercicios" data-corto="Ejercicios"><h2>Ejercicios</h2>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 1</span><span class="nivel nivel-1">básico</span></div>
+      <p>¿Cuántos parámetros tiene una red 4-5-3?</p>
+      <details class="pista"><summary>Pista</summary><div><p>$n_{l-1}n_l + n_l$ por capa.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="43" data-tol-abs="0.001" data-etiqueta="parámetros $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$4\cdot 5 + 5 = 25$ y $5\cdot 3 + 3 = 18$: total $43$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 2</span><span class="nivel nivel-1">básico</span></div>
+      <p>En la red 2-3-1 de la ficha, calcula la salida para $\vb{x} = (2, 0)$.</p>
+      <details class="pista"><summary>Pista</summary><div><p>$W^{(1)}\vb{x} = (2, -2, 1)$. Suma el sesgo $(0, -2, 1)$ y aplica ReLU.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="0.5" data-tol-abs="0.001" data-etiqueta="$\hat y=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$\vb{z}_1 = (2, -4, 2)$, ReLU: $(2, 0, 2)$. Salida: $1\cdot2 + 2\cdot0 - 1\cdot2 + 0.5 = 0.5$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 3</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Un lote de 50 ejemplos entra en una red 20-64-64-3. ¿Cuántos números tiene la salida de la segunda capa oculta (el total de elementos de la matriz)?</p>
+      <details class="pista"><summary>Pista</summary><div><p>La forma es (ejemplos, neuronas de esa capa).</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="3200" data-tol-abs="0.5" data-etiqueta="elementos $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>Forma $(50, 64)$: $50\cdot 64 = 3\,200$ números.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 4</span><span class="nivel nivel-2">intermedio · código</span></div>
+      <p>¿Qué imprime este código? Escribe la forma tal como la muestra Python.</p>
+      <pre class="codigo" data-lenguaje="python"><code>X = np.zeros((8, 10))
+W1, b1 = np.zeros((6, 10)), np.zeros(6)
+W2, b2 = np.zeros((2, 6)), np.zeros(2)
+print(adelante(X, [(W1, b1), (W2, b2)], [relu, identidad]).shape)</code></pre>
+      <details class="pista"><summary>Pista</summary><div><p>Una fila por ejemplo y una columna por neurona de la última capa.</p></div></details>
+      <div class="comprobar" data-tipo="texto" data-respuesta="(8, 2)" data-aceptar="(8, 2)|(8,2)|8, 2|8,2|8 2" data-etiqueta="Salida:"></div>
+      <details class="solucion"><summary>Solución</summary><div><p><code>(8, 2)</code>: $(8, 10) \to (8, 6) \to (8, 2)$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 5</span><span class="nivel nivel-3">avanzado</span></div>
+      <p>Tienes un presupuesto de unos 100 000 parámetros para una red con 784 entradas y 10 salidas. Con <em>dos</em> capas ocultas del mismo tamaño $n$, 784-$n$-$n$-10, ¿cuál es el mayor $n$ entero que no pasa de 100 000 parámetros?</p>
+      <details class="pista"><summary>Pista 1</summary><div><p>Parámetros: $784n + n + n^2 + n + 10n + 10 = n^2 + 796n + 10$.</p></div></details>
+      <details class="pista"><summary>Pista 2</summary><div><p>Resuelve $n^2 + 796n + 10 = 100\,000$ con la fórmula de la ecuación de segundo grado y redondea hacia abajo.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="110" data-tol-abs="0.5" data-etiqueta="$n=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>La ecuación da $n = \dfrac{-796 + \sqrt{796^2 + 4\cdot 99\,990}}{2} = \dfrac{-796 + \sqrt{1\,033\,576}}{2} \approx \dfrac{-796 + 1016.65}{2} \approx 110.3$. Comprobamos los enteros cercanos: con $n = 110$, $12\,100 + 87\,560 + 10 = 99\,670$, que cabe; con $n = 111$, $12\,321 + 88\,356 + 10 = 100\,687$, que se pasa. El mayor es $n = 110$.</p></div></details>
+    </div>
+  </section>
+
+  <section class="etapa" id="evaluacion" data-corto="Cuestionario"><h2>Cuestionario</h2>
+    <p>Con un 70 % la clase queda aprobada.</p>
+    <div class="quiz" data-quiz="ia-2.1.4"></div>
+  </section>
+
+  <section id="resumen"><h2>Resumen y siguiente paso</h2>
+    <ul>
+      <li>Un perceptrón multicapa tiene una capa de entrada, una o varias ocultas y una de salida, con cada neurona conectada a todas las de la capa siguiente.</li>
+      <li>Cada capa calcula $\vb{a}^{(l)} = g(W^{(l)}\vb{a}^{(l-1)} + \vb{b}^{(l)})$; con un lote en filas, <code>A = g(A @ W.T + b)</code>.</li>
+      <li>$W^{(l)}$ tiene forma $(n_l, n_{l-1})$, y la red tiene $\sum(n_{l-1}n_l + n_l)$ parámetros: 101 770 en una 784-128-10.</li>
+      <li>Sumando bultos (pares de neuronas) se imita cualquier curva continua en una región acotada: es el teorema de aproximación universal.</li>
+      <li>El teorema garantiza que la red existe, no cuántas neuronas necesita ni cómo encontrar sus pesos; la profundidad puede ahorrar muchísimas neuronas.</li>
+    </ul>
+    <div class="caja definicion"><div class="caja-titulo">Chuleta</div>
+      <p>$\vb{a}^{(0)} = \vb{x}$ · $\vb{a}^{(l)} = g_l(W^{(l)}\vb{a}^{(l-1)} + \vb{b}^{(l)})$ · $W^{(l)}$: $(n_l, n_{l-1})$ · parámetros $= \sum_l (n_{l-1}n_l + n_l)$ · bulto: $\sigma(k(x-a)) - \sigma(k(x-c))$</p>
+      <p><code>for (W, b), g in zip(capas, acts): A = g(A @ W.T + b)</code> · <code>x.reshape(1, -1)</code> · <code>W.size + b.size</code> · <code>mlp.coefs_</code> (forma (entradas, salidas))</p></div>
+    <p><strong>Volvemos al problema inicial:</strong> la red de dígitos 784-128-10 hace dos pasos «matriz, sesgo, activación»: $(n, 784) \to (n, 128)$ con ReLU y $(n, 128) \to (n, 10)$ con softmax. Tiene 101 770 parámetros que aprender. Y el teorema de aproximación universal nos dice que una red así es lo bastante flexible como para, en principio, representar una buena regla; lo que no nos dice es cómo encontrarla.</p>
+    <p><strong>Lo que viene:</strong> eso es precisamente el módulo 2.2. En <a href="2-2-1.html">ia-2.2.1</a> veremos el grafo de cálculo y la regla de la cadena, la base de la retropropagación, el algoritmo que ajusta todos esos parámetros.</p>
+  </section>
+
+  <section id="fuentes"><h2>Fuentes</h2>
+    <ul class="referencias">
+      <li><a href="https://es.wikipedia.org/wiki/Perceptrón_multicapa" target="_blank" rel="noopener">Wikipedia: Perceptrón multicapa</a> — capas de entrada (sin procesamiento), ocultas y de salida; conexión total entre capas; es un aproximador universal.</li>
+      <li><a href="https://es.wikipedia.org/wiki/Teorema_de_aproximación_universal" target="_blank" rel="noopener">Wikipedia: Teorema de aproximación universal</a> — enunciado para una capa oculta, funciones continuas en un compacto y error $\varepsilon$; Cybenko (1989, sigmoides) y Hornik (1991, la arquitectura); no da forma de hallar los pesos ni garantiza un tamaño (ni siquiera 10 000 neuronas); solo vale en la región $K$.</li>
+      <li><a href="https://en.wikipedia.org/wiki/Universal_approximation_theorem" target="_blank" rel="noopener">Wikipedia (en inglés): Universal approximation theorem</a> — son teoremas de existencia; la propiedad equivale a usar una activación no polinómica (Leshno y otros, 1993); idea de aproximar con escalones y bultos; las redes profundas pueden necesitar muchas menos unidades.</li>
+      <li><a href="https://arxiv.org/abs/1602.04485" target="_blank" rel="noopener">Telgarsky (2016): Benefits of depth in neural networks, arXiv</a> — hay redes profundas con pocos nodos que las redes poco profundas solo aproximan con un número exponencial de nodos.</li>
+      <li><a href="https://scikit-learn.org/stable/modules/generated/sklearn.neural_network.MLPClassifier.html" target="_blank" rel="noopener">Documentación de scikit-learn: MLPClassifier</a> — <code>coefs_</code> (matriz de pesos de cada capa), <code>intercepts_</code>, <code>out_activation_</code>, <code>predict_proba</code> y activación <code>'relu'</code> por defecto.</li>
+      <li><a href="https://scikit-learn.org/stable/modules/generated/sklearn.datasets.load_digits.html" target="_blank" rel="noopener">Documentación de scikit-learn: load_digits</a> — 1797 imágenes de 8 × 8 (64 características) con valores de 0 a 16, 10 clases; copia del conjunto de prueba de los dígitos manuscritos de UCI.</li>
+      <li><a href="https://numpy.org/doc/stable/reference/routines.linalg.html" target="_blank" rel="noopener">Documentación de NumPy: álgebra lineal</a> — el operador <code>@</code> calcula el producto de matrices y equivale a <code>np.matmul</code>.</li>
+    </ul>
+  </section>
+</article>
+</main>
+<script>
+Curso.alCargar(function () {
+  'use strict';
+  function sig(z) { return 1 / (1 + Math.exp(-z)); }
+
+  (function () { // Lab 1: red 2-3-1
+    const W1 = [[1, 0], [-1, 1], [0.5, -1]], b1 = [0, -2, 1], W2 = [1, 2, -1], b2 = 0.5;
+    let x1 = 1, x2 = 2, act = 'relu';
+    const p = new Viz.Plot2D('#lab-red-lienzo', { xmin: 0, xmax: 10, ymin: 0, ymax: 7, height: 320, axes: false, grid: false });
+    const panel = Viz.panel('#lab-red-panel');
+    panel.slider({ label: '$x_1$', min: -3, max: 3, step: 0.5, value: x1, onInput: function (v) { x1 = v; pintar(); } });
+    panel.slider({ label: '$x_2$', min: -3, max: 3, step: 0.5, value: x2, onInput: function (v) { x2 = v; pintar(); } });
+    panel.select({ label: 'Activación oculta', options: [['relu', 'ReLU'], ['id', 'identidad']], value: act, onChange: function (v) { act = v; pintar(); } });
+    const lec = panel.readouts([['z', 'z₁ (antes de activar)'], ['h', 'h (capa oculta)'], ['y', 'Salida ŷ']]);
+    let z = [0, 0, 0], h = [0, 0, 0], y = 0;
+    const PE = [[1.5, 4.5], [1.5, 2]], PO = [[5, 5.8], [5, 3.5], [5, 1.2]], PS = [8.5, 3.5];
+    function pintar() {
+      z = W1.map(function (w, i) { return w[0] * x1 + w[1] * x2 + b1[i]; });
+      h = z.map(function (v) { return act === 'relu' ? Math.max(0, v) : v; });
+      y = W2[0] * h[0] + W2[1] * h[1] + W2[2] * h[2] + b2;
+      lec.set('z', '(' + z.map(function (v) { return Curso.fmt(v, 3); }).join(', ') + ')');
+      lec.set('h', '(' + h.map(function (v) { return Curso.fmt(v, 3); }).join(', ') + ')');
+      lec.set('y', Curso.fmt(y, 4));
+      p.redraw();
+    }
+    p.draw = function (q) {
+      for (let i = 0; i < 3; i++) for (let j = 0; j < 2; j++) q.line(PE[j][0], PE[j][1], PO[i][0], PO[i][1], { color: W1[i][j] >= 0 ? 'azul' : 'rojo', width: 0.5 + 2 * Math.abs(W1[i][j]) });
+      for (let i = 0; i < 3; i++) q.line(PO[i][0], PO[i][1], PS[0], PS[1], { color: W2[i] >= 0 ? 'azul' : 'rojo', width: 0.5 + 2 * Math.abs(W2[i]) });
+      [x1, x2].forEach(function (v, j) { q.circle(PE[j][0], PE[j][1], 0.55, { color: 'texto', fill: 'tenue', fillAlpha: 0.3 }); q.text(Curso.fmt(v, 3), PE[j][0], PE[j][1], { align: 'center', bold: true }); q.text('x' + (j + 1), PE[j][0] - 1, PE[j][1], { align: 'center' }); });
+      h.forEach(function (v, i) { const on = Math.abs(v) > 1e-12; q.circle(PO[i][0], PO[i][1], 0.55, { color: on ? 'verde' : 'gris', fill: on ? 'verde' : 'gris', fillAlpha: on ? 0.35 : 0.1 }); q.text(Curso.fmt(v, 3), PO[i][0], PO[i][1], { align: 'center', bold: true }); q.text('h' + (i + 1), PO[i][0], PO[i][1] + 0.85, { align: 'center' }); });
+      q.circle(PS[0], PS[1], 0.6, { color: 'violeta', fill: 'violeta', fillAlpha: 0.25 }); q.text(Curso.fmt(y, 3), PS[0], PS[1], { align: 'center', bold: true }); q.text('ŷ', PS[0] + 1, PS[1], { align: 'center' });
+    };
+    pintar();
+  })();
+
+  (function () { // Lab 2: bultos
+    const CURVAS = {
+      seno: function (x) { return Math.sin(2 * Math.PI * x) + 0.5 * x; },
+      parabola: function (x) { return 4 * (x - 0.5) * (x - 0.5); },
+      escalon: function (x) { return x < 0.5 ? 0 : 1; }
+    };
+    let curva = 'seno', n = 5, kf = 20, sueltos = false;
+    const xs = []; for (let i = 0; i < 500; i++) xs.push(i / 499);
+    const p = new Viz.Plot2D('#lab-bultos-lienzo', { xmin: 0, xmax: 1, ymin: -1.4, ymax: 1.8, height: 320, xlabel: 'x' });
+    const panel = Viz.panel('#lab-bultos-panel');
+    panel.select({ label: 'Curva', options: [['seno', 'sen(2πx) + 0.5x'], ['parabola', 'parábola 4(x − 0.5)²'], ['escalon', 'escalón en 0.5']], value: curva, onChange: function (v) { curva = v; pintar(); } });
+    panel.slider({ label: 'número de bultos $n$', min: 1, max: 40, step: 1, value: n, onInput: function (v) { n = v; pintar(); } });
+    panel.slider({ label: 'pendiente por bulto ($k = $ esto $\\times n$)', min: 1, max: 60, step: 1, value: kf, onInput: function (v) { kf = v; pintar(); } });
+    panel.checkbox({ label: 'ver bultos sueltos', value: sueltos, onChange: function (v) { sueltos = v; pintar(); } });
+    const lec = panel.readouts([['nn', 'Neuronas ocultas'], ['e', 'Error máximo']]);
+    function bulto(x, a, c, k, alt) { return alt * (sig(k * (x - a)) - sig(k * (x - c))); }
+    function aprox(x) {
+      const f = CURVAS[curva], k = kf * n;
+      let s = 0;
+      for (let i = 0; i < n; i++) { const a = i / n, c = (i + 1) / n; s += bulto(x, a, c, k, f((a + c) / 2)); }
+      return s;
+    }
+    function pintar() {
+      const f = CURVAS[curva];
+      let e = 0;
+      for (let i = 25; i < 475; i++) e = Math.max(e, Math.abs(aprox(xs[i]) - f(xs[i])));
+      lec.set('nn', String(2 * n));
+      lec.set('e', e.toFixed(3));
+      p.redraw();
+    }
+    p.draw = function (q) {
+      const f = CURVAS[curva];
+      q.hline(0, { color: 'tenue' });
+      q.path(xs.map(function (x) { return [x, f(x)]; }), { color: 'texto', width: 4 });
+      if (sueltos) {
+        const k = kf * n;
+        for (let i = 0; i < n; i++) { const a = i / n, c = (i + 1) / n, alt = f((a + c) / 2); q.path(xs.map(function (x) { return [x, bulto(x, a, c, k, alt)]; }), { color: i % 2 ? 'naranja' : 'verde', width: 1.2 }); }
+      }
+      q.path(xs.map(function (x) { return [x, aprox(x)]; }), { color: 'azul', width: 2.5 });
+    };
+    pintar();
+  })();
+});
+</script>
+</body>
+</html>

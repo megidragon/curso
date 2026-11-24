@@ -1,0 +1,605 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ia-2.4.3 GPU, guardar modelos y reproducibilidad · Redes neuronales e IA</title>
+<link rel="stylesheet" href="../../assets/css/curso.css">
+<script src="../../assets/js/cursos/ia-data.js"></script>
+<script src="../../assets/js/core.js"></script>
+<script src="../../assets/js/num.js"></script>
+<script src="../../assets/js/viz.js"></script>
+<script src="../../assets/js/quiz.js"></script>
+<script src="../../assets/quiz/ia/2-4-3.js"></script>
+</head>
+<body data-id="ia-2.4.3" data-root="../..">
+<main class="contenido">
+<article class="ancho leccion">
+  <header class="leccion-cabecera">
+    <h1>GPU, guardar modelos y reproducibilidad</h1>
+    <p class="subtitulo">En una frase: escribir código que funcione con o sin tarjeta gráfica, guardar lo aprendido y poder repetir un entrenamiento número por número.</p>
+    <div class="chips"><span class="chip">⏱ 2–3 h</span><span class="chip">Nivel: intermedio</span><span class="chip">Necesitas: <a href="2-4-2.html">ia-2.4.2</a> (la plantilla de entrenamiento)</span></div>
+  </header>
+  <section class="objetivos"><h2>Al terminar sabrás</h2><ul>
+    <li>Explicar qué es una GPU y por qué acelera las redes, y escribir código que use una si la hay y la CPU si no.</li>
+    <li>Guardar los pesos de un modelo con <code>state_dict</code> y <code>torch.save</code>, y cargarlos con <code>torch.load</code>.</li>
+    <li>Crear un punto de control que permita reanudar un entrenamiento interrumpido y llegar exactamente al mismo resultado.</li>
+    <li>Distinguir los modos <code>train</code> y <code>eval</code> y saber qué capas cambian con ellos.</li>
+    <li>Fijar todas las semillas con una función y reconocer los errores de dispositivo y de tipo.</li>
+  </ul></section>
+
+  <section class="etapa" id="para-que" data-corto="¿Para qué?"><h2>¿Para qué sirve?</h2>
+    <p>Imagina que tu red tarda dos horas en entrenar. A la hora y media se va la luz. Sin nada guardado, vuelves a empezar de cero. Y aunque no se vaya la luz, mañana querrás usar la red sin entrenarla otra vez, o mandársela a alguien.</p>
+    <p><strong>El problema de esta clase:</strong> entrenar una red durante seis épocas, «apagar el programa» a la mitad, reanudar en un programa nuevo y comprobar que los pesos finales son <em>idénticos</em>, bit a bit, a los de un entrenamiento sin interrupción. Por el camino veremos qué es una GPU, cómo se escribe código que no dependa de tenerla y por qué los resultados de una red cambian entre ejecuciones si no fijas las semillas.</p>
+  </section>
+
+  <section class="etapa" id="idea" data-corto="La idea"><h2>La idea, sin fórmulas</h2>
+    <p>Piensa en guardar la partida de un videojuego. Si guardas solo dónde está tu personaje, al cargar habrás perdido el inventario y el mundo será distinto. Una partida bien guardada lleva todo: posición, inventario y estado del mundo.</p>
+    <p>Con una red pasa lo mismo. Sus <strong>pesos</strong> son la posición. Pero un optimizador como SGD con momento (<a href="2-3-1.html">ia-2.3.1</a>) recuerda además hacia dónde iba, como el inventario. Y el <code>DataLoader</code> baraja con su propio azar: el estado del mundo. Si guardas las tres cosas, reanudar es como no haber parado nunca.</p>
+    <figure class="figura"><div id="fig-partida"></div><figcaption>Qué se guarda en cada caso. Con solo los pesos puedes usar la red para predecir; para reanudar el entrenamiento exactamente igual hacen falta también el estado del optimizador y el del generador que baraja.</figcaption></figure>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">GPU</span></div>
+      <p><strong>Qué es:</strong> la unidad de procesamiento gráfico, el chip de la tarjeta gráfica. Wikipedia la define como un coprocesador dedicado al procesamiento de gráficos o de operaciones de coma flotante. <strong>Ejemplo:</strong> para dibujar una imagen hay que calcular el color de millones de píxeles independientes entre sí, y la GPU lo hace con cientos de procesadores a la vez. <strong>Por qué importa aquí:</strong> entrenar una red también es repetir muchísimas multiplicaciones independientes, así que encaja en esa forma de trabajar.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Dispositivo</span></div>
+      <p><strong>Qué es:</strong> el sitio donde vive un tensor y donde se hacen sus cuentas: la CPU (el procesador normal) o una GPU. En PyTorch se escribe <code>torch.device('cpu')</code> o <code>torch.device('cuda')</code>. <strong>Ejemplo:</strong> <code>t.device</code> te dice dónde está <code>t</code>. <strong>Por qué importa aquí:</strong> los datos y los pesos de una cuenta tienen que estar en el mismo dispositivo.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">CUDA</span></div>
+      <p><strong>Qué es:</strong> el nombre que usa PyTorch para las GPU de NVIDIA; su documentación de buenas prácticas habla de «código independiente del dispositivo» con <code>torch.cuda.is_available()</code>. <strong>Ejemplo:</strong> si esa función da <code>True</code>, hay una GPU utilizable. <strong>Por qué importa aquí:</strong> en la máquina donde se ejecutan estas clases da <code>False</code>: todas las salidas que verás dirán <code>cpu</code>. El código es el mismo con GPU.</p></div>
+    <p><strong>Un ejemplo diminuto, a mano.</strong> Un entrenamiento de 6 épocas se corta tras la 3. Si guardas solo los pesos y reanudas, las épocas 4, 5 y 6 empiezan sin el «impulso» que llevaba el optimizador y con un orden de lotes distinto: el resultado se parece, pero no es el mismo. Si guardas pesos, optimizador y generador, las épocas 4, 5 y 6 repiten exactamente las cuentas que habrían hecho. Los bloques 6, 7 y 8 lo comprueban.</p>
+  </section>
+
+  <section class="etapa" id="paso-a-paso" data-corto="Paso a paso"><h2>Paso a paso</h2>
+    <p>Esta clase no tiene fórmulas nuevas: es trabajo de oficio.</p>
+
+    <h3 id="s31">3.1 Qué es una GPU y por qué acelera las redes</h3>
+    <p>Una CPU tiene unos pocos núcleos muy rápidos, pensados para hacer bien tareas distintas una detrás de otra. Una GPU tiene muchos más procesadores, más lentos cada uno. Wikipedia explica que muchas tareas gráficas tienen un alto grado de paralelismo, porque sus unidades (vértices y píxeles) son independientes, y que las GPU actuales usan cientos de procesadores para aprovecharlo, compensando así su menor velocidad de reloj. Cuando una GPU se usa para cálculos que no son gráficos, se habla de GPGPU (GPU de propósito general).</p>
+    <p>Una red es justo ese tipo de trabajo: un producto de matrices son muchas multiplicaciones y sumas que no dependen unas de otras.</p>
+    <p><strong>Cálculo a mano.</strong> Multiplicar dos matrices de 2000×2000 exige, para cada uno de los $2000\cdot 2000$ números del resultado, 2000 multiplicaciones: $2000^3 = 8\cdot 10^9$ multiplicaciones (y casi otras tantas sumas). Todas las filas del resultado se pueden calcular a la vez.</p>
+
+    <h3 id="s32">3.2 Código independiente del dispositivo</h3>
+    <p>La documentación de PyTorch recomienda decidir el dispositivo una vez, al principio, y mover a él el modelo y los datos. En una línea:</p>
+    <pre class="codigo" data-lenguaje="texto"><code>dispositivo = torch.device('cuda' if torch.cuda.is_available() else 'cpu')</code></pre>
+    <ul>
+      <li><strong>El modelo:</strong> <code>modelo.to(dispositivo)</code>. Según la documentación de <code>nn.Module</code>, <code>to()</code> mueve todos los parámetros y modifica el modelo «en el sitio».</li>
+      <li><strong>Los datos:</strong> <code>xb = xb.to(dispositivo)</code>, dentro del bucle, para cada lote. El tutorial de tensores insiste en que hay que moverlos de forma explícita y advierte de que copiar tensores grandes entre dispositivos es costoso. Fíjate en el <code>xb = </code>: con un tensor hay que quedarse con el resultado.</li>
+    </ul>
+    <p>Si no hay GPU, <code>.to('cpu')</code> sobre algo que ya está en la CPU no hace nada, y el programa funciona igual. Por eso este estilo se llama independiente del dispositivo: el mismo código sirve en tu portátil y en un servidor con GPU.</p>
+    <p><strong>Cronometrar en una GPU tiene truco.</strong> La documentación de CUDA en PyTorch explica que las operaciones de la GPU son asíncronas por defecto: se encolan y el programa sigue sin esperar a que terminen. Para medir tiempos hay que llamar a <code>torch.cuda.synchronize()</code> antes de mirar el reloj. El bloque 2 lo hace, aunque aquí solo medirá la CPU.</p>
+    <p><strong>Cálculo a mano.</strong> En una época con lotes de 64 sobre 18 000 imágenes hay 282 lotes, y cada uno pasa por <code>.to(dispositivo)</code>: 282 copias de la CPU a la GPU por época. Si cupieran todos los datos en la GPU, se podrían mover una sola vez al principio.</p>
+
+    <h3 id="s33">3.3 El state_dict: todo lo aprendido, en un diccionario</h3>
+    <p>Según el tutorial «Saving and Loading Models», un <code>state_dict</code> es un diccionario de Python que asocia el nombre de cada capa con sus tensores de parámetros. Solo aparecen las capas con parámetros aprendibles (como <code>nn.Linear</code>) y ciertos valores registrados, como las medias que guarda la normalización por lotes. Las activaciones, como <code>nn.ReLU</code>, no tienen nada que guardar.</p>
+    <p>El optimizador también tiene su <code>state_dict</code>, con dos partes: <code>state</code>, la memoria interna (por ejemplo, la velocidad del momento de cada peso), y <code>param_groups</code>, los hiperparámetros como la tasa y el momento.</p>
+    <p><strong>Cálculo a mano.</strong> En <code>nn.Sequential(nn.Linear(784, 64), nn.ReLU(), nn.Linear(64, 10))</code> las capas se numeran 0, 1 y 2. La 1 es la ReLU, sin parámetros. Así que el <code>state_dict</code> tiene cuatro claves: <code>0.weight</code> (64, 784), <code>0.bias</code> (64,), <code>2.weight</code> (10, 64) y <code>2.bias</code> (10,).</p>
+
+    <h3 id="s34">3.4 Guardar y cargar</h3>
+    <p><code>torch.save(objeto, ruta)</code> escribe un objeto de Python en un archivo; su documentación menciona la costumbre de usar la extensión <code>.pt</code>. Hay dos formas de guardar un modelo, y el tutorial recomienda la primera:</p>
+    <ul>
+      <li><strong>Guardar el <code>state_dict</code></strong>: <code>torch.save(modelo.state_dict(), ruta)</code>. Para cargar, creas un modelo con la misma estructura y le das los pesos: <code>modelo.load_state_dict(torch.load(ruta))</code>. Ojo: <code>load_state_dict</code> recibe un diccionario, no una ruta.</li>
+      <li><strong>Guardar el modelo entero</strong>: <code>torch.save(modelo, ruta)</code>. El tutorial advierte de que el archivo queda atado a las clases y carpetas exactas del programa que lo guardó, y puede dejar de funcionar si cambias el código.</li>
+    </ul>
+    <p><strong>Sobre <code>torch.load</code>.</strong> En PyTorch 2.11 su firma es <code>torch.load(f, map_location=None, …, weights_only=True, …)</code>. Con <code>weights_only=True</code>, que es el valor por defecto, solo se cargan tensores, tipos básicos y diccionarios, no objetos arbitrarios de Python. En los bloques lo escribimos igualmente, para que quede claro. Si guardaste en una GPU y cargas en una máquina sin ella, <code>map_location='cpu'</code> lleva los tensores a la CPU.</p>
+    <p><strong>Dónde guardamos.</strong> En esta clase los archivos van a una carpeta temporal creada con <code>tempfile.mkdtemp()</code>, del módulo estándar <code>tempfile</code>. Su documentación dice que esa carpeta no se borra sola: el usuario es responsable de eliminarla, y lo hacemos al final con <code>shutil.rmtree</code>.</p>
+    <p><strong>Cálculo a mano.</strong> El modelo 784-64-10 tiene $784\cdot 64 + 64 + 64\cdot 10 + 10 = 50\,890$ números de tipo <code>float32</code>, de 4 bytes cada uno: $203\,560$ bytes, unos 199 KiB (1 KiB son 1024 bytes). El archivo ocupará un poco más por los nombres y la estructura.</p>
+
+    <h3 id="s35">3.5 Puntos de control para reanudar</h3>
+    <p>Para continuar un entrenamiento, el tutorial dice que hay que guardar más que el <code>state_dict</code> del modelo: también el del optimizador, la época y la pérdida, y lo que haga falta. Todo va en un diccionario:</p>
+    <pre class="codigo" data-lenguaje="texto"><code>torch.save({'epoca': 3, 'modelo': m.state_dict(), 'optimizador': o.state_dict(),
+            'generador': g.get_state(), 'perdidas': perdidas}, ruta_pc)</code></pre>
+    <p>Hemos añadido el estado del generador que baraja los lotes (<code>g.get_state()</code>, que se recupera con <code>g.set_state(…)</code>). Sin él, las épocas reanudadas verían los lotes en otro orden.</p>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Punto de control</span></div>
+      <p><strong>Qué es:</strong> una foto completa del entrenamiento en un momento dado, guardada en disco. <strong>Ejemplo:</strong> un archivo al final de cada época con pesos, optimizador, generador y número de época. <strong>Por qué importa aquí:</strong> si el programa se corta, se carga la última foto y se sigue. El tutorial avisa de que suele ocupar dos o tres veces más que el modelo solo.</p></div>
+    <p><strong>Cálculo a mano.</strong> Con SGD con momento, el optimizador guarda una «velocidad» por cada parámetro, con la misma forma que el parámetro: otros 50 890 números para nuestra red. Por eso un punto de control con optimizador pesa aproximadamente el doble que los pesos solos.</p>
+
+    <h3 id="s36">3.6 Los modos train y eval</h3>
+    <p>Algunas capas se comportan distinto al entrenar y al predecir. <code>modelo.train()</code> y <code>modelo.eval()</code> cambian de modo a todas las capas del modelo; la documentación de <code>nn.Module</code> dice que <code>eval()</code> equivale a <code>train(False)</code> y que solo afecta a ciertas capas, como <code>Dropout</code> y <code>BatchNorm</code>. El atributo <code>.training</code> dice en qué modo está.</p>
+    <ul>
+      <li><strong><code>nn.Dropout(p)</code></strong>, que estudias en <a href="2-3-3.html">ia-2.3.3</a>. En entrenamiento pone a cero cada valor con probabilidad <code>p</code> (0.5 por defecto) y multiplica los que sobreviven por $1/(1-p)$, para que el tamaño medio no cambie. En evaluación, según su documentación, no hace nada: deja pasar la entrada tal cual.</li>
+      <li><strong><code>nn.BatchNorm1d</code></strong>, de <a href="2-3-4.html">ia-2.3.4</a>. En entrenamiento normaliza con la media y la varianza del lote y va actualizando unas medias acumuladas; en evaluación usa esas medias acumuladas, de modo que la salida de un ejemplo no depende de los demás del lote.</li>
+    </ul>
+    <p>Olvidar <code>eval()</code> al predecir hace que la red dé respuestas distintas para la misma entrada; el tutorial de guardado lo menciona como causa de resultados de inferencia inconsistentes.</p>
+    <p><strong>Cálculo a mano.</strong> Con <code>p = 0.5</code> y una entrada de unos, cada salida en entrenamiento vale $0$ o $1/(1 - 0.5) = 2$. En promedio, la mitad son 2 y la mitad 0: media 1, la misma que la entrada.</p>
+
+    <h3 id="s37">3.7 Reproducibilidad: fijar las semillas</h3>
+    <p>Una red usa azar en varios sitios: los pesos iniciales, el barajado de los lotes, el <em>dropout</em>. Cada uno puede venir de un generador distinto: el de Python (<code>random</code>), el global de NumPy y el de PyTorch. Las notas de reproducibilidad de PyTorch recomiendan sembrarlos todos:</p>
+    <ul>
+      <li><code>torch.manual_seed(s)</code> fija la semilla de PyTorch en todos los dispositivos, CPU y GPU.</li>
+      <li><code>random.seed(s)</code> y <code>np.random.seed(s)</code>, por si alguna parte del código usa esos generadores.</li>
+      <li>Al <code>DataLoader</code> se le puede pasar su propio generador con semilla, como hicimos en ia-2.4.2.</li>
+    </ul>
+    <p>Lo más sencillo es meter todo en una función <code>fijar_semillas(s)</code> y llamarla al principio. Pero hay un límite, y la misma página lo dice claramente: no se garantizan resultados completamente reproducibles entre versiones de PyTorch, entre plataformas, ni entre CPU y GPU, aunque uses las mismas semillas. Para ir más allá existe <code>torch.use_deterministic_algorithms(True)</code>, que obliga a usar versiones deterministas de las operaciones (y da error si alguna no la tiene), a costa de ir a menudo más despacio.</p>
+    <p><strong>Cálculo a mano.</strong> Fijas la semilla 0 y creas una capa A. Vuelves a fijar la 0 y creas B: A y B tienen los mismos pesos. Creas C sin volver a fijar: C usa los números siguientes de la secuencia, así que es distinta de B, pero también será siempre la misma C en cada ejecución del programa.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿basta con guardar <code>modelo.state_dict()</code> para reanudar un entrenamiento con Adam exactamente igual?</summary><div><p>No. Adam, como SGD con momento, guarda una memoria por cada peso en su propio <code>state_dict</code>. Sin ella, el optimizador reanudado empieza «sin memoria» y los pasos siguientes son distintos. Además, hay que recuperar el estado del generador que baraja los lotes.</p></div></details>
+  </section>
+
+  <section class="etapa" id="python" data-corto="Python"><h2>Hazlo en Python</h2>
+    <p>El código completo está en <a href="../codigo/2-4-3.py" download>2-4-3.py</a>.</p>
+    <div class="bloque-py" data-bloque="1" data-titulo="Elegir el dispositivo sin depender de él">
+      <p>Decidimos el dispositivo con la línea de 3.2 y movemos a él un tensor y un modelo.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import numpy as np
+import torch
+from torch import nn
+
+dispositivo = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
+print('¿hay GPU con CUDA?', torch.cuda.is_available(), '· usaremos:', dispositivo)
+t = torch.ones(3, 4).to(dispositivo)               # forma: (3, 4), ya en el dispositivo
+print('el tensor vive en:', t.device)
+modelo = nn.Linear(4, 2).to(dispositivo)           # mueve todos los pesos de una vez
+print('los pesos viven en:', modelo.weight.device)
+print('resultado:', tuple(modelo(t).shape), 'en', modelo(t).device)</code></pre>
+<pre class="salida">¿hay GPU con CUDA? False · usaremos: cpu
+el tensor vive en: cpu
+los pesos viven en: cpu
+resultado: (3, 2) en cpu</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> en la máquina donde se ejecutan estas clases no hay GPU con CUDA, así que todo vive en la <code>cpu</code>. Si ejecutas este archivo en un ordenador con una GPU de NVIDIA y PyTorch con soporte CUDA, las mismas líneas dirán <code>cuda:0</code> sin que cambies nada.</p>
+    </div>
+    <div class="bloque-py" data-bloque="2" data-titulo="Cronometrar el mismo trabajo">
+      <p>Medimos cuánto tarda un producto de dos matrices de 2000×2000. La primera multiplicación es de calentamiento: la primera vez que se hace una operación suele tardar más. Si hubiera GPU, mediría también allí, sincronizando antes de mirar el reloj. Este bloque da un tiempo distinto en cada ejecución y en cada ordenador.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import time
+
+def cronometrar(dispositivo, n=2000, repeticiones=5):
+    a = torch.randn(n, n, device=dispositivo)      # forma: (2000, 2000)
+    b = torch.randn(n, n, device=dispositivo)
+    a @ b                                          # una vuelta de calentamiento
+    if dispositivo.type == 'cuda':
+        torch.cuda.synchronize()                   # esperar a que la GPU termine
+    inicio = time.perf_counter()
+    for _ in range(repeticiones):
+        c = a @ b
+    if dispositivo.type == 'cuda':
+        torch.cuda.synchronize()
+    return (time.perf_counter() - inicio) / repeticiones
+
+print(f'CPU: {cronometrar(torch.device("cpu")) * 1000:.1f} ms por producto de matrices 2000×2000')
+if torch.cuda.is_available():
+    print(f'GPU: {cronometrar(torch.device("cuda")) * 1000:.1f} ms')
+else:
+    print('No hay GPU en esta máquina: solo podemos medir la CPU.')</code></pre>
+<pre class="salida">CPU: 45.5 ms por producto de matrices 2000×2000
+No hay GPU en esta máquina: solo podemos medir la CPU.</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> solo hay una medida, la de la CPU. No escribimos aquí tiempos de GPU porque no los hemos medido. Si tienes una GPU, ejecuta el bloque y compara tú mismo; recuerda que para tareas pequeñas la copia de los datos a la GPU puede costar más de lo que se gana.</p>
+    </div>
+    <div class="bloque-py" data-bloque="3" data-titulo="Una función para fijar todas las semillas">
+      <p>Creamos tres capas iguales: A tras fijar la semilla 0, B tras volver a fijarla, y C justo después de B.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import random
+
+def fijar_semillas(semilla):
+    random.seed(semilla)                           # el azar de Python
+    np.random.seed(semilla)                        # el azar global de NumPy
+    torch.manual_seed(semilla)                     # el azar de PyTorch (CPU y GPU)
+
+fijar_semillas(0)
+red_a = nn.Linear(784, 10)
+fijar_semillas(0)
+red_b = nn.Linear(784, 10)
+red_c = nn.Linear(784, 10)                         # sin volver a fijar la semilla
+print('a y b iguales:', torch.equal(red_a.weight, red_b.weight))
+print('b y c iguales:', torch.equal(red_b.weight, red_c.weight))
+print('primeros pesos de a:', [round(v, 4) for v in red_a.weight[0, :3].tolist()])</code></pre>
+<pre class="salida">a y b iguales: True
+b y c iguales: False
+primeros pesos de a: [-0.0003, 0.0192, -0.0294]</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> A y B son idénticas (<code>True</code>) y C es distinta (<code>False</code>), como en el cálculo a mano. Los tres primeros pesos de A serán estos mismos cada vez que ejecutes el archivo con esta versión de PyTorch.</p>
+    </div>
+    <div class="bloque-py" data-bloque="4" data-titulo="Qué hay dentro de un state_dict">
+      <p>Una red 784-64-10 y un SGD con momento 0.9 (<a href="2-3-1.html">ia-2.3.1</a>). Listamos sus <code>state_dict</code>.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>fijar_semillas(0)
+modelo = nn.Sequential(nn.Linear(784, 64), nn.ReLU(), nn.Linear(64, 10))
+optimizador = torch.optim.SGD(modelo.parameters(), lr=0.1, momentum=0.9)
+for nombre, tensor in modelo.state_dict().items():
+    print(f'{nombre:10s} {tuple(tensor.shape)}')
+estado_opt = optimizador.state_dict()
+print('claves del optimizador:', list(estado_opt.keys()))
+print('hiperparámetros:', {k: estado_opt['param_groups'][0][k] for k in ('lr', 'momentum')})</code></pre>
+<pre class="salida">0.weight   (64, 784)
+0.bias     (64,)
+2.weight   (10, 64)
+2.bias     (10,)
+claves del optimizador: ['state', 'param_groups']
+hiperparámetros: {'lr': 0.1, 'momentum': 0.9}</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> cuatro claves con las formas del cálculo a mano; la ReLU (capa 1) no aparece. El optimizador guarda <code>state</code> y <code>param_groups</code>, y en este último están la tasa 0.1 y el momento 0.9 que le dimos.</p>
+    </div>
+    <div class="bloque-py" data-bloque="5" data-titulo="Guardar los pesos y volver a cargarlos">
+      <p>Cargamos 5 000 imágenes de <code>mnist.npz</code> (las usaremos en los bloques siguientes), guardamos los pesos en una carpeta temporal, creamos un modelo nuevo con pesos al azar y le cargamos los guardados.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import os
+import shutil
+import tempfile
+from torch.utils.data import TensorDataset, DataLoader
+
+datos = np.load('mnist.npz')
+x = torch.from_numpy(datos['x_entreno'][:5000].reshape(-1, 784).astype(np.float32) / 255)  # forma: (5000, 784)
+y = torch.from_numpy(datos['y_entreno'][:5000].astype(np.int64))                            # forma: (5000,)
+carpeta = tempfile.mkdtemp()                       # una carpeta temporal del sistema
+ruta = os.path.join(carpeta, 'pesos.pt')
+torch.save(modelo.state_dict(), ruta)              # solo los pesos
+print('tamaño del archivo:', os.path.getsize(ruta) // 1024, 'KiB')
+
+copia = nn.Sequential(nn.Linear(784, 64), nn.ReLU(), nn.Linear(64, 10))   # pesos al azar
+copia.load_state_dict(torch.load(ruta, weights_only=True))                # pesos guardados
+with torch.no_grad():
+    print('¿predicen lo mismo?', torch.equal(modelo(x[:100]), copia(x[:100])))</code></pre>
+<pre class="salida">tamaño del archivo: 200 KiB
+¿predicen lo mismo? True</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> el archivo ocupa 200 KiB, algo más que los 199 KiB de los números, como estimamos. El modelo cargado da exactamente las mismas salidas que el original para 100 imágenes (<code>torch.equal</code> compara todos los números).</p>
+    </div>
+    <div class="bloque-py" data-bloque="6" data-titulo="Un punto de control para reanudar">
+      <p>Definimos dos funciones: una que crea modelo, optimizador y generador, siempre con las mismas semillas, y otra que entrena una época. Después entrenamos seis épocas seguidas: es la referencia.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def nuevo_entrenamiento():
+    fijar_semillas(1)
+    m = nn.Sequential(nn.Linear(784, 64), nn.ReLU(), nn.Linear(64, 10))
+    o = torch.optim.SGD(m.parameters(), lr=0.05, momentum=0.9)
+    g = torch.Generator().manual_seed(2)           # el azar que baraja los lotes
+    return m, o, g
+
+def una_epoca(m, o, g):
+    m.train()
+    total = 0.0
+    for xb, yb in DataLoader(TensorDataset(x, y), batch_size=100, shuffle=True, generator=g):
+        o.zero_grad()
+        perdida = nn.functional.cross_entropy(m(xb), yb)
+        perdida.backward()
+        o.step()
+        total += perdida.item() * len(yb)
+    return total / len(y)
+
+m, o, g = nuevo_entrenamiento()                    # A: seis épocas seguidas
+seguido = [una_epoca(m, o, g) for _ in range(6)]
+pesos_seguido = m.state_dict()
+print('seguido   :', [round(p, 4) for p in seguido])</code></pre>
+<pre class="salida">seguido   : [1.1737, 0.3829, 0.2893, 0.2392, 0.2061, 0.1778]</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la pérdida media baja de 1.1737 a 0.1778 en seis épocas. Guardamos los pesos finales en <code>pesos_seguido</code> para compararlos después.</p>
+    </div>
+    <div class="bloque-py" data-bloque="7" data-titulo="Interrumpir y reanudar">
+      <p>Entrenamos tres épocas, guardamos el punto de control y borramos modelo, optimizador y generador con <code>del</code>, como si el programa se cerrara. Luego creamos objetos nuevos, cargamos el punto de control y entrenamos las tres épocas que faltan.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>m, o, g = nuevo_entrenamiento()                    # B: tres épocas y se «apaga»
+interrumpido = [una_epoca(m, o, g) for _ in range(3)]
+ruta_pc = os.path.join(carpeta, 'punto_control.pt')
+torch.save({'epoca': 3, 'modelo': m.state_dict(), 'optimizador': o.state_dict(),
+            'generador': g.get_state(), 'perdidas': interrumpido}, ruta_pc)
+del m, o, g                                        # como si cerráramos el programa
+
+m, o, g = nuevo_entrenamiento()                    # otro programa: objetos nuevos
+pc = torch.load(ruta_pc, weights_only=True)
+m.load_state_dict(pc['modelo'])
+o.load_state_dict(pc['optimizador'])
+g.set_state(pc['generador'])
+reanudado = pc['perdidas'] + [una_epoca(m, o, g) for _ in range(pc['epoca'], 6)]
+print('reanudado :', [round(p, 4) for p in reanudado])
+print('¿pesos finales idénticos?', all(torch.equal(pesos_seguido[k], m.state_dict()[k]) for k in pesos_seguido))</code></pre>
+<pre class="salida">reanudado : [1.1737, 0.3829, 0.2893, 0.2392, 0.2061, 0.1778]
+¿pesos finales idénticos? True</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> las seis pérdidas son las mismas que en el bloque 6, con todos sus decimales, y los pesos finales son idénticos (<code>True</code>): el problema inicial está resuelto. Reanudar con un punto de control completo es indistinguible de no haber parado.</p>
+    </div>
+    <div class="bloque-py" data-bloque="8" data-titulo="Reanudar solo con los pesos">
+      <p>Ahora reanudamos cargando solo los pesos: el optimizador empieza sin memoria y el generador, desde su semilla inicial. Dibujamos las tres curvas y, al final, borramos la carpeta temporal.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>m, o, g = nuevo_entrenamiento()
+m.load_state_dict(pc['modelo'])                    # pesos sí; optimizador y generador, no
+solo_pesos = pc['perdidas'] + [una_epoca(m, o, g) for _ in range(3, 6)]
+print('solo pesos:', [round(p, 4) for p in solo_pesos])
+
+import matplotlib.pyplot as plt
+epocas = range(1, 7)
+plt.plot(epocas, seguido, 'o-', label='seguido', linewidth=4, alpha=0.4)
+plt.plot(epocas, reanudado, 'x--', label='reanudado con punto de control')
+plt.plot(epocas, solo_pesos, 's:', label='reanudado solo con los pesos')
+plt.axvline(3.5, color='gray', linestyle=':')
+plt.xlabel('época')
+plt.ylabel('pérdida media de entrenamiento')
+plt.legend()
+plt.show()
+shutil.rmtree(carpeta)                             # borramos la carpeta temporal</code></pre>
+<pre class="salida">solo pesos: [1.1737, 0.3829, 0.2893, 0.2501, 0.2216, 0.1782]</pre>
+<figure class="salida-fig"><img src="../img/2-4-3-b8-1.png" alt="Gráfica que produce el bloque 8: Reanudar solo con los pesos" width="704" height="528" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> las tres primeras épocas son las mismas (es el mismo entrenamiento hasta el corte), pero a partir de la cuarta la versión «solo pesos» se separa: 0.2501 en lugar de 0.2392. El optimizador perdió su velocidad acumulada y los lotes llegan en otro orden. En la gráfica, la línea punteada se despega de las otras dos después de la línea vertical. Aquí la diferencia es pequeña y acaba en casi el mismo sitio (0.1782 frente a 0.1778), pero ya no es el mismo entrenamiento.</p>
+    </div>
+    <div class="bloque-py" data-bloque="9" data-titulo="Los modos train y eval">
+      <p>Una capa <code>nn.Dropout(p=0.5)</code> aplicada a ocho unos, dos veces en modo entrenamiento y una en modo evaluación.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>fijar_semillas(3)
+capa = nn.Dropout(p=0.5)                           # apaga cada valor con probabilidad 0.5
+v = torch.ones(8)                                  # forma: (8,)
+capa.train()
+print('train, pasada 1:', capa(v).tolist())
+print('train, pasada 2:', capa(v).tolist())
+capa.eval()
+print('eval,  pasada 1:', capa(v).tolist())
+print('¿modo entrenamiento?', capa.training)</code></pre>
+<pre class="salida">train, pasada 1: [2.0, 2.0, 0.0, 2.0, 0.0, 0.0, 2.0, 2.0]
+train, pasada 2: [2.0, 0.0, 2.0, 0.0, 2.0, 2.0, 0.0, 2.0]
+eval,  pasada 1: [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
+¿modo entrenamiento? False</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> en entrenamiento cada valor sale 0 o 2, y las dos pasadas apagan valores distintos: la misma entrada da salidas diferentes. En evaluación salen los ocho unos intactos, y <code>.training</code> vale <code>False</code>. Por eso, antes de predecir o de validar, siempre <code>modelo.eval()</code>.</p>
+    </div>
+    <div class="caja aplicacion"><div class="caja-titulo">Cambia esto y observa</div><ul>
+      <li>En el bloque 3, quita la segunda llamada a <code>fijar_semillas(0)</code>: A y B pasan a ser distintas.</li>
+      <li>En el bloque 7, quita la línea <code>g.set_state(pc['generador'])</code> y deja la del optimizador: los pesos finales dejan de ser idénticos, porque los lotes de las épocas 4 a 6 llegan en otro orden.</li>
+      <li>En el bloque 9, cambia <code>p=0.5</code> por <code>p=0.25</code>: los que sobreviven valen $1/(1 - 0.25) \approx 1.333$.</li>
+    </ul></div>
+  </section>
+
+  <section class="etapa" id="laboratorio" data-corto="Laboratorio"><h2>Laboratorio interactivo</h2>
+    <div class="lab" id="lab-reanudar">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 1</span><span class="lab-titulo">Cortar y reanudar un entrenamiento</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-reanudar-lienzo"></div><div class="lab-panel" id="lab-reanudar-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> un problema de juguete, más pequeño que el de los bloques: un solo peso $w$ que debe llegar a 3, con pérdida $(w - 3)^2$, descenso con momento 0.9 y tasa 0.02, 5 pasos por época y 6 épocas. La curva gruesa es el entrenamiento sin cortes. La otra es un entrenamiento que se corta al final de la época elegida y se reanuda de la forma elegida. Sus números no son los de Python: es otro problema.</p><ul>
+        <li>Con «punto de control completo», la curva reanudada cae exactamente encima de la de referencia, corte donde corte.</li>
+        <li>Con «solo los pesos», el optimizador pierde su velocidad: tras el corte la curva cambia de forma, y la pérdida final se aleja de la de referencia.</li>
+        <li>Con «nada guardado», se vuelve a empezar: pierdes todas las épocas anteriores al corte.</li>
+        <li>Cambia el momento a 0: «solo los pesos» y «punto de control completo» coinciden, porque un SGD sin momento no tiene memoria que perder (en este juguete no hay lotes que barajar).</li>
+      </ul></div>
+    </div>
+    <div class="lab" id="lab-dropout">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 2</span><span class="lab-titulo">Dropout en modo train y en modo eval</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-dropout-lienzo"></div><div class="lab-panel" id="lab-dropout-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> veinte valores de entrada (las barras grises) pasan por una capa de <em>dropout</em>. Las barras azules son la salida. El azar del laboratorio sale de <code>Num.rng</code>, no del generador de PyTorch.</p><ul>
+        <li>En modo train con $p = 0.5$, pulsa «Nueva pasada» varias veces: cada vez se apagan otras, y las que sobreviven valen el doble.</li>
+        <li>Pasa a modo eval: la salida es igual a la entrada, pulses lo que pulses.</li>
+        <li>Sube $p$ a 0.9: sobreviven pocas, pero valen diez veces más. La media de la salida sigue cerca de la de la entrada, aunque con más altibajos.</li>
+      </ul></div>
+    </div>
+  </section>
+
+  <section class="etapa" id="ejemplos" data-corto="Ejemplos"><h2>Ejemplos resueltos</h2>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 1 <span class="nombre">Directo: las claves de un state_dict</span></span></div>
+      <div class="enunciado"><p>¿Qué claves tiene el <code>state_dict</code> de <code>nn.Sequential(nn.Linear(10, 5), nn.ReLU(), nn.Dropout(0.2), nn.Linear(5, 2))</code>?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> Las capas se numeran 0, 1, 2 y 3. La ReLU y el <em>dropout</em> no tienen parámetros aprendibles.</p></div>
+        <div class="paso"><p>Quedan las lineales 0 y 3. <span class="resultado"><code>0.weight</code> (5, 10), <code>0.bias</code> (5,), <code>3.weight</code> (2, 5), <code>3.bias</code> (2,)</span></p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 2 <span class="nombre">Aplicado: el bucle de la plantilla, en cualquier dispositivo</span></span></div>
+      <div class="enunciado"><p>Adapta la función <code>entrenar_una_epoca</code> de ia-2.4.2 para que funcione igual en CPU y en GPU.</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>El modelo</strong> se mueve una vez, al crearlo: <code>modelo = Red().to(dispositivo)</code>. Conviene hacerlo <em>antes</em> de crear el optimizador, para que este reciba los parámetros ya movidos.</p></div>
+        <div class="paso"><p><strong>Los datos</strong> se mueven en cada lote, al principio del bucle: <code>xb, yb = xb.to(dispositivo), yb.to(dispositivo)</code>.</p></div>
+        <div class="paso"><p>El resto de las líneas no cambia. En la función <code>evaluar</code> se añade la misma línea. <span class="resultado">Dos cambios: <code>.to(dispositivo)</code> para el modelo y para cada lote</span></p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 3 <span class="nombre">Al límite: guardar en la GPU y cargar en un portátil</span></span></div>
+      <div class="enunciado"><p>Un compañero entrena en un servidor con GPU y te manda <code>pesos.pt</code>. Tu portátil no tiene GPU. ¿Cómo lo cargas? ¿Y si tu modelo tiene los mismos tamaños pero las capas se llaman distinto?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Dispositivo.</strong> Los tensores del archivo recuerdan que estaban en <code>cuda</code>. Según la documentación de <code>torch.load</code>, con <code>map_location='cpu'</code> se colocan en la CPU: <code>torch.load('pesos.pt', map_location='cpu', weights_only=True)</code>.</p></div>
+        <div class="paso"><p><strong>Nombres.</strong> <code>load_state_dict</code> con <code>strict=True</code> (el valor por defecto) exige que las claves coincidan exactamente. Si tu clase llama <code>oculta</code> a la capa que en el archivo es <code>0</code>, falla con «Missing key(s)» y «Unexpected key(s)», como en la tabla de errores.</p></div>
+        <div class="paso"><p><strong>Arreglo.</strong> Usar la misma clase que tu compañero. Por eso, junto a los pesos, se comparte siempre el código que define el modelo. <span class="resultado"><code>map_location='cpu'</code> y la misma definición del modelo</span></p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="etapa" id="errores" data-corto="Errores"><h2>Errores frecuentes y cómo depurarlos</h2>
+    <div class="bloque-py" data-bloque="10" data-titulo="Mezclar dispositivos o tipos de número">
+      <p>Sin GPU no podemos provocar el error de mezclar CPU y GPU. Pero PyTorch tiene un dispositivo ficticio, <code>meta</code>, que según su documentación registra solo la descripción de los tensores, sin datos. Al mezclarlo con la CPU obtenemos el mismo tipo de error. Después, el error de tipos más común. Como en ia-2.4.2, usamos <code>try</code> y <code>except</code> para ver los dos mensajes sin que el programa se pare.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>pesos_fantasma = nn.Linear(4, 2).to('meta')        # un dispositivo ficticio, sin datos
+try:                                               # intenta ejecutar esto…
+    pesos_fantasma(torch.ones(1, 4))               # la entrada está en la CPU
+except RuntimeError as error:                      # …y si falla, guarda el error
+    print('RuntimeError:', error)
+red = nn.Linear(4, 2)                              # pesos float32
+entrada = torch.from_numpy(np.ones((1, 4)))        # NumPy crea float64
+try:
+    red(entrada)
+except RuntimeError as error:
+    print('RuntimeError:', error)
+print('arreglado:', red(entrada.float()).shape)</code></pre>
+<pre class="salida">RuntimeError: Tensor on device meta is not on the expected device cpu!
+RuntimeError: mat1 and mat2 must have the same dtype, but got Double and Float
+arreglado: torch.Size([1, 2])</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> el primer mensaje dice que un tensor está en un dispositivo (<code>meta</code>, los pesos) y se esperaba otro (<code>cpu</code>, la entrada). Ese es el síntoma que debes reconocer: un <code>RuntimeError</code> que nombra dos dispositivos. El segundo dice que los dos operandos deben tener el mismo tipo y encontró <code>Double</code> (<code>float64</code>, el de NumPy) y <code>Float</code> (<code>float32</code>, el de los pesos). Con <code>.float()</code> se arregla.</p>
+    </div>
+    <div class="tabla-scroll"><table class="tabla-datos tabla-errores"><thead><tr><th>Síntoma</th><th>Causa probable</th><th>Cómo comprobarlo</th><th>Arreglo</th></tr></thead><tbody>
+      <tr><td><code>RuntimeError</code> que menciona dos dispositivos distintos («is not on the expected device»)</td><td>El modelo está en un dispositivo y los datos en otro</td><td><code>print(xb.device, next(modelo.parameters()).device)</code></td><td><code>.to(dispositivo)</code> en modelo y en cada lote</td></tr>
+      <tr><td><code>RuntimeError: mat1 and mat2 must have the same dtype, but got Double and Float</code></td><td>Datos <code>float64</code> de NumPy con pesos <code>float32</code></td><td><code>print(xb.dtype)</code></td><td><code>.float()</code> o <code>astype(np.float32)</code> antes de convertir</td></tr>
+      <tr><td><code>Error(s) in loading state_dict … Missing key(s) … Unexpected key(s)</code></td><td>El modelo que carga no se llama igual que el que guardó</td><td>Compara <code>modelo.state_dict().keys()</code> con las claves del archivo</td><td>Usar la misma clase de modelo</td></tr>
+      <tr><td><code>size mismatch for 0.weight: copying a param with shape torch.Size([64, 784]) …</code></td><td>Mismos nombres, distinto tamaño de capa</td><td>Compara las formas de los dos <code>state_dict</code></td><td>Crear el modelo con los mismos tamaños que el guardado</td></tr>
+      <tr><td>Al reanudar, las pérdidas no coinciden con las de antes del corte</td><td>Faltó guardar el optimizador o el generador</td><td>Mira qué claves tiene el punto de control</td><td>Guardar pesos, optimizador, generador y época</td></tr>
+      <tr><td>La misma imagen da predicciones distintas cada vez</td><td>Modelo en modo <code>train</code> con <em>dropout</em></td><td><code>print(modelo.training)</code></td><td><code>modelo.eval()</code> antes de predecir</td></tr>
+    </tbody></table></div>
+  </section>
+
+  <section class="etapa" id="ejercicios" data-corto="Ejercicios"><h2>Ejercicios</h2>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 1</span><span class="nivel nivel-1">básico</span></div>
+      <p>¿Cuántas claves tiene el <code>state_dict</code> de <code>nn.Sequential(nn.Linear(784, 128), nn.ReLU(), nn.Linear(128, 64), nn.ReLU(), nn.Linear(64, 10))</code>?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Cada <code>nn.Linear</code> aporta dos: pesos y sesgos.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="6" data-tol="0.001" data-etiqueta="claves $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>Tres capas lineales por dos tensores: $6$ (<code>0.weight</code>, <code>0.bias</code>, <code>2.weight</code>, <code>2.bias</code>, <code>4.weight</code>, <code>4.bias</code>).</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 2</span><span class="nivel nivel-1">básico</span></div>
+      <p>Con <code>nn.Dropout(p=0.2)</code> en modo entrenamiento y una entrada de unos, ¿qué valor tiene una salida que no se ha apagado?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Se multiplica por $1/(1-p)$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="1.25" data-tol="0.001" data-etiqueta="salida $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$1/(1 - 0.2) = 1/0.8 = 1.25$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 3</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Completa la línea que elige el dispositivo sin depender de tener GPU:</p>
+      <pre class="codigo" data-lenguaje="texto"><code>dispositivo = torch.device('cuda' if ______________ else 'cpu')</code></pre>
+      <details class="pista"><summary>Pista</summary><div><p>Es una función de <code>torch.cuda</code> que devuelve un booleano.</p></div></details>
+      <div class="comprobar" data-tipo="texto" data-respuesta="torch.cuda.is_available()" data-aceptar="torch.cuda.is_available()" data-etiqueta="hueco:"></div>
+      <details class="solucion"><summary>Solución</summary><div><p><code>torch.cuda.is_available()</code>, que según su documentación devuelve si CUDA está disponible.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 4</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Una red tiene 101 770 parámetros en <code>float32</code> (4 bytes cada uno). ¿Cuántos KiB ocupan sus números? Redondea a la unidad.</p>
+      <details class="pista"><summary>Pista</summary><div><p>Multiplica por 4 y divide entre 1024.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="397.5" data-tol-abs="0.6" data-etiqueta="KiB $\approx$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$101\,770\cdot 4 = 407\,080$ bytes; $407\,080/1024 \approx 397.5$ KiB. El archivo <code>.pt</code> ocupará algo más.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 5</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>¿Cuál es el valor por defecto de <code>weights_only</code> en <code>torch.load</code> de PyTorch 2.11? Escribe <code>True</code> o <code>False</code>.</p>
+      <details class="pista"><summary>Pista</summary><div><p>Mira la firma citada en 3.4.</p></div></details>
+      <div class="comprobar" data-tipo="texto" data-respuesta="True" data-aceptar="True|true|verdadero" data-etiqueta="valor:"></div>
+      <details class="solucion"><summary>Solución</summary><div><p><code>True</code>: por defecto solo se cargan tensores, tipos básicos y diccionarios.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 6</span><span class="nivel nivel-3">avanzado</span></div>
+      <p>Predice la salida: después de <code>fijar_semillas(0)</code> creas <code>a = nn.Linear(3, 1)</code> y <code>b = nn.Linear(3, 1)</code>; luego <code>fijar_semillas(0)</code> y <code>c = nn.Linear(3, 1)</code>. ¿Qué imprime <code>torch.equal(a.weight, c.weight), torch.equal(b.weight, c.weight)</code>? Escríbelo como <code>True, False</code> o similar.</p>
+      <details class="pista"><summary>Pista</summary><div><p>Tras fijar la semilla, la primera capa creada recibe siempre los mismos números.</p></div></details>
+      <div class="comprobar" data-tipo="texto" data-respuesta="True, False" data-aceptar="True, False|True,False|(True, False)" data-etiqueta="salida:"></div>
+      <details class="solucion"><summary>Solución</summary><div><p><code>a</code> y <code>c</code> son la primera capa tras sembrar con 0: iguales. <code>b</code> usa los números siguientes de la secuencia: distinta de <code>c</code>. Es lo que vimos en el bloque 3.</p></div></details>
+    </div>
+  </section>
+
+  <section class="etapa" id="evaluacion" data-corto="Cuestionario"><h2>Cuestionario</h2>
+    <p>Con un 70 % la clase queda aprobada.</p>
+    <div class="quiz" data-quiz="ia-2.4.3"></div>
+  </section>
+
+  <section id="resumen"><h2>Resumen y siguiente paso</h2>
+    <ul>
+      <li>Una GPU hace a la vez muchas cuentas independientes; el código se escribe para cualquier dispositivo con <code>torch.device</code> y <code>.to()</code>.</li>
+      <li>Se guardan los pesos con <code>torch.save(modelo.state_dict(), ruta)</code> y se cargan con <code>modelo.load_state_dict(torch.load(ruta))</code>.</li>
+      <li>Para reanudar hace falta un punto de control: pesos, optimizador, generador y época.</li>
+      <li><code>train()</code> y <code>eval()</code> cambian el comportamiento de <em>dropout</em> y de la normalización por lotes.</li>
+      <li>Una función <code>fijar_semillas</code> hace repetibles los resultados en una misma máquina y versión, sin garantías entre plataformas.</li>
+    </ul>
+    <div class="caja definicion"><div class="caja-titulo">Chuleta</div>
+      <p><code>dispositivo = torch.device('cuda' if torch.cuda.is_available() else 'cpu')</code> · <code>modelo.to(dispositivo)</code> · <code>xb = xb.to(dispositivo)</code></p>
+      <p><code>torch.save(modelo.state_dict(), 'pesos.pt')</code> · <code>modelo.load_state_dict(torch.load('pesos.pt', weights_only=True))</code></p>
+      <p><code>torch.save({'epoca': e, 'modelo': m.state_dict(), 'optimizador': o.state_dict(), 'generador': g.get_state()}, ruta)</code></p>
+      <p><code>modelo.train()</code> · <code>modelo.eval()</code> · <code>random.seed(s); np.random.seed(s); torch.manual_seed(s)</code></p>
+    </div>
+    <p><strong>Volvemos al problema inicial:</strong> cortamos el entrenamiento tras la época 3, guardamos un punto de control, «cerramos» el programa y reanudamos con objetos nuevos. Las seis pérdidas y los pesos finales fueron idénticos a los del entrenamiento sin cortes. Con solo los pesos, en cambio, el entrenamiento se desvió desde la época 4.</p>
+    <p><strong>Lo que viene:</strong> en <a href="2-4-4.html">ia-2.4.4</a> juntas todo lo de la fase en un proyecto: un clasificador de prendas de ropa con registro de experimentos.</p>
+  </section>
+
+  <section id="fuentes"><h2>Fuentes</h2>
+    <ul class="referencias">
+      <li><a href="https://es.wikipedia.org/wiki/Unidad_de_procesamiento_gráfico" target="_blank" rel="noopener">Wikipedia: Unidad de procesamiento gráfico</a> — definición de GPU, paralelismo de las tareas gráficas, cientos de procesadores y GPGPU.</li>
+      <li><a href="https://docs.pytorch.org/docs/2.11/notes/cuda.html" target="_blank" rel="noopener">PyTorch 2.11: CUDA semantics</a> — código independiente del dispositivo y ejecución asíncrona de la GPU con <code>torch.cuda.synchronize()</code>.</li>
+      <li><a href="https://docs.pytorch.org/docs/2.11/generated/torch.cuda.is_available.html" target="_blank" rel="noopener">PyTorch 2.11: torch.cuda.is_available</a> — devuelve si CUDA está disponible.</li>
+      <li><a href="https://docs.pytorch.org/tutorials/beginner/saving_loading_models.html" target="_blank" rel="noopener">PyTorch: tutorial «Saving and Loading Models»</a> — qué es un <code>state_dict</code>, guardar pesos o el modelo entero, puntos de control, <code>eval()</code> antes de predecir, <code>map_location</code>.</li>
+      <li><a href="https://docs.pytorch.org/docs/2.11/generated/torch.save.html" target="_blank" rel="noopener">PyTorch 2.11: torch.save</a> y <a href="https://docs.pytorch.org/docs/2.11/generated/torch.load.html" target="_blank" rel="noopener">torch.load</a> — firmas, extensión <code>.pt</code>, <code>weights_only=True</code> por defecto y <code>map_location</code>.</li>
+      <li><a href="https://docs.pytorch.org/docs/2.11/generated/torch.nn.Module.html" target="_blank" rel="noopener">PyTorch 2.11: nn.Module</a> — <code>train()</code>, <code>eval()</code>, <code>to()</code>, <code>state_dict()</code> y <code>load_state_dict(strict=True)</code>.</li>
+      <li><a href="https://docs.pytorch.org/docs/2.11/generated/torch.nn.Dropout.html" target="_blank" rel="noopener">PyTorch 2.11: nn.Dropout</a> y <a href="https://docs.pytorch.org/docs/2.11/generated/torch.nn.BatchNorm1d.html" target="_blank" rel="noopener">nn.BatchNorm1d</a> — comportamiento en entrenamiento y en evaluación.</li>
+      <li><a href="https://docs.pytorch.org/docs/2.11/notes/randomness.html" target="_blank" rel="noopener">PyTorch 2.11: Reproducibility</a> — límites de la reproducibilidad, semillas de PyTorch, Python y NumPy, <code>use_deterministic_algorithms</code>, generador del <code>DataLoader</code>.</li>
+      <li><a href="https://docs.pytorch.org/docs/2.11/generated/torch.manual_seed.html" target="_blank" rel="noopener">PyTorch 2.11: torch.manual_seed</a> — fija la semilla en todos los dispositivos.</li>
+      <li><a href="https://docs.pytorch.org/docs/2.11/meta.html" target="_blank" rel="noopener">PyTorch 2.11: Meta device</a> — dispositivo abstracto que registra solo la descripción de los tensores, sin datos.</li>
+      <li><a href="https://docs.python.org/es/3/library/tempfile.html" target="_blank" rel="noopener">Python: tempfile</a> — <code>mkdtemp()</code> y la responsabilidad de borrar la carpeta.</li>
+    </ul>
+  </section>
+</article>
+</main>
+<script>
+Curso.alCargar(function () {
+  'use strict';
+
+  (function () { // figura de la sección 2: qué guarda cada opción
+    const filas = ['pesos (state_dict del modelo)', 'estado del optimizador', 'estado del generador', 'número de época'];
+    const cols = [{ t: 'solo pesos', v: [1, 0, 0, 0] }, { t: 'punto de control', v: [1, 1, 1, 1] }];
+    const p = new Viz.Plot2D('#fig-partida', { xmin: 0, xmax: 10, ymin: 0, ymax: 5.4, height: 230, axes: false, grid: false });
+    p.draw = function (q) {
+      cols.forEach(function (c, j) { q.text(c.t, 6 + j * 2.4, 4.9, { size: 12, bold: true, align: 'center' }); });
+      filas.forEach(function (f, i) {
+        const y = 3.9 - i * 1.05;
+        q.text(f, 0.2, y, { size: 12 });
+        cols.forEach(function (c, j) {
+          const x = 6 + j * 2.4;
+          q.rect(x - 0.9, y - 0.38, 1.8, 0.76, { color: c.v[i] ? 'verde' : 'gris', fill: c.v[i] ? 'verde' : 'gris', fillAlpha: c.v[i] ? 0.3 : 0.08, width: 1 });
+          q.text(c.v[i] ? 'sí' : 'no', x, y, { size: 12, align: 'center' });
+        });
+      });
+    };
+  })();
+
+  (function () { // Lab 1: reanudar un entrenamiento de juguete
+    const PASOS = 5, EPOCAS = 6, OBJ = 3;
+    let corte = 3, modo = 'completo', mom = 0.9, tasa = 0.02;
+    function entrenar(w, v, pasos) {                    // devuelve la curva de pérdidas paso a paso
+      const curva = [];
+      for (let k = 0; k < pasos; k++) {
+        const g = 2 * (w - OBJ);
+        v = mom * v + g;                                // la «velocidad» que recuerda el optimizador
+        w = w - tasa * v;
+        curva.push((w - OBJ) * (w - OBJ));
+      }
+      return { w: w, v: v, curva: curva };
+    }
+    let ref = null, rean = null;
+    const p = new Viz.Plot2D('#lab-reanudar-lienzo', { xmin: 0, xmax: 30, ymin: 0, ymax: 9.5, height: 300, xlabel: 'paso', ylabel: 'pérdida' });
+    const panel = Viz.panel('#lab-reanudar-panel');
+    panel.slider({ label: 'corte al final de la época', min: 1, max: 5, step: 1, value: corte, onInput: function (x) { corte = x; pintar(); } });
+    panel.select({ label: 'al reanudar se carga', options: [['completo', 'punto de control completo'], ['pesos', 'solo los pesos'], ['nada', 'nada guardado']], value: modo, onChange: function (x) { modo = x; pintar(); } });
+    panel.slider({ label: 'momento', min: 0, max: 0.95, step: 0.05, value: mom, onInput: function (x) { mom = x; pintar(); } });
+    const lec = panel.readouts([['r', 'Pérdida final sin cortes'], ['c', 'Pérdida final reanudada'], ['w', '$w$ final (sin cortes / reanudado)']]);
+    function pintar() {
+      ref = entrenar(0, 0, PASOS * EPOCAS);
+      const antes = entrenar(0, 0, PASOS * corte);
+      const resto = PASOS * (EPOCAS - corte);
+      let despues;
+      if (modo === 'completo') despues = entrenar(antes.w, antes.v, resto);
+      else if (modo === 'pesos') despues = entrenar(antes.w, 0, resto);
+      else despues = entrenar(0, 0, resto);
+      rean = antes.curva.concat(despues.curva);
+      lec.set('r', Curso.fmt(ref.curva[ref.curva.length - 1], 4));
+      lec.set('c', Curso.fmt(rean[rean.length - 1], 4));
+      lec.set('w', Curso.fmt(ref.w, 4) + ' / ' + Curso.fmt(despues.w, 4));
+      p.redraw();
+    }
+    p.draw = function (q) {
+      q.vline(PASOS * corte + 0.5, { color: 'tenue', dash: [4, 4] });
+      q.path(ref.curva.map(function (l, i) { return [i + 1, l]; }), { color: 'gris', width: 5 });
+      q.path(rean.map(function (l, i) { return [i + 1, l]; }), { color: 'rojo', width: 2 });
+    };
+    p.legend([{ label: 'sin cortes', color: 'gris' }, { label: 'cortado y reanudado', color: 'rojo' }]);
+    pintar();
+  })();
+
+  (function () { // Lab 2: dropout
+    const N = 20, ENTRADA = [];
+    for (let i = 0; i < N; i++) ENTRADA.push(0.5 + 0.5 * Math.sin(i * 0.7) * Math.sin(i * 0.7));
+    let pr = 0.5, entrenando = true, semilla = 1, salida = [];
+    const p = new Viz.Plot2D('#lab-dropout-lienzo', { xmin: 0, xmax: N + 1, ymin: 0, ymax: 10.5, height: 280, xlabel: 'posición', ylabel: 'valor' });
+    const panel = Viz.panel('#lab-dropout-panel');
+    panel.slider({ label: '$p$ (probabilidad de apagar)', min: 0, max: 0.9, step: 0.05, value: pr, onInput: function (x) { pr = x; pintar(); } });
+    panel.radio({ label: 'modo', options: [['train', 'train()'], ['eval', 'eval()']], value: 'train', onChange: function (x) { entrenando = (x === 'train'); pintar(); } });
+    panel.buttons([{ label: 'Nueva pasada', primary: true, onClick: function () { semilla++; pintar(); } }]);
+    const lec = panel.readouts([['a', 'Valores apagados'], ['f', 'Factor de los supervivientes'], ['me', 'Media de la entrada'], ['ms', 'Media de la salida']]);
+    function pintar() {
+      const r = Num.rng(semilla);
+      let apagados = 0;
+      salida = ENTRADA.map(function (x) {
+        if (!entrenando) return x;
+        if (r() < pr) { apagados++; return 0; }
+        return x / (1 - pr);
+      });
+      const media = function (v) { return v.reduce(function (s, x) { return s + x; }, 0) / v.length; };
+      lec.set('a', entrenando ? apagados + ' de ' + N : '0 (modo eval)');
+      lec.set('f', entrenando ? Curso.fmt(1 / (1 - pr), 4) : '1 (modo eval)');
+      lec.set('me', Curso.fmt(media(ENTRADA), 4));
+      lec.set('ms', Curso.fmt(media(salida), 4));
+      p.redraw();
+    }
+    p.draw = function (q) {
+      const xs = ENTRADA.map(function (_, i) { return i + 1; });
+      q.bars(xs.map(function (x) { return x - 0.18; }), ENTRADA, 0.34, { color: 'gris' });
+      q.bars(xs.map(function (x) { return x + 0.18; }), salida, 0.34, { color: 'azul' });
+    };
+    p.legend([{ label: 'entrada', color: 'gris' }, { label: 'salida del dropout', color: 'azul' }]);
+    pintar();
+  })();
+});
+</script>
+</body>
+</html>

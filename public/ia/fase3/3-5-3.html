@@ -1,0 +1,534 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ia-3.5.3 Redes de impulsos y computación neuromórfica · Redes neuronales e IA</title>
+<link rel="stylesheet" href="../../assets/css/curso.css">
+<script src="../../assets/js/cursos/ia-data.js"></script>
+<script src="../../assets/js/core.js"></script>
+<script src="../../assets/js/num.js"></script>
+<script src="../../assets/js/viz.js"></script>
+<script src="../../assets/js/quiz.js"></script>
+<script src="../../assets/quiz/ia/3-5-3.js"></script>
+</head>
+<body data-id="ia-3.5.3" data-root="../..">
+<main class="contenido">
+<article class="ancho leccion">
+  <header class="leccion-cabecera">
+    <h1>Redes de impulsos y computación neuromórfica</h1>
+    <p class="subtitulo">En una frase: neuronas que se comunican con pulsos en el tiempo, como las biológicas, y chips pensados para gastar energía solo cuando hay un pulso.</p>
+    <div class="chips"><span class="chip">⏱ 2–3 h</span><span class="chip">Nivel: intermedio</span><span class="chip">Necesitas: <a href="../fase2/2-1-1.html">ia-2.1.1</a> (la neurona artificial) y <a href="3-5-2.html">ia-3.5.2</a> (la regla de Hebb)</span></div>
+  </header>
+  <section class="objetivos"><h2>Al terminar sabrás</h2><ul>
+    <li>Explicar en qué se diferencia una neurona de impulsos de las neuronas del resto del curso.</li>
+    <li>Simular con NumPy una neurona de integración y disparo con fugas y calcular su frecuencia de disparo.</li>
+    <li>Describir dos formas de codificar un número con impulsos: por frecuencia y por el momento del primer impulso.</li>
+    <li>Aplicar la regla de aprendizaje local que depende de qué neurona disparó antes.</li>
+    <li>Explicar por qué los chips neuromórficos pueden gastar poco y cuáles son hoy los límites de estas redes.</li>
+  </ul></section>
+
+  <section class="etapa" id="para-que" data-corto="¿Para qué?"><h2>¿Para qué sirve?</h2>
+    <p>Las neuronas de las redes que has entrenado hasta ahora calculan en cada paso un número con decimales para cada neurona, aunque la mayoría no aporte nada. Las neuronas de tu cerebro no funcionan así: pasan casi todo el tiempo calladas y, de vez en cuando, emiten un pulso eléctrico breve, un <strong>impulso</strong> (en inglés, <em>spike</em>). Lo importante es <em>cuándo</em> y <em>cuántas veces</em> lo emiten.</p>
+    <p><strong>El problema de esta clase:</strong> un sensor envía a un chip una corriente más o menos intensa. ¿Cómo puede una neurona de impulsos convertir esa intensidad en pulsos, de forma que otra neurona pueda leerla? ¿Y cuánto trabajo se ahorra un chip que solo hace algo cuando llega un pulso?</p>
+    <p>Para responder vamos a simular, con NumPy, la neurona de impulsos más usada, y una pequeña población de ellas.</p>
+  </section>
+
+  <section class="etapa" id="idea" data-corto="La idea"><h2>La idea, sin fórmulas</h2>
+    <p>Piensa en un cubo con un agujero en el fondo, debajo de un grifo. El agua que entra es la corriente que recibe la neurona; el nivel del agua es su voltaje; el agujero hace que el cubo se vacíe poco a poco: es la <strong>fuga</strong>. Si el grifo gotea poco, el agujero gana y el cubo nunca se llena. Si el grifo echa bastante agua, el cubo se llena hasta el borde: en ese momento se vuelca de golpe (el <strong>disparo</strong>), queda vacío y empieza otra vez. Cuanto más abierto el grifo, más rápido se llena y más veces se vuelca por minuto.</p>
+    <figure class="figura"><div id="fig-cubo"></div><figcaption>Voltaje de una neurona de impulsos con una corriente constante (el mismo modelo que el bloque 1, calculado en tu navegador). Sube, toca el umbral (línea discontinua), dispara y vuelve a empezar.</figcaption></figure>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Voltaje de membrana</span></div>
+      <p><strong>Qué es:</strong> la diferencia de tensión eléctrica entre el interior y el exterior de una neurona, medida en milivoltios (mV). <strong>Ejemplo:</strong> en nuestro modelo, en reposo vale −65 mV y la neurona dispara al llegar a −50 mV. <strong>Por qué importa aquí:</strong> es el «nivel del agua» del cubo; es la variable que simulamos.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Corriente</span></div>
+      <p><strong>Qué es:</strong> la cantidad de carga eléctrica que entra en la neurona por unidad de tiempo, aquí en nanoamperios (nA). Llega de otras neuronas o de un sensor. <strong>Ejemplo:</strong> con 2 nA nuestra neurona dispara 12 veces en 200 ms. <strong>Por qué importa aquí:</strong> es el «grifo»: la información que la neurona tiene que convertir en impulsos.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Periodo refractario</span></div>
+      <p><strong>Qué es:</strong> un tiempo corto después de cada disparo en el que la neurona no puede volver a disparar. <strong>Ejemplo:</strong> en nuestro modelo dura 2 ms. <strong>Por qué importa aquí:</strong> pone un techo a la frecuencia: nunca más de un impulso cada 2 ms.</p></div>
+    <p><strong>Un ejemplo diminuto a mano.</strong> En una neurona clásica, la salida es un número: por ejemplo, 0.73. En una de impulsos, la salida es una lista de instantes: «disparó a los 13.8 ms, a los 29.6 ms, a los 45.4 ms…». Entre disparos hay 15.8 ms, así que, si siguiera igual durante un segundo, daría $1000/15.8 = 63$ impulsos: 63 hercios (Hz). Ese 63 es una forma de leer la intensidad de la entrada.</p>
+    <p>Hay una segunda diferencia. Una neurona clásica calcula aunque su salida sea 0. Una de impulsos solo «habla» cuando dispara, y entre disparo y disparo no envía nada. Un chip que aproveche esto solo tiene que trabajar cuando hay impulsos. A esa idea de construir circuitos que imitan al sistema nervioso se la llama <strong>ingeniería neuromórfica</strong>.</p>
+  </section>
+
+  <section class="etapa" id="paso-a-paso" data-corto="Paso a paso"><h2>Paso a paso</h2>
+    <h3 id="s31">3.1 El modelo de integración y disparo con fugas</h3>
+    <p>Louis Lapicque estudió en 1907 el modelo de integración y disparo, y a él se le atribuye también la versión con fugas (LIF, del inglés <em>leaky integrate-and-fire</em>). Es mucho más sencillo que el modelo de Hodgkin y Huxley de 1952, que describe las corrientes de iones de la membrana con ecuaciones no lineales y más de veinte parámetros. Por eso las redes de impulsos usan casi siempre el LIF o variantes suyas.</p>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Derivada respecto al tiempo</span></div>
+      <p><strong>Qué es:</strong> $dV/dt$ es la velocidad a la que cambia $V$: cuántos milivoltios sube (o baja) por milisegundo. La viste en <a href="../fase0/0-2-3.html">ia-0.2.3</a>. <strong>Ejemplo:</strong> si $dV/dt = 2$ mV/ms, en 0.1 ms el voltaje sube $2 \cdot 0.1 = 0.2$ mV. <strong>Por qué importa aquí:</strong> el modelo dice cuánto cambia el voltaje en cada instante; para simularlo damos pasitos de $dt = 0.1$ ms (el método de Euler).</p></div>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Neurona de integración y disparo con fugas (LIF)</span></div>
+      <div class="ff-formula">$$\tau \frac{dV}{dt} = -(V - V_{\text{reposo}}) + R\,I, \qquad \text{si } V \ge V_{\text{umbral}}: \text{ impulso y } V \leftarrow V_{\text{reinicio}}$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>La regla que dice cómo cambia el voltaje de la neurona: la fuga lo empuja hacia el reposo, la corriente lo empuja hacia arriba y, al tocar el umbral, dispara y se reinicia.</dd>
+        <dt>Cada símbolo</dt><dd>$V$ es el voltaje de membrana (mV); $dV/dt$, su velocidad de cambio; $\tau$ («tau»), la constante de tiempo de la membrana (ms), que dice lo rápido que se vacía el cubo; $V_{\text{reposo}}$, el voltaje sin corriente; $R$, la resistencia de la membrana (MΩ); $I$, la corriente de entrada (nA), de modo que $R\,I$ sale en mV; $V_{\text{umbral}}$ y $V_{\text{reinicio}}$, el umbral de disparo y el valor tras disparar. Después del disparo hay un periodo refractario $t_{\text{ref}}$.</dd>
+        <dt>Cómo trabaja</dt><dd>Con $\tau = 10$ ms, $V_{\text{reposo}} = -65$ mV, $R = 10$ MΩ e $I = 2$ nA: en reposo, $dV/dt = (0 + 20)/10 = 2$ mV/ms, y tras un paso de 0.1 ms, $V = -65 + 0.2 = -64.8$ mV. Cuanto más sube $V$, más tira la fuga hacia abajo: si $V$ llegara a $-45$ mV, la fuga ($-20$) anularía la corriente ($+20$). Como el umbral, $-50$, está por debajo de ese techo, la neurona dispara. Si $R\,I$ es menor que $V_{\text{umbral}} - V_{\text{reposo}} = 15$ mV (aquí, $I &lt; 1.5$ nA), el techo queda por debajo del umbral y la neurona no dispara nunca.</dd>
+        <dt>En Python</dt><dd><code>V[k + 1] = V[k] + dt * (-(V[k] - V_reposo) + R * I) / tau</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Es la neurona de todos los bloques de la clase.</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Red_neuronal_de_impulsos" target="_blank" rel="noopener">Red neuronal de impulsos en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <p>Los valores de $\tau$, los voltajes, $R$ y $t_{\text{ref}}$ de esta clase son elegidos para el ejemplo.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: con $I = 1$ nA, ¿dispara nuestra neurona?</summary><div><p>$R\,I = 10$ mV, menos que los 15 mV que hacen falta: el voltaje se queda en $-55$ mV y no dispara nunca.</p></div></details>
+
+    <h3 id="s32">3.2 Codificar con impulsos: frecuencia y latencia</h3>
+    <p>Una neurona de impulsos solo envía instantes. Para que esos instantes lleven un número hay dos formas principales:</p>
+    <ul>
+      <li><strong>Código por frecuencia:</strong> muchos impulsos seguidos significan un valor alto; pocos, uno bajo.</li>
+      <li><strong>Código temporal:</strong> el valor va en el momento del impulso. Una versión sencilla es la <strong>latencia</strong>: cuanto más intensa la entrada, antes llega el primer impulso.</li>
+    </ul>
+    <p>Para el LIF con corriente constante, el tiempo que tarda el voltaje en subir del reinicio al umbral se puede calcular exactamente:</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Frecuencia de disparo de la neurona LIF</span></div>
+      <div class="ff-formula">$$T_{\text{subida}} = \tau \ln\frac{R\,I}{R\,I - (V_{\text{umbral}} - V_{\text{reposo}})}, \qquad f = \frac{1}{t_{\text{ref}} + T_{\text{subida}}}$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>Cuánto tarda la neurona en volver a disparar y, por tanto, cuántos impulsos por segundo da con una corriente constante (la «curva f-I»).</dd>
+        <dt>Cada símbolo</dt><dd>$T_{\text{subida}}$ es el tiempo de subida del reinicio al umbral (ms), suponiendo $V_{\text{reinicio}} = V_{\text{reposo}}$, como en esta clase; $\ln$ es el logaritmo natural (<a href="../fase0/0-2-2.html">ia-0.2.2</a>); $t_{\text{ref}}$, el periodo refractario; $f$, la frecuencia. Si $f$ sale en impulsos por milisegundo, se multiplica por 1000 para tenerla en hercios. Solo vale si $R\,I &gt; V_{\text{umbral}} - V_{\text{reposo}}$; si no, $f = 0$.</dd>
+        <dt>Cómo trabaja</dt><dd>Con $I = 2$ nA: $R\,I = 20$ y $T_{\text{subida}} = 10 \ln(20/5) = 10 \ln 4 = 13.86$ ms. Es el primer impulso del bloque 1, a los 13.8 ms. Con $t_{\text{ref}} = 2$: $f = 1000/15.86 = 63.0$ Hz. Con $I = 3$ nA: $T_{\text{subida}} = 10 \ln(30/15) = 6.93$ ms, la mitad. Cerca de $I = 1.5$ nA, el denominador del logaritmo tiende a 0 y $T_{\text{subida}}$ se hace enorme: la frecuencia cae a 0.</dd>
+        <dt>En Python</dt><dd><code>T_subida = tau * np.log(R * I / (R * I - (V_umbral - V_reposo)))</code> · <code>1000 / (t_ref + T_subida)</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para comprobar la simulación del bloque 3 y para leer la latencia del bloque 4.</dd>
+        <dt>Saber más</dt><dd><a href="https://en.wikipedia.org/wiki/Biological_neuron_model" target="_blank" rel="noopener">Modelos de neurona biológica en Wikipedia (en inglés)</a></dd>
+      </dl>
+    </div>
+    <details class="pista"><summary>Comprueba que lo has entendido: si $t_{\text{ref}} = 2$ ms, ¿cuál es la frecuencia máxima posible, por grande que sea $I$?</summary><div><p>$T_{\text{subida}} \to 0$, así que $f \to 1000/2 = 500$ Hz.</p></div></details>
+
+    <h3 id="s33">3.3 Aprender según quién dispara antes</h3>
+    <p>La regla de Hebb de <a href="3-5-2.html">ia-3.5.2</a> refuerza las conexiones entre neuronas que se activan juntas, sin importar el orden. Con impulsos, el orden se ve. Los experimentos de Markram y colaboradores (1997) y de Bi y Poo (1998) mostraron que, si la neurona de entrada (presináptica) dispara unos milisegundos <em>antes</em> que la de salida (postsináptica), la conexión se refuerza; si dispara <em>después</em>, se debilita. Se llama <strong>plasticidad dependiente del momento del impulso</strong> (STDP). Es <strong>local</strong>: cada conexión solo necesita saber cuándo dispararon sus dos neuronas, sin retropropagación.</p>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Presináptica y postsináptica</span></div>
+      <p><strong>Qué es:</strong> en una conexión (sinapsis), la neurona que envía es la <strong>presináptica</strong> («pre») y la que recibe, la <strong>postsináptica</strong> («post»). <strong>Ejemplo:</strong> si A envía impulsos a B, A es pre y B es post. <strong>Por qué importa aquí:</strong> la regla mira la diferencia $t_{\text{post}} - t_{\text{pre}}$.</p></div>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Regla STDP (ventana exponencial)</span></div>
+      <div class="ff-formula">$$\Delta w = \begin{cases} A_+\, e^{-\Delta t/\tau_{s}} & \text{si } \Delta t &gt; 0 \ \text{(pre antes que post)}\\ -A_-\, e^{\Delta t/\tau_{s}} & \text{si } \Delta t &lt; 0 \ \text{(pre después de post)}\end{cases}, \qquad \Delta t = t_{\text{post}} - t_{\text{pre}}$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>Cuánto cambia el peso de una conexión según el orden y la distancia en el tiempo entre el impulso de entrada y el de salida.</dd>
+        <dt>Cada símbolo</dt><dd>$\Delta w$ es el cambio del peso; $\Delta t$, la diferencia de tiempos (ms); $A_+$ y $A_-$, los cambios máximos al reforzar y al debilitar; $\tau_s$, la anchura de la ventana (ms); $e^{-x}$ es la exponencial decreciente.</dd>
+        <dt>Cómo trabaja</dt><dd>Con los valores inventados del bloque 7 ($A_+ = 0.010$, $A_- = 0.012$, $\tau_s = 20$ ms): si la entrada llega 5 ms antes, $\Delta w = 0.010\, e^{-0.25} = +0.0078$; si llega 5 ms después, $-0.012\, e^{-0.25} = -0.0093$. Con 20 ms de diferencia, el efecto baja a la mitad o menos; con 80 ms, casi desaparece. La ventana medida en experimentos es típicamente de 10 a 20 ms.</dd>
+        <dt>En Python</dt><dd><code>np.where(dif &gt; 0, A_mas * np.exp(-dif / tau_stdp), -A_menos * np.exp(dif / tau_stdp))</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para ver cómo crece una conexión que «causa» la salida y cómo se apaga una que llega tarde.</dd>
+        <dt>Saber más</dt><dd><a href="https://en.wikipedia.org/wiki/Spike-timing-dependent_plasticity" target="_blank" rel="noopener">Spike-timing-dependent plasticity en Wikipedia (en inglés)</a></dd>
+      </dl>
+    </div>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿se refuerza o se debilita la conexión si $t_{\text{pre}} = 30$ ms y $t_{\text{post}} = 25$ ms?</summary><div><p>$\Delta t = 25 - 30 = -5$ ms, negativo: la entrada llegó tarde y la conexión se debilita.</p></div></details>
+
+    <h3 id="s34">3.4 Chips neuromórficos: trabajar solo cuando hay impulsos</h3>
+    <p>En una red clásica, cada paso multiplica todos los pesos, aunque muchas neuronas den 0. En un chip neuromórfico, una neurona que no dispara no envía nada y no hace trabajar a nadie: el chip funciona <strong>guiado por eventos</strong>. Un ejemplo es TrueNorth, de IBM (2014): 4096 núcleos con algo más de un millón de neuronas, unos 268 millones de sinapsis, unos 5400 millones de transistores, y un consumo declarado por IBM de 70 milivatios. Intel presentó en 2017 su chip de investigación Loihi, y la Universidad de Mánchester desarrolló SpiNNaker, con millones de núcleos para simular redes de impulsos grandes.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Trabajo de una red guiada por eventos</span></div>
+      <div class="ff-formula">$$\text{ops}_{\text{densa}} = n \cdot c \cdot P, \qquad \text{ops}_{\text{eventos}} = S \cdot c, \qquad \frac{\text{ops}_{\text{eventos}}}{\text{ops}_{\text{densa}}} = \frac{S}{n\,P}$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>Una cuenta sencilla de cuántas veces hay que enviar algo por una conexión: en cada paso para todas las neuronas, o solo cuando una dispara.</dd>
+        <dt>Cada símbolo</dt><dd>$n$ es el número de neuronas; $c$, las conexiones de salida de cada una; $P$, el número de pasos de tiempo; $S$, el número total de impulsos. El cociente $S/(nP)$ es la fracción de «neurona-pasos» en los que hubo impulso.</dd>
+        <dt>Cómo trabaja</dt><dd>En el bloque 6: $n = 50$, $c = 100$, $P = 2000$, así que la cuenta densa es $50 \cdot 100 \cdot 2000 = 10\,000\,000$. Con $S = 564$ impulsos, la guiada por eventos es $564 \cdot 100 = 56\,400$: una proporción de $0.0056$. Si todas las neuronas dispararan en cada paso ($S = nP$), no habría ningún ahorro.</dd>
+        <dt>En Python</dt><dd><code>total * salidas / (n_neuronas * salidas * pasos)</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para entender de dónde puede venir el bajo consumo de los chips neuromórficos. Es una cuenta de operaciones, no de energía medida.</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Ingeniería_neuromórfica" target="_blank" rel="noopener">Ingeniería neuromórfica en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <p><strong>Estado actual y límites.</strong> Las redes de impulsos se presentan a veces como la «tercera generación» de redes neuronales, a partir de un artículo de Wolfgang Maass de 1997. Pero tienen un problema serio: el impulso es todo o nada, no tiene derivada útil, y la retropropagación no se puede aplicar tal cual. Se esquiva con reglas locales como STDP, con <strong>gradientes sustitutos</strong> (se usa, al derivar, una versión suave del salto) o convirtiendo una red clásica ya entrenada en una de impulsos. Según Wikipedia, en 2019 las redes de impulsos aún quedaban por detrás de las clásicas en acierto, aunque la distancia se estaba reduciendo. Además, simularlas en un ordenador normal es más caro que ejecutar una red clásica: el ahorro solo aparece en un chip hecho para ellas.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: 10 neuronas con 50 conexiones cada una, durante 1000 pasos, dan 200 impulsos en total. ¿Qué proporción de trabajo hace la versión por eventos?</summary><div><p>$200/(10 \cdot 1000) = 0.02$: el 2 % del trabajo de la versión densa.</p></div></details>
+  </section>
+
+  <section class="etapa" id="python" data-corto="Python"><h2>Hazlo en Python</h2>
+    <p>El código completo de la clase está en <a href="../codigo/3-5-3.py" download>3-5-3.py</a>. Solo usamos NumPy y Matplotlib.</p>
+    <div class="bloque-py" data-bloque="1" data-titulo="Una neurona de integración y disparo con fugas">
+      <p>La función <code>simular</code> avanza el voltaje en pasos de 0.1 ms con la regla de la ficha LIF y apunta el instante de cada disparo. Probamos con 2 nA durante 200 ms.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import numpy as np
+import matplotlib.pyplot as plt
+
+# Valores elegidos para el ejemplo (milivoltios, milisegundos, megaohmios, nanoamperios)
+tau = 10.0          # constante de tiempo de la membrana (ms)
+V_reposo = -65.0    # voltaje en reposo (mV)
+V_umbral = -50.0    # al llegar aquí, la neurona dispara (mV)
+V_reinicio = -65.0  # tras disparar, vuelve aquí (mV)
+R = 10.0            # resistencia de la membrana (MΩ): R·I sale en mV
+t_ref = 2.0         # periodo refractario: tiempo sin poder disparar (ms)
+dt = 0.1            # paso de tiempo de la simulación (ms)
+
+def simular(I, duracion=200.0):
+    n = int(duracion / dt)
+    V = np.full(n, V_reposo)                     # voltaje en cada instante; forma: (n,)
+    disparos, espera = [], 0.0
+    for k in range(n - 1):
+        if espera &gt; 0:                           # periodo refractario: no integra
+            espera -= dt; V[k + 1] = V_reinicio; continue
+        dV = (-(V[k] - V_reposo) + R * I) / tau  # fuga hacia el reposo + empuje de la corriente
+        V[k + 1] = V[k] + dt * dV
+        if V[k + 1] &gt;= V_umbral:                 # ¡disparo!
+            disparos.append(round((k + 1) * dt, 1))
+            V[k + 1] = V_reinicio; espera = t_ref
+    return V, np.array(disparos)
+
+V, disparos = simular(I=2.0)
+print('impulsos en 200 ms:', len(disparos))
+print('primeros instantes (ms):', disparos[:4])
+print('intervalo entre impulsos (ms):', np.diff(disparos)[:3])</code></pre>
+<pre class="salida">impulsos en 200 ms: 12
+primeros instantes (ms): [13.8 29.6 45.4 61.2]
+intervalo entre impulsos (ms): [15.8 15.8 15.8]</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> 12 impulsos en 200 ms. El primero llega a los 13.8 ms, el tiempo de subida que da la ficha de frecuencia (13.86 ms, redondeado al paso de 0.1 ms). Después, uno cada 15.8 ms: 13.8 de subida más 2 de periodo refractario.</p>
+    </div>
+    <div class="bloque-py" data-bloque="2" data-titulo="Dibujar el voltaje">
+      <p>El modelo no dibuja el pico del impulso (solo reinicia el voltaje), así que lo añadimos en el dibujo como una aguja hasta 0 mV.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>t = np.arange(len(V)) * dt                       # forma: (2000,)
+V_dibujo = V.copy()
+V_dibujo[(disparos / dt).astype(int)] = 0.0      # dibujamos cada impulso como una aguja hasta 0 mV
+plt.figure(figsize=(8, 3.2))
+plt.plot(t, V_dibujo, lw=1)
+plt.axhline(V_umbral, color='red', ls='--', label='umbral')
+plt.xlabel('tiempo (ms)'); plt.ylabel('voltaje (mV)')
+plt.xlim(0, 100); plt.legend(loc='lower right')
+plt.show()</code></pre>
+<figure class="salida-fig"><img src="../img/3-5-3-b2-1.png" alt="Gráfica que produce el bloque 2: Dibujar el voltaje" width="880" height="352" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la forma de «dientes de sierra» curvados: el voltaje sube rápido al principio y cada vez más despacio (la fuga crece al acercarse al umbral), dispara, queda plano los 2 ms refractarios y vuelve a subir.</p>
+    </div>
+    <div class="bloque-py" data-bloque="3" data-titulo="Frecuencia de disparo según la corriente">
+      <p>Simulamos 1 segundo con 21 corrientes entre 0 y 5 nA, contamos los impulsos y los comparamos con la fórmula.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>corrientes = np.arange(0.0, 5.01, 0.25)          # forma: (21,)
+f_sim = np.array([len(simular(I, 1000.0)[1]) for I in corrientes])   # impulsos en 1 s = Hz
+
+def f_teoria(I):
+    if R * I &lt;= V_umbral - V_reposo:             # no llega al umbral: no dispara nunca
+        return 0.0
+    T_subida = tau * np.log(R * I / (R * I - (V_umbral - V_reposo)))
+    return 1000.0 / (t_ref + T_subida)           # 1000 ms en un segundo
+
+for I in [1.0, 1.5, 1.75, 2.0, 3.0, 5.0]:
+    k = int(round(I / 0.25))
+    print(f'I = {I:4.2f} nA · simulada {f_sim[k]:3d} Hz · fórmula {f_teoria(I):6.1f} Hz')
+
+plt.figure(figsize=(6, 3.5))
+plt.plot(corrientes, f_sim, 'o', label='simulación')
+plt.plot(corrientes, [f_teoria(I) for I in corrientes], '-', label='fórmula')
+plt.xlabel('corriente (nA)'); plt.ylabel('frecuencia (impulsos/s)'); plt.legend()
+plt.show()</code></pre>
+<pre class="salida">I = 1.00 nA · simulada   0 Hz · fórmula    0.0 Hz
+I = 1.50 nA · simulada   0 Hz · fórmula    0.0 Hz
+I = 1.75 nA · simulada  46 Hz · fórmula   46.6 Hz
+I = 2.00 nA · simulada  63 Hz · fórmula   63.0 Hz
+I = 3.00 nA · simulada 112 Hz · fórmula  112.0 Hz
+I = 5.00 nA · simulada 178 Hz · fórmula  179.6 Hz</pre>
+<figure class="salida-fig"><img src="../img/3-5-3-b3-1.png" alt="Gráfica que produce el bloque 3: Frecuencia de disparo según la corriente" width="660" height="385" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> hasta 1.5 nA, 0 Hz: no se llega al umbral. Justo por encima, la frecuencia salta (46 Hz con 1.75 nA) y luego crece cada vez más despacio: 63, 112 y 178 Hz. La simulación y la fórmula casi coinciden; las pequeñas diferencias (178 frente a 179.6) vienen del paso de 0.1 ms y de que en 1 segundo solo caben impulsos enteros. <strong>Esto es el código por frecuencia:</strong> más corriente, más impulsos.</p>
+    </div>
+    <div class="bloque-py" data-bloque="4" data-titulo="Codificar con el momento del primer impulso">
+      <p>Medimos cuándo llega el primer impulso para cuatro intensidades.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>for I in [1.6, 2.0, 3.0, 5.0]:
+    _, d = simular(I, 100.0)
+    print(f'I = {I:.1f} nA · primer impulso a los {d[0]:5.1f} ms')</code></pre>
+<pre class="salida">I = 1.6 nA · primer impulso a los  27.6 ms
+I = 2.0 nA · primer impulso a los  13.8 ms
+I = 3.0 nA · primer impulso a los   6.9 ms
+I = 5.0 nA · primer impulso a los   3.6 ms</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> 27.6 ms con 1.6 nA, 13.8 con 2, 6.9 con 3 y 3.6 con 5. Con un solo impulso ya se sabe si la entrada era intensa: cuanto antes, más intensa. Es el código por latencia, mucho más rápido que contar impulsos durante un segundo.</p>
+    </div>
+    <div class="bloque-py" data-bloque="5" data-titulo="Una población de 50 neuronas con ruido">
+      <p>Cincuenta neuronas iguales; cada una recibe una corriente media distinta, de 1 a 3 nA, más un ruido al azar en cada paso. Actualizamos las 50 a la vez con arrays y dibujamos un <strong>diagrama de disparos</strong> (<em>raster</em>): una fila por neurona y una raya por impulso, con <code>plt.eventplot</code>.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>rng = np.random.default_rng(0)
+n_neuronas, pasos = 50, 2000                     # 2000 pasos de 0.1 ms = 200 ms
+I_media = np.linspace(1.0, 3.0, n_neuronas)      # cada neurona recibe una corriente media distinta
+V = np.full(n_neuronas, V_reposo)                # forma: (50,)
+espera = np.zeros(n_neuronas)
+trenes = [[] for _ in range(n_neuronas)]
+for k in range(pasos):
+    I = I_media + 1.5 * rng.standard_normal(n_neuronas)   # corriente con ruido; forma: (50,)
+    activa = espera &lt;= 0
+    V[activa] += dt * (-(V[activa] - V_reposo) + R * I[activa]) / tau
+    espera[~activa] -= dt
+    dispara = V &gt;= V_umbral
+    for i in np.flatnonzero(dispara):
+        trenes[i].append(k * dt)
+    V[dispara] = V_reinicio; espera[dispara] = t_ref
+total = sum(len(tr) for tr in trenes)
+print('impulsos de toda la población:', total)
+print('neuronas que no dispararon nunca:', sum(len(tr) == 0 for tr in trenes))
+
+plt.figure(figsize=(8, 3.8))
+plt.eventplot(trenes, linelengths=0.8, linewidths=1)
+plt.xlabel('tiempo (ms)'); plt.ylabel('neurona (más corriente arriba)')
+plt.show()</code></pre>
+<pre class="salida">impulsos de toda la población: 564
+neuronas que no dispararon nunca: 5</pre>
+<figure class="salida-fig"><img src="../img/3-5-3-b5-1.png" alt="Gráfica que produce el bloque 5: Una población de 50 neuronas con ruido" width="880" height="418" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> 564 impulsos en total y 5 neuronas que no dispararon nunca. En el diagrama, las neuronas de abajo (poca corriente) callan o disparan de tarde en tarde; las de arriba, a menudo. Por el ruido, los impulsos ya no son regulares como en el bloque 1.</p>
+    </div>
+    <div class="bloque-py" data-bloque="6" data-titulo="Cuánto trabajo ahorran los impulsos">
+      <p>Aplicamos la ficha del trabajo guiado por eventos a la población anterior, suponiendo que cada neurona conecta con otras 100.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>salidas = 100                                    # supongamos que cada neurona conecta con 100
+densa = n_neuronas * salidas * pasos             # red clásica: cada conexión se calcula en cada paso
+por_eventos = total * salidas                    # chip de eventos: solo se envía algo cuando hay impulso
+print('operaciones, red densa paso a paso:', densa)
+print('operaciones, solo con eventos:', por_eventos)
+print(f'proporción: {por_eventos / densa:.4f}')</code></pre>
+<pre class="salida">operaciones, red densa paso a paso: 10000000
+operaciones, solo con eventos: 56400
+proporción: 0.0056</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> 10 millones de operaciones si se calcula todo en cada paso, frente a 56 400 si solo se envía algo con cada impulso: una proporción de 0.0056, unas 177 veces menos. Es una cuenta de operaciones en esta simulación, no una medida de energía de un chip.</p>
+    </div>
+    <div class="bloque-py" data-bloque="7" data-titulo="Aprender según quién dispara antes">
+      <p>Programamos la ventana STDP con valores inventados, la aplicamos a cuatro diferencias de tiempo y repetimos 60 veces una pareja de impulsos en cada orden, con el peso limitado entre 0 y 1 (<code>np.clip</code>).</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>A_mas, A_menos, tau_stdp = 0.010, 0.012, 20.0    # valores inventados para el ejemplo
+def stdp(dif):                                   # dif = t_post - t_pre (ms)
+    return np.where(dif &gt; 0, A_mas * np.exp(-dif / tau_stdp), -A_menos * np.exp(dif / tau_stdp))
+
+for dif in [5.0, 20.0, -5.0, -20.0]:
+    print(f't_post - t_pre = {dif:+5.1f} ms · cambio del peso {float(stdp(dif)):+.4f}')
+
+w_antes, w_despues = 0.5, 0.5
+for repeticion in range(60):                     # 60 parejas de impulsos
+    w_antes = np.clip(w_antes + stdp(5.0), 0, 1)       # la entrada llega 5 ms ANTES de la salida
+    w_despues = np.clip(w_despues + stdp(-5.0), 0, 1)  # la entrada llega 5 ms DESPUÉS
+                                                 # np.clip mantiene el peso entre 0 y 1
+print(f'tras 60 parejas · causa antes: {float(w_antes):.3f} · causa después: {float(w_despues):.3f}')
+
+difs = np.linspace(-80, 80, 401)
+plt.figure(figsize=(6, 3.2))
+plt.plot(difs, stdp(difs)); plt.axhline(0, color='gray', lw=0.8); plt.axvline(0, color='gray', lw=0.8)
+plt.xlabel('t_post - t_pre (ms)'); plt.ylabel('cambio del peso')
+plt.show()</code></pre>
+<pre class="salida">t_post - t_pre =  +5.0 ms · cambio del peso +0.0078
+t_post - t_pre = +20.0 ms · cambio del peso +0.0037
+t_post - t_pre =  -5.0 ms · cambio del peso -0.0093
+t_post - t_pre = -20.0 ms · cambio del peso -0.0044
+tras 60 parejas · causa antes: 0.967 · causa después: 0.000</pre>
+<figure class="salida-fig"><img src="../img/3-5-3-b7-1.png" alt="Gráfica que produce el bloque 7: Aprender según quién dispara antes" width="660" height="352" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> con +5 ms el peso sube 0.0078; con −5 ms baja 0.0093. Tras 60 parejas, la conexión que llega antes pasa de 0.5 a 0.967 y la que llega tarde cae hasta 0.000. La curva tiene dos ramas que se apagan a ambos lados del 0: solo cuentan las parejas cercanas en el tiempo.</p>
+    </div>
+    <div class="caja aplicacion"><div class="caja-titulo">Cambia esto y observa</div><ul>
+      <li>En el bloque 1, cambia <code>t_ref = 2.0</code> por <code>t_ref = 0.0</code>: los impulsos quedan a 13.8 ms unos de otros y en 200 ms caben 14 en lugar de 12.</li>
+      <li>En el bloque 5, cambia el ruido <code>1.5</code> por <code>0.0</code>: las 13 neuronas que reciben 1.5 nA o menos no disparan nunca, y las demás disparan con un ritmo regular.</li>
+      <li>En el bloque 7, iguala <code>A_menos</code> a <code>A_mas</code>: los dos efectos de ±5 ms pasan a tener el mismo tamaño.</li>
+    </ul></div>
+  </section>
+
+  <section class="etapa" id="laboratorio" data-corto="Laboratorio"><h2>Laboratorio interactivo</h2>
+    <div class="lab" id="lab-lif">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 1</span><span class="lab-titulo">Una neurona LIF con su grifo</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-lif-lienzo"></div><div class="lab-panel" id="lab-lif-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong></p><ul>
+        <li>Con 2 nA, $\tau = 10$ ms y 2 ms refractarios salen 12 impulsos en 200 ms y el primero a los 13.8 ms, como en el bloque 1.</li>
+        <li>Baja la corriente hasta 1.5 nA: el voltaje se acerca al umbral sin tocarlo. Súbela a 1.6: dispara, pero tarde (27.6 ms, como en el bloque 4).</li>
+        <li>Sube $\tau$: la membrana se llena y se vacía más despacio, y la frecuencia baja.</li>
+      </ul></div>
+    </div>
+    <div class="lab" id="lab-stdp">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 2</span><span class="lab-titulo">La ventana STDP</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-stdp-lienzo"></div><div class="lab-panel" id="lab-stdp-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong></p><ul>
+        <li>Con $\Delta t = +5$ ms y 60 parejas, el peso final es 0.967, como en el bloque 7; con $-5$ ms, 0.000.</li>
+        <li>Lleva $\Delta t$ a ±60 ms: el cambio por pareja es tan pequeño que ni 60 repeticiones mueven mucho el peso.</li>
+      </ul></div>
+    </div>
+  </section>
+
+  <section class="etapa" id="ejemplos" data-corto="Ejemplos"><h2>Ejemplos resueltos</h2>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 1 <span class="nombre">Directo: un paso de Euler</span></span></div>
+      <div class="enunciado"><p>Con los valores de la clase e $I = 3$ nA, la neurona está en $V = -60$ mV. ¿Cuánto vale $V$ tras un paso de 0.1 ms?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Velocidad.</strong> $dV/dt = (-(-60 + 65) + 10 \cdot 3)/10 = (-5 + 30)/10 = 2.5$ mV/ms.</p></div>
+        <div class="paso"><p><strong>Paso.</strong> $V = -60 + 0.1 \cdot 2.5 = -59.75$ mV. <span class="resultado">$V = -59.75$ mV</span></p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 2 <span class="nombre">Aplicado: leer una intensidad por frecuencia</span></span></div>
+      <div class="enunciado"><p>Una neurona de la clase dispara a 112 Hz con corriente constante. ¿Qué corriente recibe?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Tiempo de subida.</strong> $1000/112 = 8.93$ ms entre impulsos; quitando 2 ms refractarios, $T_{\text{subida}} = 6.93$ ms.</p></div>
+        <div class="paso"><p><strong>Despejar.</strong> $6.93 = 10 \ln\frac{10I}{10I - 15}$, así que $\frac{10I}{10I - 15} = e^{0.693} = 2$, es decir, $10I = 2(10I - 15)$ y $I = 3$ nA.</p></div>
+        <div class="paso"><p>Coincide con la fila de 3 nA del bloque 3. <span class="resultado">$I = 3$ nA</span></p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 3 <span class="nombre">Al límite: justo encima del umbral</span></span></div>
+      <div class="enunciado"><p>¿Qué le pasa al primer impulso cuando $I$ se acerca a 1.5 nA por encima, por ejemplo $I = 1.51$ nA?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p>$R\,I = 15.1$ y $R\,I - 15 = 0.1$: $T_{\text{subida}} = 10 \ln(15.1/0.1) = 10 \ln 151 = 50.2$ ms.</p></div>
+        <div class="paso"><p>Con $I = 1.6$ era $10 \ln(16/1) = 27.7$ ms, y el bloque 4 midió 27.6. Al bajar $I$ hacia 1.5, el logaritmo crece sin límite. <span class="resultado">la latencia se dispara hacia infinito y la frecuencia cae a 0</span></p></div>
+        <div class="paso"><p>Consecuencia: cerca del umbral, el código por latencia es muy sensible; un poco de ruido cambia mucho el instante del primer impulso.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="etapa" id="errores" data-corto="Errores"><h2>Errores frecuentes y cómo depurarlos</h2>
+    <div class="bloque-py" data-bloque="8" data-titulo="Recorrer un paso de más">
+      <p>Al escribir <code>V[k + 1]</code> dentro de un bucle, el último <code>k</code> no puede ser el último índice del array.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>n = 100
+V = np.full(n, V_reposo)
+for k in range(n):                               # el último k + 1 se sale del array
+    V[k + 1] = V[k] + dt * (-(V[k] - V_reposo) + R * 2.0) / tau
+print(V[-1])</code></pre>
+<pre class="salida error">Traceback (most recent call last):
+  File "3-5-3.py", line 129, in &lt;module&gt;
+    V[k + 1] = V[k] + dt * (-(V[k] - V_reposo) + R * 2.0) / tau
+    ~^^^^^^^
+IndexError: index 100 is out of bounds for axis 0 with size 100</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> «index 100 is out of bounds for axis 0 with size 100»: el array tiene posiciones de 0 a 99 y el bucle intenta escribir en la 100. El arreglo es <code>for k in range(n - 1)</code>, como en <code>simular</code>.</p>
+    </div>
+    <div class="tabla-scroll"><table class="tabla-datos tabla-errores"><thead><tr><th>Síntoma</th><th>Causa probable</th><th>Cómo comprobarlo</th><th>Arreglo</th></tr></thead><tbody>
+      <tr><td><code>IndexError: index 100 is out of bounds</code></td><td>Bucle hasta <code>n</code> escribiendo en <code>k + 1</code></td><td>Imprime el último <code>k</code></td><td><code>range(n - 1)</code></td></tr>
+      <tr><td>La neurona no dispara nunca</td><td>$R\,I$ menor que $V_{\text{umbral}} - V_{\text{reposo}}$</td><td>Calcula <code>R * I</code></td><td>Más corriente o menos distancia al umbral</td></tr>
+      <tr><td>El voltaje crece sin límite o da <code>nan</code></td><td>Paso <code>dt</code> demasiado grande frente a $\tau$</td><td>Prueba con <code>dt</code> 10 veces menor y compara</td><td><code>dt</code> mucho menor que $\tau$ (aquí 0.1 frente a 10)</td></tr>
+      <tr><td>La frecuencia supera la que permite el periodo refractario</td><td>Se olvidó el periodo refractario</td><td>Mira el menor intervalo con <code>np.diff(disparos).min()</code></td><td>Contador <code>espera</code> tras cada disparo</td></tr>
+      <tr><td>Los pesos STDP se vuelven negativos o enormes</td><td>Sin límite al acumular cambios</td><td><code>print(w)</code> tras cada repetición</td><td><code>np.clip(w, 0, 1)</code></td></tr>
+      <tr><td>Frecuencias en «impulsos por milisegundo» absurdamente pequeñas</td><td>Unidades mezcladas (ms y s)</td><td>Escribe las unidades al lado de cada número</td><td>Multiplica por 1000 para pasar a Hz</td></tr>
+    </tbody></table></div>
+  </section>
+
+  <section class="etapa" id="ejercicios" data-corto="Ejercicios"><h2>Ejercicios</h2>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 1</span><span class="nivel nivel-1">básico</span></div>
+      <p>Con los valores de la clase, ¿cuál es la corriente mínima (en nA) por encima de la cual la neurona dispara?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Hace falta $R\,I &gt; V_{\text{umbral}} - V_{\text{reposo}} = 15$ mV con $R = 10$ MΩ.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="1.5" data-tol="0.001" data-etiqueta="$I=$" data-unidad="nA"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$15/10 = 1.5$ nA.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 2</span><span class="nivel nivel-1">básico</span></div>
+      <p>Una neurona dispara un impulso cada 20 ms. ¿Cuál es su frecuencia en Hz?</p>
+      <details class="pista"><summary>Pista</summary><div><p>¿Cuántas veces caben 20 ms en 1000 ms?</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="50" data-tol="0.001" data-etiqueta="$f=$" data-unidad="Hz"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$1000/20 = 50$ Hz.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 3</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Con los valores de la clase e $I = 2.5$ nA, ¿cuánto vale $T_{\text{subida}}$ en ms? Da dos decimales.</p>
+      <details class="pista"><summary>Pista</summary><div><p>$R\,I = 25$; el cociente es $25/(25 - 15)$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="9.163" data-tol="0.005" data-etiqueta="$T_{\text{subida}}=$" data-unidad="ms"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$10 \ln 2.5 = 9.16$ ms.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 4</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Predice la salida: con la función <code>stdp</code> del bloque 7, ¿qué imprime <code>print(f'{float(stdp(10.0)):.4f}')</code>?</p>
+      <details class="pista"><summary>Pista</summary><div><p>$\Delta t = 10 &gt; 0$: rama de refuerzo, $0.010\, e^{-10/20}$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="0.0061" data-tol="0.01" data-etiqueta="salida $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$0.010 \cdot e^{-0.5} = 0.010 \cdot 0.6065 = 0.0061$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 5</span><span class="nivel nivel-3">avanzado</span></div>
+      <p>Una red de 1000 neuronas con 200 conexiones cada una funciona 500 pasos y da 2500 impulsos. ¿Qué proporción del trabajo denso hace la versión por eventos?</p>
+      <details class="pista"><summary>Pista</summary><div><p>La proporción es $S/(n P)$; las conexiones se cancelan.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="0.005" data-tol="0.001" data-etiqueta="proporción $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$2500/(1000 \cdot 500) = 0.005$.</p></div></details>
+    </div>
+  </section>
+
+  <section class="etapa" id="evaluacion" data-corto="Cuestionario"><h2>Cuestionario</h2>
+    <p>Con un 70 % la clase queda aprobada.</p>
+    <div class="quiz" data-quiz="ia-3.5.3"></div>
+  </section>
+
+  <section id="resumen"><h2>Resumen y siguiente paso</h2>
+    <ul>
+      <li>Una neurona de impulsos no da un número en cada paso: emite pulsos breves en instantes concretos.</li>
+      <li>El modelo LIF integra la corriente, pierde voltaje por la fuga, dispara al tocar el umbral y se reinicia.</li>
+      <li>La intensidad se puede codificar por frecuencia (más impulsos) o por latencia (primer impulso antes).</li>
+      <li>STDP refuerza las conexiones cuya entrada llega justo antes de la salida y debilita las que llegan después: es una regla local.</li>
+      <li>Los chips neuromórficos trabajan solo con eventos; entrenar redes de impulsos sigue siendo más difícil que entrenar las clásicas.</li>
+    </ul>
+    <div class="caja definicion"><div class="caja-titulo">Chuleta</div>
+      <p>$\tau\, dV/dt = -(V - V_{\text{reposo}}) + R I$ · <code>V[k+1] = V[k] + dt * (-(V[k] - V_reposo) + R * I) / tau</code> · $f = 1/(t_{\text{ref}} + \tau\ln\frac{RI}{RI - \Delta V})$ · <code>plt.eventplot(trenes)</code> · $\Delta w = A_+ e^{-\Delta t/\tau_s}$ si pre antes que post</p></div>
+    <p><strong>Volvemos al problema inicial:</strong> la neurona convierte la intensidad del sensor en pulsos de dos formas: con 2 nA dispara a 63 Hz y su primer impulso llega a los 13.8 ms; con 3 nA, a 112 Hz y a los 6.9 ms. Otra neurona puede leer cualquiera de las dos cosas. Y en la población de 50 neuronas, enviar algo solo con cada impulso supone 0.0056 veces el trabajo de calcular todas las conexiones en cada paso.</p>
+    <p><strong>Qué viene después:</strong> con esta clase termina la Fase 3. La Fase 4, que empieza en <a href="../fase4/4-1-1.html">ia-4.1.1</a>, entrena redes sin gradientes, imitando la evolución.</p>
+  </section>
+
+  <section id="fuentes"><h2>Fuentes</h2>
+    <ul class="referencias">
+      <li><a href="https://es.wikipedia.org/wiki/Red_neuronal_de_impulsos" target="_blank" rel="noopener">Wikipedia: Red neuronal de impulsos</a> — diferencia con las redes clásicas, el tiempo en la simulación, umbral y potencial de membrana, uso del modelo LIF, código por frecuencia y código temporal.</li>
+      <li><a href="https://en.wikipedia.org/wiki/Spiking_neural_network" target="_blank" rel="noopener">Wikipedia: Spiking neural network (en inglés)</a> — «tercera generación» (Maass, 1997), impulsos no derivables, gradientes sustitutos, conversión de redes clásicas, desventaja en acierto hasta 2019, coste de simulación, Loihi y SpiNNaker.</li>
+      <li><a href="https://en.wikipedia.org/wiki/Biological_neuron_model" target="_blank" rel="noopener">Wikipedia: Biological neuron model (en inglés)</a> — ecuación del LIF, umbral, reinicio y periodo refractario, Lapicque (1907), tiempo entre impulsos y curva f-I, y el modelo de Hodgkin y Huxley (1952).</li>
+      <li><a href="https://en.wikipedia.org/wiki/Spike-timing-dependent_plasticity" target="_blank" rel="noopener">Wikipedia: Spike-timing-dependent plasticity (en inglés)</a> — refuerzo si pre antes que post y debilitamiento al revés, ventana exponencial de 10 a 20 ms, experimentos de Markram (1997) y Bi y Poo (1998), relación con Hebb.</li>
+      <li><a href="https://es.wikipedia.org/wiki/Ingeniería_neuromórfica" target="_blank" rel="noopener">Wikipedia: Ingeniería neuromórfica</a> — definición y origen en el trabajo de Carver Mead.</li>
+      <li><a href="https://en.wikipedia.org/wiki/TrueNorth" target="_blank" rel="noopener">Wikipedia: TrueNorth (en inglés)</a> — año, 4096 núcleos, algo más de un millón de neuronas, unos 268 millones de sinapsis, 5400 millones de transistores y 70 mW declarados por IBM.</li>
+      <li><a href="https://en.wikipedia.org/wiki/Neuromorphic_computing" target="_blank" rel="noopener">Wikipedia: Neuromorphic computing (en inglés)</a> — presentación de Loihi por Intel en 2017.</li>
+      <li><a href="https://matplotlib.org/stable/api/_as_gen/matplotlib.pyplot.eventplot.html" target="_blank" rel="noopener">Documentación de Matplotlib: eventplot</a> — dibujo de trenes de impulsos (diagramas de disparos) con <code>positions</code>, <code>lineoffsets</code> y <code>linelengths</code>.</li>
+    </ul>
+  </section>
+</article>
+</main>
+<script>
+Curso.alCargar(function () {
+  'use strict';
+  const V_REP = -65, V_UMB = -50, V_REI = -65, R = 10, DT = 0.1;
+  function simular(I, tau, tref, dur) {
+    const n = Math.round(dur / DT), V = new Array(n).fill(V_REP), disp = [];
+    let espera = 0;
+    for (let k = 0; k < n - 1; k++) {
+      if (espera > 0) { espera -= DT; V[k + 1] = V_REI; continue; }
+      V[k + 1] = V[k] + DT * (-(V[k] - V_REP) + R * I) / tau;
+      if (V[k + 1] >= V_UMB) { disp.push(Math.round((k + 1) * DT * 10) / 10); V[k + 1] = V_REI; espera = tref; }
+    }
+    return { V: V, disp: disp };
+  }
+  function trazo(q, s, hasta) {
+    const pts = [];
+    for (let k = 0; k * DT <= hasta && k < s.V.length; k++) pts.push([k * DT, s.V[k]]);
+    q.path(pts, { color: 'azul', width: 1.8 });
+    s.disp.forEach(function (t) { if (t <= hasta) q.line(t, V_UMB, t, 0, { color: 'azul', width: 1.5 }); });
+    q.hline(V_UMB, { color: 'rojo', dash: [5, 4] });
+  }
+
+  (function () { // figura de la sección 2
+    const s = simular(2, 10, 2, 100);
+    const p = new Viz.Plot2D('#fig-cubo', { xmin: 0, xmax: 100, ymin: -70, ymax: 5, height: 220, xlabel: 'tiempo (ms)', ylabel: 'voltaje (mV)' });
+    p.draw = function (q) { trazo(q, s, 100); };
+  })();
+
+  (function () { // Lab 1
+    let I = 2, tau = 10, tref = 2, s;
+    const p = new Viz.Plot2D('#lab-lif-lienzo', { xmin: 0, xmax: 200, ymin: -70, ymax: 5, height: 300, xlabel: 'tiempo (ms)', ylabel: 'voltaje (mV)' });
+    const panel = Viz.panel('#lab-lif-panel');
+    panel.slider({ label: 'Corriente I (nA)', min: 0, max: 5, step: 0.05, value: I, onInput: function (v) { I = v; pintar(); } });
+    panel.slider({ label: 'τ (ms)', min: 2, max: 40, step: 1, value: tau, onInput: function (v) { tau = v; pintar(); } });
+    panel.slider({ label: 'Periodo refractario (ms)', min: 0, max: 10, step: 0.5, value: tref, onInput: function (v) { tref = v; pintar(); } });
+    const lec = panel.readouts([['n', 'Impulsos en 200 ms'], ['p', 'Primer impulso'], ['f', 'Frecuencia (fórmula)']]);
+    function pintar() {
+      s = simular(I, tau, tref, 200);
+      lec.set('n', String(s.disp.length));
+      lec.set('p', s.disp.length ? s.disp[0].toFixed(1) + ' ms' : '—');
+      const ri = R * I, dv = V_UMB - V_REP;
+      lec.set('f', ri > dv ? (1000 / (tref + tau * Math.log(ri / (ri - dv)))).toFixed(1) + ' Hz' : '0 Hz');
+      p.redraw();
+    }
+    p.draw = function (q) { trazo(q, s, 200); };
+    pintar();
+  })();
+
+  (function () { // Lab 2: STDP
+    const Am = 0.010, Amen = 0.012, ts = 20;
+    function stdp(d) { return d > 0 ? Am * Math.exp(-d / ts) : -Amen * Math.exp(d / ts); }
+    let dif = 5, rep = 60;
+    const p = new Viz.Plot2D('#lab-stdp-lienzo', { xmin: -80, xmax: 80, ymin: -0.014, ymax: 0.012, height: 280, xlabel: 't_post − t_pre (ms)', ylabel: 'cambio del peso' });
+    const panel = Viz.panel('#lab-stdp-panel');
+    panel.slider({ label: 'Δt = t_post − t_pre (ms)', min: -80, max: 80, step: 1, value: dif, onInput: function (v) { dif = v; pintar(); } });
+    panel.slider({ label: 'Parejas repetidas', min: 1, max: 200, step: 1, value: rep, onInput: function (v) { rep = v; pintar(); } });
+    const lec = panel.readouts([['d', 'Cambio por pareja'], ['w', 'Peso final (empieza en 0.5)']]);
+    function pintar() {
+      let w = 0.5;
+      for (let k = 0; k < rep; k++) w = Math.min(1, Math.max(0, w + stdp(dif)));
+      lec.set('d', (stdp(dif) >= 0 ? '+' : '') + stdp(dif).toFixed(4));
+      lec.set('w', w.toFixed(3));
+      p.redraw();
+    }
+    p.draw = function (q) {
+      q.fn(function (x) { return x > 0 ? stdp(x) : NaN; }, { color: 'verde', width: 2.5, from: 0.01, to: 80 });
+      q.fn(function (x) { return x < 0 ? stdp(x) : NaN; }, { color: 'rojo', width: 2.5, from: -80, to: -0.01 });
+      q.point(dif, stdp(dif), { r: 7, color: 'azul' });
+    };
+    pintar();
+  })();
+});
+</script>
+</body>
+</html>

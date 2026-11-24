@@ -1,0 +1,528 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ia-3.3.3 El autocodificador variacional (VAE) · Redes neuronales e IA</title>
+<link rel="stylesheet" href="../../assets/css/curso.css">
+<script src="../../assets/js/cursos/ia-data.js"></script>
+<script src="../../assets/js/core.js"></script>
+<script src="../../assets/js/num.js"></script>
+<script src="../../assets/js/viz.js"></script>
+<script src="../../assets/js/quiz.js"></script>
+<script src="../../assets/quiz/ia/3-3-3.js"></script>
+</head>
+<body data-id="ia-3.3.3" data-root="../..">
+<main class="contenido">
+<article class="ancho leccion">
+  <header class="leccion-cabecera">
+    <h1>El autocodificador variacional (VAE)</h1>
+    <p class="subtitulo">En una frase: un autocodificador que guarda cada dato como una pequeña nube en lugar de un punto, y así consigue un espacio latente ordenado del que se pueden sacar datos nuevos.</p>
+    <div class="chips"><span class="chip">⏱ 3–4 h</span><span class="chip">Nivel: intermedio-avanzado</span><span class="chip">Necesitas: <a href="3-3-2.html">ia-3.3.2</a> (los huecos del espacio latente) y <a href="../fase0/0-2-5.html">ia-0.2.5</a> (distribución normal)</span></div>
+  </header>
+  <section class="objetivos"><h2>Al terminar sabrás</h2><ul>
+    <li>Explicar por qué un VAE codifica cada dato con una media y una varianza.</li>
+    <li>Aplicar el truco de la reparametrización y explicar por qué permite derivar a través del azar.</li>
+    <li>Calcular a mano la divergencia de Kullback-Leibler entre una normal y la normal estándar.</li>
+    <li>Programar y entrenar un VAE en PyTorch, y generar dígitos nuevos muestreando el espacio latente.</li>
+    <li>Describir qué pasa al dar más o menos peso al término de la divergencia en la pérdida.</li>
+  </ul></section>
+
+  <section class="etapa" id="para-que" data-corto="¿Para qué?"><h2>¿Para qué sirve?</h2>
+    <p>En <a href="3-3-2.html">ia-3.3.2</a> viste que el espacio latente de un autocodificador normal tiene huecos: si eliges un punto al azar y lo decodificas, nada garantiza que salga un dígito. Y ni siquiera sabes de qué región elegirlo, porque los códigos pueden quedar en cualquier parte, con cualquier forma.</p>
+    <p><strong>El problema de esta clase:</strong> construir una red que <strong>genere dígitos que no existen</strong> en los datos: sacar un punto al azar de una región conocida, decodificarlo y obtener un dígito creíble. Y, de paso, conseguir un mapa 2D en el que, al recorrer una rejilla, los dígitos cambien de forma suave, sin zonas vacías.</p>
+    <p>La herramienta es el <strong>autocodificador variacional</strong> (VAE, por sus siglas en inglés), que según Wikipedia introdujeron Diederik P. Kingma y Max Welling en 2013; su artículo, <em>Auto-Encoding Variational Bayes</em>, se publicó en arXiv el 20 de diciembre de 2013. Es una de las ideas que llevan a los modelos generativos de imágenes del módulo siguiente (<a href="3-4-1.html">ia-3.4.1</a>). Seguimos con el subconjunto de MNIST de las clases anteriores: 10 000 imágenes de entrenamiento y 2 000 de prueba.</p>
+  </section>
+
+  <section class="etapa" id="idea" data-corto="La idea"><h2>La idea, sin fórmulas</h2>
+    <p>Imagina un mapa de una ciudad en el que cada dígito tiene una dirección. El autocodificador normal da a cada imagen una dirección exacta, un punto: «calle 3, número 12». El repartidor (el decodificador) solo ha visitado esas direcciones exactas; si le das una dirección entre dos casas, no sabe qué entregar.</p>
+    <p>El VAE cambia las reglas: a cada imagen le asigna un <strong>barrio</strong>, una pequeña nube centrada en un punto, y en cada entrenamiento el repartidor recibe <em>una dirección al azar dentro de ese barrio</em>. Como los barrios de imágenes parecidas se solapan, el repartidor aprende a entregar algo razonable en toda la zona, no solo en los puntos exactos. Y hay una segunda regla: todos los barrios tienen que caber, más o menos, dentro de un círculo conocido alrededor del centro de la ciudad. Así sabemos dónde buscar: cualquier dirección sacada de ese círculo lleva a un dígito.</p>
+    <figure class="figura"><div id="fig-nubes"></div><figcaption>A la izquierda, un autocodificador normal: cada imagen es un punto, y entre ellos hay huecos. A la derecha, un VAE: cada imagen es una nube (una media y una anchura), y las nubes se reparten dentro de la normal estándar (el círculo discontinuo).</figcaption></figure>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Distribución normal</span></div>
+      <p><strong>Qué es:</strong> la campana de Gauss (con ficha en <a href="../fase0/0-2-5.html">ia-0.2.5</a>), descrita por su media $\mu$ (dónde está el centro) y su desviación típica $\sigma$ (lo ancha que es); $\sigma^2$ es la varianza. Se escribe $\mathcal{N}(\mu, \sigma^2)$. <strong>Ejemplo:</strong> $\mathcal{N}(0, 1)$, la normal estándar, tiene el centro en 0 y casi todos sus valores entre −2 y 2. <strong>Por qué importa aquí:</strong> cada nube del VAE es una normal, y la región de la que generaremos es la normal estándar.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Muestrear</span></div>
+      <p><strong>Qué es:</strong> sacar un valor al azar de una distribución. <strong>Ejemplo:</strong> <code>torch.randn(3)</code> saca tres números de $\mathcal{N}(0, 1)$, como 1.54, −0.29 y −2.18. <strong>Por qué importa aquí:</strong> el VAE muestrea un código dentro de la nube de cada imagen al entrenar, y muestrea de la normal estándar para generar.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Modelo generativo</span></div>
+      <p><strong>Qué es:</strong> un modelo que puede producir datos nuevos parecidos a los de entrenamiento, no solo clasificarlos o comprimirlos. <strong>Ejemplo:</strong> el decodificador de un VAE, alimentado con puntos al azar. <strong>Por qué importa aquí:</strong> es lo que el autocodificador normal no podía hacer de forma fiable.</p></div>
+    <p><strong>Un ejemplo diminuto a mano.</strong> Supón un espacio latente de 1 número. Un autocodificador normal pone los unos en $z = 5$ y los sietes en $z = 9$; en $z = 7$ nunca ha entrenado. Un VAE pone los unos en una nube centrada en $-0.5$ con anchura $0.6$ y los sietes en $0.5$ con anchura $0.6$: al muestrear, los unos caen a menudo entre $-1.1$ y $0.1$ y los sietes entre $-0.1$ y $1.1$. En $z = 0$ ha recibido a veces unos y a veces sietes, así que allí ha aprendido algo intermedio. Y como todo vive cerca del 0, si sacas un número de $\mathcal{N}(0, 1)$ casi siempre caerás en terreno conocido.</p>
+  </section>
+
+  <section class="etapa" id="paso-a-paso" data-corto="Paso a paso"><h2>Paso a paso</h2>
+    <h3 id="s31">3.1 Codificar una nube: media y varianza</h3>
+    <p>El codificador del VAE ya no devuelve un código, sino <strong>dos listas</strong> del tamaño del espacio latente: las medias $\boldsymbol{\mu}$ (dónde está el centro de la nube) y las varianzas $\boldsymbol{\sigma}^2$ (lo ancha que es en cada dirección). Wikipedia lo describe así: el codificador asigna a cada entrada una distribución en el espacio latente, una normal cuya media y varianza da el propio codificador.</p>
+    <p>En la práctica, la red no da $\sigma^2$ directamente, sino su logaritmo, $\log \sigma^2$, que llamaremos <code>log_var</code>. La razón: una varianza tiene que ser positiva, pero una capa lineal puede devolver cualquier número; el logaritmo de un número positivo, en cambio, puede ser cualquier número real. Para recuperar la desviación típica: $\sigma = e^{\frac{1}{2}\log\sigma^2}$.</p>
+    <p><strong>Cálculo a mano.</strong> Si <code>log_var</code> $= 0$, $\sigma = e^0 = 1$. Si <code>log_var</code> $= -3$, $\sigma = e^{-1.5} \approx 0.2231$. Si <code>log_var</code> $= 2$, $\sigma = e^{1} \approx 2.718$.</p>
+
+    <h3 id="s32">3.2 El truco de la reparametrización</h3>
+    <p>Para entrenar, sacamos un código $\vb{z}$ al azar de la nube y lo decodificamos. Pero hay un problema: la retropropagación (<a href="../fase2/2-2-2.html">ia-2.2.2</a>) necesita saber cómo cambia la pérdida si cambias un poco $\boldsymbol{\mu}$ o $\boldsymbol{\sigma}$, y «saca un número al azar» no es una operación que se pueda derivar. Wikipedia lo dice así: muestrear no es diferenciable.</p>
+    <p>El truco consiste en sacar el azar fuera del camino. Primero se muestrea un número $\varepsilon$ de la normal estándar, que no depende de nada que aprendamos. Después se construye el código con una operación normal y corriente:</p>
+    <div class="ec-clave"><span class="ec-nombre">Reparametrización</span>$$\vb{z} = \boldsymbol{\mu} + \boldsymbol{\sigma} \odot \boldsymbol{\varepsilon}, \qquad \boldsymbol{\varepsilon} \sim \mathcal{N}(\vb{0}, \vb{I})$$</div>
+    <p>El símbolo $\odot$ significa multiplicar componente a componente, y $\sim$ se lee «sacado de». El resultado tiene la misma distribución que si muestrearas de $\mathcal{N}(\mu, \sigma^2)$, pero ahora $\vb{z}$ es una suma y un producto: su derivada respecto a $\mu$ es 1 y respecto a $\sigma$ es $\varepsilon$. El azar entra como un dato más, igual que una entrada. Wikipedia lo llama <em>truco de la reparametrización</em>, y el resumen del artículo de Kingma y Welling destaca que esa reparametrización permite optimizar con los métodos de gradiente estocástico de siempre.</p>
+    <p><strong>Cálculo a mano.</strong> Con $\mu = 1$, $\sigma = 0.5$ y $\varepsilon = -2$: $z = 1 + 0.5 \cdot (-2) = 0$. Si después $\mu$ sube a $1.1$ con el mismo $\varepsilon$, $z$ sube a $0.1$: el cambio de $z$ es el de $\mu$, como dice la derivada.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: con $\mu = -1$, $\sigma = 2$ y $\varepsilon = 0.5$, ¿cuánto vale $z$?</summary><div><p>$z = -1 + 2 \cdot 0.5 = 0$.</p></div></details>
+
+    <h3 id="s33">3.3 Medir lo lejos que está una nube: la divergencia KL</h3>
+    <p>La segunda regla del VAE pide que cada nube se parezca a la normal estándar $\mathcal{N}(0, 1)$. Para eso hace falta medir cuánto se diferencian dos distribuciones. La medida que se usa es la <strong>divergencia de Kullback-Leibler</strong> (KL), que según Wikipedia introdujeron Solomon Kullback y Richard Leibler en 1951.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Divergencia de Kullback-Leibler</span></div>
+      <div class="ff-formula">$$D_{KL}(P \,\|\, Q) = \sum_i P(i) \ln\frac{P(i)}{Q(i)}, \qquad D_{KL}\big(\mathcal{N}(\mu, \sigma^2) \,\|\, \mathcal{N}(0, 1)\big) = \tfrac{1}{2}\left(\sigma^2 + \mu^2 - 1 - \ln \sigma^2\right)$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>Una medida de cuánto se diferencia una distribución $P$ de otra $Q$: 0 si son iguales y más grande cuanto más distintas. La segunda fórmula es el caso que usa el VAE: una normal frente a la normal estándar.</dd>
+        <dt>Cada símbolo</dt><dd>$P$ y $Q$ son dos distribuciones; $P(i)$ y $Q(i)$, la probabilidad que da cada una al resultado $i$; $\ln$ es el logaritmo natural; $\|$ separa los dos argumentos, porque el orden importa. En la segunda fórmula, $\mu$ y $\sigma^2$ son la media y la varianza de la nube; en el VAE se suma esta cantidad para cada dimensión del espacio latente.</dd>
+        <dt>Cómo trabaja</dt><dd>Discreta: una moneda justa $P = (0.5, 0.5)$ frente a una trucada $Q = (0.9, 0.1)$ da $0.5\ln\frac{0.5}{0.9} + 0.5\ln\frac{0.5}{0.1} \approx 0.511$; al revés, $D_{KL}(Q\|P) \approx 0.368$: no es simétrica. Normales: con $\mu = 0, \sigma = 1$ sale $\frac{1}{2}(1 + 0 - 1 - 0) = 0$. Con $\mu = 1, \sigma = 1$: $\frac{1}{2}(1 + 1 - 1 - 0) = 0.5$ (castiga alejarse del centro). Con $\mu = 0, \sigma = 0.5$: $\frac{1}{2}(0.25 + 0 - 1 + 1.386) \approx 0.318$ (castiga encogerse). Si $\sigma$ tiende a 0, $-\ln\sigma^2$ crece sin límite: un punto exacto está infinitamente lejos de la normal estándar. Wikipedia indica que siempre es $\ge 0$ y que vale 0 solo si $P = Q$.</dd>
+        <dt>En Python</dt><dd><code>0.5 * (torch.exp(log_var) + mu ** 2 - 1 - log_var).sum()</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Es el segundo término de la pérdida del VAE: empuja cada nube hacia el centro y le impide encogerse hasta ser un punto. Así se tapan los huecos.</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Divergencia_de_Kullback-Leibler" target="_blank" rel="noopener">Divergencia de Kullback-Leibler en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <p>La fórmula para normales la da Wikipedia (en inglés) en la sección sobre distribuciones normales del artículo de la divergencia; en el bloque 1 la comprobamos con 200 000 muestras.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿cuánto vale la KL de $\mathcal{N}(-1, 1)$ frente a $\mathcal{N}(0, 1)$?</summary><div><p>$\frac{1}{2}(1 + 1 - 1 - 0) = 0.5$, lo mismo que con $\mu = 1$: solo importa $\mu^2$.</p></div></details>
+
+    <h3 id="s34">3.4 La pérdida con dos partes</h3>
+    <p>Juntamos todo. Para cada imagen, el VAE calcula la nube, muestrea un código con la reparametrización, lo decodifica y paga dos precios:</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Pérdida del autocodificador variacional</span></div>
+      <div class="ff-formula">$$L = \underbrace{-\sum_{i=1}^{784}\big[x_i \ln \hat{x}_i + (1 - x_i)\ln(1 - \hat{x}_i)\big]}_{\text{reconstrucción}} \;+\; \beta\,\underbrace{\tfrac{1}{2}\sum_{j=1}^{d}\left(\sigma_j^2 + \mu_j^2 - 1 - \ln\sigma_j^2\right)}_{\text{KL}}$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>Lo que minimiza el VAE: reconstruir bien la imagen y, a la vez, mantener su nube parecida a la normal estándar.</dd>
+        <dt>Cada símbolo</dt><dd>$x_i$ es el píxel $i$ de la imagen y $\hat{x}_i$ el reconstruido, entre 0 y 1; el primer término es la entropía cruzada binaria (con ficha en <a href="../fase1/1-2-2.html">ia-1.2.2</a>) sumada sobre los 784 píxeles; $\mu_j$ y $\sigma_j$ son la media y la desviación de la nube en la dimensión $j$ del espacio latente, que tiene $d$ dimensiones; $\beta$ es el peso del segundo término (en el VAE original, $\beta = 1$).</dd>
+        <dt>Cómo trabaja</dt><dd>Imagen de 2 píxeles $(1, 0)$ reconstruida como $(0.8, 0.1)$: reconstrucción $-[\ln 0.8 + \ln 0.9] \approx 0.329$. Si su nube es $\mu = (1, 0)$, $\sigma = (1, 0.5)$: KL $= 0.5 + 0.318 \approx 0.818$. Con $\beta = 1$, $L \approx 1.147$. Si la red encogiera la nube a un punto, la KL se dispararía; si la llevara toda al centro con $\sigma = 1$, la KL sería 0, pero todas las imágenes tendrían la misma nube y la reconstrucción sería mala. El entrenamiento busca el equilibrio.</dd>
+        <dt>En Python</dt><dd><code>rec = binary_cross_entropy(x_rec, x, reduction='sum') / len(x)</code><br><code>kl = 0.5 * (torch.exp(log_var) + mu ** 2 - 1 - log_var).sum() / len(x)</code><br><code>perdida = rec + beta * kl</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Es la pérdida de todos los VAE de la clase; en el bloque 8 cambiamos $\beta$ para ver el equilibrio.</dd>
+        <dt>Saber más</dt><dd><a href="https://en.wikipedia.org/wiki/Variational_autoencoder" target="_blank" rel="noopener">Variational autoencoder en Wikipedia (en inglés)</a></dd>
+      </dl>
+    </div>
+    <p>¿Por qué sumar sobre píxeles en lugar de promediar? Porque así la reconstrucción y la KL quedan en escalas comparables: si promediáramos los 784 píxeles, la reconstrucción sería unas 784 veces más pequeña y la KL lo dominaría todo. Wikipedia presenta esta pérdida como el negativo de la «cota inferior de la evidencia» (ELBO): maximizar esa cota equivale a minimizar $L$. No necesitas esa teoría para entrenar, pero es el nombre que verás en los artículos.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿qué término de la pérdida impide que la nube de cada imagen se encoja a un punto?</summary><div><p>La KL: su parte $-\ln\sigma^2$ crece sin límite cuando $\sigma \to 0$.</p></div></details>
+
+    <h3 id="s35">3.5 Generar</h3>
+    <p>Después de entrenar, el codificador ya no hace falta para generar. Se muestrea $\vb{z}$ de $\mathcal{N}(\vb{0}, \vb{I})$ (la normal estándar en $d$ dimensiones, con $\vb{I}$ la matriz identidad: cada dimensión, independiente y con varianza 1) y se decodifica. Como el entrenamiento ha empujado las nubes de todas las imágenes a repartirse dentro de esa región, el decodificador sabe qué dibujar en casi cualquier punto que salga.</p>
+  </section>
+
+  <section class="etapa" id="python" data-corto="Python"><h2>Hazlo en Python</h2>
+    <p>El código completo de la clase está en <a href="../codigo/3-3-3.py" download>3-3-3.py</a>. Entrena tres VAE pequeños y tarda alrededor de un minuto en un ordenador normal. No usa nada de las clases anteriores: define y entrena su propio modelo.</p>
+    <div class="bloque-py" data-bloque="1" data-titulo="La divergencia KL entre dos normales, a mano">
+      <p>Programamos la fórmula de la ficha desde cero, la evaluamos en cuatro nubes y comprobamos un caso por muestreo: la KL es la media de $\ln p(x) - \ln q(x)$ cuando $x$ se saca de $P$.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import numpy as np
+import torch
+from torch import nn
+
+def kl_normal(mu, sigma):                               # KL( N(mu, sigma²) || N(0, 1) )
+    return 0.5 * (sigma ** 2 + mu ** 2 - 1 - np.log(sigma ** 2))
+
+for mu, sigma in [(0, 1), (1, 1), (0, 0.5), (2, 0.1)]:
+    print(f'mu = {mu:3}, sigma = {sigma:3} · KL = {kl_normal(mu, sigma):.4f}')
+
+rng = np.random.default_rng(0)                          # comprobación por muestreo
+mu, sigma = 1.0, 0.5
+x = rng.normal(mu, sigma, 200_000)                      # muestras de la nube, forma: (200000,)
+log_p = -0.5 * ((x - mu) / sigma) ** 2 - np.log(sigma)  # log densidad de N(mu, sigma²) sin la constante
+log_q = -0.5 * x ** 2                                   # log densidad de N(0, 1) sin la misma constante
+print(f'fórmula: {kl_normal(mu, sigma):.4f} · media de log p - log q con 200 000 muestras: {(log_p - log_q).mean():.4f}')</code></pre>
+<pre class="salida">mu =   0, sigma =   1 · KL = 0.0000
+mu =   1, sigma =   1 · KL = 0.5000
+mu =   0, sigma = 0.5 · KL = 0.3181
+mu =   2, sigma = 0.1 · KL = 3.8076
+fórmula: 0.8181 · media de log p - log q con 200 000 muestras: 0.8173</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> 0 para la propia normal estándar, 0.5 al mover el centro a 1, 0.3181 al estrechar a $\sigma = 0.5$, y 3.8076 para una nube lejana y estrecha ($\mu = 2$, $\sigma = 0.1$). La comprobación por muestreo da 0.8173 frente a 0.8181 de la fórmula: coinciden hasta la tercera cifra, y la diferencia se debe al azar de las muestras.</p>
+    </div>
+    <div class="bloque-py" data-bloque="2" data-titulo="El truco de la reparametrización">
+      <p>Construimos $z = \mu + \sigma\varepsilon$ con tensores que guardan gradiente, calculamos una pérdida cualquiera ($z^2$) y retropropagamos. Después intentamos lo mismo muestreando directamente con <code>torch.normal</code>.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>mu = torch.tensor([1.0], requires_grad=True)
+log_var = torch.tensor([0.0], requires_grad=True)       # log(sigma²) = 0, es decir, sigma = 1
+torch.manual_seed(0)
+eps = torch.randn(1)                                    # el azar, por fuera
+z = mu + torch.exp(0.5 * log_var) * eps                 # z = mu + sigma · eps
+(z ** 2).backward()                                     # una pérdida cualquiera que depende de z
+print(f'eps = {eps.item():.4f} · z = {z.item():.4f}')
+print(f'dL/dmu = {mu.grad.item():.4f} · dL/dlog_var = {log_var.grad.item():.4f}')
+
+mu2 = torch.tensor([1.0], requires_grad=True)
+z2 = torch.normal(mu2.detach(), 1.0)                    # muestrear directamente: el azar corta el camino
+print('¿z2 recuerda de dónde viene?', z2.requires_grad)</code></pre>
+<pre class="salida">eps = 1.5410 · z = 2.5410
+dL/dmu = 5.0820 · dL/dlog_var = 3.9157
+¿z2 recuerda de dónde viene? False</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> con $\varepsilon = 1.5410$, $z = 2.5410$. La derivada de $z^2$ respecto a $\mu$ es $2z = 5.0820$, y respecto a <code>log_var</code> es $2z \cdot \frac{1}{2}\sigma\varepsilon = 5.0820 \cdot 0.7705 \approx 3.9157$: el gradiente llega a los dos parámetros de la nube. El código sacado con <code>torch.normal</code> a partir de la media (separada del grafo con <code>detach</code>) responde <code>False</code>: no guarda el camino de vuelta, y por ahí no aprendería nada.</p>
+    </div>
+    <div class="bloque-py" data-bloque="3" data-titulo="Datos y el VAE">
+      <p>El VAE comparte una capa de 256 neuronas y la divide en dos cabezas: <code>media</code> y <code>log_var</code>. El <code>forward</code> devuelve la reconstrucción y los dos parámetros de la nube, que la pérdida necesita. Usamos un espacio latente de 2 dimensiones para poder dibujarlo.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>from torch.utils.data import DataLoader, TensorDataset
+
+datos = np.load('mnist.npz')
+x_ent = torch.from_numpy(datos['x_entreno'][:10000].reshape(-1, 784).astype(np.float32) / 255)  # forma: (10000, 784)
+y_ent = datos['y_entreno'][:10000]
+x_pru = torch.from_numpy(datos['x_prueba'][:2000].reshape(-1, 784).astype(np.float32) / 255)   # forma: (2000, 784)
+y_pru = datos['y_prueba'][:2000]
+
+class VAE(nn.Module):
+    def __init__(self, d_latente=2):
+        super().__init__()
+        self.cuerpo = nn.Sequential(nn.Linear(784, 256), nn.ReLU())
+        self.media = nn.Linear(256, d_latente)          # mu de la nube
+        self.log_var = nn.Linear(256, d_latente)        # log(sigma²) de la nube
+        self.decodificador = nn.Sequential(nn.Linear(d_latente, 256), nn.ReLU(), nn.Linear(256, 784), nn.Sigmoid())
+    def forward(self, x):                               # x: forma (lote, 784)
+        h = self.cuerpo(x)
+        mu, log_var = self.media(h), self.log_var(h)    # forma: (lote, d_latente) cada uno
+        eps = torch.randn_like(mu)
+        z = mu + torch.exp(0.5 * log_var) * eps         # reparametrización
+        return self.decodificador(z), mu, log_var
+
+def perdida_vae(x_rec, x, mu, log_var, beta=1.0):
+    rec = nn.functional.binary_cross_entropy(x_rec, x, reduction='sum') / len(x)       # por imagen
+    kl = 0.5 * (torch.exp(log_var) + mu ** 2 - 1 - log_var).sum() / len(x)             # por imagen
+    return rec + beta * kl, rec, kl
+
+torch.manual_seed(0)
+vae = VAE()
+x_rec, mu, log_var = vae(x_ent[:3])
+print('formas:', tuple(x_rec.shape), tuple(mu.shape), tuple(log_var.shape))
+print('parámetros:', sum(p.numel() for p in vae.parameters()))</code></pre>
+<pre class="salida">formas: (3, 784) (3, 2) (3, 2)
+parámetros: 404244</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> para 3 imágenes, una reconstrucción (3, 784), y medias y log-varianzas de forma (3, 2): una nube 2D por imagen. El modelo tiene 404 244 parámetros.</p>
+    </div>
+    <div class="bloque-py" data-bloque="4" data-titulo="Entrenar con las dos partes de la pérdida">
+      <p>Veinte épocas con Adam. Imprimimos por separado las dos partes de la pérdida, ambas por imagen.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def entrenar(modelo, beta=1.0, epocas=20):
+    torch.manual_seed(0)
+    cargador = DataLoader(TensorDataset(x_ent), batch_size=128, shuffle=True)
+    opt = torch.optim.Adam(modelo.parameters(), lr=1e-3)
+    for epoca in range(epocas):
+        suma = np.zeros(2)
+        for (xb,) in cargador:
+            opt.zero_grad()
+            x_rec, mu, log_var = modelo(xb)
+            total, rec, kl = perdida_vae(x_rec, xb, mu, log_var, beta)
+            total.backward()
+            opt.step()
+            suma += np.array([rec.item(), kl.item()]) * len(xb)
+        if epoca in (0, 4, 9, epocas - 1):
+            print(f'época {epoca + 1:2d} · reconstrucción {suma[0] / len(x_ent):6.1f} · KL {suma[1] / len(x_ent):4.2f}')
+    modelo.eval()
+
+entrenar(vae)</code></pre>
+<pre class="salida">época  1 · reconstrucción  243.9 · KL 9.42
+época  5 · reconstrucción  174.1 · KL 5.41
+época 10 · reconstrucción  165.2 · KL 5.18
+época 20 · reconstrucción  158.0 · KL 5.52</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la reconstrucción baja de 243.9 a 158.0 (es una suma sobre 784 píxeles, por eso es grande). La KL empieza en 9.42, baja a 5.18 en la época 10 y sube un poco, a 5.52, al final: las dos partes tiran en sentidos opuestos, y la red cede un poco de KL a cambio de reconstruir mejor.</p>
+    </div>
+    <div class="bloque-py" data-bloque="5" data-titulo="El espacio latente: nubes en torno al origen">
+      <p>Codificamos las imágenes de prueba y dibujamos la media $\boldsymbol{\mu}$ de cada nube, coloreada por dígito. La circunferencia discontinua tiene radio 2.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import matplotlib.pyplot as plt
+
+with torch.no_grad():
+    _, mu_pru, lv_pru = vae(x_pru)                      # medias, forma: (2000, 2)
+mu_pru, sigma_pru = mu_pru.numpy(), torch.exp(0.5 * lv_pru).numpy()
+print('media de los códigos:', mu_pru.mean(axis=0).round(2), '· desviación de los códigos:', mu_pru.std(axis=0).round(2))
+print('sigma típica de cada nube:', np.median(sigma_pru, axis=0).round(3))
+
+plt.figure(figsize=(6, 5))
+plt.scatter(mu_pru[:, 0], mu_pru[:, 1], c=y_pru, cmap='tab10', s=5)
+plt.colorbar(ticks=range(10), label='dígito (no se usó al entrenar)')
+for dig in range(10):
+    cx, cy = np.median(mu_pru[y_pru == dig], axis=0)
+    plt.text(cx, cy, str(dig), fontsize=13, weight='bold', ha='center', va='center')
+plt.gca().add_patch(plt.Circle((0, 0), 2, fill=False, linestyle='--'))   # radio 2 de la normal estándar
+plt.xlabel('$\\mu_1$'); plt.ylabel('$\\mu_2$'); plt.axis('equal')
+plt.show()</code></pre>
+<pre class="salida">media de los códigos: [0.55 0.39] · desviación de los códigos: [1.21 1.41]
+sigma típica de cada nube: [0.109 0.105]</pre>
+<figure class="salida-fig"><img src="../img/3-3-3-b5-1.png" alt="Gráfica que produce el bloque 5: El espacio latente: nubes en torno al origen" width="660" height="550" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> el centro de todos los códigos está cerca del origen, (0.55, 0.39), y su dispersión, de 1.21 y 1.41, es parecida a la de la normal estándar, que es 1: la KL ha hecho su trabajo. Compara con el mapa del autocodificador normal de <a href="3-3-1.html">ia-3.3.1</a>, cuyos códigos llegaban más allá de 15. Cada nube tiene una anchura típica de 0.11: son nubes estrechas, pero no puntos. Los dígitos se agrupan en regiones que se tocan unas con otras: el 0 arriba a la izquierda, el 1 abajo, y en el centro el 2, el 3, el 6 y el 8, con el 4, el 7 y el 9 a la derecha. Queda una franja poco poblada entre los unos y el resto, por debajo del centro.</p>
+    </div>
+    <div class="bloque-py" data-bloque="6" data-titulo="Recorrer una rejilla del espacio latente">
+      <p>Decodificamos una rejilla de 15 × 15 puntos con $z_1$ y $z_2$ entre −2.5 y 2.5, y colocamos cada imagen en su sitio.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>n = 15
+valores = np.linspace(-2.5, 2.5, n)
+lienzo = np.zeros((28 * n, 28 * n))
+with torch.no_grad():
+    for i, b in enumerate(valores[::-1]):               # z2 de arriba abajo
+        for j, a in enumerate(valores):                 # z1 de izquierda a derecha
+            img = vae.decodificador(torch.tensor([[a, b]], dtype=torch.float32))
+            lienzo[28 * i:28 * (i + 1), 28 * j:28 * (j + 1)] = img.reshape(28, 28).numpy()
+plt.figure(figsize=(6.5, 6.5))
+plt.imshow(lienzo, cmap='gray_r', extent=[-2.5, 2.5, -2.5, 2.5])
+plt.xlabel('$z_1$'); plt.ylabel('$z_2$')
+plt.title('Lo que dibuja el decodificador en cada punto de la rejilla')
+plt.show()</code></pre>
+<figure class="salida-fig"><img src="../img/3-3-3-b6-1.png" alt="Gráfica que produce el bloque 6: Recorrer una rejilla del espacio latente" width="715" height="715" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> cada casilla es un dígito dibujado por el decodificador a partir de un punto que no corresponde a ninguna imagen concreta. Al moverte por la rejilla los dígitos se transforman poco a poco en sus vecinos. Arriba a la izquierda hay ceros, abajo a la derecha unos, a la derecha sietes y nueves. Hacia $z_2 \approx -1$, entre los unos y el resto, los trazos se vuelven tenues: es la franja poco poblada del bloque 5. Con solo 2 dimensiones y 20 épocas, el VAE no tapa todos los huecos, pero ya no hay regiones grandes de las que salgan manchas, y sabemos de dónde muestrear.</p>
+    </div>
+    <div class="bloque-py" data-bloque="7" data-titulo="Generar dígitos que no existen">
+      <p>Sacamos 16 puntos de $\mathcal{N}(\vb{0}, \vb{I})$ y los decodificamos. Para comprobar que no son copias, medimos la distancia de cada uno a la imagen de entrenamiento más parecida, y la comparamos con la que hay entre imágenes de prueba reales y su vecina de entrenamiento.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>torch.manual_seed(3)
+z_nuevos = torch.randn(16, 2)                           # 16 puntos de la normal estándar
+with torch.no_grad():
+    nuevos = vae.decodificador(z_nuevos)                # forma: (16, 784)
+distancia = torch.cdist(nuevos, x_ent).min(dim=1).values      # a la imagen de entrenamiento más parecida
+print('distancia de cada dígito generado a la imagen de entrenamiento más parecida:')
+print(distancia.numpy().round(2))
+print(f'para comparar, distancia típica entre una imagen de prueba y su vecina de entrenamiento: {torch.cdist(x_pru[:200], x_ent).min(dim=1).values.median():.2f}')
+fig, ejes = plt.subplots(2, 8, figsize=(8, 2.3))
+for k in range(16):
+    ejes[k // 8, k % 8].imshow(nuevos[k].reshape(28, 28), cmap='gray_r', vmin=0, vmax=1)
+    ejes[k // 8, k % 8].axis('off')
+plt.suptitle('16 dígitos generados a partir de puntos al azar de N(0, I)')
+plt.show()</code></pre>
+<pre class="salida">distancia de cada dígito generado a la imagen de entrenamiento más parecida:
+[5.55 6.54 4.81 2.78 5.37 5.   4.86 5.06 5.12 3.64 5.01 5.63 5.58 3.58
+ 5.   4.13]
+para comparar, distancia típica entre una imagen de prueba y su vecina de entrenamiento: 4.75</pre>
+<figure class="salida-fig"><img src="../img/3-3-3-b7-1.png" alt="Gráfica que produce el bloque 7: Generar dígitos que no existen" width="880" height="253" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> las distancias de los dígitos generados van de 2.78 a 6.54, en la misma zona que la distancia típica de una imagen de prueba real a su vecina de entrenamiento (4.75). No son copias de ninguna imagen: son tan «nuevas» como un dígito real que la red no ha visto. En la figura, la mayoría parecen ochos, nueves o treses algo borrosos, y alguno es ambiguo; con solo 2 dimensiones latentes y 20 épocas, no cabe más detalle.</p>
+    </div>
+    <div class="bloque-py" data-bloque="8" data-titulo="Más o menos peso para la KL">
+      <p>Entrenamos dos VAE más, con $\beta = 0$ (sin KL) y $\beta = 5$ (mucha KL), y medimos en prueba la reconstrucción, la KL y hasta dónde llegan los códigos (el mayor valor absoluto de las medias).</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>resultados = {}
+for beta in [0.0, 1.0, 5.0]:
+    print(f'--- beta = {beta}')
+    torch.manual_seed(0)
+    modelo = vae if beta == 1.0 else VAE()
+    if beta != 1.0:
+        entrenar(modelo, beta=beta)
+    with torch.no_grad():
+        x_rec, m, lv = modelo(x_pru)
+        _, rec, kl = perdida_vae(x_rec, x_pru, m, lv)
+    resultados[beta] = m.numpy()
+    print(f'en prueba · reconstrucción {rec.item():.1f} · KL {kl.item():.2f} · extensión de los códigos {np.abs(m.numpy()).max():.1f}')
+
+fig, ejes = plt.subplots(1, 3, figsize=(11, 3.6))
+for eje, (beta, m) in zip(ejes, resultados.items()):
+    eje.scatter(m[:, 0], m[:, 1], c=y_pru, cmap='tab10', s=3)
+    eje.set_title(f'beta = {beta}')
+    eje.set_xlabel('$\\mu_1$'); eje.set_ylabel('$\\mu_2$')
+plt.show()</code></pre>
+<pre class="salida">--- beta = 0.0
+época  1 · reconstrucción  243.3 · KL 23.25
+época  5 · reconstrucción  172.5 · KL 42.18
+época 10 · reconstrucción  163.7 · KL 40.95
+época 20 · reconstrucción  156.5 · KL 40.55
+en prueba · reconstrucción 158.4 · KL 39.87 · extensión de los códigos 17.7
+--- beta = 1.0
+en prueba · reconstrucción 159.3 · KL 5.48 · extensión de los códigos 4.5
+--- beta = 5.0
+época  1 · reconstrucción  252.1 · KL 3.26
+época  5 · reconstrucción  174.3 · KL 2.33
+época 10 · reconstrucción  169.0 · KL 2.57
+época 20 · reconstrucción  164.8 · KL 2.86
+en prueba · reconstrucción 165.0 · KL 2.93 · extensión de los códigos 3.3</pre>
+<figure class="salida-fig"><img src="../img/3-3-3-b8-1.png" alt="Gráfica que produce el bloque 8: Más o menos peso para la KL" width="1210" height="396" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> con $\beta = 0$ la red reconstruye algo mejor (158.4) pero la KL es 39.87 y los códigos llegan hasta 17.7: sin el segundo término vuelve a comportarse como un autocodificador normal, con un mapa grande y alejado del origen (fíjate en las escalas de los ejes) del que no sabríamos muestrear. Con $\beta = 1$, KL 5.48 y códigos hasta 4.5. Con $\beta = 5$ la KL baja a 2.93 y los códigos se aprietan hasta 3.3, pero la reconstrucción empeora a 165.0 y en la figura los grupos del centro se solapan más: más orden, menos detalle.</p>
+    </div>
+    <div class="caja aplicacion"><div class="caja-titulo">Cambia esto y observa</div><ul>
+      <li>En el bloque 1, prueba <code>kl_normal(0, 2)</code>: sale 0.8069. Una nube demasiado ancha también se castiga, aunque esté centrada.</li>
+      <li>En el bloque 7, cambia <code>torch.randn(16, 2)</code> por <code>4 * torch.randn(16, 2)</code> para muestrear fuera de la normal estándar, y compara las imágenes con las de las esquinas de la rejilla del bloque 6.</li>
+      <li>En el bloque 3, usa <code>VAE(d_latente=16)</code> y entrena: no podrás dibujar el mapa, pero puedes generar con <code>torch.randn(16, 16)</code> en el bloque 7 y comparar la reconstrucción en prueba con la del bloque 8.</li>
+    </ul></div>
+  </section>
+
+  <section class="etapa" id="laboratorio" data-corto="Laboratorio"><h2>Laboratorio interactivo</h2>
+    <p>Este laboratorio usa las fórmulas de la clase, así que sus números coinciden con los del bloque 1. Las muestras del botón se sacan con <code>Num.rng</code> en el navegador y no son las de Python.</p>
+    <div class="lab" id="lab-kl">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 1</span><span class="lab-titulo">Una nube frente a la normal estándar</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-kl-lienzo"></div><div class="lab-panel" id="lab-kl-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> la curva gris es $\mathcal{N}(0, 1)$; la azul, la nube $\mathcal{N}(\mu, \sigma^2)$ de una imagen. Las lecturas dan la KL y sus dos partes.</p><ul>
+        <li>Pon $\mu = 1$, $\sigma = 1$: KL $= 0.5$, como en el bloque 1. Pon $\mu = 0$, $\sigma = 0.5$: KL $\approx 0.318$.</li>
+        <li>Lleva $\sigma$ hacia 0.05: la parte «anchura» se dispara. Es lo que impide que la nube se convierta en un punto.</li>
+        <li>Pulsa «Muestrear 20 códigos»: cada punto es $z = \mu + \sigma\varepsilon$ con un $\varepsilon$ nuevo. Cambia $\mu$ y $\sigma$ y verás que los puntos se mueven y se estiran con ellos, con los mismos $\varepsilon$: eso es la reparametrización.</li>
+      </ul></div>
+    </div>
+  </section>
+
+  <section class="etapa" id="ejemplos" data-corto="Ejemplos"><h2>Ejemplos resueltos</h2>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 1 <span class="nombre">Directo: de log_var a z</span></span></div>
+      <div class="enunciado"><p>El codificador da $\mu = 0.4$ y <code>log_var</code> $= -2$ para una imagen. Con $\varepsilon = 1.5$, ¿qué código se decodifica?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Desviación.</strong> $\sigma = e^{-2/2} = e^{-1} \approx 0.3679$.</p></div>
+        <div class="paso"><p><strong>Código.</strong> $z = 0.4 + 0.3679 \cdot 1.5 \approx 0.9518$. <span class="resultado">$z \approx 0.952$</span></p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 2 <span class="nombre">Aplicado: la KL de una nube 2D</span></span></div>
+      <div class="enunciado"><p>La nube de una imagen tiene $\boldsymbol{\mu} = (0, 1)$ y $\boldsymbol{\sigma} = (0.5, 1)$. ¿Cuánto vale su término KL?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> Se suma la fórmula de la ficha en cada dimensión.</p></div>
+        <div class="paso"><p>Dimensión 1: $\frac{1}{2}(0.25 + 0 - 1 - \ln 0.25) \approx 0.3181$. Dimensión 2: $\frac{1}{2}(1 + 1 - 1 - 0) = 0.5$.</p></div>
+        <div class="paso"><p>Suma: $0.8181$. Es el mismo número del bloque 1 para una nube de una dimensión con $\mu = 1$ y $\sigma = 0.5$. No es casualidad: la fórmula separa una parte que solo depende del centro, $\mu^2/2$, y otra que solo depende de la anchura. <span class="resultado">KL $\approx 0.818$</span></p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 3 <span class="nombre">Al límite: ¿y si la KL gana del todo?</span></span></div>
+      <div class="enunciado"><p>Pones $\beta = 1000$. ¿Qué crees que aprenderá el VAE? ¿Qué saldrá al generar?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> Con un peso enorme, lo más barato es hacer la KL casi 0: $\mu = 0$ y $\sigma = 1$ para <em>todas</em> las imágenes.</p></div>
+        <div class="paso"><p>Entonces todas las nubes son idénticas y el código no dice nada de la imagen. El decodificador solo puede aprender a dibujar «la imagen media», un borrón con forma de dígito promedio, para cualquier $\vb{z}$.</p></div>
+        <div class="paso"><p>La tendencia ya se ve en el bloque 8: al pasar de $\beta = 1$ a $\beta = 5$, la KL baja y la reconstrucción empeora. No lo hemos entrenado con $\beta = 1000$; es lo que indica el razonamiento. <span class="resultado">Un espacio latente perfectamente «ordenado» pero vacío de información</span></p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="etapa" id="errores" data-corto="Errores"><h2>Errores frecuentes y cómo depurarlos</h2>
+    <div class="bloque-py" data-bloque="9" data-titulo="Errores típicos">
+      <p>Dos tropiezos con la pérdida del VAE: una salida fuera de $[0, 1]$ en la entropía cruzada binaria, y confundir <code>log_var</code> con el logaritmo de la desviación.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>try:
+    nn.functional.binary_cross_entropy(torch.tensor([1.2]), torch.tensor([1.0]))   # salida fuera de [0, 1]
+except RuntimeError as error:
+    print('RuntimeError:', error)
+sigma_mal = torch.exp(torch.tensor([-3.0]))             # confundir log(sigma²) con log(sigma)
+print('si log_var = -3 se toma como log(sigma): sigma =', round(sigma_mal.item(), 4), '· debería ser', round(torch.exp(0.5 * torch.tensor([-3.0])).item(), 4))</code></pre>
+<pre class="salida">RuntimeError: all elements of input should be between 0 and 1
+si log_var = -3 se toma como log(sigma): sigma = 0.0498 · debería ser 0.2231</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> <code>binary_cross_entropy</code> exige probabilidades entre 0 y 1, por eso el decodificador termina con una sigmoide. Si se interpreta <code>log_var</code> $= -3$ como $\ln\sigma$, sale $\sigma = 0.0498$ en lugar de $0.2231$: las nubes serían más de cuatro veces más estrechas de lo que la KL cree.</p>
+    </div>
+    <div class="tabla-scroll"><table class="tabla-datos tabla-errores"><thead><tr><th>Síntoma</th><th>Causa probable</th><th>Cómo comprobarlo</th><th>Arreglo</th></tr></thead><tbody>
+      <tr><td><code>RuntimeError: all elements of input should be between 0 and 1</code></td><td>El decodificador no acaba en sigmoide</td><td><code>print(x_rec.min(), x_rec.max())</code></td><td>Añade <code>nn.Sigmoid()</code> al final</td></tr>
+      <tr><td>La KL baja casi a 0 y todas las reconstrucciones son el mismo borrón</td><td>El término KL pesa demasiado (por ejemplo, reconstrucción promediada por píxel en vez de sumada)</td><td>Compara el tamaño de los dos términos al empezar</td><td>Suma sobre píxeles o baja $\beta$</td></tr>
+      <tr><td>La KL crece sin parar y las muestras al azar son manchas</td><td>Falta el término KL o $\beta = 0$</td><td>Imprime la KL por separado</td><td>Revisa que <code>beta * kl</code> se sume a la pérdida</td></tr>
+      <tr><td>Los parámetros de <code>media</code> y <code>log_var</code> no cambian al entrenar</td><td>El código se muestrea sin reparametrización y el gradiente no llega</td><td><code>print(vae.media.weight.grad)</code> tras <code>backward()</code></td><td><code>z = mu + torch.exp(0.5 * log_var) * torch.randn_like(mu)</code></td></tr>
+      <tr><td>Aparecen <code>nan</code> en la pérdida</td><td><code>torch.exp(log_var)</code> desborda si <code>log_var</code> se hace enorme</td><td><code>print(log_var.max())</code></td><td>Baja la tasa de aprendizaje o recorta <code>log_var</code></td></tr>
+    </tbody></table></div>
+  </section>
+
+  <section class="etapa" id="ejercicios" data-corto="Ejercicios"><h2>Ejercicios</h2>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 1</span><span class="nivel nivel-1">básico</span></div>
+      <p>Con $\mu = 2$, $\sigma = 0.5$ y $\varepsilon = -1$, ¿cuánto vale $z$?</p>
+      <details class="pista"><summary>Pista</summary><div><p>$z = \mu + \sigma\varepsilon$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="1.5" data-tol="0.001" data-etiqueta="$z=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$2 + 0.5 \cdot (-1) = 1.5$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 2</span><span class="nivel nivel-1">básico</span></div>
+      <p>Calcula la KL de $\mathcal{N}(0.5, 1)$ frente a $\mathcal{N}(0, 1)$.</p>
+      <details class="pista"><summary>Pista</summary><div><p>Con $\sigma = 1$, $\sigma^2 - 1 - \ln\sigma^2 = 0$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="0.125" data-tol="0.001" data-etiqueta="KL $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$\frac{1}{2} \cdot 0.25 = 0.125$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 3</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Si <code>log_var</code> $= 1$, ¿cuánto vale $\sigma$?</p>
+      <details class="pista"><summary>Pista</summary><div><p>$\sigma = e^{\frac{1}{2}\log\sigma^2}$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="exp(0.5)" data-tol="0.002" data-etiqueta="$\sigma=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$e^{0.5} \approx 1.6487$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 4</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Calcula la KL de $\mathcal{N}(0, 0.1^2)$ frente a $\mathcal{N}(0, 1)$: una nube centrada pero muy estrecha.</p>
+      <details class="pista"><summary>Pista</summary><div><p>$\sigma^2 = 0.01$ y $\ln 0.01 \approx -4.605$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="1.8076" data-tol="0.002" data-etiqueta="KL $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$\frac{1}{2}(0.01 + 0 - 1 + 4.605) \approx 1.8076$. Compárala con la del bloque 1 para $\mu = 2$, $\sigma = 0.1$ (3.8076): la diferencia, 2, es justo $\frac{1}{2}\mu^2$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 5</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Completa la línea de la reparametrización del VAE, con <code>mu</code> y <code>log_var</code> ya calculados: <code>z = mu + torch.exp(___ * log_var) * torch.randn_like(mu)</code>. ¿Qué número va en el hueco?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Hay que pasar de $\log\sigma^2$ a $\sigma$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="0.5" data-tol="0.001" data-etiqueta="hueco $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$0.5$: $e^{0.5\log\sigma^2} = e^{\log\sigma} = \sigma$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 6</span><span class="nivel nivel-3">avanzado</span></div>
+      <p>Para $\mathcal{N}(0, \sigma^2)$ frente a $\mathcal{N}(0, 1)$, la KL es $\frac{1}{2}(\sigma^2 - 1 - \ln\sigma^2)$. ¿Para qué valor de $\sigma \gt 0$ es mínima?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Llama $s = \sigma^2$ y deriva $s - 1 - \ln s$ respecto a $s$: $1 - 1/s$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="1" data-tol="0.001" data-etiqueta="$\sigma=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$1 - 1/s = 0$ da $s = 1$, es decir, $\sigma = 1$, donde la KL vale 0. Cualquier otra anchura, mayor o menor, se castiga.</p></div></details>
+    </div>
+  </section>
+
+  <section class="etapa" id="evaluacion" data-corto="Cuestionario"><h2>Cuestionario</h2>
+    <p>Con un 70 % la clase queda aprobada.</p>
+    <div class="quiz" data-quiz="ia-3.3.3"></div>
+  </section>
+
+  <section id="resumen"><h2>Resumen y siguiente paso</h2>
+    <ul>
+      <li>El VAE codifica cada dato como una nube normal, con media $\boldsymbol{\mu}$ y varianza $\boldsymbol{\sigma}^2$ (la red da $\log\sigma^2$).</li>
+      <li>La reparametrización $\vb{z} = \boldsymbol{\mu} + \boldsymbol{\sigma}\odot\boldsymbol{\varepsilon}$ saca el azar del camino y deja pasar el gradiente.</li>
+      <li>La pérdida tiene dos partes: reconstruir bien y la divergencia KL de cada nube frente a $\mathcal{N}(0, 1)$.</li>
+      <li>La KL ordena el espacio latente alrededor del origen y tapa los huecos; $\beta$ regula el equilibrio con la reconstrucción.</li>
+      <li>Para generar, se muestrea de $\mathcal{N}(\vb{0}, \vb{I})$ y se decodifica.</li>
+    </ul>
+    <div class="caja definicion"><div class="caja-titulo">Chuleta</div>
+      <p>$\vb{z} = \boldsymbol{\mu} + \boldsymbol{\sigma}\odot\boldsymbol{\varepsilon}$ · $D_{KL} = \frac{1}{2}\sum_j(\sigma_j^2 + \mu_j^2 - 1 - \ln\sigma_j^2)$ · $L = \text{rec} + \beta\,D_{KL}$</p>
+      <p><code>z = mu + torch.exp(0.5 * log_var) * torch.randn_like(mu)</code><br>
+      <code>kl = 0.5 * (torch.exp(log_var) + mu ** 2 - 1 - log_var).sum() / len(x)</code><br>
+      <code>nuevos = vae.decodificador(torch.randn(16, d_latente))</code></p></div>
+    <p><strong>Volvemos al problema inicial:</strong> el VAE de 2 dimensiones generó 16 dígitos a partir de puntos al azar de la normal estándar; ninguno es copia de una imagen de entrenamiento (sus distancias a la más parecida, de 2.78 a 6.54, son como las de imágenes reales nuevas, 4.75). Su rejilla latente cambia de un dígito a otro de forma suave, con una sola franja de trazos tenues entre los unos y el resto. El precio es una reconstrucción algo peor que sin KL (159.3 frente a 158.4).</p>
+    <p><strong>Qué viene después:</strong> en <a href="3-3-4.html">ia-3.3.4</a> verás otra forma de aprender buenas representaciones sin etiquetas, el aprendizaje contrastivo, y cómo usarlas para buscar imágenes parecidas. Los autocodificadores volverán en <a href="3-4-4.html">ia-3.4.4</a>, donde los modelos de difusión trabajan dentro de un espacio latente comprimido.</p>
+  </section>
+
+  <section id="fuentes"><h2>Fuentes</h2>
+    <ul class="referencias">
+      <li><a href="https://en.wikipedia.org/wiki/Variational_autoencoder" target="_blank" rel="noopener">Wikipedia (en inglés): Variational autoencoder</a> — autores y año, codificador que da media y varianza, muestreo no diferenciable y truco de la reparametrización, ELBO, KL en forma cerrada frente a la normal estándar.</li>
+      <li><a href="https://arxiv.org/abs/1312.6114" target="_blank" rel="noopener">Kingma y Welling: Auto-Encoding Variational Bayes (arXiv:1312.6114)</a> — fecha del artículo y papel de la reparametrización de la cota inferior.</li>
+      <li><a href="https://es.wikipedia.org/wiki/Divergencia_de_Kullback-Leibler" target="_blank" rel="noopener">Wikipedia: Divergencia de Kullback-Leibler</a> — definición, no negatividad, asimetría y autores (1951).</li>
+      <li><a href="https://en.wikipedia.org/wiki/Kullback%E2%80%93Leibler_divergence" target="_blank" rel="noopener">Wikipedia (en inglés): Kullback–Leibler divergence</a> — fórmula de la KL entre normales y su caso frente a $\mathcal{N}(0, I)$.</li>
+      <li><a href="https://docs.pytorch.org/docs/2.15/generated/torch.randn_like.html" target="_blank" rel="noopener">Documentación de PyTorch: torch.randn_like</a> — muestras de una normal de media 0 y varianza 1 con la forma de otro tensor.</li>
+    </ul>
+  </section>
+</article>
+</main>
+<script>
+Curso.alCargar(function () {
+  'use strict';
+
+  (function () { // figura: puntos frente a nubes
+    const r = Num.rng(4), pts = [];
+    for (let i = 0; i < 9; i++) pts.push([r.uniform(-2.2, 2.2), r.uniform(-2.2, 2.2)]);
+    const cont = document.getElementById('fig-nubes');
+    const a = document.createElement('div'), b = document.createElement('div');
+    cont.className = 'fig-grid dos'; cont.appendChild(a); cont.appendChild(b);
+    const pa = new Viz.Plot2D(a, { xmin: -3, xmax: 3, ymin: -3, ymax: 3, height: 240, equal: true, title: 'autocodificador: puntos' });
+    const pb = new Viz.Plot2D(b, { xmin: -3, xmax: 3, ymin: -3, ymax: 3, height: 240, equal: true, title: 'VAE: nubes' });
+    pa.draw = function (q) { pts.forEach(function (p, i) { q.point(p[0] * 1.25, p[1] * 1.25, { r: 4, color: i % 8 }); }); };
+    pb.draw = function (q) {
+      q.circle(0, 0, 2, { color: 'gris', dash: [5, 4], width: 1.5 });
+      pts.forEach(function (p, i) { q.circle(p[0] * 0.7, p[1] * 0.7, 0.55, { color: i % 8, fill: i % 8, fillAlpha: 0.25, width: 1 }); q.point(p[0] * 0.7, p[1] * 0.7, { r: 3, color: i % 8 }); });
+    };
+  })();
+
+  (function () { // Lab 1: KL y reparametrización
+    let mu = 1, sigma = 0.5, eps = [];
+    const p = new Viz.Plot2D('#lab-kl-lienzo', { xmin: -4, xmax: 4, ymin: -0.25, ymax: 2.2, height: 320, xlabel: 'z', ylabel: 'densidad' });
+    const panel = Viz.panel('#lab-kl-panel');
+    panel.slider({ label: '$\\mu$', min: -3, max: 3, step: 0.05, value: mu, onInput: function (v) { mu = v; pintar(); } });
+    panel.slider({ label: '$\\sigma$', min: 0.05, max: 2.5, step: 0.05, value: sigma, onInput: function (v) { sigma = v; pintar(); } });
+    let semilla = 1;
+    panel.buttons([{ label: 'Muestrear 20 códigos', primary: true, onClick: function () { const r = Num.rng(semilla++); eps = []; for (let i = 0; i < 20; i++) eps.push(r.gauss()); pintar(); } }]);
+    const lec = panel.readouts([['kl', 'KL total'], ['c', 'Parte del centro: $\\mu^2/2$'], ['a', 'Parte de la anchura: $(\\sigma^2 - 1 - \\ln\\sigma^2)/2$'], ['z', 'Media de los $z$ muestreados']]);
+    function densidad(x, m, s) { return Math.exp(-0.5 * ((x - m) / s) ** 2) / (s * Math.sqrt(2 * Math.PI)); }
+    function pintar() {
+      const c = mu * mu / 2, an = (sigma * sigma - 1 - Math.log(sigma * sigma)) / 2;
+      lec.set('kl', Curso.fmt(c + an, 4)); lec.set('c', Curso.fmt(c, 4)); lec.set('a', Curso.fmt(an, 4));
+      lec.set('z', eps.length ? Curso.fmt(mu + sigma * Num.mean(eps), 3) : '—');
+      p.redraw();
+    }
+    p.draw = function (q) {
+      q.fn(function (x) { return densidad(x, 0, 1); }, { color: 'gris', width: 2, samples: 300 });
+      q.fn(function (x) { return Math.min(densidad(x, mu, sigma), 2.2); }, { color: 'azul', width: 2.5, samples: 600 });
+      eps.forEach(function (e) { q.point(mu + sigma * e, -0.12, { r: 4, color: 'naranja' }); });
+      q.legend([{ label: 'N(0, 1)', color: 'gris' }, { label: 'N(μ, σ²)', color: 'azul' }, { label: 'z = μ + σε', color: 'naranja', punto: true }]);
+    };
+    pintar();
+  })();
+});
+</script>
+</body>
+</html>

@@ -1,0 +1,502 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ia-2.2.2 Retropropagación a mano en una red pequeña · Redes neuronales e IA</title>
+<link rel="stylesheet" href="../../assets/css/curso.css">
+<script src="../../assets/js/cursos/ia-data.js"></script>
+<script src="../../assets/js/core.js"></script>
+<script src="../../assets/js/num.js"></script>
+<script src="../../assets/js/viz.js"></script>
+<script src="../../assets/js/quiz.js"></script>
+<script src="../../assets/quiz/ia/2-2-2.js"></script>
+</head>
+<body data-id="ia-2.2.2" data-root="../..">
+<main class="contenido">
+<article class="ancho leccion">
+  <header class="leccion-cabecera">
+    <h1>Retropropagación a mano en una red pequeña</h1>
+    <p class="subtitulo">En una frase: el algoritmo con el que aprenden casi todas las redes neuronales, hecho con lápiz y papel en una red de cinco neuronas, con cada número a la vista.</p>
+    <div class="chips"><span class="chip">⏱ 3 h</span><span class="chip">Nivel: medio</span><span class="chip">Necesitas: <a href="2-2-1.html">ia-2.2.1</a> (grafo de cálculo y pasada hacia atrás), <a href="2-1-4.html">ia-2.1.4</a> (propagación hacia delante), <a href="../fase1/1-1-2.html">ia-1.1.2</a> (descenso de gradiente)</span></div>
+  </header>
+  <section class="objetivos"><h2>Al terminar sabrás</h2><ul>
+    <li>Ejecutar los cuatro pasos de un entrenamiento: hacia delante, pérdida, hacia atrás y actualización.</li>
+    <li>Calcular el error $\delta$ de cada neurona a partir del error de la capa siguiente.</li>
+    <li>Obtener el gradiente de cada peso como «error de la neurona por la entrada que le llegó».</li>
+    <li>Comprobar con números que los gradientes son correctos y que la pérdida baja tras un paso.</li>
+    <li>Programar todo con NumPy y una función de comprobación numérica de gradientes.</li>
+  </ul></section>
+
+  <section class="etapa" id="para-que" data-corto="¿Para qué?"><h2>¿Para qué sirve?</h2>
+    <p>En <a href="2-1-4.html">ia-2.1.4</a> calculaste la salida de una red con pesos dados. Pero una red recién creada tiene pesos al azar y se equivoca. Aprender es <strong>cambiar los pesos para que se equivoque menos</strong>, y el descenso de gradiente de <a href="../fase1/1-1-2.html">ia-1.1.2</a> dice cómo: mueve cada peso un poco en contra de su gradiente. Lo que falta es calcular ese gradiente para los pesos de una red con varias capas.</p>
+    <p>Este es el problema de la clase, con números concretos: una red diminuta, con dos entradas, dos neuronas ocultas y una de salida (una red <strong>2-2-1</strong>), recibe la entrada $(0.5,\ 1)$ y debería responder $1$. Con sus pesos actuales responde $0.5256$. <strong>¿Cuánto hay que cambiar cada uno de sus nueve números (seis pesos y tres sesgos) para que la respuesta se acerque a 1?</strong> Al final de la clase habrás calculado los nueve gradientes a mano, habrás dado un paso y verás que el error baja de $0.2250$ a $0.1471$.</p>
+  </section>
+
+  <section class="etapa" id="idea" data-corto="La idea"><h2>La idea, sin fórmulas</h2>
+    <p>Imagina una cadena de montaje con dos turnos de operarios. Al final, un inspector mide el producto y dice «te has quedado corto en 0.47». ¿De quién es la culpa? El inspector reparte la culpa hacia atrás: cada operario del último turno recibe una parte, según cuánto influyó en el resultado. Cada uno de ellos, a su vez, reparte su parte entre los operarios del turno anterior que le pasaron piezas, de nuevo según cuánto influyeron. Así, en un solo recorrido de atrás hacia delante, cada operario sabe cuánta culpa tiene y en qué sentido debe corregirse.</p>
+    <p>La <strong>retropropagación</strong> es exactamente eso, con números: el error de la salida se reparte hacia atrás, capa a capa, y cada peso recibe su gradiente. Es la pasada hacia atrás de <a href="2-2-1.html">ia-2.2.1</a> aplicada al grafo de una red.</p>
+
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Retropropagación</span></div>
+      <p><strong>Qué es:</strong> el método para calcular el gradiente de la pérdida respecto a todos los pesos de una red, recorriéndola de la salida a la entrada con la regla de la cadena. <strong>Ejemplo:</strong> en la red 2-2-1 de esta clase da los nueve gradientes en una pasada. <strong>Por qué importa aquí:</strong> sin ella no se podría entrenar ninguna red con capas ocultas. En sentido estricto, la palabra nombra solo el cálculo del gradiente; mover los pesos es trabajo del descenso de gradiente.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Error de una neurona ($\delta$)</span></div>
+      <p><strong>Qué es:</strong> cuánto cambiaría la pérdida si la suma $z$ de esa neurona (la que se calcula antes de la activación) subiera un poquito. Se escribe con la letra griega delta, $\delta$. <strong>Ejemplo:</strong> si $\delta = -0.24$, subir $z$ en 0.01 bajaría la pérdida en unas 0.0024. <strong>Por qué importa aquí:</strong> con el $\delta$ de cada neurona, todos los gradientes salen con una sola multiplicación.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Comprobación de gradientes</span></div>
+      <p><strong>Qué es:</strong> calcular los mismos gradientes con diferencias finitas (mover cada peso un poco hacia arriba y hacia abajo) y compararlos con los de la retropropagación. <strong>Ejemplo:</strong> si la retropropagación dice $-0.0146$ y la numérica dice $-0.0146$, bien; si dice $-0.0293$, hay un error. <strong>Por qué importa aquí:</strong> un error en la retropropagación no da ningún mensaje de Python; la red simplemente aprende mal. Esta comprobación es la red de seguridad.</p></div>
+
+    <figure class="figura"><div id="fig-red"></div><figcaption>La red 2-2-1 de la clase. Arriba de cada neurona, su activación hacia delante; abajo, en rojo, su error $\delta$ hacia atrás. Encima de cada flecha, su peso.</figcaption></figure>
+
+    <p><strong>Un ejemplo diminuto hecho a mano, sin capas ocultas.</strong> Una sola neurona con sigmoide recibe $x = 1$, tiene peso $w = 0$ y sesgo $0$, y debería responder $1$. Hacia delante: $z = 0$ y $\hat y = \sigma(0) = 0.5$; pérdida $(0.5 - 1)^2 = 0.25$. Hacia atrás: la pérdida cambia $2(\hat y - y) = -1$ por unidad de $\hat y$; la sigmoide multiplica por $\hat y(1 - \hat y) = 0.25$, así que $\delta = -0.25$. El gradiente del peso es $\delta$ por la entrada que le llega: $-0.25 \cdot 1 = -0.25$. Con tasa 1, el peso pasa a $0 - 1 \cdot (-0.25) = 0.25$, la salida sube a $\sigma(0.25) \approx 0.562$ y la pérdida baja. La red de la clase es lo mismo, con una capa más en medio.</p>
+  </section>
+
+  <section class="etapa" id="paso-a-paso" data-corto="Paso a paso"><h2>Paso a paso</h2>
+    <h3 id="s31">3.1 El plan en cuatro pasos y la red</h3>
+    <p><strong>La pregunta:</strong> ¿qué se hace en cada paso de entrenamiento? Siempre lo mismo: (1) <strong>hacia delante</strong>, calcular la salida; (2) <strong>pérdida</strong>, medir el error; (3) <strong>hacia atrás</strong>, calcular los gradientes; (4) <strong>actualizar</strong>, mover cada peso en contra de su gradiente.</p>
+    <p>Nuestra red tiene entrada $\vb x = (x_1, x_2) = (0.5,\ 1)$ y respuesta correcta $y = 1$. La capa oculta tiene la matriz de pesos $W_1$, cuya fila $j$ son los pesos que llegan a la neurona oculta $j$, y los sesgos $\vb b_1$:</p>
+    <p>$$W_1 = \begin{pmatrix} 0.2 & -0.4 \\ 0.3 & 0.1 \end{pmatrix},\quad \vb b_1 = (0.1,\ -0.1),\quad \vb w_2 = (0.5,\ -0.6),\quad b_2 = 0.2.$$</p>
+    <p>Las dos capas usan la sigmoide $\sigma$ (<a href="../fase1/1-2-1.html">ia-1.2.1</a>) como activación. Como pérdida usamos el error al cuadrado de un solo ejemplo, $L = (\hat y - y)^2$ (<a href="../fase1/1-1-1.html">ia-1.1.1</a>). Es la más sencilla de derivar a mano; en <a href="../fase1/1-2-2.html">ia-1.2.2</a> viste que con la sigmoide la entropía cruzada aprende mejor, y la usaremos en <a href="2-2-4.html">ia-2.2.4</a>.</p>
+    <p><strong>Cálculo a mano (paso 1 y 2).</strong> Sumas ocultas: $z_{1,1} = 0.2 \cdot 0.5 + (-0.4)\cdot 1 + 0.1 = -0.2$ y $z_{1,2} = 0.3 \cdot 0.5 + 0.1 \cdot 1 - 0.1 = 0.15$. Activaciones: $h_1 = \sigma(-0.2) = 0.4502$ y $h_2 = \sigma(0.15) = 0.5374$. Salida: $z_2 = 0.5 \cdot 0.4502 - 0.6 \cdot 0.5374 + 0.2 = 0.1026$ y $\hat y = \sigma(0.1026) = 0.5256$. Pérdida: $(0.5256 - 1)^2 = 0.2250$. (Estos números, con cuatro decimales, los confirma el bloque 2.)</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿cuántos números ajustables tiene esta red?</summary><div><p>$W_1$ tiene 4, $\vb b_1$ tiene 2, $\vb w_2$ tiene 2 y $b_2$ es 1: en total 9.</p></div></details>
+
+    <h3 id="s32">3.2 El error de la neurona de salida</h3>
+    <p><strong>La pregunta:</strong> ¿cuánto cambia la pérdida si la suma $z_2$ de la salida sube un poco? Es la cadena de dos nodos, el cuadrado y la sigmoide:</p>
+    <p>$$\delta_2 = \frac{\partial L}{\partial z_2} = \underbrace{2(\hat y - y)}_{\text{cuadrado}}\cdot\underbrace{\hat y\,(1-\hat y)}_{\text{sigmoide}}.$$</p>
+    <p><strong>Cálculo a mano.</strong> $2(0.5256 - 1) = -0.9487$ y $0.5256 \cdot 0.4744 = 0.2494$, así que $\delta_2 = -0.9487 \cdot 0.2494 = -0.2366$. El signo negativo dice que subir $z_2$ bajaría la pérdida: la red se ha quedado corta.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: si la red hubiera respondido exactamente $\hat y = 1$, ¿cuánto valdría $\delta_2$?</summary><div><p>0, porque $\hat y - y = 0$. Sin error no hay nada que corregir.</p></div></details>
+
+    <h3 id="s33">3.3 El gradiente de cada peso: error por entrada</h3>
+    <p><strong>La pregunta:</strong> conocido $\delta_2$, ¿cuál es el gradiente de los pesos $w_{2,1}$, $w_{2,2}$ y del sesgo $b_2$? La suma de la salida es $z_2 = w_{2,1} h_1 + w_{2,2} h_2 + b_2$: un nodo suma de varios productos. Por <a href="2-2-1.html">ia-2.2.1</a>, el producto «cruza»: la derivada de $z_2$ respecto a $w_{2,1}$ es $h_1$, la entrada que le llegó a ese peso. Y la suma reparte: la derivada respecto a $b_2$ es 1. Por tanto:</p>
+    <p>$$\frac{\partial L}{\partial w_{2,j}} = \delta_2\, h_j, \qquad \frac{\partial L}{\partial b_2} = \delta_2.$$</p>
+    <p><strong>Cálculo a mano.</strong> $\partial L/\partial w_{2,1} = -0.2366 \cdot 0.4502 = -0.1065$; $\partial L/\partial w_{2,2} = -0.2366 \cdot 0.5374 = -0.1271$; $\partial L/\partial b_2 = -0.2366$.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: si una neurona oculta tuviera activación $h_j = 0$, ¿qué gradiente recibiría el peso que la une con la salida?</summary><div><p>Cero: error por entrada, y la entrada es 0. Ese peso no influyó en la salida, así que no se corrige.</p></div></details>
+
+    <h3 id="s34">3.4 El error de la capa oculta, a partir del de la salida</h3>
+    <p><strong>La pregunta:</strong> ¿cuánto culpa tiene cada neurona oculta? La activación $h_j$ entra en $z_2$ multiplicada por el peso $w_{2,j}$, así que el error le llega multiplicado por ese peso: $\partial L/\partial h_j = \delta_2\, w_{2,j}$. Después atraviesa la sigmoide de la neurona oculta, que multiplica por $h_j(1-h_j)$:</p>
+    <p>$$\delta_{1,j} = \delta_2\, w_{2,j}\; h_j(1-h_j).$$</p>
+    <p>Si la capa siguiente tuviera varias neuronas, $h_j$ entraría en todas, y por la regla de los usos de <a href="2-2-1.html">ia-2.2.1</a> se sumarían sus contribuciones: $\partial L/\partial h_j = \sum_k \delta_k\, w_{k,j}$. Esto es lo que da nombre al método: el error se <em>propaga hacia atrás</em> por los mismos pesos por los que la señal fue hacia delante.</p>
+    <p><strong>Cálculo a mano.</strong> $\partial L/\partial h_1 = -0.2366 \cdot 0.5 = -0.1183$ y $\partial L/\partial h_2 = -0.2366 \cdot (-0.6) = 0.1419$. Derivadas de las sigmoides: $0.4502 \cdot 0.5498 = 0.2475$ y $0.5374 \cdot 0.4626 = 0.2486$. Errores: $\delta_{1,1} = -0.1183 \cdot 0.2475 = -0.0293$ y $\delta_{1,2} = 0.1419 \cdot 0.2486 = 0.0353$. Y con la regla «error por entrada», los gradientes de $W_1$ son:</p>
+    <p>$$\frac{\partial L}{\partial W_1} = \begin{pmatrix} \delta_{1,1} x_1 & \delta_{1,1} x_2 \\ \delta_{1,2} x_1 & \delta_{1,2} x_2\end{pmatrix} = \begin{pmatrix} -0.0146 & -0.0293 \\ 0.0176 & 0.0353\end{pmatrix}, \qquad \frac{\partial L}{\partial \vb b_1} = (-0.0293,\ 0.0353).$$</p>
+    <p>La neurona oculta 2 tiene error positivo aunque la red se quedó corta: su peso de salida es negativo ($-0.6$), así que, para subir $\hat y$, a ella le conviene <em>bajar</em>.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Retropropagación</span></div>
+      <div class="ff-formula">$$\delta^{(\text{sal})} = \frac{\partial L}{\partial \hat y}\,\sigma'(z^{(\text{sal})}), \qquad \delta^{(l)}_j = \Bigl(\sum_k \delta^{(l+1)}_k\, w^{(l+1)}_{k,j}\Bigr)\,\sigma'\bigl(z^{(l)}_j\bigr), \qquad \frac{\partial L}{\partial w^{(l)}_{j,i}} = \delta^{(l)}_j\, a^{(l-1)}_i, \qquad \frac{\partial L}{\partial b^{(l)}_j} = \delta^{(l)}_j$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>Las cuatro reglas que dan el gradiente de la pérdida respecto a todos los pesos y sesgos de una red: el error de la salida, el error de cada capa a partir de la siguiente, y los gradientes como «error de la neurona por la entrada que le llegó».</dd>
+        <dt>Cada símbolo</dt><dd>$L$ es la pérdida; $\hat y$, la salida de la red. $l$ numera las capas; $(l+1)$ es la capa siguiente. $z^{(l)}_j$ es la suma de la neurona $j$ de la capa $l$, y $\sigma'(z)$ la derivada de su activación (para la sigmoide, $\sigma(z)(1-\sigma(z))$). $\delta^{(l)}_j = \partial L/\partial z^{(l)}_j$ es el error de esa neurona. $w^{(l)}_{j,i}$ es el peso que va de la neurona $i$ de la capa anterior a la neurona $j$ de la capa $l$. $a^{(l-1)}_i$ es la activación que envió la neurona $i$ (en la primera capa, la entrada $x_i$). $b^{(l)}_j$ es el sesgo de la neurona $j$. $\sum_k$ recorre las neuronas de la capa siguiente.</dd>
+        <dt>Cómo trabaja</dt><dd>En nuestra red: $\delta_2 = -0.9487 \cdot 0.2494 = -0.2366$; $\delta_{1,1} = (-0.2366 \cdot 0.5) \cdot 0.2475 = -0.0293$; $\partial L/\partial w_{1,1,2} = \delta_{1,1}\cdot x_2 = -0.0293 \cdot 1 = -0.0293$. Casos extremos: si una neurona está saturada ($\sigma'(z) \approx 0$) su $\delta$ es casi 0 y sus pesos apenas aprenden; si una entrada vale 0, los pesos que salen de ella reciben gradiente 0.</dd>
+        <dt>En Python</dt><dd><code>delta2 = 2*(yhat - y) * yhat*(1 - yhat)</code> · <code>delta1 = delta2 * W2 * h*(1 - h)</code> · <code>gW1 = np.outer(delta1, x)</code> · <code>gW2 = delta2 * h</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para calcular a mano los nueve gradientes de la red 2-2-1 y, en Python, para entrenarla.</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Propagación_hacia_atrás" target="_blank" rel="noopener">Propagación hacia atrás en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <details class="pista"><summary>Comprueba que lo has entendido: si $w_{2,1}$ fuera 0, ¿cuánto valdría $\delta_{1,1}$?</summary><div><p>0: la neurona oculta 1 no influiría en la salida, así que no le llega culpa. Sus pesos de entrada no se moverían en este paso.</p></div></details>
+
+    <h3 id="s35">3.5 Actualizar y comprobar que la pérdida baja</h3>
+    <p><strong>La pregunta:</strong> con los gradientes, ¿cómo se aprende? Con el paso de descenso de gradiente de <a href="../fase1/1-1-2.html">ia-1.1.2</a>: cada peso se mueve $w \leftarrow w - \eta\, \partial L/\partial w$, donde $\eta$ (eta) es la tasa de aprendizaje. Usamos $\eta = 1$.</p>
+    <p><strong>Cálculo a mano.</strong> $w_{2,1}$ pasa de $0.5$ a $0.5 - 1 \cdot (-0.1065) = 0.6065$; $b_2$ pasa de $0.2$ a $0.4366$; $W_{1}[1,2]$ pasa de $-0.4$ a $-0.4 + 0.0293 = -0.3707$. Con los nueve números nuevos, la pérdida pasa de $0.2250$ a $0.1471$ (bloque 5). Ha bajado: el paso ha ido en la buena dirección.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿por qué sube $w_{2,1}$ si su gradiente es negativo?</summary><div><p>Porque se resta el gradiente: $-\eta \cdot (-0.1065) = +0.1065$. Un gradiente negativo significa que subir el peso baja la pérdida.</p></div></details>
+
+    <h3 id="s36">3.6 La comprobación de gradientes</h3>
+    <p><strong>La pregunta:</strong> ¿cómo sé que no me he equivocado en ninguna derivada? Calculando cada gradiente también con la diferencia centrada de <a href="2-2-1.html">ia-2.2.1</a> y comparando. Para que la comparación no dependa del tamaño de los números, se usa el error relativo.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Error relativo de la comprobación de gradientes</span></div>
+      <div class="ff-formula">$$\text{error relativo} = \frac{\lvert g_{\text{retro}} - g_{\text{num}}\rvert}{\max\bigl(\lvert g_{\text{retro}}\rvert,\ \lvert g_{\text{num}}\rvert\bigr)}, \qquad g_{\text{num}} = \frac{L(w + h) - L(w - h)}{2h}$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>Una medida de cuánto se parecen el gradiente de la retropropagación y el numérico, como fracción del mayor de los dos.</dd>
+        <dt>Cada símbolo</dt><dd>$g_{\text{retro}}$ es el gradiente que da la retropropagación; $g_{\text{num}}$, el numérico. $L(w \pm h)$ es la pérdida con un solo peso movido $\pm h$ y los demás quietos. $h$ es un número pequeño, del orden de $10^{-5}$. $\lvert\cdot\rvert$ es el valor absoluto y $\max$ toma el mayor de los dos.</dd>
+        <dt>Cómo trabaja</dt><dd>Si los gradientes son $0.0300$ y $0.0303$, el error relativo es $0.0003/0.0303 \approx 0.0099$, casi un 1 %: sospechoso. Como orientación, los apuntes CS231n de Stanford consideran bueno un error de $10^{-7}$ o menos y probablemente erróneo uno mayor que $10^{-2}$. Si ambos gradientes son 0, la comprobación se da por buena. En el código tomamos el máximo sobre todos los pesos de una matriz.</dd>
+        <dt>En Python</dt><dd><code>np.abs(num - g).max() / max(np.abs(num).max(), np.abs(g).max())</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para confirmar los nueve gradientes de la red y para ver cómo detecta un error introducido a propósito.</dd>
+        <dt>Saber más</dt><dd><a href="https://en.wikipedia.org/wiki/Finite_difference" target="_blank" rel="noopener">Finite difference en Wikipedia (en inglés)</a></dd>
+      </dl>
+    </div>
+    
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿cuántas pasadas hacia delante necesita la comprobación numérica de nuestra red?</summary><div><p>Dos por cada uno de los 9 números ajustables: 18.</p></div></details>
+  </section>
+
+  <section class="etapa" id="python" data-corto="Python"><h2>Hazlo en Python</h2>
+    <p>El código completo de la clase está en <a href="../codigo/2-2-2.py" download>2-2-2.py</a>. Todo con NumPy y escrito para que cada línea corresponda a una del cálculo a mano. Usamos <code>np.set_printoptions(precision=4)</code> para que NumPy imprima cuatro decimales, y <code>np.outer(u, v)</code>, que construye la matriz de todos los productos <code>u[j] * v[i]</code>.</p>
+    <div class="bloque-py" data-bloque="1" data-titulo="La red 2-2-1 y sus números">
+      <p>Escribimos la entrada, la respuesta correcta y los nueve números de la red. Cada fila de <code>W1</code> son los pesos que llegan a una neurona oculta.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import numpy as np
+np.set_printoptions(precision=4, suppress=True)
+
+def sigmoide(z):
+    return 1 / (1 + np.exp(-z))
+
+x = np.array([0.5, 1.0])             # entrada, forma: (2,)
+y = 1.0                              # respuesta correcta
+W1 = np.array([[0.2, -0.4],          # pesos de la capa oculta, forma: (2, 2)
+               [0.3,  0.1]])         # fila j = pesos que llegan a la neurona oculta j
+b1 = np.array([0.1, -0.1])           # sesgos ocultos, forma: (2,)
+W2 = np.array([0.5, -0.6])           # pesos de la neurona de salida, forma: (2,)
+b2 = 0.2                             # sesgo de salida
+print('W1 =', W1[0], W1[1], ' b1 =', b1, ' W2 =', W2, ' b2 =', b2)</code></pre>
+<pre class="salida">W1 = [ 0.2 -0.4] [0.3 0.1]  b1 = [ 0.1 -0.1]  W2 = [ 0.5 -0.6]  b2 = 0.2</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> los mismos números de 3.1. Las dos filas de <code>W1</code> se imprimen una detrás de otra.</p>
+    </div>
+    <div class="bloque-py" data-bloque="2" data-titulo="Paso 1 y 2: hacia delante y pérdida">
+      <p>Matriz por vector más sesgo, sigmoide, y lo mismo en la salida. <code>W1 @ x</code> es la multiplicación de matriz por vector (<a href="../fase0/0-2-1.html">ia-0.2.1</a>).</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>z1 = W1 @ x + b1                     # sumas de la capa oculta, forma: (2,)
+h = sigmoide(z1)                     # activaciones ocultas, forma: (2,)
+z2 = W2 @ h + b2                     # suma de la salida (un número)
+yhat = sigmoide(z2)                  # predicción
+L = (yhat - y) ** 2                  # pérdida: error al cuadrado
+print('z1 =', z1, '  h =', h)
+print(f'z2 = {z2:.4f}   yhat = {yhat:.4f}   L = {L:.4f}')</code></pre>
+<pre class="salida">z1 = [-0.2   0.15]   h = [0.4502 0.5374]
+z2 = 0.1026   yhat = 0.5256   L = 0.2250</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> $z_1 = (-0.2,\ 0.15)$, $h = (0.4502,\ 0.5374)$, $\hat y = 0.5256$ y $L = 0.2250$, como a mano.</p>
+    </div>
+    <div class="bloque-py" data-bloque="3" data-titulo="Paso 3: hacia atrás, capa de salida">
+      <p>El error de la salida y los gradientes de sus pesos: error por entrada.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>dL_dyhat = 2 * (yhat - y)            # derivada del error al cuadrado
+delta2 = dL_dyhat * yhat * (1 - yhat)    # error de la neurona de salida: dL/dz2
+gW2 = delta2 * h                     # error de la neurona × entrada que le llegó
+gb2 = delta2
+print(f'dL/dyhat = {dL_dyhat:.4f}   delta2 = {delta2:.4f}')
+print('gW2 =', gW2, f'  gb2 = {gb2:.4f}')</code></pre>
+<pre class="salida">dL/dyhat = -0.9487   delta2 = -0.2366
+gW2 = [-0.1065 -0.1271]   gb2 = -0.2366</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> $\delta_2 = -0.2366$; los gradientes de $\vb w_2$ son $(-0.1065,\ -0.1271)$ y el del sesgo, $-0.2366$. Todos negativos: subir esos tres números acercaría la salida a 1.</p>
+    </div>
+    <div class="bloque-py" data-bloque="4" data-titulo="Paso 3: hacia atrás, capa oculta">
+      <p>El error viaja hacia atrás por los pesos <code>W2</code>, se multiplica por la derivada de cada sigmoide oculta, y <code>np.outer</code> forma la matriz «error por entrada» de 2×2.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>dL_dh = delta2 * W2                  # el error viaja hacia atrás por cada peso
+delta1 = dL_dh * h * (1 - h)         # errores de las neuronas ocultas, forma: (2,)
+gW1 = np.outer(delta1, x)            # gW1[j, i] = delta1[j] · x[i], forma: (2, 2)
+gb1 = delta1
+print('dL/dh =', dL_dh, '  delta1 =', delta1)
+print('gW1 =', gW1[0], gW1[1])
+print('gb1 =', gb1)</code></pre>
+<pre class="salida">dL/dh = [-0.1183  0.1419]   delta1 = [-0.0293  0.0353]
+gW1 = [-0.0146 -0.0293] [0.0176 0.0353]
+gb1 = [-0.0293  0.0353]</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> $\delta_1 = (-0.0293,\ 0.0353)$ y los gradientes de $W_1$ coinciden con la matriz de 3.4. Son entre tres y siete veces más pequeños que los de la capa de salida: cada sigmoide que atraviesa el error lo multiplica por, como mucho, 0.25. En <a href="2-3-2.html">ia-2.3.2</a> verás que esto se convierte en un problema en redes profundas.</p>
+    </div>
+    <div class="bloque-py" data-bloque="5" data-titulo="Paso 4: actualizar y comprobar que la pérdida baja">
+      <p>Restamos a cada peso su gradiente (tasa 1) y calculamos la pérdida antes y después con una función <code>perdida</code> que hace solo la pasada hacia delante.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>tasa = 1.0                           # tasa de aprendizaje
+W1n, b1n = W1 - tasa * gW1, b1 - tasa * gb1
+W2n, b2n = W2 - tasa * gW2, b2 - tasa * gb2
+
+def perdida(W1, b1, W2, b2):
+    yhat = sigmoide(W2 @ sigmoide(W1 @ x + b1) + b2)
+    return (yhat - y) ** 2
+
+print(f'pérdida antes:   {perdida(W1, b1, W2, b2):.6f}')
+print(f'pérdida después: {perdida(W1n, b1n, W2n, b2n):.6f}')</code></pre>
+<pre class="salida">pérdida antes:   0.225023
+pérdida después: 0.147072</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la pérdida baja de 0.225023 a 0.147072, un 35 % menos con un solo paso. Los gradientes señalaban la buena dirección.</p>
+    </div>
+    <div class="bloque-py" data-bloque="6" data-titulo="Comprobación numérica de gradientes">
+      <p>Para cada array de parámetros, la función mueve cada posición $\pm h$, recalcula la pérdida y compara con el gradiente de la retropropagación. <code>np.ndindex(A.shape)</code> recorre todas las posiciones de un array, sea cual sea su forma. El sesgo <code>b2</code>, que era un número, se guarda como array de NumPy (<code>b2_</code>) para poder modificarlo dentro de la función.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def comprobar(A, gA, nombre, h=1e-5):
+    num = np.zeros_like(A)
+    for i in np.ndindex(A.shape):    # recorre cada posición del array
+        guardado = A[i]
+        A[i] = guardado + h; Lmas = perdida(W1, b1, W2, b2_)
+        A[i] = guardado - h; Lmenos = perdida(W1, b1, W2, b2_)
+        A[i] = guardado              # deja el peso como estaba
+        num[i] = (Lmas - Lmenos) / (2 * h)
+    err = np.abs(num - gA).max() / max(np.abs(num).max(), np.abs(gA).max())
+    print(f'{nombre}: error relativo = {err:.1e}')
+
+b2_ = np.array(b2)                   # el sesgo como array para poder moverlo
+comprobar(W1, gW1, 'W1'); comprobar(b1, gb1, 'b1')
+comprobar(W2, gW2, 'W2'); comprobar(b2_, np.array(gb2), 'b2')</code></pre>
+<pre class="salida">W1: error relativo = 1.2e-10
+b1: error relativo = 6.7e-11
+W2: error relativo = 8.4e-12
+b2: error relativo = 1.3e-12</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> errores relativos entre $10^{-12}$ y $10^{-10}$, muy por debajo de $10^{-7}$. Los nueve gradientes son correctos.</p>
+    </div>
+    <div class="bloque-py" data-bloque="7" data-titulo="Un gradiente con un error">
+      <p>Simulamos el error más típico: olvidar la derivada de la sigmoide oculta.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>gW1_mal = np.outer(dL_dh, x)         # olvidamos multiplicar por la derivada de la sigmoide
+comprobar(W1, gW1_mal, 'W1 (mal)')</code></pre>
+<pre class="salida">W1 (mal): error relativo = 7.5e-01</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> un error relativo de 0.75, muy por encima de $10^{-2}$: la comprobación lo detecta de inmediato. Sin ella, la red habría entrenado igual, solo que peor, y no habrías sabido por qué.</p>
+    </div>
+    <div class="bloque-py" data-bloque="8" data-titulo="Repetir los cuatro pasos 50 veces">
+      <p>El bucle completo de entrenamiento con un solo ejemplo: los cuatro pasos, cincuenta veces, guardando la pérdida.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import matplotlib.pyplot as plt
+
+P = [W1.copy(), b1.copy(), W2.copy(), float(b2)]
+historia = []
+for paso in range(50):
+    W1_, b1_, W2_, b2v = P
+    h_ = sigmoide(W1_ @ x + b1_)                  # 1. hacia delante
+    yh = sigmoide(W2_ @ h_ + b2v)
+    historia.append((yh - y) ** 2)                # 2. pérdida
+    d2 = 2 * (yh - y) * yh * (1 - yh)             # 3. hacia atrás
+    d1 = d2 * W2_ * h_ * (1 - h_)
+    P = [W1_ - tasa * np.outer(d1, x), b1_ - tasa * d1,   # 4. actualizar
+         W2_ - tasa * d2 * h_, b2v - tasa * d2]
+print(f'pérdida en el paso 1: {historia[0]:.4f}   en el paso 50: {historia[-1]:.4f}')
+plt.plot(range(1, 51), historia, marker='.')
+plt.xlabel('paso')
+plt.ylabel('pérdida')
+plt.show()</code></pre>
+<pre class="salida">pérdida en el paso 1: 0.2250   en el paso 50: 0.0035</pre>
+<figure class="salida-fig"><img src="../img/2-2-2-b8-1.png" alt="Gráfica que produce el bloque 8: Repetir los cuatro pasos 50 veces" width="704" height="528" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la pérdida baja de 0.2250 a 0.0035: la red casi ha aprendido a responder 1 para esta entrada. La curva baja deprisa al principio y cada vez más despacio, porque al acercarse $\hat y$ a 1 el factor $\hat y(1-\hat y)$ se hace pequeño. Con un solo ejemplo la red solo memoriza; con miles de ejemplos (<a href="2-2-4.html">ia-2.2.4</a>) aprende a generalizar.</p>
+    </div>
+    <div class="caja aplicacion"><div class="caja-titulo">Cambia esto y observa</div><ul>
+      <li>En el bloque 5 pon <code>tasa = 0.1</code>. La pérdida solo baja de 0.2250 a 0.2163 en un paso: la dirección es buena, pero el paso es corto.</li>
+      <li>En el bloque 1 cambia <code>y = 1.0</code> por <code>y = 0.0</code>. Todos los signos de los gradientes de la salida se invierten: ahora la red debe bajar su respuesta.</li>
+      
+    </ul></div>
+  </section>
+
+  <section class="etapa" id="laboratorio" data-corto="Laboratorio"><h2>Laboratorio interactivo</h2>
+    <div class="lab" id="lab-paso">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 1</span><span class="lab-titulo">La red 2-2-1, paso a paso</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-paso-lienzo"></div><div class="lab-panel" id="lab-paso-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> el dibujo muestra la red con los pesos actuales, las activaciones (arriba) y los errores $\delta$ (abajo, en rojo). Cada pulsación de «Dar un paso» hace los cuatro pasos con la tasa elegida. Los números del primer paso con tasa 1 son los del bloque 5.</p><ul>
+        <li>Con tasa 1, pulsa una vez: la pérdida pasa de 0.2250 a 0.1471. Pulsa hasta 50 pasos y compara con el bloque 8 (0.0035).</li>
+        <li>Mira los $\delta$ de la capa oculta: ¿son mayores o menores que el de la salida?</li>
+        <li>Reinicia y prueba la tasa 10: con un único ejemplo, un solo paso deja la pérdida en 0.0005. Con muchos ejemplos a la vez, tasas así suelen hacer que la pérdida dé saltos, como viste en <a href="../fase1/1-1-2.html">ia-1.1.2</a>.</li>
+      </ul></div>
+    </div>
+    <div class="lab" id="lab-curva">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 2</span><span class="lab-titulo">La curva de la pérdida según la tasa de aprendizaje</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-curva-lienzo"></div><div class="lab-panel" id="lab-curva-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> 50 pasos de entrenamiento desde los pesos iniciales, con la tasa y el objetivo que elijas.</p><ul>
+        <li>Compara las tasas 0.1, 1 y 5: ¿cuántos pasos hacen falta para bajar de 0.05?</li>
+        <li>Pon el objetivo $y = 0$: la red tiene que aprender a responder lo contrario partiendo de los mismos pesos.</li>
+      </ul></div>
+    </div>
+  </section>
+
+  <section class="etapa" id="ejemplos" data-corto="Ejemplos"><h2>Ejemplos resueltos</h2>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 1 <span class="nombre">Directo: una red 1-1-1</span></span></div>
+      <div class="enunciado"><p>Una red con una entrada, una neurona oculta y una de salida, ambas con sigmoide: $x = 1$, peso oculto $w_1 = 0.5$, peso de salida $w_2 = 1$, sesgos 0, objetivo $y = 1$, pérdida $(\hat y - y)^2$. Calcula $\delta_2$, $\delta_1$ y los gradientes de $w_2$ y $w_1$.</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> Los cuatro pasos, sin actualizar.</p></div>
+        <div class="paso"><p>Hacia delante: $z_1 = 0.5$, $h = \sigma(0.5) = 0.6225$; $z_2 = 0.6225$, $\hat y = 0.6508$; $L = 0.1220$.</p></div>
+        <div class="paso"><p>Salida: $\delta_2 = 2(0.6508 - 1)\cdot 0.6508\cdot 0.3492 = -0.1587$ y $\partial L/\partial w_2 = \delta_2\, h = -0.0988$.</p></div>
+        <div class="paso"><p>Oculta: $\delta_1 = \delta_2\, w_2\, h(1-h) = -0.1587 \cdot 1 \cdot 0.2350 = -0.0373$ y $\partial L/\partial w_1 = \delta_1\, x = -0.0373$. <span class="resultado">$\delta_2 = -0.1587$, $\delta_1 = -0.0373$</span></p></div>
+        <div class="paso"><p><strong>Comentario.</strong> Otra vez el error oculto es varias veces menor que el de salida: atravesar una sigmoide lo multiplica por $h(1-h) \le 0.25$.</p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 2 <span class="nombre">Aplicado: ¿cuánto cuesta cada método?</span></span></div>
+      <div class="enunciado"><p>La red de dígitos de <a href="2-2-4.html">ia-2.2.4</a> tiene 101&nbsp;770 números ajustables. ¿Cuántas pasadas hacia delante completas necesita, en cada paso de entrenamiento, la estimación numérica de los gradientes? ¿Y la retropropagación?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> La diferencia centrada necesita la pérdida con cada parámetro movido $+h$ y $-h$.</p></div>
+        <div class="paso"><p>Numérica: $2 \cdot 101\,770 = 203\,540$ pasadas hacia delante por paso. Retropropagación: una pasada hacia delante y una hacia atrás, que cuesta un número de operaciones del mismo orden que la de delante. <span class="resultado">$203\,540$ frente a unas $2$</span></p></div>
+        <div class="paso"><p><strong>Comentario.</strong> Por eso el método numérico solo se usa para comprobar, y la retropropagación es la que entrena. Es la ventaja del modo inverso de la diferenciación automática: el coste de la pasada hacia atrás es proporcional al del cálculo original, no al número de parámetros.</p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 3 <span class="nombre">Al límite: una neurona saturada</span></span></div>
+      <div class="enunciado"><p>Supón que la neurona oculta 1 tuviera una suma enorme, $z_{1,1} = 10$. ¿Qué le pasa a su error $\delta_{1,1}$ y a sus pesos?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> $\delta_{1,1} = \delta_2\, w_{2,1}\, \sigma'(z_{1,1})$, con $\sigma'(z) = \sigma(z)(1-\sigma(z))$.</p></div>
+        <div class="paso"><p>$\sigma(10) \approx 0.99995$, así que $\sigma'(10) \approx 4.54 \cdot 10^{-5}$. Con $\delta_2 w_{2,1} = -0.1183$, $\delta_{1,1} \approx -5.4 \cdot 10^{-6}$. <span class="resultado">Los pesos de esa neurona apenas se mueven</span></p></div>
+        <div class="paso"><p><strong>Comentario.</strong> Es la saturación de <a href="2-1-3.html">ia-2.1.3</a>, vista desde la retropropagación: la neurona saturada casi no deja pasar el error y deja de aprender. La retropropagación es correcta; es la red la que está en una zona plana. En <a href="2-3-2.html">ia-2.3.2</a> verás cómo se evita con la inicialización y la activación ReLU.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="etapa" id="errores" data-corto="Errores"><h2>Errores frecuentes y cómo depurarlos</h2>
+    <div class="tabla-scroll"><table class="tabla-datos tabla-errores"><thead><tr><th>Síntoma</th><th>Causa probable</th><th>Cómo comprobarlo</th><th>Arreglo</th></tr></thead><tbody>
+      <tr><td>La pérdida sube en lugar de bajar</td><td>Se sumó el gradiente en lugar de restarlo, o el signo de $\hat y - y$ está al revés</td><td>Imprime la pérdida antes y después de un paso con tasa pequeña</td><td><code>w = w - tasa * g</code> y $\partial L/\partial \hat y = 2(\hat y - y)$</td></tr>
+      <tr><td>Error relativo alto solo en la capa oculta</td><td>Falta la derivada de la activación oculta (bloque 7)</td><td>Función <code>comprobar</code> capa a capa</td><td>$\delta_1 = (\delta_2\, w_2)\cdot h(1-h)$</td></tr>
+      <tr><td>Los gradientes de <code>W1</code> salen en posiciones cambiadas</td><td>Se escribió <code>np.outer(x, delta1)</code>: es la traspuesta</td><td>Compara <code>gW1.shape</code> con <code>W1.shape</code> y usa un ejemplo con entradas distintas</td><td>Fila = neurona que recibe, columna = entrada: <code>np.outer(delta1, x)</code></td></tr>
+      <tr><td>Errores relativos de $10^{-2}$ en todo aunque el código está bien</td><td>Se trabaja con <code>float32</code> o $h$ es demasiado pequeño</td><td>Mira <code>W1.dtype</code></td><td>Comprueba con <code>float64</code> y $h \approx 10^{-5}$</td></tr>
+      
+    </tbody></table></div>
+  </section>
+
+  <section class="etapa" id="ejercicios" data-corto="Ejercicios"><h2>Ejercicios</h2>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 1</span><span class="nivel nivel-1">básico</span></div>
+      <p>Una neurona de salida con sigmoide responde $\hat y = 0.8$ y el objetivo es $y = 1$, con pérdida $(\hat y - y)^2$. Calcula su error $\delta$.</p>
+      <details class="pista"><summary>Pista</summary><div><p>$\delta = 2(\hat y - y)\cdot \hat y(1-\hat y)$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="-0.064" data-tol="0.001" data-etiqueta="$\delta=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$2(-0.2) = -0.4$ y $0.8 \cdot 0.2 = 0.16$: $\delta = -0.064$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 2</span><span class="nivel nivel-1">básico</span></div>
+      <p>Con ese $\delta = -0.064$, ¿cuál es el gradiente del peso que une una neurona oculta con activación $0.5$ con la salida?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Error de la neurona por la entrada que le llegó.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="-0.032" data-tol="0.001" data-etiqueta="gradiente $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$-0.064 \cdot 0.5 = -0.032$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 3</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>La misma neurona oculta (activación $h = 0.5$, sigmoide) está unida a la salida con un peso $0.5$. ¿Cuál es su error $\delta$?</p>
+      <details class="pista"><summary>Pista</summary><div><p>$\delta_{\text{oculta}} = \delta_{\text{salida}}\cdot w \cdot h(1-h)$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="-0.008" data-tol="0.001" data-etiqueta="$\delta=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$-0.064 \cdot 0.5 \cdot 0.25 = -0.008$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 4</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Una comprobación de gradientes da $g_{\text{retro}} = 0.0300$ y $g_{\text{num}} = 0.0303$. Calcula el error relativo. ¿Te fiarías?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Divide la diferencia entre el mayor de los dos valores absolutos.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="0.0099" data-tol="0.01" data-etiqueta="error relativo $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$0.0003/0.0303 \approx 0.0099$. Está muy lejos del $10^{-7}$ que indica un gradiente correcto: hay que revisar la retropropagación.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 5</span><span class="nivel nivel-3">avanzado</span></div>
+      <p><strong>Completa el código.</strong> Si la red tuviera 3 entradas y 4 neuronas ocultas (red 3-4-1), <code>x</code> tendría forma <code>(3,)</code> y <code>delta1</code> forma <code>(4,)</code>. ¿Cuántos números tendría <code>gW1 = np.outer(delta1, x)</code>? Escribe su forma como «filas,columnas».</p>
+      <details class="pista"><summary>Pista</summary><div><p><code>np.outer(u, v)</code> tiene una fila por cada elemento de <code>u</code> y una columna por cada elemento de <code>v</code>.</p></div></details>
+      <div class="comprobar" data-tipo="texto" data-respuesta="4,3" data-aceptar="4,3|(4,3)|(4, 3)|4, 3|4x3|4×3" data-etiqueta="forma:"></div>
+      <details class="solucion"><summary>Solución</summary><div><p><code>(4, 3)</code>, 12 números: los mismos que <code>W1</code>, una fila por neurona oculta y una columna por entrada. El gradiente de un array siempre tiene la forma del propio array.</p></div></details>
+    </div>
+  </section>
+
+  <section class="etapa" id="evaluacion" data-corto="Cuestionario"><h2>Cuestionario</h2>
+    <p>Con un 70 % la clase queda aprobada.</p>
+    <div class="quiz" data-quiz="ia-2.2.2"></div>
+  </section>
+
+  <section id="resumen"><h2>Resumen y siguiente paso</h2>
+    <ul>
+      <li>Cada paso de entrenamiento tiene cuatro partes: hacia delante, pérdida, hacia atrás y actualización.</li>
+      <li>El error de la salida es $\delta = \partial L/\partial \hat y \cdot \sigma'(z)$.</li>
+      <li>El error de una capa se obtiene del de la siguiente, pasando hacia atrás por los mismos pesos y multiplicando por la derivada de la activación.</li>
+      <li>El gradiente de cada peso es el error de la neurona por la entrada que le llegó; el del sesgo, el error a secas.</li>
+      <li>La comprobación numérica de gradientes, con error relativo, detecta cualquier fallo de la retropropagación.</li>
+    </ul>
+    <div class="caja definicion"><div class="caja-titulo">Chuleta</div>
+      <p>$\delta_2 = 2(\hat y - y)\,\hat y(1-\hat y)$ · $\delta_1 = (\delta_2\,\vb w_2)\odot \vb h(1-\vb h)$ · $\partial L/\partial W_1 = \delta_1\,\vb x^{\mathsf T}$ · $w \leftarrow w - \eta\,g$ · error relativo $= \dfrac{|g_r - g_n|}{\max(|g_r|,|g_n|)}$</p>
+      <p><code>delta1 = delta2 * W2 * h * (1 - h)</code> · <code>gW1 = np.outer(delta1, x)</code> · <code>W1 -= tasa * gW1</code> · <code>for i in np.ndindex(A.shape): ...</code></p></div>
+    <p>El símbolo $\odot$ significa «multiplicar elemento a elemento», como <code>*</code> entre arrays de NumPy.</p>
+    <p><strong>Volvemos al problema inicial:</strong> los nueve gradientes de la red 2-2-1 son los de 3.3 y 3.4. Con un paso de tasa 1, la respuesta de la red sube y la pérdida baja de 0.2250 a 0.1471; con 50 pasos, a 0.0035. La comprobación numérica confirma cada gradiente con un error relativo menor que $10^{-9}$.</p>
+    <p><strong>Lo que viene:</strong> hemos escrito a mano las derivadas de una red concreta. En <a href="2-2-3.html">ia-2.2.3</a> construimos un motor que las calcula solo para cualquier expresión, como hace PyTorch por dentro.</p>
+  </section>
+
+  <section id="fuentes"><h2>Fuentes</h2>
+    <ul class="referencias">
+      <li><a href="https://es.wikipedia.org/wiki/Propagación_hacia_atrás" target="_blank" rel="noopener">Wikipedia: Propagación hacia atrás</a> — algoritmo de aprendizaje supervisado para redes prealimentadas; fase hacia delante, comparación con la salida deseada, propagación del error hacia las capas ocultas y ajuste de pesos en la dirección contraria al gradiente.</li>
+      <li><a href="https://en.wikipedia.org/wiki/Backpropagation" target="_blank" rel="noopener">Wikipedia (en inglés): Backpropagation</a> — el término designa solo el cálculo eficiente del gradiente (la actualización la hace otro método, como el descenso de gradiente); historia: Linnainmaa (1976), Werbos (1982) y la difusión por Rumelhart, Hinton y Williams (1986).</li>
+      <li><a href="https://cs231n.github.io/neural-networks-3/" target="_blank" rel="noopener">CS231n (Universidad de Stanford): Neural Networks Part 3</a> — comprobación de gradientes: diferencia centrada, $h \approx 10^{-5}$, error relativo dividido por el mayor de los dos valores, umbrales ($>10^{-2}$ probablemente mal, $\le 10^{-7}$ bien) y uso de doble precisión.</li>
+      <li><a href="https://cs231n.github.io/optimization-2/" target="_blank" rel="noopener">CS231n: Backpropagation, Intuitions</a> — la retropropagación como aplicación recursiva de la regla de la cadena por puertas, con la derivada de la sigmoide $(1-\sigma)\sigma$.</li>
+      <li><a href="https://en.wikipedia.org/wiki/Automatic_differentiation" target="_blank" rel="noopener">Wikipedia (en inglés): Automatic differentiation</a> — la retropropagación es un caso particular del modo inverso, cuyo coste es proporcional al del programa original.</li>
+      <li><a href="https://en.wikipedia.org/wiki/Finite_difference" target="_blank" rel="noopener">Wikipedia (en inglés): Finite difference</a> — la diferencia centrada aproxima la derivada con más precisión que la diferencia hacia delante.</li>
+    </ul>
+  </section>
+</article>
+</main>
+<script>
+Curso.alCargar(function () {
+  'use strict';
+  const X = [0.5, 1.0];
+  function sig(z) { return 1 / (1 + Math.exp(-z)); }
+  function inicio() { return { W1: [[0.2, -0.4], [0.3, 0.1]], b1: [0.1, -0.1], W2: [0.5, -0.6], b2: 0.2 }; }
+  function adelante(P) {
+    const z1 = [0, 1].map(function (j) { return P.W1[j][0] * X[0] + P.W1[j][1] * X[1] + P.b1[j]; });
+    const h = z1.map(sig);
+    const z2 = P.W2[0] * h[0] + P.W2[1] * h[1] + P.b2;
+    return { z1: z1, h: h, z2: z2, yh: sig(z2) };
+  }
+  function atras(P, F, y) {
+    const d2 = 2 * (F.yh - y) * F.yh * (1 - F.yh);
+    const d1 = [0, 1].map(function (j) { return d2 * P.W2[j] * F.h[j] * (1 - F.h[j]); });
+    return { d2: d2, d1: d1 };
+  }
+  function paso(P, y, tasa) {
+    const F = adelante(P), D = atras(P, F, y);
+    return {
+      W1: [0, 1].map(function (j) { return [0, 1].map(function (i) { return P.W1[j][i] - tasa * D.d1[j] * X[i]; }); }),
+      b1: [0, 1].map(function (j) { return P.b1[j] - tasa * D.d1[j]; }),
+      W2: [0, 1].map(function (j) { return P.W2[j] - tasa * D.d2 * F.h[j]; }),
+      b2: P.b2 - tasa * D.d2
+    };
+  }
+  function dibujarRed(q, P, y) {
+    const F = adelante(P), D = atras(P, F, y);
+    const ent = [[1, 4], [1, 1.5]], ocu = [[4.5, 4], [4.5, 1.5]], sal = [8, 2.75];
+    const f2 = function (v) { return Curso.fmt(v, 3); };
+    for (let j = 0; j < 2; j++) for (let i = 0; i < 2; i++) {
+      q.line(ent[i][0], ent[i][1], ocu[j][0], ocu[j][1], { color: 'tenue', width: 1.5 });
+      const t = i === j ? 0.3 : 0.62;
+      q.text(f2(P.W1[j][i]), ent[i][0] + (ocu[j][0] - ent[i][0]) * t, ent[i][1] + (ocu[j][1] - ent[i][1]) * t, { size: 11, color: 'violeta', dy: -7 });
+    }
+    for (let j = 0; j < 2; j++) {
+      q.line(ocu[j][0], ocu[j][1], sal[0], sal[1], { color: 'tenue', width: 1.5 });
+      q.text(f2(P.W2[j]), (ocu[j][0] + sal[0]) / 2, (ocu[j][1] + sal[1]) / 2, { size: 11, color: 'violeta', dy: -8 });
+    }
+    ent.forEach(function (p, i) { q.circle(p[0], p[1], 0.35, { color: 'gris', fill: 'gris', fillAlpha: 0.15, width: 2 }); q.text('x' + (i + 1), p[0], p[1], { size: 13, bold: true, color: 'texto' }); q.text(String(X[i]), p[0], p[1], { dy: -30, size: 12, color: 'texto' }); });
+    ocu.forEach(function (p, j) { q.circle(p[0], p[1], 0.35, { color: 'azul', fill: 'azul', fillAlpha: 0.15, width: 2 }); q.text('h' + (j + 1), p[0], p[1], { size: 13, bold: true, color: 'texto' }); q.text(f2(F.h[j]), p[0], p[1], { dy: -30, size: 12, color: 'texto' }); q.text('δ ' + Curso.fmt(D.d1[j], 3), p[0], p[1], { dy: 30, size: 12, color: 'rojo', bold: true }); });
+    q.circle(sal[0], sal[1], 0.35, { color: 'verde', fill: 'verde', fillAlpha: 0.15, width: 2 });
+    q.text('ŷ', sal[0], sal[1], { size: 14, bold: true, color: 'texto' });
+    q.text(Curso.fmt(F.yh, 4), sal[0], sal[1], { dy: -30, size: 12, color: 'texto' });
+    q.text('δ ' + Curso.fmt(D.d2, 3), sal[0], sal[1], { dy: 30, size: 12, color: 'rojo', bold: true });
+  }
+  function perdida(P, y) { const F = adelante(P); return (F.yh - y) * (F.yh - y); }
+
+  (function () { // figura de la sección 2
+    const p = new Viz.Plot2D('#fig-red', { xmin: 0, xmax: 9.2, ymin: 0.4, ymax: 5, height: 260, axes: false, grid: false, equal: true });
+    p.draw = function (q) { dibujarRed(q, inicio(), 1); };
+  })();
+
+  (function () { // Lab 1
+    let P = inicio(), n = 0, tasa = 1;
+    const p = new Viz.Plot2D('#lab-paso-lienzo', { xmin: 0, xmax: 9.2, ymin: 0.4, ymax: 5, height: 300, axes: false, grid: false, equal: true });
+    const panel = Viz.panel('#lab-paso-panel');
+    panel.slider({ label: 'tasa $\\eta$', min: 0.1, max: 10, step: 0.1, value: tasa, onInput: function (v) { tasa = v; } });
+    panel.buttons([
+      { label: 'Dar un paso', primary: true, onClick: function () { P = paso(P, 1, tasa); n++; pintar(); } },
+      { label: '10 pasos', onClick: function () { for (let k = 0; k < 10; k++) P = paso(P, 1, tasa); n += 10; pintar(); } },
+      { label: 'Reiniciar', onClick: function () { P = inicio(); n = 0; pintar(); } }
+    ]);
+    const lec = panel.readouts([['n', 'Pasos dados'], ['yh', 'Salida $\\hat y$ (objetivo 1)'], ['L', 'Pérdida'], ['g', 'Gradientes de $\\vb w_2$']]);
+    function pintar() {
+      const F = adelante(P), D = atras(P, F, 1);
+      lec.set('n', String(n));
+      lec.set('yh', Curso.fmt(F.yh, 4));
+      lec.set('L', Curso.fmt(perdida(P, 1), 4));
+      lec.set('g', '(' + Curso.fmt(D.d2 * F.h[0], 4) + ', ' + Curso.fmt(D.d2 * F.h[1], 4) + ')');
+      p.draw = function (q) { dibujarRed(q, P, 1); };
+    }
+    pintar();
+  })();
+
+  (function () { // Lab 2
+    let tasa = 1, y = 1, curva = [];
+    const p = new Viz.Plot2D('#lab-curva-lienzo', { xmin: 0, xmax: 51, ymin: 0, ymax: 0.35, height: 280, xlabel: 'paso', ylabel: 'pérdida' });
+    const panel = Viz.panel('#lab-curva-panel');
+    panel.slider({ label: 'tasa $\\eta$', min: 0.1, max: 10, step: 0.1, value: tasa, onInput: function (v) { tasa = v; pintar(); } });
+    panel.radio({ label: 'objetivo $y$', options: [[1, 'y = 1'], [0, 'y = 0']], value: 1, onChange: function (v) { y = Number(v); pintar(); } });
+    const lec = panel.readouts([['p1', 'Pérdida en el paso 1'], ['p50', 'Pérdida en el paso 50'], ['n05', 'Primer paso con pérdida &lt; 0.05']]);
+    function pintar() {
+      let P = inicio(); curva = [];
+      for (let k = 0; k < 50; k++) { curva.push(perdida(P, y)); P = paso(P, y, tasa); }
+      let n05 = curva.findIndex(function (v) { return v < 0.05; });
+      lec.set('p1', Curso.fmt(curva[0], 4));
+      lec.set('p50', Curso.fmt(curva[49], 4));
+      lec.set('n05', n05 < 0 ? 'ninguno' : String(n05 + 1));
+      p.redraw();
+    }
+    p.draw = function (q) {
+      q.path(curva.map(function (v, k) { return [k + 1, v]; }), { color: 'azul', width: 2.5 });
+      q.hline(0.05, { color: 'tenue', dash: [4, 4] });
+    };
+    pintar();
+  })();
+});
+</script>
+</body>
+</html>

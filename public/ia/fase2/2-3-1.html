@@ -1,0 +1,581 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ia-2.3.1 Optimizadores: de SGD a Adam · Redes neuronales e IA</title>
+<link rel="stylesheet" href="../../assets/css/curso.css">
+<script src="../../assets/js/cursos/ia-data.js"></script>
+<script src="../../assets/js/core.js"></script>
+<script src="../../assets/js/num.js"></script>
+<script src="../../assets/js/viz.js"></script>
+<script src="../../assets/js/quiz.js"></script>
+<script src="../../assets/quiz/ia/2-3-1.js"></script>
+</head>
+<body data-id="ia-2.3.1" data-root="../..">
+<main class="contenido">
+<article class="ancho leccion">
+  <header class="leccion-cabecera">
+    <h1>Optimizadores: de SGD a Adam</h1>
+    <p class="subtitulo">En una frase: formas más listas de bajar la cuesta, que recuerdan los pasos anteriores y adaptan el tamaño de cada paso.</p>
+    <div class="chips"><span class="chip">⏱ 3–4 h</span><span class="chip">Nivel: intermedio</span><span class="chip">Necesitas: <a href="../fase1/1-1-2.html">ia-1.1.2</a> (descenso de gradiente) y <a href="2-2-4.html">ia-2.2.4</a> (una red entrenada por minilotes)</span></div>
+  </header>
+  <section class="objetivos"><h2>Al terminar sabrás</h2><ul>
+    <li>Distinguir lote completo, ejemplo único y minilote.</li>
+    <li>Calcular a mano una media móvil exponencial y su corrección del sesgo.</li>
+    <li>Programar desde cero el descenso de gradiente con momento, RMSProp y Adam, y dar dos pasos de Adam con lápiz y papel.</li>
+    <li>Reconocer en una trayectoria el zigzag del descenso simple y cómo lo suaviza la inercia.</li>
+  </ul></section>
+
+  <section class="etapa" id="para-que" data-corto="¿Para qué?"><h2>¿Para qué sirve?</h2>
+    <p>En <a href="2-2-4.html">ia-2.2.4</a> entrenaste una red con el descenso de gradiente más sencillo: un paso fijo contra la pendiente. Funciona, pero tiene un problema que verás con tus propios ojos.</p>
+    <p>Imagina que la pérdida es un <strong>valle largo y estrecho</strong>: paredes muy empinadas y un fondo que baja muy despacio. Con una tasa grande, el paso rebota de pared a pared; con una pequeña, avanzas a paso de tortuga. En las redes es habitual, porque unos pesos influyen muchísimo en la pérdida y otros muy poco.</p>
+    <p>El problema de esta clase: <strong>partiendo del punto (−9, 2) de un valle así, llegar al mínimo en 100 pasos</strong>. Con el descenso simple no lo conseguirás. Al final de la clase sabrás qué optimizador lo consigue, en cuántos pasos y por qué.</p>
+  </section>
+
+  <section class="etapa" id="idea" data-corto="La idea"><h2>La idea, sin fórmulas</h2>
+    <p>Piensa en una canica que rueda por el valle. Una canica sin masa solo obedece a la pendiente que tiene debajo: en las paredes recibe un empujón fuerte hacia el otro lado y en el fondo casi no se mueve. Así se comporta el descenso simple. Una canica de verdad tiene <strong>inercia</strong>: los empujones de un lado y del otro se compensan, y el empujón suave hacia el fondo, que siempre apunta igual, se va sumando. Deja de rebotar y acelera a lo largo del valle.</p>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Optimizador</span></div>
+      <p><strong>Qué es:</strong> la regla que decide cómo cambiar los pesos a partir del gradiente. <strong>Ejemplo:</strong> el descenso de gradiente de la Fase 1, «peso nuevo = peso − tasa × gradiente», es el optimizador más simple. <strong>Por qué importa aquí:</strong> con la misma red, los mismos datos y el mismo gradiente, un optimizador mejor llega antes y más cerca del mínimo.</p></div>
+    <figure class="figura"><div id="fig-canica"></div><figcaption>El valle visto desde arriba (curvas de nivel; mínimo en rojo). Gris: 30 pasos del descenso simple, que rebota. Azul: 30 pasos con momento, que avanza por el fondo.</figcaption></figure>
+    <p>La segunda idea: dar a cada dirección <strong>su propio tamaño de paso</strong>, corto donde la pendiente suele ser grande y largo donde suele ser pequeña. Eso hace RMSProp. Adam junta las dos ideas.</p>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Media móvil exponencial</span></div>
+      <p><strong>Qué es:</strong> una media que se actualiza con cada dato nuevo y da más peso a lo reciente; lo antiguo se va olvidando poco a poco. <strong>Ejemplo:</strong> si guardas el 90 % de tu media anterior y añades el 10 % del dato nuevo, un dato de hace 10 pasos aún pesa, pero uno de hace 100 ya casi no cuenta. <strong>Por qué importa aquí:</strong> la inercia del momento y la «escala» de RMSProp son medias de este tipo: una de los gradientes y otra de sus cuadrados.</p></div>
+    <p><strong>Un ejemplo diminuto a mano.</strong> Un peso recibe los gradientes +4, −4, +4 (rebota) y otro −0.2, −0.2, −0.2 (siempre igual). Si acumulas cada gradiente guardando el 90 % de lo anterior, el primero da $4$, $0.9 \cdot 4 - 4 = -0.4$ y $0.9 \cdot (-0.4) + 4 = 3.64$: oscila sin crecer; el segundo da $-0.2$, $-0.38$, $-0.542$: crece en la dirección buena.</p>
+    <p>Cada optimizador trae algún <strong>hiperparámetro</strong> nuevo: un número que eliges tú antes de entrenar y que la red no aprende, como la tasa de aprendizaje o el coeficiente de inercia $\beta$.</p>
+  </section>
+
+  <section class="etapa" id="paso-a-paso" data-corto="Paso a paso"><h2>Paso a paso</h2>
+    <h3 id="s31">3.1 Lote completo, un ejemplo o un minilote</h3>
+    <p>Recuerda la regla de la clase <a href="../fase1/1-1-2.html">ia-1.1.2</a>: $w \leftarrow w - \eta \, \nabla L(w)$, donde $\eta$ es la tasa de aprendizaje y $\nabla L$ el gradiente de la pérdida. La pregunta es <em>con cuántos ejemplos</em> calculas ese gradiente en cada paso:</p>
+    <ul>
+      <li><strong>Lote completo:</strong> con todos los datos. El gradiente es exacto, pero cada paso cuesta recorrer el conjunto entero y solo das un paso por época.</li>
+      <li><strong>Un ejemplo:</strong> con uno solo, elegido al azar. Cada paso es baratísimo y muy ruidoso.</li>
+      <li><strong>Minilote:</strong> con un grupo pequeño (32, 64, 128…). Es el término medio, y además los ordenadores calculan muy rápido un lote entero de una vez gracias a la vectorización. Es lo que usaste en <a href="2-2-4.html">ia-2.2.4</a>, donde está la ficha del descenso de gradiente estocástico.</li>
+    </ul>
+    <p>Con el mismo número de épocas, los minilotes dan <em>muchos más pasos</em>, y cada uno, aunque ruidoso, apunta en promedio hacia abajo. Lo comprobarás en el bloque 7.</p>
+    <p><strong>Cálculo a mano.</strong> Con 20 000 imágenes y minilotes de 64, una época son $\lceil 20\,000/64 \rceil = 313$ pasos; con el lote completo, 1.</p>
+
+    <h3 id="s32">3.2 La media móvil exponencial</h3>
+    <p>Todos los optimizadores de esta clase se apoyan en la misma herramienta: una media que se actualiza en cada paso.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Media móvil exponencial</span></div>
+      <div class="ff-formula">$$m_t = \beta\, m_{t-1} + (1-\beta)\, x_t, \qquad m_0 = 0, \qquad \hat m_t = \frac{m_t}{1-\beta^t}$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>Una media «con memoria que se desvanece»: cada valor nuevo entra con peso $1-\beta$ y todo lo anterior se multiplica por $\beta$. La versión con gorro, $\hat m_t$, corrige que hayamos empezado en cero.</dd>
+        <dt>Cada símbolo</dt><dd>$x_t$: dato del paso $t$ (aquí, el gradiente); $m_t$: media tras ese paso, con $m_0 = 0$; $\beta$, entre 0 y 1: cuánto se recuerda; $\hat m_t$: media corregida.</dd>
+        <dt>Cómo trabaja</dt><dd>Con $\beta = 0.9$ y los datos 10, 12, 11: $m_1 = 0.1 \cdot 10 = 1$; $m_2 = 0.9 \cdot 1 + 0.1 \cdot 12 = 2.1$; $m_3 = 0.9 \cdot 2.1 + 0.1 \cdot 11 = 2.99$. Sin corregir, la media se queda muy por debajo de los datos (que rondan 11) porque arrastra el cero inicial. Corregida: $\hat m_1 = 1/0.1 = 10$, $\hat m_2 = 2.1/0.19 = 11.05$, $\hat m_3 = 2.99/0.271 = 11.03$. Como regla práctica, recuerda unos $1/(1-\beta)$ datos: 10 con $\beta = 0.9$.</dd>
+        <dt>En Python</dt><dd><code>m = beta * m + (1 - beta) * x</code> y luego <code>m_hat = m / (1 - beta**t)</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para suavizar los gradientes (momento, primer momento de Adam) y para estimar su tamaño típico (RMSProp, segundo momento de Adam).</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Media_m%C3%B3vil#Media_m%C3%B3vil_exponencial" target="_blank" rel="noopener">Media móvil exponencial en Wikipedia</a></dd>
+      </dl>
+    </div>
+
+    <h3 id="s33">3.3 El momento: inercia contra el zigzag</h3>
+    <p>En lugar de mover el peso con el gradiente de ahora, lo movemos con una <strong>velocidad</strong> que acumula los gradientes recientes. Las diapositivas del curso de Geoffrey Hinton lo resumen así: el gradiente no cambia la posición de la «partícula», sino su velocidad. Wikipedia lo llama también método de la bola pesada y lo atribuye a Boris Polyak (1964); su uso para redes aparece en el artículo de retropropagación de Rumelhart, Hinton y Williams (1986).</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Descenso de gradiente con momento</span></div>
+      <div class="ff-formula">$$v_t = \beta\, v_{t-1} + g_t, \qquad w_t = w_{t-1} - \eta\, v_t$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>El descenso de gradiente con una «velocidad» que recuerda los pasos anteriores, como una canica pesada.</dd>
+        <dt>Cada símbolo</dt><dd>$g_t$: gradiente del paso $t$; $v_t$: velocidad, con $v_0 = 0$; $\beta$: coeficiente de momento, típicamente 0.9; $\eta$: tasa de aprendizaje; $w_t$: pesos.</dd>
+        <dt>Cómo trabaja</dt><dd>En el valle de la clase, con $\eta = 0.3$, $\beta = 0.9$ y salida $w_0 = (-9, 2)$: el gradiente es $g_1 = (-0.18, 4)$, así que $v_1 = (-0.18, 4)$ y $w_1 = (-9 + 0.054,\ 2 - 1.2) = (-8.946,\ 0.8)$. En el paso 2, $v_2 = 0.9 \cdot v_1 + g_2 = (-0.341, 5.2)$ y $w_2 = (-8.844,\ -0.76)$: en $x$ la velocidad casi se ha duplicado porque los dos gradientes empujan igual. Con $\beta = 0$ es el descenso simple.</dd>
+        <dt>En Python</dt><dd><code>vel = beta * vel + g</code> y <code>w = w - lr * vel</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para atravesar el valle sin rebotar y acelerar por el fondo.</dd>
+        <dt>Saber más</dt><dd><a href="https://en.wikipedia.org/wiki/Stochastic_gradient_descent#Momentum" target="_blank" rel="noopener">Momentum en Wikipedia (en inglés)</a></dd>
+      </dl>
+    </div>
+    <p>Otra forma habitual, $v_t = \beta v_{t-1} + (1-\beta) g_t$, da la misma trayectoria con la tasa reescalada por $1-\beta$.</p>
+
+    <h3 id="s34">3.4 RMSProp: un paso a medida para cada peso</h3>
+    <p>RMSProp divide el gradiente de cada peso entre su tamaño típico reciente. Lo presentó Geoffrey Hinton en la lección 6e de su curso <em>Neural Networks for Machine Learning</em>; según Wikipedia, nunca se publicó como artículo.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">RMSProp</span></div>
+      <div class="ff-formula">$$s_t = \rho\, s_{t-1} + (1-\rho)\, g_t^2, \qquad w_t = w_{t-1} - \eta\, \frac{g_t}{\sqrt{s_t} + \varepsilon}$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>Descenso de gradiente en el que cada peso divide su gradiente entre la raíz de la media reciente de sus gradientes al cuadrado («root mean square», de ahí el nombre).</dd>
+        <dt>Cada símbolo</dt><dd>$g_t^2$: gradiente al cuadrado, peso a peso; $s_t$: su media móvil, con $s_0 = 0$; $\rho$ (ro): memoria, típicamente 0.9; $\varepsilon$: número diminuto ($10^{-8}$) que evita dividir entre cero; $\eta$: tasa.</dd>
+        <dt>Cómo trabaja</dt><dd>En el primer paso del valle, con $\eta = 0.3$ y $\rho = 0.9$: $g_1 = (-0.18, 4)$, $s_1 = 0.1 \cdot (0.0324,\ 16) = (0.00324,\ 1.6)$ y $\sqrt{s_1} = (0.0569,\ 1.265)$. El cociente $g/\sqrt{s}$ vale $(-3.16,\ 3.16)$: ¡las dos direcciones dan el mismo paso, $0.3 \cdot 3.16 = 0.949$, aunque sus gradientes se diferencian 22 veces! Caso extremo: si un peso tiene gradiente 0 durante mucho tiempo, $s$ se acerca a 0 y $\varepsilon$ impide la división entre cero.</dd>
+        <dt>En Python</dt><dd><code>s = rho * s + (1 - rho) * g**2</code> y <code>w = w - lr * g / (np.sqrt(s) + eps)</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para que la dirección suave del valle avance tan rápido como la empinada.</dd>
+        <dt>Saber más</dt><dd><a href="https://en.wikipedia.org/wiki/Stochastic_gradient_descent#RMSProp" target="_blank" rel="noopener">RMSProp en Wikipedia (en inglés)</a></dd>
+      </dl>
+    </div>
+    <p>El precio: cerca del mínimo el paso sigue siendo del orden de $\eta$ y RMSProp «tiembla» (bloque 4).</p>
+
+    <h3 id="s35">3.5 Adam: momento y RMSProp a la vez</h3>
+    <p>Adam (Kingma y Ba, arXiv, diciembre de 2014; ICLR 2015) guarda dos medias móviles, la de los gradientes y la de sus cuadrados, y corrige el sesgo de ambas.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Adam</span></div>
+      <div class="ff-formula">$$\begin{aligned} m_t &= \beta_1 m_{t-1} + (1-\beta_1)\, g_t, & v_t &= \beta_2 v_{t-1} + (1-\beta_2)\, g_t^2 \\ \hat m_t &= \frac{m_t}{1-\beta_1^t}, & \hat v_t &= \frac{v_t}{1-\beta_2^t} \\ w_t &= w_{t-1} - \eta\, \frac{\hat m_t}{\sqrt{\hat v_t} + \varepsilon} \end{aligned}$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>Un optimizador que da pasos en la dirección del gradiente suavizado ($\hat m$) y con un tamaño ajustado a cada peso ($\sqrt{\hat v}$).</dd>
+        <dt>Cada símbolo</dt><dd>$m_t$ y $v_t$: medias móviles de $g$ y de $g^2$ («primer» y «segundo momento»), que empiezan en 0; $\beta_1$, $\beta_2$: sus memorias; $\hat m_t$, $\hat v_t$: versiones corregidas; $t$: número de paso, <strong>desde 1</strong>; $\eta$: tasa; $\varepsilon$: evita dividir entre cero. Valores por defecto del artículo: $\eta = 0.001$, $\beta_1 = 0.9$, $\beta_2 = 0.999$, $\varepsilon = 10^{-8}$.</dd>
+        <dt>Cómo trabaja</dt><dd>Lo hacemos completo justo debajo, con dos pasos en el valle. Caso extremo: en el primer paso $\hat m_1 = g_1$ y $\hat v_1 = g_1^2$, así que el paso vale $\eta \cdot g_1/|g_1| = \pm\eta$ en cada peso, sea cual sea el tamaño del gradiente.</dd>
+        <dt>En Python</dt><dd><code>m = b1*m + (1-b1)*g</code>; <code>v = b2*v + (1-b2)*g**2</code>; <code>w = w - lr * (m/(1-b1**t)) / (np.sqrt(v/(1-b2**t)) + eps)</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Es el cuarto corredor de la carrera y el optimizador que usarás por defecto en el resto del curso.</dd>
+        <dt>Saber más</dt><dd><a href="https://en.wikipedia.org/wiki/Stochastic_gradient_descent#Adam" target="_blank" rel="noopener">Adam en Wikipedia (en inglés)</a></dd>
+      </dl>
+    </div>
+    <p><strong>Dos pasos de Adam a mano.</strong> Valle $f(x, y) = x^2/100 + y^2$, salida $(-9, 2)$, $\eta = 0.3$, $\beta_1 = 0.9$, $\beta_2 = 0.999$. El gradiente de $f$ es $(x/50,\ 2y)$.</p>
+    <ol>
+      <li><strong>Paso 1.</strong> $g_1 = (-9/50,\ 2 \cdot 2) = (-0.18,\ 4)$. $m_1 = 0.1 \cdot g_1 = (-0.018,\ 0.4)$. $v_1 = 0.001 \cdot g_1^2 = (0.0000324,\ 0.016)$. Correcciones: $1 - 0.9 = 0.1$ y $1 - 0.999 = 0.001$, así que $\hat m_1 = (-0.18,\ 4)$ y $\hat v_1 = (0.0324,\ 16)$, justo el gradiente y su cuadrado. Paso: $0.3 \cdot (-0.18/0.18,\ 4/4) = (-0.3,\ 0.3)$. Nuevo punto: $(-9 + 0.3,\ 2 - 0.3) = (-8.7,\ 1.7)$.</li>
+      <li><strong>Paso 2.</strong> $g_2 = (-8.7/50,\ 3.4) = (-0.174,\ 3.4)$. $m_2 = 0.9 \cdot (-0.018,\ 0.4) + 0.1 \cdot (-0.174,\ 3.4) = (-0.0336,\ 0.7)$. Corrección $1 - 0.9^2 = 0.19$: $\hat m_2 = (-0.1768,\ 3.684)$. $v_2 = 0.999 \cdot v_1 + 0.001 \cdot g_2^2 = (0.0000626,\ 0.02754)$; corrección $1 - 0.999^2 = 0.001999$: $\hat v_2 = (0.0313,\ 13.78)$, con raíces $(0.177,\ 3.712)$. Paso: $0.3 \cdot (-0.1768/0.177,\ 3.684/3.712) = (-0.2997,\ 0.2978)$. Nuevo punto: $(-8.4003,\ 1.4022)$.</li>
+    </ol>
+    <p>El bloque 5 imprime estos mismos números.</p>
+    <details class="pista"><summary>Pregunta rápida: en el primer paso de Adam, ¿cuánto se mueve un peso cuyo gradiente vale 500, con $\eta = 0.001$?</summary><div><p>0.001. En el paso 1, $\hat m_1/\sqrt{\hat v_1} = g/|g| = 1$, así que el paso es $\eta$ y no depende del tamaño del gradiente.</p></div></details>
+
+    <h3 id="s36">3.6 ¿Cuál uso por defecto?</h3>
+    <p>No hay un ganador universal. El artículo de Adam propone $\eta = 0.001$, $\beta_1 = 0.9$, $\beta_2 = 0.999$ y $\varepsilon = 10^{-8}$ y dice que suele necesitar poco ajuste; scikit-learn usa <code>solver='adam'</code> por defecto en <code>MLPClassifier</code>, con esos $\beta_1$, $\beta_2$ y $\varepsilon$, y <code>momentum=0.9</code> para el SGD. El resumen de la lección de Hinton recomienda, para conjuntos grandes, minilotes con momento o con RMSProp. Regla práctica para esta fase: empieza con Adam; si afinas, toca primero la tasa $\eta$ (lo verás en <a href="2-3-5.html">ia-2.3.5</a>).</p>
+  </section>
+
+  <section class="etapa" id="python" data-corto="Python"><h2>Hazlo en Python</h2>
+    <p>El código completo de la clase está en <a href="../codigo/2-3-1.py" download>2-3-1.py</a>. Los cuatro optimizadores se programan desde cero con NumPy sobre un valle de dos variables, para poder dibujar sus trayectorias; al final usamos los de scikit-learn en una red de verdad.</p>
+    <div class="bloque-py" data-bloque="1" data-titulo="Un valle estrecho y alargado">
+      <p>La superficie es $f(x, y) = x^2/100 + y^2$: muy suave en $x$ y empinada en $y$. Su mínimo está en $(0, 0)$. Calculamos su valor y su gradiente en el punto de salida.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import numpy as np
+import matplotlib.pyplot as plt
+
+def f(p):                              # p: punto (x, y), forma: (2,)
+    x, y = p
+    return x**2 / 100 + y**2           # valle: muy suave en x, empinado en y
+
+def grad(p):                           # gradiente de f, forma: (2,)
+    x, y = p
+    return np.array([x / 50, 2 * y])
+
+inicio = np.array([-9.0, 2.0])         # punto de salida de todos los optimizadores
+print('f(inicio) =', f(inicio))
+print('gradiente en el inicio =', grad(inicio))</code></pre>
+<pre class="salida">f(inicio) = 4.8100000000000005
+gradiente en el inicio = [-0.18  4.  ]</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> el gradiente en $y$ (4) es más de 20 veces mayor que en $x$ (−0.18). Esa diferencia de escalas es lo que hace difícil el valle.</p>
+    </div>
+    <div class="bloque-py" data-bloque="2" data-titulo="Descenso de gradiente simple (SGD)">
+      <p>Cien pasos de la regla de siempre con $\eta = 0.9$, que es casi lo máximo que aguanta la dirección $y$ sin diverger. Imprimimos los primeros valores de $y$ para ver el rebote.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def sgd(p0, lr, pasos):
+    p = p0.copy()
+    camino = [p.copy()]
+    for _ in range(pasos):
+        p = p - lr * grad(p)           # paso contra la pendiente
+        camino.append(p.copy())
+    return np.array(camino)            # forma: (pasos + 1, 2)
+
+c_sgd = sgd(inicio, lr=0.9, pasos=100)
+print('primeros y:', np.round(c_sgd[:6, 1], 3))
+print('punto final:', np.round(c_sgd[-1], 3), ' f =', round(f(c_sgd[-1]), 4))</code></pre>
+<pre class="salida">primeros y: [ 2.    -1.6    1.28  -1.024  0.819 -0.655]
+punto final: [-1.463  0.   ]  f = 0.0214</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> $y$ cambia de signo en cada paso (2, −1.6, 1.28…): se multiplica por $1 - 0.9 \cdot 2 = -0.8$. Mientras, $x$ solo se multiplica por $1 - 0.9/50 = 0.982$ por paso, y tras 100 pasos sigue en −1.463: lejos del mínimo.</p>
+    </div>
+    <div class="bloque-py" data-bloque="3" data-titulo="Momento: una canica con inercia">
+      <p>La misma salida con momento, $\eta = 0.3$ y $\beta = 0.9$.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def momento(p0, lr, beta, pasos):
+    p = p0.copy()
+    vel = np.zeros(2)                  # velocidad acumulada, forma: (2,)
+    camino = [p.copy()]
+    for _ in range(pasos):
+        vel = beta * vel + grad(p)     # media que recuerda los pasos anteriores
+        p = p - lr * vel
+        camino.append(p.copy())
+    return np.array(camino)
+
+c_mom = momento(inicio, lr=0.3, beta=0.9, pasos=100)
+print('punto final:', np.round(c_mom[-1], 3), ' f =', round(f(c_mom[-1]), 4))</code></pre>
+<pre class="salida">punto final: [-0.032  0.011]  f = 0.0001</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> termina en $(-0.032,\ 0.011)$, a 0.033 del mínimo, con una pérdida de 0.0001. La inercia ha acumulado el empujón constante en $x$.</p>
+    </div>
+    <div class="bloque-py" data-bloque="4" data-titulo="RMSProp: un tamaño de paso para cada dirección">
+      <p>RMSProp con $\eta = 0.3$ y $\rho = 0.9$.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def rmsprop(p0, lr, rho, pasos, eps=1e-8):
+    p = p0.copy()
+    s = np.zeros(2)                    # media de los gradientes al cuadrado
+    camino = [p.copy()]
+    for _ in range(pasos):
+        g = grad(p)
+        s = rho * s + (1 - rho) * g**2
+        p = p - lr * g / (np.sqrt(s) + eps)
+        camino.append(p.copy())
+    return np.array(camino)
+
+c_rms = rmsprop(inicio, lr=0.3, rho=0.9, pasos=100)
+print('punto final:', np.round(c_rms[-1], 3), ' f =', round(f(c_rms[-1]), 4))</code></pre>
+<pre class="salida">punto final: [0.    0.179]  f = 0.0319</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> en $x$ llega a 0, pero en $y$ se queda en 0.179: está «temblando» alrededor del mínimo con pasos de tamaño parecido a $\eta$, como se anunció en 3.4.</p>
+    </div>
+    <div class="bloque-py" data-bloque="5" data-titulo="Adam: momento + RMSProp + corrección del sesgo">
+      <p>Adam con $\eta = 0.3$. La función imprime los dos primeros pasos para compararlos con el cálculo a mano de 3.5.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def adam(p0, lr, b1, b2, pasos, eps=1e-8, mostrar=0):
+    p = p0.copy()
+    m = np.zeros(2)                    # primer momento (media de g)
+    v = np.zeros(2)                    # segundo momento (media de g²)
+    camino = [p.copy()]
+    for t in range(1, pasos + 1):      # t empieza en 1
+        g = grad(p)
+        m = b1 * m + (1 - b1) * g
+        v = b2 * v + (1 - b2) * g**2
+        m_hat = m / (1 - b1**t)        # corrección del sesgo
+        v_hat = v / (1 - b2**t)
+        p = p - lr * m_hat / (np.sqrt(v_hat) + eps)
+        if t &lt;= mostrar:
+            print(f't={t}: g={np.round(g, 4)} m={np.round(m, 4)} v={np.round(v, 5)}')
+            print(f'     m_hat={np.round(m_hat, 4)} v_hat={np.round(v_hat, 4)} p={np.round(p, 4)}')
+        camino.append(p.copy())
+    return np.array(camino)
+
+c_adam = adam(inicio, lr=0.3, b1=0.9, b2=0.999, pasos=100, mostrar=2)
+print('punto final:', np.round(c_adam[-1], 3), ' f =', round(f(c_adam[-1]), 4))</code></pre>
+<pre class="salida">t=1: g=[-0.18  4.  ] m=[-0.018  0.4  ] v=[3.0e-05 1.6e-02]
+     m_hat=[-0.18  4.  ] v_hat=[ 0.0324 16.    ] p=[-8.7  1.7]
+t=2: g=[-0.174  3.4  ] m=[-0.0336  0.7   ] v=[6.000e-05 2.754e-02]
+     m_hat=[-0.1768  3.6842] v_hat=[ 0.0313 13.7789] p=[-8.4003  1.4022]
+punto final: [-0.058  0.001]  f = 0.0</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> los números de $t = 1$ y $t = 2$ coinciden con los de la sección 3.5: $(-8.7,\ 1.7)$ y $(-8.4003,\ 1.4022)$. Tras 100 pasos está en $(-0.058,\ 0.001)$.</p>
+    </div>
+    <div class="bloque-py" data-bloque="6" data-titulo="La carrera, dibujada">
+      <p>Dibujamos las cuatro trayectorias sobre las curvas de nivel y medimos, para cada una, la distancia final al mínimo y el primer paso en que baja de 0.5.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>gx, gy = np.meshgrid(np.linspace(-10, 3, 200), np.linspace(-3, 3, 200))
+plt.contour(gx, gy, gx**2 / 100 + gy**2, levels=15, cmap='Greys', linewidths=0.6)
+for camino, nombre in [(c_sgd, 'SGD'), (c_mom, 'momento'), (c_rms, 'RMSProp'), (c_adam, 'Adam')]:
+    plt.plot(camino[:, 0], camino[:, 1], '.-', ms=3, lw=1, label=nombre)
+plt.plot(0, 0, 'k*', ms=12)
+plt.xlabel('x'); plt.ylabel('y'); plt.legend()
+plt.title('100 pasos desde (-9, 2)')
+plt.show()
+
+for camino, nombre in [(c_sgd, 'SGD'), (c_mom, 'momento'), (c_rms, 'RMSProp'), (c_adam, 'Adam')]:
+    d = np.linalg.norm(camino, axis=1)          # distancia al mínimo en cada paso
+    llega = np.argmax(d &lt; 0.5) if (d &lt; 0.5).any() else 'nunca'   # primer paso a menos de 0.5
+    print(f'{nombre:8s} distancia final {d[-1]:.4f}  pasos hasta &lt; 0.5: {llega}')</code></pre>
+<pre class="salida">SGD      distancia final 1.4635  pasos hasta &lt; 0.5: nunca
+momento  distancia final 0.0333  pasos hasta &lt; 0.5: 35
+RMSProp  distancia final 0.1785  pasos hasta &lt; 0.5: 34
+Adam     distancia final 0.0580  pasos hasta &lt; 0.5: 36</pre>
+<figure class="salida-fig"><img src="../img/2-3-1-b6-1.png" alt="Gráfica que produce el bloque 6: La carrera, dibujada" width="704" height="528" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> el SGD nunca baja de 0.5 (acaba a 1.46); los otros tres lo logran hacia el paso 35. Al final, momento a 0.033, Adam a 0.058 y RMSProp a 0.179, que sigue oscilando en $y$. En el dibujo se ven el zigzag del SGD y la curva amplia del momento.</p>
+    </div>
+    <div class="bloque-py" data-bloque="7" data-titulo="Lote completo, minilote o un ejemplo">
+      <p>Ajustamos una recta a 200 puntos inventados ($y \approx 3x + 5$ con ruido) con el error cuadrático medio (<a href="../fase1/1-1-1.html">ia-1.1.1</a>). Las tres versiones usan la misma tasa y 5 épocas; solo cambia el tamaño del lote.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>rng = np.random.default_rng(0)
+xs = rng.uniform(0, 10, 200)                    # 200 datos inventados, forma: (200,)
+ys = 3 * xs + 5 + rng.normal(0, 2, 200)         # recta verdadera: w=3, b=5
+
+def ecm(w, b):
+    return np.mean((w * xs + b - ys)**2)
+
+def entrenar_lotes(tam_lote, epocas=5, lr=0.01):
+    w, b = 0.0, 0.0
+    r = np.random.default_rng(1)
+    pasos = 0
+    for _ in range(epocas):
+        orden = r.permutation(200)              # barajar en cada época
+        for i in range(0, 200, tam_lote):
+            idx = orden[i:i + tam_lote]
+            e = w * xs[idx] + b - ys[idx]       # errores del lote
+            w -= lr * 2 * np.mean(e * xs[idx])
+            b -= lr * 2 * np.mean(e)
+            pasos += 1
+    return ecm(w, b), pasos
+
+for tam in [200, 20, 1]:
+    perdida, pasos = entrenar_lotes(tam)
+    print(f'lote de {tam:3d}: {pasos:4d} pasos en 5 épocas, ECM final {perdida:.3f}')</code></pre>
+<pre class="salida">lote de 200:    5 pasos en 5 épocas, ECM final 8.933
+lote de  20:   50 pasos en 5 épocas, ECM final 7.467
+lote de   1: 1000 pasos en 5 épocas, ECM final 4.185</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> con el mismo trabajo, el lote completo da 5 pasos (ECM 8.933) y el ejemplo único 1000 pasos ruidosos (ECM 4.185, cerca de la varianza 4 del ruido). Lo que cuenta es dar muchos pasos.</p>
+    </div>
+    <div class="bloque-py" data-bloque="8" data-titulo="Lo mismo con scikit-learn: SGD, momento y Adam en una red real">
+      <p>Ahora con una biblioteca. <code>MLPClassifier</code> de scikit-learn es una red como la de <a href="2-2-4.html">ia-2.2.4</a>; su parámetro <code>solver</code> elige el optimizador y <code>momentum</code> el coeficiente $\beta$. La entrenamos 15 épocas sobre las imágenes de dígitos de 8×8 que trae scikit-learn (<code>load_digits</code>, 1797 imágenes), con una capa oculta de 64 neuronas y $\eta = 0.01$.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>from sklearn.datasets import load_digits
+from sklearn.model_selection import train_test_split
+from sklearn.neural_network import MLPClassifier
+import warnings
+warnings.filterwarnings('ignore')               # avisos de «no ha convergido» en 15 épocas
+
+X, y = load_digits(return_X_y=True)             # forma: (1797, 64) y (1797,)
+X = X / 16                                       # píxeles de 0..16 a 0..1
+Xe, Xv, ye, yv = train_test_split(X, y, test_size=0.3, random_state=0)
+config = {'SGD': dict(solver='sgd', momentum=0.0),
+          'SGD + momento': dict(solver='sgd', momentum=0.9, nesterovs_momentum=False),
+          'Adam': dict(solver='adam')}
+for nombre, op in config.items():
+    red = MLPClassifier(hidden_layer_sizes=(64,), learning_rate_init=0.01,
+                        max_iter=15, random_state=0, **op).fit(Xe, ye)
+    print(f'{nombre:14s} pérdida final {red.loss_curve_[-1]:.3f}  acierto validación {red.score(Xv, yv):.3f}')</code></pre>
+<pre class="salida">SGD            pérdida final 2.114  acierto validación 0.369
+SGD + momento  pérdida final 0.718  acierto validación 0.881
+Adam           pérdida final 0.065  acierto validación 0.965</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> en 15 épocas, el SGD sin momento apenas empieza (acierto 0.369); con momento llega a 0.881 y con Adam a 0.965. Los avisos de «no ha convergido» se silencian a propósito.</p>
+    </div>
+    <div class="caja aplicacion"><div class="caja-titulo">Cambia esto y observa</div><ul>
+      <li>En el bloque 2, sube la tasa de 0.9 a 1.01: el factor en $y$ pasa a ser $1 - 2.02 = -1.02$, mayor que 1 en valor absoluto, y tras 100 pasos $y$ vale 14.49. El descenso simple <strong>diverge</strong>: no puede usar una tasa mayor que 1 en este valle.</li>
+      <li>En el bloque 3, con tasa 0.3: $\beta = 0$ deja la distancia final en 4.93, $\beta = 0.5$ en 2.68 y $\beta = 0.99$ en 0.70 (demasiada inercia: se pasa y tarda en frenar).</li>
+    </ul></div>
+  </section>
+
+  <section class="etapa" id="laboratorio" data-corto="Laboratorio"><h2>Laboratorio interactivo</h2>
+    <div class="lab" id="lab-carrera">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 1</span><span class="lab-titulo">La carrera de optimizadores en el valle</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-carrera-lienzo"></div><div class="lab-panel" id="lab-carrera-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> repite las cuentas del bloque 6; con los valores iniciales, las distancias finales coinciden con Python: 1.4635, 0.0333, 0.1785 y 0.0580. Puedes arrastrar la salida.</p><ul>
+        <li>Con SGD, sube la tasa poco a poco de 0.9 a 1.0 y luego a 1.01. ¿En qué momento deja de acercarse y empieza a alejarse?</li>
+        <li>Con momento, deja la tasa en 0.3 y mueve $\beta$ de 0 a 0.99. Busca el valor con la menor distancia final.</li>
+        <li>Con Adam, baja la tasa a 0.05: ¿llega en 100 pasos? Súbela a 0.5: ¿qué pasa con el temblor final?</li>
+              </ul></div>
+    </div>
+    <div class="lab" id="lab-media">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 2</span><span class="lab-titulo">La media móvil exponencial y su corrección</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-media-lienzo"></div><div class="lab-panel" id="lab-media-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> 60 «gradientes» inventados con <code>Num.rng</code> (no son los de Python) y su media móvil.</p><ul>
+        <li>Con $\beta = 0.9$ y sin corrección, mira la lectura del paso 1: es solo el 10 % del primer dato. Activa la corrección y comprueba que pasa a ser el dato entero.</li>
+        <li>Sube $\beta$ a 0.99: la curva se vuelve muy lisa pero tarda mucho en seguir los cambios. ¿Cuántos pasos «recuerda» según la lectura?</li>
+              </ul></div>
+    </div>
+  </section>
+
+  <section class="etapa" id="ejemplos" data-corto="Ejemplos"><h2>Ejemplos resueltos</h2>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 1 <span class="nombre">Directo: un paso de cada optimizador</span></span></div>
+      <div class="enunciado"><p>Un peso vale $w = 1$ y su gradiente es $g = 2$. Da el primer paso con $\eta = 0.1$ y: (a) SGD; (b) RMSProp con $\rho = 0.9$; (c) Adam. (El momento, en el paso 1, coincide con SGD.)</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>(a)</strong> $w = 1 - 0.1 \cdot 2 = 0.8$.</p></div>
+        <div class="paso"><p><strong>(b)</strong> $s_1 = 0.1 \cdot 4 = 0.4$, $\sqrt{0.4} = 0.632$; $w = 1 - 0.1 \cdot 2/0.632 = 1 - 0.316 = 0.684$.</p></div>
+        <div class="paso"><p><strong>(c)</strong> $\hat m_1 = 2$, $\hat v_1 = 4$, paso $= 0.1 \cdot 2/2 = 0.1$: $w = 0.9$. <span class="resultado">$0.8,\ 0.684,\ 0.9$</span></p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 2 <span class="nombre">Aplicado: cuántos pasos da cada versión</span></span></div>
+      <div class="enunciado"><p>Con las 20 000 imágenes de <code>mnist.npz</code> y 10 épocas, ¿cuántos pasos das con lote completo, con minilotes de 64 y con un ejemplo cada vez?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p>Lote completo: 10 pasos. Minilotes: 313 por época, 3130. Un ejemplo: 200 000. Los tres procesan 200 000 ejemplos; cambia cuántas veces se corrigen los pesos. <span class="resultado">10, 3130 y 200 000 pasos</span></p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 3 <span class="nombre">Al límite: por qué hace falta corregir el sesgo</span></span></div>
+      <div class="enunciado"><p>En Adam, $\beta_2 = 0.999$. Supón que el gradiente de un peso vale siempre 1. ¿Cuánto valen $v_1$, $v_{10}$ y $v_{100}$ sin corregir? ¿Y corregidos? ¿Qué pasaría con el paso si no corrigiéramos?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p>Con gradiente constante, $v_t = 1 - 0.999^t$ (es la suma de una progresión geométrica). Así: $v_1 = 0.001$, $v_{10} = 0.00996$, $v_{100} = 0.0952$. El valor correcto sería 1.</p></div>
+        <div class="paso"><p>Corregidos: $\hat v_t = v_t/(1 - 0.999^t) = 1$ en todos los pasos. La corrección devuelve exactamente la media que buscamos.</p></div>
+        <div class="paso"><p>Sin corregir, en el paso 1 el divisor $\sqrt{0.001} = 0.0316$ y el numerador $m_1 = 0.1$ darían un paso $3.16$ veces mayor de lo debido, justo cuando la red está más desordenada. <span class="resultado">$v$ sin corregir: 0.001, 0.00996, 0.0952; corregido: 1</span></p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="etapa" id="errores" data-corto="Errores"><h2>Errores frecuentes y cómo depurarlos</h2>
+    <div class="bloque-py" data-bloque="9" data-titulo="Un error frecuente: empezar a contar en t = 0">
+      <p>Si el contador de pasos de Adam empieza en 0, la corrección divide entre $1 - \beta^0 = 0$. Con números de Python el programa se para:</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>b1 = 0.9
+m = 0.0
+g = 4.0                                         # un gradiente cualquiera
+t = 0                                           # ¡el contador debería empezar en 1!
+m = b1 * m + (1 - b1) * g
+m_hat = m / (1 - b1**t)                         # 1 - 0.9**0 = 0
+print(m_hat)</code></pre>
+<pre class="salida error">Traceback (most recent call last):
+  File "2-3-1.py", line 148, in &lt;module&gt;
+    m_hat = m / (1 - b1**t)                         # 1 - 0.9**0 = 0
+            ~~^~~~~~~~~~~~~
+ZeroDivisionError: float division by zero</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> división entre cero en la línea de <code>m_hat</code>. Con arrays de NumPy no se para: sale <code>inf</code> o <code>nan</code> con un aviso y los pesos se estropean en silencio. Por eso el bucle usa <code>range(1, pasos + 1)</code>.</p>
+    </div>
+    <div class="tabla-scroll"><table class="tabla-datos tabla-errores"><thead><tr><th>Síntoma</th><th>Causa probable</th><th>Cómo comprobarlo</th><th>Arreglo</th></tr></thead><tbody>
+      <tr><td>La pérdida crece y acaba en <code>inf</code> o <code>nan</code></td><td>Tasa demasiado alta para la dirección más empinada</td><td>Imprime los primeros 5 valores de la pérdida o de los pesos: si crecen y cambian de signo, rebota cada vez más</td><td>Divide la tasa entre 3 o entre 10; o usa Adam</td></tr>
+      <tr><td><code>ZeroDivisionError</code>, o <code>inf</code> en el primer paso de Adam</td><td>El contador <code>t</code> empieza en 0</td><td><code>print(t)</code> dentro del bucle en la primera vuelta</td><td><code>for t in range(1, pasos + 1)</code></td></tr>
+      <tr><td>La pérdida baja deprisa y luego tiembla sin terminar de bajar</td><td>RMSProp o Adam con tasa fija: pasos de tamaño parecido a $\eta$ cerca del mínimo</td><td>Mira la pérdida de las últimas épocas: oscila en lugar de bajar</td><td>Reduce la tasa al final del entrenamiento (calendario de <a href="2-3-4.html">ia-2.3.4</a>)</td></tr>
+      <tr><td>Con momento, la pérdida oscila en grandes ondas lentas</td><td>$\beta$ demasiado cerca de 1 (0.99): demasiada inercia</td><td>Repite con $\beta = 0.9$ y compara</td><td>$\beta = 0.9$ como punto de partida</td></tr>
+    </tbody></table></div>
+  </section>
+
+  <section class="etapa" id="ejercicios" data-corto="Ejercicios"><h2>Ejercicios</h2>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 1</span><span class="nivel nivel-1">básico</span></div>
+      <p>Calcula la media móvil exponencial <em>sin corregir</em> $m_3$ de los datos 4, 8 y 6 con $\beta = 0.5$ y $m_0 = 0$.</p>
+      <details class="pista"><summary>Pista</summary><div><p>$m_1 = 0.5 \cdot 0 + 0.5 \cdot 4$. Sigue igual con 8 y con 6.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="5.5" data-tol="0.001" data-etiqueta="$m_3=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$m_1 = 2$, $m_2 = 0.5 \cdot 2 + 0.5 \cdot 8 = 5$, $m_3 = 0.5 \cdot 5 + 0.5 \cdot 6 = 5.5$. Corregida sería $5.5/(1 - 0.125) = 6.29$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 2</span><span class="nivel nivel-1">básico</span></div>
+      <p>Con 20 000 ejemplos y minilotes de 128, ¿cuántos pasos de optimización hay en una época (contando el último lote, más pequeño)?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Divide y redondea hacia arriba.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="157" data-tol="0.001" data-etiqueta="pasos $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$20\,000/128 = 156.25$: 156 lotes completos y uno de 32, en total 157 pasos.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 3</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>En el valle de la clase, con momento ($\eta = 0.3$, $\beta = 0.9$) y salida $(-9, 2)$, ¿cuánto vale la coordenada $y$ tras el segundo paso?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Usa la ficha del momento: $g_y = 2y$. Tras el paso 1, $y = 0.8$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="-0.76" data-tol="0.001" data-etiqueta="$y_2=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>Paso 1: $v = 4$, $y = 2 - 1.2 = 0.8$. Paso 2: $g = 1.6$, $v = 0.9 \cdot 4 + 1.6 = 5.2$, $y = 0.8 - 0.3 \cdot 5.2 = -0.76$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 4</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>En el primer paso de RMSProp, con $\rho = 0.9$ y $\eta = 0.01$, ¿de qué tamaño es el paso de un peso cualquiera (con gradiente distinto de 0 y $\varepsilon$ despreciable)?</p>
+      <details class="pista"><summary>Pista</summary><div><p>$s_1 = 0.1\, g^2$, así que $\sqrt{s_1} = \sqrt{0.1}\,|g|$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="0.01/sqrt(0.1)" data-tol="0.01" data-etiqueta="tamaño del paso $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$\eta\, |g| / (\sqrt{0.1}\,|g|) = 0.01/0.3162 = 0.0316$. Igual para todos los pesos, como en el valle (donde con $\eta = 0.3$ salía 0.949).</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 5</span><span class="nivel nivel-2">intermedio</span></div>
+      <p><strong>Predice la salida.</strong> ¿Qué imprime este código? Escribe el número.</p>
+      <pre class="codigo" data-lenguaje="python"><code>b2 = 0.999
+print(round(1 / (1 - b2**1)))</code></pre>
+      <details class="pista"><summary>Pista</summary><div><p>Es el factor por el que se multiplica $v_1$ al corregir el sesgo en el primer paso.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="1000" data-tol="0.001" data-etiqueta="salida $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$1 - 0.999 = 0.001$ y $1/0.001 = 1000$. En el primer paso, $v_1$ se multiplica por 1000, que es lo que devuelve $\hat v_1 = g_1^2$.</p></div></details>
+    </div>
+  </section>
+
+  <section class="etapa" id="evaluacion" data-corto="Cuestionario"><h2>Cuestionario</h2>
+    <p>Con un 70 % la clase queda aprobada.</p>
+    <div class="quiz" data-quiz="ia-2.3.1"></div>
+  </section>
+
+  <section id="resumen"><h2>Resumen y siguiente paso</h2>
+    <ul>
+      <li>Con minilotes das muchos pasos por época; su ruido no impide bajar.</li>
+      <li>La media móvil exponencial recuerda unos $1/(1-\beta)$ pasos y se corrige dividiendo entre $1-\beta^t$.</li>
+      <li>El momento acumula los gradientes: frena el zigzag y acelera en las direcciones constantes.</li>
+      <li>RMSProp divide cada gradiente entre su tamaño típico: un paso a medida para cada peso.</li>
+      <li>Adam combina las dos ideas y es un buen punto de partida ($\eta = 0.001$, $\beta_1 = 0.9$, $\beta_2 = 0.999$).</li>
+    </ul>
+    <div class="caja definicion"><div class="caja-titulo">Chuleta</div>
+      <p>Momento: $v \leftarrow \beta v + g$, $w \leftarrow w - \eta v$ · <code>vel = beta*vel + g; w -= lr*vel</code></p>
+      <p>RMSProp: $s \leftarrow \rho s + (1-\rho) g^2$, $w \leftarrow w - \eta\, g/(\sqrt{s}+\varepsilon)$ · <code>w -= lr*g/(np.sqrt(s)+eps)</code></p>
+      <p>Adam: $m, v$ como arriba con $(1-\beta_1)$ y $(1-\beta_2)$; $\hat m = m/(1-\beta_1^t)$, $\hat v = v/(1-\beta_2^t)$; $w \leftarrow w - \eta\, \hat m/(\sqrt{\hat v}+\varepsilon)$, con $t$ desde 1.</p>
+      <p>scikit-learn: <code>MLPClassifier(solver='adam')</code> o <code>MLPClassifier(solver='sgd', momentum=0.9)</code>.</p>
+    </div>
+    <p><strong>Volvemos al problema inicial:</strong> desde $(-9, 2)$, en 100 pasos, el descenso simple se queda a 1.46 del mínimo y no puede subir la tasa porque divergiría. El momento ($\eta = 0.3$, $\beta = 0.9$) llega a 0.033, Adam a 0.058 y RMSProp a 0.179; los tres bajan de 0.5 hacia el paso 35. La inercia y los pasos a medida resuelven el valle estrecho.</p>
+    <p><strong>Qué viene después:</strong> un buen optimizador no salva una red mal iniciada. En <a href="2-3-2.html">ia-2.3.2</a> verás por qué una red profunda puede no aprender nada si sus pesos empiezan con la escala equivocada.</p>
+  </section>
+
+  <section id="fuentes"><h2>Fuentes</h2>
+    <ul class="referencias">
+      <li><a href="https://arxiv.org/abs/1412.6980" target="_blank" rel="noopener">Kingma y Ba, «Adam: A Method for Stochastic Optimization», arXiv:1412.6980 (ICLR 2015)</a> — autores, fecha, algoritmo y valores por defecto de Adam.</li>
+      <li><a href="https://en.wikipedia.org/wiki/Stochastic_gradient_descent" target="_blank" rel="noopener">Wikipedia (en inglés): Stochastic gradient descent</a> — lote, ejemplo y minilote; origen del momento (Polyak, 1964; Rumelhart, Hinton y Williams, 1986); RMSProp sin artículo.</li>
+      <li><a href="https://www.cs.toronto.edu/~tijmen/csc321/slides/lecture_slides_lec6.pdf" target="_blank" rel="noopener">Hinton, Srivastava y Swersky, <em>Neural Networks for Machine Learning</em>, lección 6 (diapositivas)</a> — momento como velocidad, definición de RMSProp (6e) y métodos recomendados.</li>
+      <li><a href="https://es.wikipedia.org/wiki/Media_m%C3%B3vil#Media_m%C3%B3vil_exponencial" target="_blank" rel="noopener">Wikipedia: Media móvil (sección exponencial)</a> — la media móvil exponencial como media ponderada con pesos que decrecen exponencialmente.</li>
+      <li><a href="https://scikit-learn.org/stable/modules/generated/sklearn.neural_network.MLPClassifier.html" target="_blank" rel="noopener">Documentación de scikit-learn: MLPClassifier</a> — parámetros <code>solver</code>, <code>momentum</code>, <code>learning_rate_init</code>, <code>beta_1</code>, <code>beta_2</code>, <code>epsilon</code> y sus valores por defecto.</li>
+      <li><a href="https://scikit-learn.org/stable/modules/generated/sklearn.datasets.load_digits.html" target="_blank" rel="noopener">Documentación de scikit-learn: load_digits</a> — 1797 imágenes de 8×8 con valores de 0 a 16, diez clases.</li>
+    </ul>
+  </section>
+</article>
+</main>
+<script>
+Curso.alCargar(function () {
+  'use strict';
+  // El valle de la clase: f(x, y) = x²/100 + y², el mismo que en el bloque 1.
+  function f(x, y) { return x * x / 100 + y * y; }
+  function grad(x, y) { return [x / 50, 2 * y]; }
+  // Repite las cuentas de los bloques 2 a 5 de Python.
+  function camino(tipo, x0, y0, lr, beta, pasos) {
+    let p = [x0, y0], m = [0, 0], v = [0, 0];
+    const pts = [p.slice()];
+    for (let t = 1; t <= pasos; t++) {
+      const g = grad(p[0], p[1]);
+      for (let k = 0; k < 2; k++) {
+        if (tipo === 'sgd') p[k] -= lr * g[k];
+        else if (tipo === 'mom') { m[k] = beta * m[k] + g[k]; p[k] -= lr * m[k]; }
+        else if (tipo === 'rms') { v[k] = beta * v[k] + (1 - beta) * g[k] * g[k]; p[k] -= lr * g[k] / (Math.sqrt(v[k]) + 1e-8); }
+        else {
+          m[k] = beta * m[k] + (1 - beta) * g[k]; v[k] = 0.999 * v[k] + 0.001 * g[k] * g[k];
+          const mh = m[k] / (1 - Math.pow(beta, t)), vh = v[k] / (1 - Math.pow(0.999, t));
+          p[k] -= lr * mh / (Math.sqrt(vh) + 1e-8);
+        }
+      }
+      pts.push(p.slice());
+    }
+    return pts;
+  }
+  const niveles = [0.05, 0.2, 0.5, 1, 2, 3.5, 5, 7];
+
+  (function () { // figura de la sección 2
+    const a = camino('sgd', -9, 2, 0.9, 0, 30), b = camino('mom', -9, 2, 0.3, 0.9, 30);
+    const p = new Viz.Plot2D('#fig-canica', { xmin: -10, xmax: 3, ymin: -3, ymax: 3, height: 260, xlabel: 'x', ylabel: 'y' });
+    p.draw = function (q) {
+      q.contour(f, niveles, { color: 'tenue' });
+      q.path(a, { color: 'gris', width: 1.5 }); a.forEach(function (c) { q.point(c[0], c[1], { r: 2, color: 'gris' }); });
+      q.path(b, { color: 'azul', width: 2 }); b.forEach(function (c) { q.point(c[0], c[1], { r: 2, color: 'azul' }); });
+      q.point(0, 0, { r: 5, color: 'rojo' });
+    };
+    p.legend([{ label: 'descenso simple', color: 'gris' }, { label: 'con momento', color: 'azul' }, { label: 'mínimo', color: 'rojo', punto: true }]);
+  })();
+
+  (function () { // Lab 1
+    const DEF = { sgd: [0.9, 0], mom: [0.3, 0.9], rms: [0.3, 0.9], adam: [0.3, 0.9] };
+    let tipo = 'sgd', lr = 0.9, beta = 0.9, pasos = 100, pts = [];
+    const p = new Viz.Plot2D('#lab-carrera-lienzo', { xmin: -10, xmax: 3, ymin: -3, ymax: 3, height: 320, xlabel: 'x', ylabel: 'y' });
+    const panel = Viz.panel('#lab-carrera-panel');
+    panel.select({ label: 'Optimizador', options: [['sgd', 'SGD (descenso simple)'], ['mom', 'Momento'], ['rms', 'RMSProp'], ['adam', 'Adam (β₂ = 0.999)']], value: tipo,
+      onChange: function (v) { tipo = v; lr = DEF[v][0]; beta = DEF[v][1] || 0.9; sLr.set(lr, true); sB.set(beta, true); pintar(); } });
+    const sLr = panel.slider({ label: 'tasa $\\eta$', min: 0.01, max: 1.2, step: 0.01, value: lr, onInput: function (v) { lr = v; pintar(); } });
+    const sB = panel.slider({ label: '$\\beta$ (momento) / $\\rho$ / $\\beta_1$', min: 0, max: 0.99, step: 0.01, value: beta, onInput: function (v) { beta = v; pintar(); } });
+    panel.slider({ label: 'pasos', min: 10, max: 200, step: 10, value: pasos, onInput: function (v) { pasos = v; pintar(); } });
+    const lec = panel.readouts([['fin', 'Punto final'], ['d', 'Distancia final al mínimo'], ['f', 'Pérdida final f'], ['k', 'Primer paso a menos de 0.5']]);
+    const h = p.handle({ x: -9, y: 2, color: 'naranja', onDrag: function (x, y) { h.x = Math.round(x * 10) / 10; h.y = Math.round(y * 10) / 10; pintar(); } });
+    function pintar() {
+      pts = camino(tipo, h.x, h.y, lr, beta, pasos);
+      const u = pts[pts.length - 1], d = Math.hypot(u[0], u[1]);
+      let k = -1; for (let i = 0; i < pts.length; i++) if (Math.hypot(pts[i][0], pts[i][1]) < 0.5) { k = i; break; }
+      if (!isFinite(d) || d > 1e6) { lec.set('fin', 'diverge'); lec.set('d', 'diverge'); lec.set('f', 'diverge'); }
+      else { lec.set('fin', '(' + u[0].toFixed(3) + ', ' + u[1].toFixed(3) + ')'); lec.set('d', d.toFixed(4)); lec.set('f', f(u[0], u[1]).toFixed(4)); }
+      lec.set('k', k < 0 ? 'nunca' : String(k));
+      p.redraw();
+    }
+    p.draw = function (q) {
+      q.contour(f, niveles, { color: 'tenue' });
+      const vis = pts.filter(function (c) { return isFinite(c[0]) && isFinite(c[1]) && Math.abs(c[0]) < 50 && Math.abs(c[1]) < 50; });
+      q.path(vis, { color: 'azul', width: 1.8 });
+      vis.forEach(function (c) { q.point(c[0], c[1], { r: 2, color: 'azul' }); });
+      q.point(0, 0, { r: 5, color: 'rojo' });
+    };
+    pintar();
+  })();
+
+  (function () { // Lab 2
+    const r = Num.rng(3), N = 60, datos = [];
+    for (let t = 1; t <= N; t++) datos.push(3 + 2 * Math.sin(t / 9) + 1.5 * r.gauss());
+    let beta = 0.9, corr = false;
+    const p = new Viz.Plot2D('#lab-media-lienzo', { xmin: 0, xmax: N + 1, ymin: -3, ymax: 9, height: 280, xlabel: 'paso t', ylabel: 'valor' });
+    const panel = Viz.panel('#lab-media-panel');
+    panel.slider({ label: '$\\beta$', min: 0, max: 0.99, step: 0.01, value: beta, onInput: function (v) { beta = v; pintar(); } });
+    panel.checkbox({ label: 'Corregir el sesgo ($\\hat m_t$)', value: corr, onChange: function (v) { corr = v; pintar(); } });
+    const lec = panel.readouts([['x1', 'Dato del paso 1'], ['m1', 'Media en el paso 1'], ['m10', 'Media en el paso 10'], ['mem', 'Memoria ≈ 1/(1 − β)']]);
+    let serie = [];
+    function pintar() {
+      serie = []; let m = 0;
+      for (let t = 1; t <= N; t++) { m = beta * m + (1 - beta) * datos[t - 1]; serie.push([t, corr ? m / (1 - Math.pow(beta, t)) : m]); }
+      lec.set('x1', datos[0].toFixed(3)); lec.set('m1', serie[0][1].toFixed(3)); lec.set('m10', serie[9][1].toFixed(3));
+      lec.set('mem', beta < 1 ? Curso.fmt(1 / (1 - beta), 3) + ' pasos' : '∞');
+      p.redraw();
+    }
+    p.draw = function (q) {
+      datos.forEach(function (d, i) { q.point(i + 1, d, { r: 3, color: 'gris' }); });
+      q.path(serie, { color: 'azul', width: 2.5 });
+    };
+    p.legend([{ label: 'datos (gradientes inventados)', color: 'gris', punto: true }, { label: 'media móvil', color: 'azul' }]);
+    pintar();
+  })();
+});
+</script>
+</body>
+</html>

@@ -1,0 +1,600 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ia-3.2.4 Codificador y decodificador: de una secuencia a otra · Redes neuronales e IA</title>
+<link rel="stylesheet" href="../../assets/css/curso.css">
+<script src="../../assets/js/cursos/ia-data.js"></script>
+<script src="../../assets/js/core.js"></script>
+<script src="../../assets/js/num.js"></script>
+<script src="../../assets/js/viz.js"></script>
+<script src="../../assets/js/quiz.js"></script>
+<script src="../../assets/quiz/ia/3-2-4.js"></script>
+</head>
+<body data-id="ia-3.2.4" data-root="../..">
+<main class="contenido">
+<article class="ancho leccion">
+  <header class="leccion-cabecera">
+    <h1>Codificador y decodificador: de una secuencia a otra</h1>
+    <p class="subtitulo">En una frase: una red lee la entrada y la resume en un vector; otra escribe la salida, símbolo a símbolo, a partir de ese resumen.</p>
+    <div class="chips"><span class="chip">⏱ 3 h</span><span class="chip">Nivel: intermedio</span><span class="chip">Necesitas: <a href="3-2-3.html">ia-3.2.3</a> (la GRU) y <a href="../fase1/1-2-3.html">ia-1.2.3</a> (softmax y entropía cruzada)</span></div>
+  </header>
+  <section class="objetivos"><h2>Al terminar sabrás</h2><ul>
+    <li>Reconocer tareas en las que entrada y salida son secuencias de longitud distinta.</li>
+    <li>Construir en PyTorch un codificador y un decodificador con GRU y unirlos.</li>
+    <li>Entrenar con la respuesta correcta anterior (<em>teacher forcing</em>) y generar después símbolo a símbolo.</li>
+    <li>Medir el acierto real de un traductor y localizar dónde se equivoca.</li>
+    <li>Explicar el cuello de botella del vector de resumen y por qué motiva la atención.</li>
+  </ul></section>
+
+  <section class="etapa" id="para-que" data-corto="¿Para qué?"><h2>¿Para qué sirve?</h2>
+    <p>Un formulario te pide la fecha en formato <code>AAAA-MM-DD</code>, pero tus datos la tienen escrita como la diría una persona: «3 de mayo de 2021». Quieres un programa que convierta una cosa en la otra: «3 de mayo de 2021» → «2021-05-03».</p>
+    <p>Podrías escribir las reglas a mano, claro. Pero este es un modelo en miniatura de un problema mucho mayor: la <strong>traducción automática</strong>, donde no hay reglas fáciles. La entrada es una secuencia de letras de longitud variable (de 17 a 24 caracteres en nuestras fechas) y la salida, otra secuencia de longitud distinta (10 caracteres). Las redes de las clases anteriores daban una salida al final o una por paso, siempre tantas como entradas. Aquí no.</p>
+    <p><strong>El problema de esta clase:</strong> entrenar una red que aprenda a traducir fechas solo con ejemplos, sin decirle ninguna regla, medir cuántas acierta de verdad y entender dónde falla. Las fechas las generamos en la clase: 10 000 al azar entre 1950 y 2049 para aprender y 1000 distintas para examinar.</p>
+  </section>
+
+  <section class="etapa" id="idea" data-corto="La idea"><h2>La idea, sin fórmulas</h2>
+    <p>Piensa en un intérprete que trabaja en dos fases. Primero <strong>escucha</strong> la frase entera, sin decir nada, y se forma una idea de lo que significa. Después <strong>habla</strong>: dice la traducción palabra a palabra, y cada palabra que dice depende de la idea que se formó y de lo que ya ha dicho.</p>
+    <p>La arquitectura <strong>codificador-decodificador</strong> hace lo mismo con dos redes recurrentes:</p>
+    <ul>
+      <li>El <strong>codificador</strong> lee la entrada símbolo a símbolo. No produce nada por el camino: solo interesa su último estado oculto, un vector que resume toda la entrada.</li>
+      <li>El <strong>decodificador</strong> empieza con ese resumen como estado inicial y genera la salida un símbolo cada vez. En cada paso recibe el símbolo que acaba de producir y predice el siguiente, hasta que produce un símbolo especial de «fin».</li>
+    </ul>
+    <p>Como el decodificador decide cuándo parar, la salida puede tener cualquier longitud, independiente de la de la entrada. En inglés se le llama <strong>seq2seq</strong> (<em>sequence to sequence</em>, de secuencia a secuencia).</p>
+    <figure class="figura"><div id="fig-seq2seq"></div><figcaption>El codificador (izquierda, azul) lee «3 de mayo…» y su último estado $v$ pasa al decodificador (derecha, verde), que empieza con el símbolo de inicio «&lt;» y escribe «2», «0», «2», «1»… dándose como entrada lo que acaba de escribir.</figcaption></figure>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Símbolos especiales</span></div>
+      <p><strong>Qué es:</strong> símbolos que no forman parte del texto y que se añaden al vocabulario para organizar el trabajo. Usaremos tres: inicio («&lt;», el primer dato que recibe el decodificador), fin («&gt;», que el decodificador produce para decir «he terminado») y relleno («·», para igualar longitudes). <strong>Ejemplo:</strong> la salida que debe aprender es «2021-05-03&gt;». <strong>Por qué importa aquí:</strong> sin «&lt;» el decodificador no tendría con qué empezar, y sin «&gt;» no sabría cuándo parar.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre"><em>Embedding</em> (vector de un símbolo)</span></div>
+      <p><strong>Qué es:</strong> una tabla que asigna a cada símbolo del vocabulario un vector de números que la red aprende. <strong>Ejemplo:</strong> con <code>nn.Embedding(33, 16)</code>, el símbolo número 4 se convierte en la fila 4 de una tabla de 33 × 16; una entrada de forma (5, 24) sale con forma (5, 24, 16). <strong>Por qué importa aquí:</strong> es la forma habitual de dar letras o palabras a una red: en lugar de un vector <em>one-hot</em> (<a href="../fase1/1-2-3.html">ia-1.2.3</a>) de 33 posiciones, un vector corto que se ajusta al entrenar. Según la documentación de PyTorch, los valores iniciales salen de una normal de media 0 y desviación 1.</p></div>
+    <h3>Un ejemplo diminuto, a mano</h3>
+    <p>Para «3 de mayo de 2021», la red tiene que producir 11 símbolos: «2», «0», «2», «1», «-», «0», «5», «-», «0», «3» y «&gt;». En el primer paso el decodificador recibe «&lt;» y debería decir «2». En el segundo recibe «2» y debería decir «0». Y así sucesivamente. Fíjate en lo que esto exige: el «3» del día es lo <em>primero</em> que lee el codificador y lo <em>último</em> que escribe el decodificador. Ese dato tiene que sobrevivir a 24 pasos de lectura y 9 de escritura dentro de un vector de 64 números. Volveremos a esto.</p>
+  </section>
+
+  <section class="etapa" id="paso-a-paso" data-corto="Paso a paso"><h2>Paso a paso</h2>
+    <h3 id="s31">3.1 Una probabilidad para la salida entera</h3>
+    <p>El decodificador da en cada paso unas puntuaciones, una por símbolo del vocabulario de salida, que la softmax (<a href="../fase1/1-2-3.html">ia-1.2.3</a>) convierte en probabilidades. La probabilidad de toda la salida es el producto de las probabilidades de cada símbolo, cada una condicionada al resumen y a los símbolos anteriores.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Modelo de secuencia a secuencia (seq2seq)</span></div>
+      <div class="ff-formula">$$v = h^{\text{cod}}_{T}, \qquad P(y_1, \dots, y_{T'} \mid x_1, \dots, x_T) = \prod_{t=1}^{T'} P\big(y_t \mid v,\ y_1, \dots, y_{t-1}\big)$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>Cómo un codificador-decodificador asigna una probabilidad a cada posible salida: resume la entrada en un vector y va multiplicando la probabilidad de cada símbolo dado lo anterior.</dd>
+        <dt>Cada símbolo</dt><dd>$x_1, \dots, x_T$ son los $T$ símbolos de la entrada; $y_1, \dots, y_{T'}$, los $T'$ de la salida (incluido el de fin). $h^{\text{cod}}_T$ es el último estado del codificador y $v$ el resumen, que es ese mismo vector. $P(y_t \mid \dots)$ es la probabilidad que da la softmax del decodificador al símbolo $y_t$ en el paso $t$. $\prod$ es el producto de todos los factores.</dd>
+        <dt>Cómo trabaja</dt><dd>Si el decodificador da probabilidad 0.9 al símbolo correcto en cada uno de los 11 pasos, la salida entera tiene probabilidad $0.9^{11} = 0.3138$. Al entrenar se minimiza la entropía cruzada media por símbolo, $-\ln 0.9 = 0.1054$. Casos extremos: con probabilidad 1 en cada paso, la pérdida es 0; si un solo paso da probabilidad 0 al símbolo correcto, la salida entera tiene probabilidad 0.</dd>
+        <dt>En Python</dt><dd><code>logits, _ = dec(con_inicio(y), cod(x))</code> y <code>nn.functional.cross_entropy(logits.transpose(1, 2), y)</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para entrenar el traductor de fechas y para entender por qué basta con equivocarse en un símbolo para fallar la fecha entera.</dd>
+        <dt>Saber más</dt><dd><a href="https://en.wikipedia.org/wiki/Seq2seq" target="_blank" rel="noopener">Seq2seq en Wikipedia (en inglés)</a></dd>
+      </dl>
+    </div>
+    <p>Esta arquitectura se publicó en 2014 en dos artículos que se citan como su origen. Cho y sus coautores presentaron el «RNN Encoder-Decoder»: una red recurrente comprime la entrada en un vector de longitud fija y otra lo expande en la salida, entrenadas juntas. Sutskever, Vinyals y Le, en «Sequence to Sequence Learning with Neural Networks», usaron LSTM de varias capas para traducir del inglés al francés y obtuvieron 34.8 puntos BLEU (una medida de parecido con traducciones humanas) en la prueba WMT'14, frente a 33.3 de un sistema estadístico de frases.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: si cada uno de los 11 símbolos tiene probabilidad 0.99, ¿cuál es la probabilidad de la fecha entera?</summary><div><p>$0.99^{11} = 0.895$: un 1 % de duda por símbolo se convierte en un 10 % de duda en la fecha.</p></div></details>
+
+    <h3 id="s32">3.2 Entrenar con la respuesta correcta anterior</h3>
+    <p>Al entrenar, ¿qué le damos al decodificador como «símbolo anterior»? Lo más sencillo es darle el <strong>correcto</strong>, aunque él se haya equivocado. Si la salida esperada es «2021-05-03&gt;», su entrada es «&lt;2021-05-03» desplazada un paso: «&lt;», «2», «0», «2»… Así todos los pasos se entrenan a la vez, en una sola llamada a la GRU, y un error al principio no estropea el resto de la frase. Esto se llama <strong><em>teacher forcing</em></strong> («forzado por el profesor»).</p>
+    <p>El precio es una diferencia entre entrenar y usar: al traducir de verdad no hay respuesta correcta, y el decodificador se alimenta de sus propias predicciones. Si se equivoca, recibe algo que nunca vio al entrenar. Wikipedia llama a este desajuste <em>exposure bias</em> («sesgo de exposición») y menciona una propuesta de 2015 que alterna al azar entre la respuesta correcta y la propia durante el entrenamiento.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: con <em>teacher forcing</em>, ¿qué recibe el decodificador en el paso 6 si la salida esperada es «2021-05-03»?</summary><div><p>El quinto símbolo correcto, «-», sea cual sea lo que él predijo en el paso 5.</p></div></details>
+
+    <h3 id="s33">3.3 Generar paso a paso</h3>
+    <p>Para traducir una fecha nueva, el decodificador empieza con el resumen y «&lt;». En cada paso calcula las probabilidades, elige el símbolo más probable y se lo da como entrada en el paso siguiente. Para cuando produce «&gt;» (o tras un máximo de pasos, por si nunca lo produce). Elegir siempre el más probable se llama <strong>decodificación voraz</strong>; es la más sencilla, aunque no garantiza encontrar la salida de mayor probabilidad total.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿por qué hace falta un máximo de pasos?</summary><div><p>Porque una red mal entrenada puede no producir nunca el símbolo de fin, y el bucle no terminaría.</p></div></details>
+
+    <h3 id="s34">3.4 El cuello de botella</h3>
+    <p>Todo lo que el decodificador sabe de la entrada pasa por un único vector $v$, de tamaño fijo (64 números en nuestro modelo), sea la entrada de 17 letras o de 500. Bahdanau, Cho y Bengio lo dijeron así en 2014: usar un vector de longitud fija es un cuello de botella para mejorar estos modelos. Su propuesta fue dejar que el decodificador, en cada paso, busque automáticamente las partes de la entrada más útiles para el símbolo que va a escribir. Esa idea, la <strong>atención</strong>, es la base del Transformer que estudiarás en la Fase 6. Sutskever y sus coautores encontraron otro truco, mucho más modesto, que probaremos en el código: <strong>invertir el orden de la entrada</strong>. Según su resumen, eso creaba muchas dependencias cortas entre la entrada y la salida y facilitaba el aprendizaje.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: en «3 de mayo de 2021» leída al revés, «1202 ed oyam ed 3», ¿qué lee el codificador justo antes de pasar el resumen?</summary><div><p>El «3» del día, que es justo lo último que tiene que escribir el decodificador… pero también lo más reciente en su memoria.</p></div></details>
+  </section>
+
+  <section class="etapa" id="python" data-corto="Python"><h2>Hazlo en Python</h2>
+    <p>El código completo de la clase está en <a href="../codigo/3-2-4.py" download>3-2-4.py</a>. Tarda en torno a un minuto, porque entrena dos traductores.</p>
+    <div class="bloque-py" data-bloque="1" data-titulo="Fechas escritas y su traducción">
+      <p>Generamos fechas al azar con el módulo <code>datetime</code> de Python y las escribimos de las dos formas.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import datetime as dt
+import numpy as np
+
+MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio',
+         'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre']
+
+def fechas(n, semilla):
+    rng = np.random.default_rng(semilla)
+    inicio = dt.date(1950, 1, 1).toordinal()
+    fin = dt.date(2049, 12, 31).toordinal()
+    pares = []
+    for d in rng.integers(inicio, fin + 1, n):           # días al azar entre 1950 y 2049
+        f = dt.date.fromordinal(int(d))
+        pares.append((f'{f.day} de {MESES[f.month - 1]} de {f.year}', f.isoformat()))
+    return pares
+
+entreno, prueba = fechas(10000, 0), fechas(1000, 1)
+for entrada, salida in entreno[:4]:
+    print(f'{entrada:28s} -&gt; {salida}')
+largos = [len(e) for e, _ in entreno]
+print('longitud de la entrada: de', min(largos), 'a', max(largos), 'caracteres · la salida siempre tiene', len(entreno[0][1]))</code></pre>
+<pre class="salida">24 de enero de 2035          -&gt; 2035-01-24
+12 de septiembre de 2013     -&gt; 2013-09-12
+11 de febrero de 2001        -&gt; 2001-02-11
+23 de diciembre de 1976      -&gt; 1976-12-23
+longitud de la entrada: de 17 a 24 caracteres · la salida siempre tiene 10</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la entrada mide entre 17 y 24 caracteres según el día y el mes («septiembre» es el más largo); la salida, siempre 10.</p>
+    </div>
+    <div class="bloque-py" data-bloque="2" data-titulo="De letras a números">
+      <p>Cada carácter se convierte en su posición en el vocabulario. Rellenamos las entradas por la izquierda con «·» hasta 24, para que el último carácter real sea siempre el último paso del codificador.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import torch
+from torch import nn
+
+PAD, INI, FIN = '·', '&lt;', '&gt;'                            # relleno, inicio y fin
+voc_ent = [PAD] + sorted(set(''.join(e for e, _ in entreno)))
+voc_sal = [PAD, INI, FIN] + sorted(set(''.join(s for _, s in entreno)))
+i_ent = {c: i for i, c in enumerate(voc_ent)}
+i_sal = {c: i for i, c in enumerate(voc_sal)}
+L_ENT = max(largos)                                      # 24
+
+def codificar(pares):
+    x = torch.tensor([[0] * (L_ENT - len(e)) + [i_ent[c] for c in e] for e, _ in pares])   # relleno a la izquierda
+    y = torch.tensor([[i_sal[c] for c in s] + [i_sal[FIN]] for _, s in pares])             # la respuesta y el fin
+    return x, y
+
+x_ent, y_ent = codificar(entreno)                        # formas: (10000, 24) y (10000, 11)
+x_pru, y_pru = codificar(prueba)                         # formas: (1000, 24) y (1000, 11)
+print('vocabulario de entrada:', len(voc_ent), 'símbolos ·', ''.join(voc_ent))
+print('vocabulario de salida:', len(voc_sal), 'símbolos ·', ''.join(voc_sal))
+print('primera entrada codificada:', x_ent[0].tolist())
+print('su respuesta codificada:   ', y_ent[0].tolist())</code></pre>
+<pre class="salida">vocabulario de entrada: 33 símbolos · · 0123456789abcdefgijlmnoprstuvyz
+vocabulario de salida: 14 símbolos · ·&lt;&gt;-0123456789
+primera entrada codificada: [0, 0, 0, 0, 0, 4, 6, 1, 15, 16, 1, 16, 23, 16, 26, 24, 1, 15, 16, 1, 4, 2, 5, 7]
+su respuesta codificada:    [6, 4, 7, 9, 3, 4, 5, 3, 6, 8, 2]</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> 33 símbolos de entrada (el relleno, el espacio, las cifras y las letras que aparecen en los meses) y 14 de salida. La primera fecha empieza con cinco ceros de relleno. Su respuesta termina en 2, el símbolo de fin.</p>
+    </div>
+    <div class="bloque-py" data-bloque="3" data-titulo="El codificador: toda la frase en un vector">
+      <p>Un <em>embedding</em> de 16 números por símbolo y una GRU de 64 (<a href="3-2-3.html">ia-3.2.3</a>). Solo devolvemos el último estado.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>class Codificador(nn.Module):
+    def __init__(self, n_voc, n_h):
+        super().__init__()
+        self.emb = nn.Embedding(n_voc, 16)               # cada símbolo, un vector de 16 números
+        self.gru = nn.GRU(16, n_h, batch_first=True)
+    def forward(self, x):                                # x: forma (lote, 24)
+        _, h = self.gru(self.emb(x))                     # h: forma (1, lote, n_h)
+        return h                                         # el resumen de toda la entrada
+
+torch.manual_seed(0)
+cod = Codificador(len(voc_ent), 64)
+resumen = cod(x_ent[:5])
+print('entrada:', tuple(x_ent[:5].shape), '-&gt; resumen:', tuple(resumen.shape))
+print('primeros números del resumen de la primera fecha:', np.round(resumen[0, 0, :6].detach().numpy(), 3))</code></pre>
+<pre class="salida">entrada: (5, 24) -&gt; resumen: (1, 5, 64)
+primeros números del resumen de la primera fecha: [ 0.151  0.008 -0.134  0.121  0.002  0.108]</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> cinco fechas de 24 símbolos entran y salen cinco resúmenes de 64 números (más un primer eje de tamaño 1, el de las capas). Todavía son números al azar: la red no ha aprendido nada.</p>
+    </div>
+    <div class="bloque-py" data-bloque="4" data-titulo="El decodificador: un símbolo cada vez">
+      <p>Otra GRU que arranca desde el resumen. <code>con_inicio</code> construye su entrada para <em>teacher forcing</em>: «&lt;» seguido de la respuesta sin su último símbolo.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>class Decodificador(nn.Module):
+    def __init__(self, n_voc, n_h):
+        super().__init__()
+        self.emb = nn.Embedding(n_voc, 16)
+        self.gru = nn.GRU(16, n_h, batch_first=True)
+        self.salida = nn.Linear(n_h, n_voc)
+    def forward(self, y_previo, h):                      # y_previo: forma (lote, pasos)
+        estados, h = self.gru(self.emb(y_previo), h)     # empieza desde el resumen h
+        return self.salida(estados), h                   # logits: forma (lote, pasos, n_voc)
+
+def con_inicio(y):                                       # entrada del decodificador: &lt;, y_1, ..., y_10
+    ini = torch.full((len(y), 1), i_sal[INI])
+    return torch.cat([ini, y[:, :-1]], dim=1)            # forma: (lote, 11)
+
+dec = Decodificador(len(voc_sal), 64)
+logits, _ = dec(con_inicio(y_ent[:5]), resumen)
+print('entrada del decodificador:', con_inicio(y_ent[:1])[0].tolist())
+print('lo que debe predecir:      ', y_ent[0].tolist())
+print('forma de los logits:', tuple(logits.shape))</code></pre>
+<pre class="salida">entrada del decodificador: [1, 6, 4, 7, 9, 3, 4, 5, 3, 6, 8]
+lo que debe predecir:       [6, 4, 7, 9, 3, 4, 5, 3, 6, 8, 2]
+forma de los logits: (5, 11, 14)</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la entrada del decodificador es la respuesta desplazada un paso (empieza con 1, el «&lt;»). Los <em>logits</em> tienen forma (5, 11, 14): para cada fecha y cada uno de los 11 pasos, una puntuación por símbolo de salida.</p>
+    </div>
+    <div class="bloque-py" data-bloque="5" data-titulo="Entrenar con la respuesta correcta anterior (teacher forcing)">
+      <p>1500 pasos de Adam con lotes de 128 fechas al azar y recorte del gradiente. La pérdida es la entropía cruzada media por símbolo.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def entrenar(x_datos, n_h, pasos, semilla=0, ver=True):
+    torch.manual_seed(semilla)
+    cod, dec = Codificador(len(voc_ent), n_h), Decodificador(len(voc_sal), n_h)
+    opt = torch.optim.Adam(list(cod.parameters()) + list(dec.parameters()), lr=0.005)
+    g = torch.Generator().manual_seed(semilla)
+    for paso in range(1, pasos + 1):
+        idx = torch.randint(0, len(x_datos), (128,), generator=g)
+        x, y = x_datos[idx], y_ent[idx]
+        logits, _ = dec(con_inicio(y), cod(x))           # el decodificador ve la respuesta buena anterior
+        perdida = nn.functional.cross_entropy(logits.transpose(1, 2), y)
+        opt.zero_grad()
+        perdida.backward()
+        nn.utils.clip_grad_norm_(list(cod.parameters()) + list(dec.parameters()), 1.0)
+        opt.step()
+        if ver and paso % 300 == 0:
+            print(f'paso {paso:4d} · pérdida {perdida.item():.4f}')
+    return cod, dec
+
+cod, dec = entrenar(x_ent, 64, 1500)</code></pre>
+<pre class="salida">paso  300 · pérdida 0.4051
+paso  600 · pérdida 0.2311
+paso  900 · pérdida 0.1765
+paso 1200 · pérdida 0.1372
+paso 1500 · pérdida 0.1082</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la pérdida baja de forma continua hasta 0.108. Según la ficha, eso equivale a dar de media una probabilidad de $e^{-0.108} \approx 0.90$ al símbolo correcto: no está mal para un símbolo, pero, multiplicado por 11, no basta para acertar todas las fechas.</p>
+    </div>
+    <div class="bloque-py" data-bloque="6" data-titulo="Generar paso a paso: ahora no hay respuesta que copiar">
+      <p>La decodificación voraz del apartado 3.3. Probamos con tres fechas escritas por nosotros.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def traducir(cod, dec, x, max_pasos=12):
+    with torch.no_grad():
+        h = cod(x)
+        previo = torch.full((len(x), 1), i_sal[INI])     # empezamos con &lt;
+        salida = []
+        for _ in range(max_pasos):
+            logits, h = dec(previo, h)                   # un paso
+            previo = logits[:, -1].argmax(-1, keepdim=True)   # el símbolo más probable
+            salida.append(previo)                        # y se lo damos como siguiente entrada
+    return torch.cat(salida, dim=1)                      # forma: (lote, 12)
+
+def a_texto(fila):
+    texto = ''.join(voc_sal[i] for i in fila.tolist())
+    return texto.split(FIN)[0]                           # cortamos en el símbolo de fin
+
+ejemplos = ['3 de mayo de 2021', '25 de diciembre de 1999', '1 de enero de 2000']
+pred = traducir(cod, dec, codificar([(e, '0000-00-00') for e in ejemplos])[0])
+for e, p in zip(ejemplos, pred):
+    print(f'{e:26s} -&gt; {a_texto(p)}')</code></pre>
+<pre class="salida">3 de mayo de 2021          -&gt; 2021-05-03
+25 de diciembre de 1999    -&gt; 1999-12-26
+1 de enero de 2000         -&gt; 2000-01-08</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> el año y el mes salen bien en las tres. El día, no siempre: «25 de diciembre de 1999» da 26 y «1 de enero de 2000» da 08.</p>
+    </div>
+    <div class="bloque-py" data-bloque="7" data-titulo="El examen: 1000 fechas que no ha visto">
+      <p>Una fecha cuenta como acierto solo si los 10 caracteres son exactos. Mostramos los primeros fallos y cuántos errores hay en cada posición.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def evaluar(cod, dec, x):
+    textos = [a_texto(p) for p in traducir(cod, dec, x)]
+    bien = np.array([t == s for t, (_, s) in zip(textos, prueba)])
+    return textos, bien
+
+textos, bien = evaluar(cod, dec, x_pru)
+print(f'fechas exactas: {bien.sum()} de {len(bien)} ({bien.mean():.1%})')
+for (e, s), t in [(p, t) for p, t, b in zip(prueba, textos, bien) if not b][:6]:
+    print(f'  fallo: {e:28s} -&gt; {t}  (era {s})')
+def errores_por_posicion(textos):
+    cuenta = np.zeros(10, dtype=int)
+    for t, (_, s) in zip(textos, prueba):
+        cuenta += np.array([a != b for a, b in zip((t + '??????????')[:10], s)])
+    return cuenta
+print('posición: ' + ' '.join(f'{c:&gt;3s}' for c in 'AAAA-MM-DD'))
+print('errores:  ' + ' '.join(f'{v:3d}' for v in errores_por_posicion(textos)))</code></pre>
+<pre class="salida">fechas exactas: 342 de 1000 (34.2%)
+  fallo: 27 de abril de 1997          -&gt; 1997-04-29  (era 1997-04-27)
+  fallo: 8 de marzo de 2001           -&gt; 2001-03-05  (era 2001-03-08)
+  fallo: 17 de enero de 2045          -&gt; 2045-01-14  (era 2045-01-17)
+  fallo: 26 de junio de 1953          -&gt; 1953-06-23  (era 1953-06-26)
+  fallo: 1 de junio de 1964           -&gt; 1964-06-08  (era 1964-06-01)
+  fallo: 18 de abril de 2032          -&gt; 2032-02-23  (era 2032-04-18)
+posición:   A   A   A   A   -   M   M   -   D   D
+errores:    0   0   0   0   0   0  22   0  84 646</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> acierta 342 de 1000 fechas. El recuento por posición es muy claro: ningún error en el año, 22 en la segunda cifra del mes, 84 en la primera del día y 646 en la última. Casi todos los fallos son el último carácter que escribe, que es la primera cifra que leyó. Y no se equivoca al azar: suele dar un día cercano (27 → 29, 8 → 5).</p>
+    </div>
+    <div class="bloque-py" data-bloque="8" data-titulo="¿Fallan más las fechas largas?">
+      <p>Agrupamos el acierto por la longitud de la fecha escrita.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import matplotlib.pyplot as plt
+largo = np.array([len(e) for e, _ in prueba])
+for k in (17, 20, 24):
+    print(f'{k} caracteres: {bien[largo == k].mean():.1%} exactas ({(largo == k).sum()} fechas)')
+dia_corto = np.array([len(e.split()[0]) == 1 for e, _ in prueba])
+print(f'días de una cifra: {bien[dia_corto].mean():.1%} exactas · de dos cifras: {bien[~dia_corto].mean():.1%}')
+longitudes = sorted(set(largo))
+plt.figure(figsize=(7, 3))
+plt.plot(longitudes, [bien[largo == k].mean() for k in longitudes], 'o-', label='entrada en su orden')
+plt.xlabel('longitud de la fecha escrita (caracteres)')
+plt.ylabel('fechas exactas')
+plt.ylim(0, 1.05)
+plt.legend()
+plt.show()</code></pre>
+<pre class="salida">17 caracteres: 17.2% exactas (29 fechas)
+20 caracteres: 34.0% exactas (103 fechas)
+24 caracteres: 59.4% exactas (64 fechas)
+días de una cifra: 24.9% exactas · de dos cifras: 38.0%</pre>
+<figure class="salida-fig"><img src="../img/3-2-4-b8-1.png" alt="Gráfica que produce el bloque 8: ¿Fallan más las fechas largas?" width="770" height="330" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> en nuestros datos, no: pasa al revés. Las fechas de 24 caracteres (día de dos cifras y «septiembre») aciertan un 59.4 %, y las de 17 (día de una cifra y mes corto), un 17.2 %. Los días de una cifra aciertan un 24.9 % y los de dos, un 38.0 %. El resultado real desmiente la sospecha de que «más largo es más difícil». La longitud total no es lo que decide; lo que sí muestra con claridad el bloque 7 es <em>qué parte</em> falla: la cifra que se leyó primero y se escribe al final. Averiguar por qué los días de una cifra fallan más exigiría más experimentos (otras semillas, más pasos), que aquí no hacemos.</p>
+    </div>
+    <div class="bloque-py" data-bloque="9" data-titulo="El truco de leer la entrada al revés">
+      <p>Entrenamos el mismo modelo, con la misma semilla y los mismos pasos, pero dándole la fecha escrita al revés. La salida no cambia.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>entreno_al_reves = [(e[::-1], s) for e, s in entreno]
+x_ent_rev, _ = codificar(entreno_al_reves)
+x_pru_rev, _ = codificar([(e[::-1], s) for e, s in prueba])
+print('así lee ahora el codificador:', entreno_al_reves[0][0])
+cod_r, dec_r = entrenar(x_ent_rev, 64, 1500)
+textos_r, bien_r = evaluar(cod_r, dec_r, x_pru_rev)
+print(f'fechas exactas: {bien_r.sum()} de {len(bien_r)} ({bien_r.mean():.1%})')
+print('errores:  ' + ' '.join(f'{v:3d}' for v in errores_por_posicion(textos_r)))</code></pre>
+<pre class="salida">así lee ahora el codificador: 5302 ed orene ed 42
+paso  300 · pérdida 0.6540
+paso  600 · pérdida 0.3541
+paso  900 · pérdida 0.2385
+paso 1200 · pérdida 0.1071
+paso 1500 · pérdida 0.0312
+fechas exactas: 945 de 1000 (94.5%)
+errores:    0   0   0   0   0   0   6   0   0  49</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> con la entrada al revés, el codificador termina leyendo el día. La pérdida final baja de 0.108 a 0.031 y el acierto sube de 34.2 % a 94.5 %. Los errores en la última cifra del día bajan de 646 a 49. Es el efecto que describieron Sutskever y sus coautores: acortar la distancia entre lo que se lee y lo que se escribe facilita el aprendizaje. Pero no elimina el cuello de botella; solo lo cambia de sitio. Con una frase en la que lo importante estuviera en medio, ningún orden lo dejaría cerca.</p>
+    </div>
+    <div class="caja aplicacion"><div class="caja-titulo">Cambia esto y observa</div><ul>
+      <li>En el bloque 6, añade a la lista una fecha fuera del rango de entrenamiento, como <code>'15 de agosto de 2150'</code>, y mira qué año escribe.</li>
+      <li>En el bloque 5, cambia <code>entrenar(x_ent, 64, 1500)</code> por <code>entrenar(x_ent, 16, 1500)</code>: un resumen de 16 números es un cuello de botella aún más estrecho.</li>
+      <li>En el bloque 9, cambia 1500 por 3000 pasos y comprueba si los últimos fallos desaparecen.</li>
+    </ul></div>
+  </section>
+
+  <section class="etapa" id="laboratorio" data-corto="Laboratorio"><h2>Laboratorio interactivo</h2>
+    <div class="lab" id="lab-fecha">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 1</span><span class="lab-titulo">Lo que ve el codificador y lo que escribe el decodificador</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-fecha-lienzo"></div><div class="lab-panel" id="lab-fecha-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong></p><ul>
+        <li>Arriba, los 24 pasos del codificador, con el relleno «·» a la izquierda; abajo, los 11 pasos del decodificador con su entrada (<em>teacher forcing</em>) y su objetivo. Es la misma codificación que el bloque 2.</li>
+        <li>La lectura «Pasos entre la última cifra del día y el final de la escritura» cuenta cuántos pasos tiene que sobrevivir esa cifra en la memoria. Compárala con el orden normal y al revés.</li>
+        <li>Prueba con «septiembre» y con «mayo»: en orden, el mes largo aleja la cifra del día del final de la lectura; al revés, la distancia no depende del mes.</li>
+      </ul></div>
+    </div>
+    <div class="lab" id="lab-prob">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 2</span><span class="lab-titulo">Un símbolo flojo arruina la frase</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-prob-lienzo"></div><div class="lab-panel" id="lab-prob-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong></p><ul>
+        <li>Diez símbolos fáciles con probabilidad $p$ cada uno y un último símbolo (la cifra del día) con probabilidad $q$. La barra de la derecha es la probabilidad de acertar la salida entera.</li>
+        <li>Con $p = 0.99$ y $q = 0.99$ la salida entera tiene 0.895, como en la pregunta del apartado 3.1. Baja $q$ a 0.4: aunque los otros diez símbolos sean casi seguros, la fecha se falla más de la mitad de las veces. Es lo que vimos en el bloque 7.</li>
+        <li>La lectura de la pérdida es la entropía cruzada media por símbolo: compárala con la del bloque 5.</li>
+      </ul></div>
+    </div>
+  </section>
+
+  <section class="etapa" id="ejemplos" data-corto="Ejemplos"><h2>Ejemplos resueltos</h2>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 1 <span class="nombre">Directo: codificar una respuesta</span></span></div>
+      <div class="enunciado"><p>El vocabulario de salida es «·&lt;&gt;-0123456789» (posiciones 0 a 13). Codifica la respuesta de «5 de mayo de 2021», con su símbolo de fin.</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p>La respuesta es «2021-05-05&gt;». Las cifras empiezan en la posición 4: «0» es 4, «1» es 5, «2» es 6, «5» es 9. El guion es 3 y el fin, 2.</p></div>
+        <div class="paso"><p>«2», «0», «2», «1» → 6, 4, 6, 5. «-» → 3. «0», «5» → 4, 9. «-» → 3. «0», «5» → 4, 9. Fin → 2. <span class="resultado">[6, 4, 6, 5, 3, 4, 9, 3, 4, 9, 2]</span></p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 2 <span class="nombre">Aplicado: de la pérdida a la fecha</span></span></div>
+      <div class="enunciado"><p>Al final del bloque 5, la pérdida media es 0.108. Si todos los símbolos tuvieran la misma probabilidad, ¿qué probabilidad tendría acertar una fecha entera (11 símbolos)?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p>Probabilidad media por símbolo: $e^{-0.108} = 0.8976$.</p></div>
+        <div class="paso"><p>Fecha entera: $0.8976^{11} = 0.305$, un 30 %. El 34.2 % real del bloque 7 está cerca. La diferencia se explica porque la duda no está repartida: casi toda se concentra en la última cifra del día. <span class="resultado">alrededor del 30 %</span></p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 3 <span class="nombre">Al límite: cuánto tiene que recordar el resumen</span></span></div>
+      <div class="enunciado"><p>En «12 de septiembre de 2013» (24 caracteres), ¿cuántos pasos pasan entre que el codificador lee la segunda cifra del día y que el decodificador la escribe? ¿Y si la entrada va al revés?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>En orden.</strong> La segunda cifra del día es el carácter 2 de 24: quedan 22 pasos de lectura. Luego el decodificador escribe 10 caracteres y esa cifra es el décimo: 10 pasos más. En total, 32.</p></div>
+        <div class="paso"><p><strong>Al revés.</strong> «3102 erbmeitpes ed 21»: la segunda cifra del día, «2», es el carácter 23; solo queda 1 paso de lectura. Más los 10 de escritura: 11.</p></div>
+        <div class="paso"><p>Al revés, el año (que se escribe primero) queda lejos, pero el año es lo que mejor se aprende: hay pocas cifras posibles y cuatro pasos de escritura para ellas. <span class="resultado">32 pasos frente a 11</span></p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="etapa" id="errores" data-corto="Errores"><h2>Errores frecuentes y cómo depurarlos</h2>
+    <div class="bloque-py" data-bloque="10" data-titulo="Un error frecuente: el eje de las clases">
+      <p><code>cross_entropy</code> espera las puntuaciones con las clases en el eje 1: (lote, clases, pasos). Nuestros <em>logits</em> son (lote, pasos, clases).</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>logits, _ = dec(con_inicio(y_ent[:16]), cod(x_ent[:16]))  # forma: (16, 11, 14)
+try:
+    nn.functional.cross_entropy(logits, y_ent[:16])
+except RuntimeError as error:
+    print('RuntimeError:', error)
+print('con transpose(1, 2):', round(nn.functional.cross_entropy(logits.transpose(1, 2), y_ent[:16]).item(), 4))</code></pre>
+<pre class="salida">RuntimeError: Expected target size [16, 14], got [16, 11]
+con transpose(1, 2): 0.1218</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> PyTorch interpreta 11 como el número de clases y 14 como el número de pasos, así que espera objetivos de forma (16, 14). Con <code>transpose(1, 2)</code> los ejes quedan en su sitio.</p>
+    </div>
+    <div class="tabla-scroll"><table class="tabla-datos tabla-errores"><thead><tr><th>Síntoma</th><th>Causa probable</th><th>Cómo comprobarlo</th><th>Arreglo</th></tr></thead><tbody>
+      <tr><td><code>Expected target size [16, 14], got [16, 11]</code></td><td>Clases en el último eje en lugar del eje 1</td><td><code>print(logits.shape, y.shape)</code></td><td><code>logits.transpose(1, 2)</code> o aplanar: <code>logits.reshape(-1, n_voc)</code> con <code>y.reshape(-1)</code></td></tr>
+      <tr><td>La pérdida baja, pero al generar sale basura</td><td>El decodificador ve la respuesta al entrenar y sus propias predicciones al generar</td><td>Compara el acierto por símbolo con <em>teacher forcing</em> y generando</td><td>Entrenar más; mezclar a veces sus propias predicciones durante el entrenamiento</td></tr>
+      <tr><td>La generación nunca termina o es muy larga</td><td>La red no produce el símbolo de fin</td><td>Mira si las respuestas de entrenamiento llevan el fin</td><td>Añadir el fin a las respuestas y poner un máximo de pasos</td></tr>
+      <tr><td>La red copia la respuesta en lugar de predecirla</td><td>La entrada del decodificador no está desplazada: ve el símbolo que debe predecir</td><td><code>print(con_inicio(y)[0], y[0])</code>: deben ir desplazados un paso</td><td>Entrada = inicio + respuesta sin el último símbolo</td></tr>
+      <tr><td>Falla siempre lo primero que leyó</td><td>Cuello de botella: el resumen no conserva lo lejano</td><td>Errores por posición (bloque 7)</td><td>Invertir la entrada, un resumen más grande o atención (Fase 6)</td></tr>
+    </tbody></table></div>
+  </section>
+
+  <section class="etapa" id="ejercicios" data-corto="Ejercicios"><h2>Ejercicios</h2>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 1</span><span class="nivel nivel-1">básico</span></div>
+      <p>Si el decodificador da probabilidad 0.95 al símbolo correcto en cada uno de los 11 pasos, ¿qué probabilidad tiene la fecha entera? (Tres decimales.)</p>
+      <details class="pista"><summary>Pista</summary><div><p>$0.95^{11}$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="0.569" data-tol="0.002" data-etiqueta="$P =$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$0.95^{11} = 0.569$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 2</span><span class="nivel nivel-1">básico</span></div>
+      <p>¿Cuántos números tiene la tabla de <code>nn.Embedding(33, 16)</code>?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Una fila de 16 números por cada uno de los 33 símbolos.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="528" data-tol="0" data-etiqueta="números $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$33 \cdot 16 = 528$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 3</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>¿Cuál es la entropía cruzada de un paso en el que el símbolo correcto recibe probabilidad 0.9? (Cuatro decimales.)</p>
+      <details class="pista"><summary>Pista</summary><div><p>Es $-\ln p$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="0.1054" data-tol="0.001" data-etiqueta="pérdida $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$-\ln 0.9 = 0.1054$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 4</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Predice la salida, sabiendo que el inicio «&lt;» es el símbolo 1:</p>
+<pre class="codigo" data-lenguaje="python"><code>print(con_inicio(torch.tensor([[6, 4, 7, 2]]))[0].tolist())</code></pre>
+      <details class="pista"><summary>Pista</summary><div><p>Se pone el inicio delante y se quita el último símbolo.</p></div></details>
+      <div class="comprobar" data-tipo="texto" data-respuesta="[1, 6, 4, 7]" data-aceptar="[1, 6, 4, 7]|[1,6,4,7]|1, 6, 4, 7|1 6 4 7" data-etiqueta="Salida:"></div>
+      <details class="solucion"><summary>Solución</summary><div><p><code>[1, 6, 4, 7]</code>: la misma longitud que la respuesta, desplazada un paso.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 5</span><span class="nivel nivel-3">avanzado</span></div>
+      <p>Completa la línea de la decodificación voraz que elige el símbolo más probable del último paso, con forma (lote, 1), a partir de <code>logits</code>.</p>
+      <details class="pista"><summary>Pista</summary><div><p>Último paso: <code>logits[:, -1]</code>. Mayor puntuación: <code>argmax</code> sobre el último eje, conservándolo.</p></div></details>
+      <div class="comprobar" data-tipo="texto" data-respuesta="previo = logits[:, -1].argmax(-1, keepdim=True)" data-aceptar="previo = logits[:, -1].argmax(-1, keepdim=True)|previo=logits[:,-1].argmax(-1,keepdim=True)|previo = logits[:, -1].argmax(dim=-1, keepdim=True)|previo = logits[:, -1].argmax(1, keepdim=True)|previo = logits[:, -1].argmax(dim=1, keepdim=True)" data-etiqueta="Línea:"></div>
+      <details class="solucion"><summary>Solución</summary><div><p><code>previo = logits[:, -1].argmax(-1, keepdim=True)</code>, como en el bloque 6.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 6</span><span class="nivel nivel-3">avanzado</span></div>
+      <p>En «7 de mayo de 2012» (17 caracteres) leída en orden, ¿cuántos pasos pasan entre que el codificador lee el «7» y el decodificador lo escribe? Cuenta los pasos de lectura que quedan después del «7» y los 10 de escritura.</p>
+      <details class="pista"><summary>Pista</summary><div><p>El «7» es el carácter 1 de 17.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="26" data-tol="0" data-etiqueta="pasos $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>Quedan 16 caracteres de lectura y luego 10 de escritura: 26. El relleno va antes del «7», así que no suma.</p></div></details>
+    </div>
+  </section>
+
+  <section class="etapa" id="evaluacion" data-corto="Cuestionario"><h2>Cuestionario</h2>
+    <p>Con un 70 % la clase queda aprobada.</p>
+    <div class="quiz" data-quiz="ia-3.2.4"></div>
+  </section>
+
+  <section id="resumen"><h2>Resumen y siguiente paso</h2>
+    <ul>
+      <li>El codificador lee la entrada y la resume en su último estado; el decodificador escribe la salida desde ese resumen, un símbolo cada vez.</li>
+      <li>Los símbolos de inicio y fin permiten que la salida tenga cualquier longitud.</li>
+      <li>Al entrenar se le da al decodificador el símbolo correcto anterior (<em>teacher forcing</em>); al generar, el suyo.</li>
+      <li>Basta un símbolo flojo para fallar la salida entera: la probabilidad es un producto.</li>
+      <li>Un único vector de resumen es un cuello de botella: lo que se leyó primero se recuerda peor. La atención (Fase 6) lo resuelve.</li>
+    </ul>
+    <div class="caja definicion"><div class="caja-titulo">Chuleta</div>
+      <p>$P(y \mid x) = \prod_t P(y_t \mid v, y_{&lt;t})$ · <code>nn.Embedding(n_voc, d)</code> · <code>h = cod(x)</code> · <code>logits, h = dec(y_previo, h)</code> · <code>cross_entropy(logits.transpose(1, 2), y)</code> · voraz: <code>logits[:, -1].argmax(-1, keepdim=True)</code></p></div>
+    <p><strong>Volvemos al problema inicial:</strong> un codificador-decodificador con dos GRU de 64 números aprendió, sin ninguna regla, a escribir el año y el mes de fechas que no había visto; con la entrada en su orden acertó 342 de 1000 fechas enteras, casi siempre fallando la última cifra del día, que fue la primera que leyó. Leyendo la entrada al revés, con el mismo entrenamiento, acertó 945 de 1000.</p>
+    <p><strong>Lo que viene:</strong> con esto termina el módulo de redes recurrentes. El cuello de botella que has visto es el motivo de la atención y del Transformer, que estudiarás en la Fase 6. Antes, el <a href="3-3-1.html">módulo ia-3.3</a> trata otra forma de resumir datos en un vector: los autocodificadores.</p>
+  </section>
+
+  <section id="fuentes"><h2>Fuentes</h2>
+    <ul class="referencias">
+      <li><a href="https://en.wikipedia.org/wiki/Seq2seq" target="_blank" rel="noopener">Wikipedia (en inglés): Seq2seq</a> — codificador y decodificador, artículos de origen de 2014, <em>teacher forcing</em> y <em>exposure bias</em>, cuello de botella y atención.</li>
+      <li><a href="https://arxiv.org/abs/1406.1078" target="_blank" rel="noopener">Cho y otros (2014): Learning Phrase Representations using RNN Encoder-Decoder for Statistical Machine Translation</a> — dos redes recurrentes, una comprime la entrada en un vector de longitud fija y otra lo expande, entrenadas juntas.</li>
+      <li><a href="https://arxiv.org/abs/1409.3215" target="_blank" rel="noopener">Sutskever, Vinyals y Le (2014): Sequence to Sequence Learning with Neural Networks</a> — LSTM de varias capas, 34.8 BLEU frente a 33.3 en WMT'14 inglés-francés y el truco de invertir la frase de entrada.</li>
+      <li><a href="https://arxiv.org/abs/1409.0473" target="_blank" rel="noopener">Bahdanau, Cho y Bengio (2014): Neural Machine Translation by Jointly Learning to Align and Translate</a> — el vector de longitud fija como cuello de botella y la búsqueda automática de las partes relevantes de la entrada.</li>
+      <li><a href="https://docs.pytorch.org/docs/2.11/generated/torch.nn.Embedding.html" target="_blank" rel="noopener">Documentación de PyTorch: torch.nn.Embedding</a> — tabla de búsqueda, formas de entrada y salida e inicialización normal.</li>
+      <li><a href="https://docs.pytorch.org/docs/2.11/generated/torch.nn.functional.cross_entropy.html" target="_blank" rel="noopener">Documentación de PyTorch: cross_entropy</a> — formas (N, C, d₁…) con las clases en el eje 1.</li>
+      <li><a href="https://docs.pytorch.org/docs/2.11/generated/torch.nn.GRU.html" target="_blank" rel="noopener">Documentación de PyTorch: torch.nn.GRU</a> — formas de entrada, salida y estado inicial del codificador y el decodificador.</li>
+    </ul>
+  </section>
+</article>
+</main>
+<script>
+Curso.alCargar(function () {
+  'use strict';
+  const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+  const VOC_SAL = '·<>-0123456789';
+
+  (function () { // figura de la sección 2: codificador y decodificador
+    const p = new Viz.Plot2D('#fig-seq2seq', { xmin: 0, xmax: 12, ymin: 0, ymax: 4, height: 240, axes: false, grid: false });
+    p.draw = function (q) {
+      const ent = ['3', ' ', 'd', 'e', '…', '1'];
+      ent.forEach(function (c, k) {
+        const x = 0.6 + k * 0.85;
+        q.rect(x - 0.32, 1.6, 0.64, 0.6, { color: 'azul', fill: 'azul', fillAlpha: 0.12, width: 1.2 });
+        q.text(c === ' ' ? '␣' : c, x, 0.9, { size: 12, align: 'center' });
+        q.arrow(x, 1.1, x, 1.55, { color: 'gris', width: 1 });
+        if (k > 0) q.arrow(x - 0.53, 1.9, x - 0.34, 1.9, { color: 'azul', width: 1.2 });
+      });
+      q.arrow(4.9, 1.9, 6.35, 1.9, { color: 'rojo', width: 2.5 });
+      q.text('v', 5.6, 2.2, { size: 13, bold: true, align: 'center', color: 'rojo' });
+      const ent2 = ['<', '2', '0', '2', '1'], sal = ['2', '0', '2', '1', '-'];
+      ent2.forEach(function (c, k) {
+        const x = 6.8 + k * 1.05;
+        q.rect(x - 0.32, 1.6, 0.64, 0.6, { color: 'verde', fill: 'verde', fillAlpha: 0.12, width: 1.2 });
+        q.text(c, x, 0.9, { size: 12, align: 'center' });
+        q.arrow(x, 1.1, x, 1.55, { color: 'gris', width: 1 });
+        q.arrow(x, 2.25, x, 2.75, { color: 'gris', width: 1 });
+        q.text(sal[k], x, 3.0, { size: 12, bold: true, align: 'center' });
+        if (k > 0) q.arrow(x - 0.73, 1.9, x - 0.34, 1.9, { color: 'verde', width: 1.2 });
+        if (k < 4) q.line(x + 0.1, 3.0, x + 0.9, 0.95, { color: 'tenue', width: 1, dash: [3, 3] });
+      });
+      q.text('codificador', 2.7, 3.4, { size: 12, align: 'center', color: 'azul' });
+      q.text('decodificador', 8.9, 3.6, { size: 12, align: 'center', color: 'verde' });
+    };
+  })();
+
+  (function () { // Lab 1: lo que ve el codificador
+    let dia = 3, mes = 4, anio = 2021, reves = false;
+    const p = new Viz.Plot2D('#lab-fecha-lienzo', { xmin: 0, xmax: 24, ymin: 0, ymax: 5, height: 260, axes: false, grid: false });
+    const panel = Viz.panel('#lab-fecha-panel');
+    const lec = panel.readouts([['t', 'Texto que lee el codificador'], ['r', 'Relleno'], ['d', 'Pasos entre la última cifra del día y el final de la escritura']]);
+    panel.slider({ label: 'día', min: 1, max: 28, step: 1, value: dia, onInput: function (a) { dia = a; pintar(); } });
+    panel.select({ label: 'mes', options: MESES.map(function (m, i) { return [String(i), m]; }), value: String(mes), onChange: function (v) { mes = +v; pintar(); } });
+    panel.slider({ label: 'año', min: 1950, max: 2049, step: 1, value: anio, onInput: function (a) { anio = a; pintar(); } });
+    panel.checkbox({ label: 'Entrada al revés', value: false, onChange: function (v) { reves = v; pintar(); } });
+    let celdas = [], obj = [];
+    function dos(n) { return (n < 10 ? '0' : '') + n; }
+    function pintar() {
+      let txt = dia + ' de ' + MESES[mes] + ' de ' + anio;
+      const largo = txt.length;
+      const posDia = String(dia).length;                    // posición (1-based) de la última cifra del día en orden normal
+      if (reves) txt = txt.split('').reverse().join('');
+      const relleno = 24 - largo;
+      celdas = []; for (let k = 0; k < relleno; k++) celdas.push('·');
+      txt.split('').forEach(function (c) { celdas.push(c); });
+      obj = (anio + '-' + dos(mes + 1) + '-' + dos(dia) + '>').split('');
+      const posLectura = reves ? largo - posDia + 1 : posDia;
+      lec.set('t', txt.replace(/ /g, '␣'));
+      lec.set('r', String(relleno));
+      lec.set('d', String((largo - posLectura) + 10));
+      p.redraw();
+    }
+    p.draw = function (q) {
+      q.text('codificador (24 pasos)', 0.1, 4.7, { size: 11, color: 'azul' });
+      celdas.forEach(function (c, k) {
+        q.rect(k + 0.05, 3.6, 0.9, 0.8, { color: c === '·' ? 'tenue' : 'azul', fill: c === '·' ? 'tenue' : 'azul', fillAlpha: 0.12, width: 1 });
+        q.text(c === ' ' ? '␣' : c, k + 0.5, 4.0, { size: 11, align: 'center' });
+      });
+      q.text('decodificador: entrada (arriba) y objetivo (abajo)', 0.1, 2.7, { size: 11, color: 'verde' });
+      const entrada = ['<'].concat(obj.slice(0, -1));
+      for (let k = 0; k < 11; k++) {
+        const x = 1 + k * 2;
+        q.rect(x - 0.8, 1.6, 1.6, 0.7, { color: 'verde', fill: 'verde', fillAlpha: 0.1, width: 1 });
+        q.text(entrada[k], x, 1.95, { size: 11, align: 'center' });
+        q.rect(x - 0.8, 0.5, 1.6, 0.7, { color: k >= 8 && k <= 9 ? 'rojo' : 'verde', fill: k >= 8 && k <= 9 ? 'rojo' : 'verde', fillAlpha: 0.15, width: 1 });
+        q.text(obj[k] + ' (' + VOC_SAL.indexOf(obj[k]) + ')', x, 0.85, { size: 10, align: 'center' });
+      }
+    };
+    pintar();
+  })();
+
+  (function () { // Lab 2: un símbolo flojo arruina la frase
+    let pp = 0.99, qq = 0.99;
+    const p = new Viz.Plot2D('#lab-prob-lienzo', { xmin: 0, xmax: 13.5, ymin: 0, ymax: 1.05, height: 260, xlabel: 'símbolo', ylabel: 'probabilidad', xticks: 1 });
+    const panel = Viz.panel('#lab-prob-panel');
+    const lec = panel.readouts([['t', 'Probabilidad de la salida entera'], ['l', 'Pérdida media por símbolo']]);
+    panel.slider({ label: '$p$ (diez símbolos fáciles)', min: 0.5, max: 1, step: 0.005, value: pp, onInput: function (a) { pp = a; pintar(); } });
+    panel.slider({ label: '$q$ (último símbolo)', min: 0.05, max: 1, step: 0.005, value: qq, onInput: function (a) { qq = a; pintar(); } });
+    function pintar() {
+      lec.set('t', Curso.fmt(Math.pow(pp, 10) * qq, 4));
+      lec.set('l', Curso.fmt(-(10 * Math.log(pp) + Math.log(qq)) / 11, 4));
+      p.redraw();
+    }
+    p.draw = function (q) {
+      const xs = [], hs = [];
+      for (let k = 1; k <= 10; k++) { xs.push(k); hs.push(pp); }
+      q.bars(xs, hs, 0.6, { color: 0 });
+      q.bars([11], [qq], 0.6, { color: 'rojo' });
+      q.bars([12.8], [Math.pow(pp, 10) * qq], 0.8, { color: 'verde' });
+    };
+    p.legend([{ label: 'símbolos fáciles', color: 0 }, { label: 'última cifra del día', color: 'rojo' }, { label: 'salida entera', color: 'verde' }]);
+    pintar();
+  })();
+});
+</script>
+</body>
+</html>

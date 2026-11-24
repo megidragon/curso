@@ -5,13 +5,15 @@
 - Visión general, mapa de fases, rutas y herramientas: [`README.md`](README.md)
 - Plantilla de clase, ficha de fórmula y convenciones de Python: [`ESTRUCTURA_DE_CLASE.md`](ESTRUCTURA_DE_CLASE.md)
 - Temario detallado, clase a clase: `TEMARIO_FASE_0.md` a `TEMARIO_FASE_8.md` (9 fases, 31 módulos, 127 clases)
-- Para escribir clases: [`GUIA_DE_AUTOR_IA.md`](GUIA_DE_AUTOR_IA.md), la plantilla de `plantilla/` y los encargos por fase (`ENCARGOS_FASE0.md`)
+- Para escribir clases: [`GUIA_DE_AUTOR_IA.md`](GUIA_DE_AUTOR_IA.md), la plantilla de `plantilla/` y los encargos por fase (`ENCARGOS_FASE0.md` a `ENCARGOS_FASE3.md`)
 
 | Fase | Estado |
 |---|---|
 | 0 | Escrita y publicada (23-11-2026): 13 clases, sin revisión independiente |
-| 1 | Escrita y publicada en local (23-11-2026): 11 clases, sin revisión independiente |
-| 2–8 | Diseñadas, sin escribir |
+| 1 | Escrita y publicada (23-11-2026): 11 clases, sin revisión independiente |
+| 2 | Escrita y publicada en local (24-11-2026): 17 clases, sin revisión independiente |
+| 3 | Escrita y publicada en local (24-11-2026): 20 clases, sin revisión independiente |
+| 4–8 | Diseñadas, sin escribir |
 
 ## Reglas del contenido
 

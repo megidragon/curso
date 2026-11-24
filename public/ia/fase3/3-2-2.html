@@ -1,0 +1,523 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ia-3.2.2 Retropropagación en el tiempo y el problema de la memoria corta · Redes neuronales e IA</title>
+<link rel="stylesheet" href="../../assets/css/curso.css">
+<script src="../../assets/js/cursos/ia-data.js"></script>
+<script src="../../assets/js/core.js"></script>
+<script src="../../assets/js/num.js"></script>
+<script src="../../assets/js/viz.js"></script>
+<script src="../../assets/js/quiz.js"></script>
+<script src="../../assets/quiz/ia/3-2-2.js"></script>
+</head>
+<body data-id="ia-3.2.2" data-root="../..">
+<main class="contenido">
+<article class="ancho leccion">
+  <header class="leccion-cabecera">
+    <h1>Retropropagación en el tiempo y el problema de la memoria corta</h1>
+    <p class="subtitulo">En una frase: por qué la red recurrente simple olvida pronto, medido con números.</p>
+    <div class="chips"><span class="chip">⏱ 3 h</span><span class="chip">Nivel: intermedio</span><span class="chip">Necesitas: <a href="3-2-1.html">ia-3.2.1</a> (la red recurrente simple) y <a href="../fase2/2-3-2.html">ia-2.3.2</a> (desvanecimiento del gradiente y recorte)</span></div>
+  </header>
+  <section class="objetivos"><h2>Al terminar sabrás</h2><ul>
+    <li>Aplicar la retropropagación a una red recurrente desenrollada y calcular a mano los gradientes de una celda de un número.</li>
+    <li>Explicar por qué el gradiente que llega a los pasos antiguos se multiplica una y otra vez por el mismo factor.</li>
+    <li>Medir en PyTorch el gradiente que llega a cada paso de tiempo.</li>
+    <li>Usar la retropropagación truncada con <code>detach()</code> y el recorte de gradientes con <code>clip_grad_norm_</code>.</li>
+    <li>Comprobar con un experimento a partir de qué longitud una red recurrente simple deja de recordar.</li>
+  </ul></section>
+
+  <section class="etapa" id="para-que" data-corto="¿Para qué?"><h2>¿Para qué sirve?</h2>
+    <p>Imagina que una red tiene que leer una frase larga y responder algo que depende de la primera palabra: «<em>Los</em> libros que me prestó mi vecina el verano pasado, cuando todavía vivía en el tercero, <em>están</em> en la mesa». Para escribir «están» y no «está» hay que recordar que el sujeto, muchas palabras atrás, era plural.</p>
+    <p>En <a href="3-2-1.html">ia-3.2.1</a> la red predijo bien una onda mirando 30 valores, pero lo que más pesaba eran los últimos. <strong>El problema de esta clase</strong> es una versión mínima de la frase de arriba: la red lee una secuencia de símbolos al azar y, al final, debe decir <strong>cuál era el primero</strong>. Iremos alargando la secuencia hasta encontrar dónde deja de acertar, y entenderemos por qué.</p>
+  </section>
+
+  <section class="etapa" id="idea" data-corto="La idea"><h2>La idea, sin fórmulas</h2>
+    <p>Piensa en el juego del «teléfono escacharrado»: una frase pasa de oreja en oreja por una fila de personas. Si cada persona entiende solo el 90 % de lo que oye, tras 2 personas llega el 81 %, tras 10 algo más del 35 % y tras 50 casi nada. No hace falta que nadie se equivoque mucho: basta con que el mismo pequeño fallo se repita muchas veces.</p>
+    <p>Al entrenar una red recurrente pasa lo mismo, pero <strong>hacia atrás</strong>. La pérdida se calcula al final. Para saber cómo cambiar los pesos, la red tiene que preguntarse: «¿cuánto influyó el dato del paso 1 en este error?». Esa pregunta viaja hacia atrás por la red desenrollada, de copia en copia, y en cada copia se multiplica por un factor. Si el factor es menor que 1, la señal se apaga (el gradiente <strong>se desvanece</strong>); si es mayor que 1, crece sin control (el gradiente <strong>explota</strong>).</p>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Gradiente que llega a un paso</span></div>
+      <p><strong>Qué es:</strong> cuánto cambiaría la pérdida si el dato (o el estado) de ese paso cambiara un poco. <strong>Ejemplo:</strong> si para el paso 100 vale 0.3 y para el paso 1 vale $10^{-25}$, el dato del paso 1 no influye en nada de lo que la red aprende. <strong>Por qué importa aquí:</strong> si no llega gradiente a un paso, la red no puede aprender a usar lo que ocurrió en él.</p></div>
+    <figure class="figura"><div id="fig-eco"></div><figcaption>El mismo factor, multiplicado paso tras paso hacia atrás. Con 0.9 (azul) la señal se apaga; con 1.1 (rojo) crece. Escala logarítmica: cada línea horizontal es diez veces la anterior.</figcaption></figure>
+    <h3>Un ejemplo diminuto, a mano</h3>
+    <p>Tomemos la celda de la clase anterior sin tangente: $h_t = u\,h_{t-1} + w\,x_t$. Si cambias $h_0$ en una unidad, $h_1$ cambia en $u$, $h_2$ en $u \cdot u$, y $h_{T}$ en $u^T$. Con $u = 0.9$: tras 10 pasos, $0.9^{10} = 0.349$; tras 50, $0.00515$. Con $u = 1.1$: tras 10 pasos, $2.59$; tras 50, $117$. Es exactamente el teléfono escacharrado.</p>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Dependencia a largo plazo</span></div>
+      <p><strong>Qué es:</strong> cuando la respuesta correcta depende de algo que ocurrió muchos pasos atrás. <strong>Ejemplo:</strong> el «Los» del principio de la frase que decide el «están». <strong>Por qué importa aquí:</strong> son justo las que la red simple no consigue aprender, porque el gradiente no llega tan lejos.</p></div>
+  </section>
+
+  <section class="etapa" id="paso-a-paso" data-corto="Paso a paso"><h2>Paso a paso</h2>
+    <h3 id="s31">3.1 Retropropagación sobre la red desenrollada</h3>
+    <p>En <a href="3-2-1.html">ia-3.2.1</a> viste que la red desenrollada es una red profunda con una copia de la celda por paso y los pesos compartidos. Para entrenarla se usa la retropropagación de <a href="../fase2/2-2-2.html">ia-2.2.2</a> sobre esa red, con un único detalle nuevo: como cada copia usa los mismos pesos, el gradiente de un peso es la <strong>suma</strong> de lo que aporta cada copia. A este método se le llama <strong>retropropagación a través del tiempo</strong> (en inglés, <em>backpropagation through time</em>, BPTT). Según Wikipedia, lo derivaron de forma independiente varios investigadores, entre ellos Robinson y Fallside (1987), Werbos (1988) y Mozer (1995).</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Retropropagación a través del tiempo (BPTT)</span></div>
+      <div class="ff-formula">$$\delta_{t-1} = \delta_t \cdot u\,\big(1 - h_t^2\big), \qquad \frac{\partial L}{\partial w} = \sum_{t=1}^{T} \delta_t \big(1 - h_t^2\big)\, x_t, \qquad \frac{\partial L}{\partial u} = \sum_{t=1}^{T} \delta_t \big(1 - h_t^2\big)\, h_{t-1}$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>Las reglas para calcular los gradientes de una celda recurrente de un número, $h_t = \tanh(w\,x_t + u\,h_{t-1})$: se recorre la secuencia del último paso al primero, pasando un «mensaje de error» $\delta$ hacia atrás y sumando lo que aporta cada paso.</dd>
+        <dt>Cada símbolo</dt><dd>$L$ es la pérdida, calculada al final. $\delta_t = \partial L / \partial h_t$ es cuánto cambia la pérdida si cambia el estado del paso $t$; se empieza con $\delta_T$, la derivada de la pérdida respecto al último estado. $1 - h_t^2$ es la derivada de la tangente hiperbólica (<a href="../fase2/2-1-3.html">ia-2.1.3</a>). $u$ y $w$ son los pesos de la celda, los mismos en todos los pasos. $x_t$ es el dato y $h_{t-1}$ el estado anterior. El sumatorio $\sum$ recorre todos los pasos.</dd>
+        <dt>Cómo trabaja</dt><dd>Con la secuencia 1, 0.5, −1, $w = 0.5$, $u = 0.8$, objetivo 0.3 y $L = (h_3 - 0.3)^2$: los estados son 0.4621, 0.5509, −0.0592, y $\delta_3 = 2(-0.0592 - 0.3) = -0.7184$. Paso 3: $\delta_3(1 - h_3^2) = -0.7159$; aporta $-0.7159 \cdot (-1) = 0.7159$ a $\partial L/\partial w$. Pasa atrás $\delta_2 = -0.7159 \cdot 0.8 = -0.5727$. Paso 2: $-0.5727 \cdot 0.6965 = -0.3989$; aporta $-0.1994$, y el acumulado es 0.5164. Paso 1: $\delta_1 = -0.3191$, $-0.3191 \cdot 0.7864 = -0.2510$; aporta $-0.2510$. Total: $\partial L/\partial w = 0.2655$ y $\partial L/\partial u = -0.5787$. Caso extremo: si $u = 0$, ningún mensaje pasa hacia atrás y solo cuenta el último paso.</dd>
+        <dt>En Python</dt><dd>Un bucle <code>for t in range(T, 0, -1)</code> (bloque 2) o, en PyTorch, simplemente <code>perdida.backward()</code>, que hace la BPTT sola.</dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para ver de dónde sale el producto $u(1 - h_t^2)$ que se repite en cada paso hacia atrás y que decide si el gradiente se apaga o explota.</dd>
+        <dt>Saber más</dt><dd><a href="https://en.wikipedia.org/wiki/Backpropagation_through_time" target="_blank" rel="noopener">Backpropagation through time en Wikipedia (en inglés)</a></dd>
+      </dl>
+    </div>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿por qué se <em>suman</em> las aportaciones de los distintos pasos al gradiente de $w$?</summary><div><p>Porque el mismo $w$ se usa en todos los pasos. Un cambio en $w$ afecta a la vez a todas las copias, y su efecto total sobre la pérdida es la suma de los efectos en cada copia.</p></div></details>
+
+    <h3 id="s32">3.2 El mismo factor, una y otra vez</h3>
+    <p>Mira la primera regla de la ficha: para pasar del paso $t$ al $t - 1$, el mensaje se multiplica por $u(1 - h_t^2)$. Para llegar del último paso al primero, se multiplica por ese factor $T - 1$ veces. En la cuenta de la ficha, los factores fueron $0.7972$ (al pasar del paso 3 al 2) y $0.5572$ (del 2 al 1); el factor total hasta el paso 1 es su producto, $0.444$. Con 3 pasos no pasa nada grave; con 100 pasos y factores de ese tamaño, el producto es diminuto.</p>
+    <p>Este fenómeno es el <strong>desvanecimiento del gradiente</strong> que ya viste en <a href="../fase2/2-3-2.html">ia-2.3.2</a> para redes muy profundas (allí tiene su ficha). En una red recurrente es aún peor, por dos razones: la red desenrollada tiene tantas «capas» como pasos (cientos o miles), y todas comparten el mismo peso $u$, así que el factor no varía de una capa a otra y se repite sin compensarse. En una celda con vectores, $u$ es la matriz $W_h$ y el efecto depende de lo que esa matriz estira o encoge los vectores.</p>
+    <p>Pascanu, Mikolov y Bengio analizaron estos dos problemas, el desvanecimiento y la explosión, en su artículo de 2012 «On the difficulty of training Recurrent Neural Networks».</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: si el factor medio por paso es 0.9, ¿qué fracción del gradiente llega 20 pasos atrás?</summary><div><p>$0.9^{20} = 0.1216$, un 12 %. A 50 pasos, un 0.5 %.</p></div></details>
+
+    <h3 id="s33">3.3 Cuando el gradiente explota: el recorte</h3>
+    <p>Si el factor es mayor que 1, ocurre lo contrario: el gradiente crece como $1.1^{50} = 117$. Un gradiente enorme da un paso de entrenamiento enorme que estropea los pesos. El remedio más usado es el <strong>recorte del gradiente por su norma</strong>, que tiene su ficha en <a href="../fase2/2-3-2.html">ia-2.3.2</a>: si la longitud del vector de gradientes supera un tope $c$, se encoge el vector hasta medir $c$, sin cambiar su dirección. Pascanu y sus coautores lo propusieron precisamente para las explosiones en redes recurrentes. En PyTorch, <code>nn.utils.clip_grad_norm_(parametros, max_norm)</code> lo hace sobre todos los gradientes juntos, como si fueran un único vector, y devuelve la norma que tenían antes de recortar.</p>
+    <p>Con números: el gradiente $(6, 8)$ mide $\sqrt{36 + 64} = 10$. Con tope $c = 1$ se multiplica por $1/10$ y queda $(0.6, 0.8)$, que mide 1 y apunta igual.</p>
+    <p>El recorte es un remedio <strong>parcial</strong>: arregla la explosión, pero no hace nada con el desvanecimiento. Un gradiente diminuto no se puede «desrecortar»: si la información del paso 1 ya no llega, no llega.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: el gradiente $(0.3, 0.4)$ con tope $c = 1$, ¿cambia?</summary><div><p>No: mide 0.5, menos que el tope, y el recorte solo actúa cuando la norma supera $c$.</p></div></details>
+
+    <h3 id="s34">3.4 Secuencias muy largas: la versión truncada</h3>
+    <p>Para una serie de un millón de pasos no puedes desenrollar la red entera: tendrías que guardar un millón de estados en memoria para hacer un solo paso hacia atrás. La <strong>retropropagación truncada</strong> corta la secuencia en trozos de $k$ pasos. Se recorre el trozo hacia delante, se retropropaga solo dentro del trozo, se actualizan los pesos y se pasa al siguiente. El estado final de un trozo sirve como estado inicial del siguiente (la red no «olvida» hacia delante), pero el gradiente no cruza la frontera (no aprende hacia atrás más allá de $k$ pasos). Wikipedia describe esta variante con un pseudocódigo que avanza por la secuencia en ventanas de $k$ pasos.</p>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre"><code>detach()</code></span></div>
+      <p><strong>Qué es:</strong> un método de los tensores de PyTorch que devuelve los mismos números pero «desconectados» del grafo de cálculo (<a href="../fase2/2-2-1.html">ia-2.2.1</a>): para autograd, ese tensor no viene de ningún sitio. <strong>Ejemplo:</strong> <code>h = h.detach()</code> conserva los valores del estado pero corta el camino hacia atrás. <strong>Por qué importa aquí:</strong> es la forma de implementar la frontera de la retropropagación truncada.</p></div>
+    <details class="pista"><summary>Comprueba que lo has entendido: con trozos de $k = 20$ pasos, ¿puede la red aprender a usar algo que ocurrió 50 pasos antes?</summary><div><p>A través del gradiente, no: el gradiente no cruza las fronteras entre trozos. El estado sí lleva información hacia delante, pero la red no recibe ninguna señal para aprender a conservarla.</p></div></details>
+  </section>
+
+  <section class="etapa" id="python" data-corto="Python"><h2>Hazlo en Python</h2>
+    <p>El código completo de la clase está en <a href="../codigo/3-2-2.py" download>3-2-2.py</a>.</p>
+    <div class="bloque-py" data-bloque="1" data-titulo="El mismo factor, multiplicado una y otra vez">
+      <p>La potencia $u^T$ para varios factores y longitudes: lo que llega de $h_0$ a $h_T$ en la celda sin tangente.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import numpy as np
+
+for u in (0.5, 0.9, 1.0, 1.1):
+    fila = [u ** T for T in (1, 10, 50, 100)]          # cuánto llega de h_0 a h_T
+    print(f'u = {u}:  ' + '   '.join(f'{v:.3g}' for v in fila))</code></pre>
+<pre class="salida">u = 0.5:  0.5   0.000977   8.88e-16   7.89e-31
+u = 0.9:  0.9   0.349   0.00515   2.66e-05
+u = 1.0:  1   1   1   1
+u = 1.1:  1.1   2.59   117   1.38e+04</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> con $u = 0.5$, a los 100 pasos queda $8 \cdot 10^{-31}$; con $u = 1.1$, $1.38 \cdot 10^{4}$. Solo $u = 1$ conserva la señal intacta, y es un equilibrio muy fino: un poco por encima o por debajo y se dispara o se apaga.</p>
+    </div>
+    <div class="bloque-py" data-bloque="2" data-titulo="Retropropagación en el tiempo, desde cero">
+      <p>La ficha, programada: un bucle hacia delante que guarda los estados y otro hacia atrás que pasa el mensaje y suma las aportaciones. Comparamos con autograd.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def adelante(xs, w, u):
+    hs = [0.0]                                         # h_0 = 0
+    for x in xs:
+        hs.append(np.tanh(w * x + u * hs[-1]))
+    return hs                                          # h_0, h_1, ..., h_T
+
+def atras(xs, hs, w, u, objetivo):
+    T = len(xs)
+    d_h = 2 * (hs[T] - objetivo)                       # derivada de (h_T - y)² respecto a h_T
+    d_w, d_u = 0.0, 0.0
+    for t in range(T, 0, -1):                          # del último paso al primero
+        d_z = d_h * (1 - hs[t] ** 2)                   # a través de la tanh
+        d_w += d_z * xs[t - 1]                         # cada copia aporta su parte...
+        d_u += d_z * hs[t - 1]                         # ...y se suman
+        d_h = d_z * u                                  # lo que pasa al paso anterior
+    return d_w, d_u
+
+xs, w, u, y = [1.0, 0.5, -1.0], 0.5, 0.8, 0.3
+hs = adelante(xs, w, u)
+print('estados:', np.round(hs, 4))
+print('gradientes a mano:', np.round(atras(xs, hs, w, u, y), 5))
+
+import torch
+w_t = torch.tensor(w, requires_grad=True)
+u_t = torch.tensor(u, requires_grad=True)
+h = torch.tensor(0.0)
+for x in xs:
+    h = torch.tanh(w_t * x + u_t * h)
+((h - y) ** 2).backward()
+print('gradientes de autograd:', round(w_t.grad.item(), 5), round(u_t.grad.item(), 5))</code></pre>
+<pre class="salida">estados: [ 0.      0.4621  0.5509 -0.0592]
+gradientes a mano: [ 0.26548 -0.57872]
+gradientes de autograd: 0.26548 -0.57872</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> 0.26548 y −0.57872 por los dos caminos. Autograd hace exactamente la BPTT de la ficha cuando llamas a <code>backward()</code> sobre una red recurrente.</p>
+    </div>
+    <div class="bloque-py" data-bloque="3" data-titulo="Cuánto gradiente llega a cada paso">
+      <p>Una <code>nn.RNN</code> de 32 números lee 100 valores al azar. Pedimos el gradiente de una «pérdida» que solo mira el último estado respecto a cada dato de entrada. Repetimos con los pesos recurrentes multiplicados por 0.5, 1 (los de fábrica) y 2.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>from torch import nn
+import matplotlib.pyplot as plt
+
+T = 100
+torch.manual_seed(0)
+x = torch.randn(1, T, 1)                               # una secuencia: forma (1, 100, 1)
+plt.figure(figsize=(8, 3))
+for escala in (0.5, 1.0, 2.0):
+    torch.manual_seed(1)
+    rnn = nn.RNN(1, 32, batch_first=True)
+    with torch.no_grad():
+        rnn.weight_hh_l0 *= escala                     # agrandamos o encogemos los pesos recurrentes
+    entrada = x.clone().requires_grad_(True)
+    estados, _ = rnn(entrada)                          # forma: (1, 100, 32)
+    estados[0, -1].sum().backward()                    # una «pérdida» que solo mira el último paso
+    g = entrada.grad[0, :, 0].abs()                    # forma: (100,): lo que llega a cada x_t
+    print(f'escala {escala}: gradiente en t=100: {g[-1]:.2e} · t=90: {g[-11]:.2e} · t=50: {g[49]:.2e} · t=1: {g[0]:.2e}')
+    plt.semilogy(range(1, T + 1), g.numpy() + 1e-30, label=f'pesos recurrentes × {escala}')
+plt.xlabel('paso de tiempo t')
+plt.ylabel('|∂ pérdida / ∂ x_t|')
+plt.legend()
+plt.show()</code></pre>
+<pre class="salida">escala 0.5: gradiente en t=100: 3.30e-01 · t=90: 3.39e-08 · t=50: 1.29e-28 · t=1: 0.00e+00
+escala 1.0: gradiente en t=100: 3.21e-01 · t=90: 1.11e-05 · t=50: 6.50e-14 · t=1: 9.10e-26
+escala 2.0: gradiente en t=100: 2.65e-01 · t=90: 7.29e-02 · t=50: 8.20e-02 · t=1: 2.06e-01</pre>
+<figure class="salida-fig"><img src="../img/3-2-2-b3-1.png" alt="Gráfica que produce el bloque 3: Cuánto gradiente llega a cada paso" width="880" height="330" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> con los pesos de fábrica, el gradiente vale 0.32 en el último paso, $1.1 \cdot 10^{-5}$ diez pasos antes y $9 \cdot 10^{-26}$ en el primero: el dato del paso 1 no puede influir en el aprendizaje. Con los pesos a la mitad, cae aún más deprisa y llega a cero exacto en la precisión del ordenador. Con los pesos al doble no se desvanece: el gradiente del paso 1 (0.21) es del mismo orden que el del último. Pero eso no es una solución gratis: con pesos recurrentes tan grandes el riesgo es el contrario, la explosión, como verás en el bloque 7.</p>
+    </div>
+    <div class="bloque-py" data-bloque="4" data-titulo="La tarea de memoria: recordar el primer símbolo">
+      <p>Las secuencias son símbolos al azar del 0 al 3, en codificación <em>one-hot</em> (<a href="../fase1/1-2-3.html">ia-1.2.3</a>): cada símbolo es un vector de 4 números con un 1 en su posición. La respuesta es el primer símbolo.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def lote_memoria(n, L, generador):
+    simbolos = torch.randint(0, 4, (n, L), generator=generador)   # forma: (n, L)
+    x = nn.functional.one_hot(simbolos, 4).float()                 # forma: (n, L, 4)
+    return x, simbolos[:, 0]                                       # objetivo: el primero
+
+g = torch.Generator().manual_seed(0)
+x, y = lote_memoria(3, 6, g)
+print('símbolos de 3 secuencias de longitud 6:')
+print(x.argmax(-1))
+print('lo que hay que responder:', y.tolist())</code></pre>
+<pre class="salida">símbolos de 3 secuencias de longitud 6:
+tensor([[0, 3, 1, 0, 3, 3],
+        [3, 3, 1, 3, 1, 2],
+        [0, 3, 2, 0, 0, 0]])
+lo que hay que responder: [0, 3, 0]</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> tres secuencias de longitud 6; las respuestas son su primera columna: 0, 3 y 0. Los símbolos siguientes son distracciones: no aportan nada a la respuesta.</p>
+    </div>
+    <div class="bloque-py" data-bloque="5" data-titulo="Una red recurrente simple frente a secuencias cada vez más largas">
+      <p>Para cada longitud entrenamos desde cero una <code>nn.RNN</code> de 32 números con una capa lineal que da 4 puntuaciones (una por símbolo), 400 pasos de Adam con lotes nuevos de 128 secuencias, entropía cruzada y recorte del gradiente a norma 1. Después la examinamos con 2000 secuencias nuevas.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>class Memoria(nn.Module):
+    def __init__(self, celda=nn.RNN, n_h=32):
+        super().__init__()
+        self.rnn = celda(4, n_h, batch_first=True)
+        self.salida = nn.Linear(n_h, 4)
+    def forward(self, x):                              # x: forma (lote, L, 4)
+        estados, _ = self.rnn(x)
+        return self.salida(estados[:, -1])             # logits al final: forma (lote, 4)
+
+def entrenar_memoria(L, celda=nn.RNN, pasos=400, semilla=0):
+    torch.manual_seed(semilla)
+    g = torch.Generator().manual_seed(semilla)
+    modelo = Memoria(celda)
+    opt = torch.optim.Adam(modelo.parameters(), lr=0.005)
+    for _ in range(pasos):
+        x, y = lote_memoria(128, L, g)
+        perdida = nn.functional.cross_entropy(modelo(x), y)
+        opt.zero_grad()
+        perdida.backward()
+        nn.utils.clip_grad_norm_(modelo.parameters(), 1.0)
+        opt.step()
+    x, y = lote_memoria(2000, L, torch.Generator().manual_seed(99))
+    with torch.no_grad():
+        return (modelo(x).argmax(1) == y).float().mean().item()
+
+longitudes = [5, 10, 20, 40, 80]
+aciertos = [entrenar_memoria(L) for L in longitudes]
+for L, a in zip(longitudes, aciertos):
+    print(f'longitud {L:3d}: acierto {a:.3f}')
+print('acierto de quien adivina al azar: 0.250')</code></pre>
+<pre class="salida">longitud   5: acierto 1.000
+longitud  10: acierto 1.000
+longitud  20: acierto 1.000
+longitud  40: acierto 0.257
+longitud  80: acierto 0.240
+acierto de quien adivina al azar: 0.250</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> acierta el 100 % con secuencias de 5, 10 y 20 símbolos. Con 40 y 80 se queda en 0.257 y 0.240: lo mismo que adivinar al azar entre cuatro símbolos (0.25). La red no es que recuerde peor: no ha aprendido nada, porque el gradiente que debía enseñarle a guardar el primer símbolo no llega tan atrás.</p>
+    </div>
+    <div class="bloque-py" data-bloque="6" data-titulo="La curva de la memoria">
+      <p>Los mismos resultados en una gráfica.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>plt.figure(figsize=(6, 3))
+plt.plot(longitudes, aciertos, 'o-')
+plt.axhline(0.25, color='gray', ls='--', label='azar')
+plt.xscale('log')
+plt.xticks(longitudes, [str(L) for L in longitudes])
+plt.xlabel('longitud de la secuencia')
+plt.ylabel('acierto en prueba')
+plt.ylim(0, 1.05)
+plt.legend()
+plt.show()</code></pre>
+<figure class="salida-fig"><img src="../img/3-2-2-b6-1.png" alt="Gráfica que produce el bloque 6: La curva de la memoria" width="660" height="330" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> el salto es brusco: entre 20 y 40 pasos la red pasa de perfecta a inútil. Con más pasos de entrenamiento o con otra semilla, la frontera podría moverse algo; lo que no cambia es que existe.</p>
+    </div>
+    <div class="bloque-py" data-bloque="7" data-titulo="Gradientes que explotan y el recorte">
+      <p>Multiplicamos los pesos recurrentes por 3 y damos una entrada diminuta, para que la tangente trabaje casi como una recta y el factor por paso sea grande. Recortamos con tope 1.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>torch.manual_seed(1)
+rnn = nn.RNN(1, 32, batch_first=True)
+with torch.no_grad():
+    rnn.weight_hh_l0 *= 3.0                            # pesos recurrentes muy grandes
+salida = nn.Linear(32, 1)
+x = torch.linspace(-1, 1, 50).reshape(1, 50, 1) * 0.01  # entrada diminuta: tanh casi lineal
+estados, _ = rnn(x)
+perdida = salida(estados[:, -1]).pow(2).sum()
+perdida.backward()
+parametros = list(rnn.parameters()) + list(salida.parameters())
+norma = nn.utils.clip_grad_norm_(parametros, max_norm=1.0)
+print(f'norma del gradiente antes del recorte: {norma.item():.3g}')
+total = torch.sqrt(sum((p.grad ** 2).sum() for p in parametros))
+print(f'norma después del recorte: {total.item():.3f}')</code></pre>
+<pre class="salida">norma del gradiente antes del recorte: 26.4
+norma después del recorte: 1.000</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la norma del gradiente era 26.4 y, tras el recorte, todos los gradientes juntos miden 1.000. La dirección se conserva; solo cambia el tamaño del paso.</p>
+    </div>
+    <div class="bloque-py" data-bloque="8" data-titulo="Retropropagación truncada con detach()">
+      <p>Una serie de 60 pasos en tres trozos de 20. El estado pasa de un trozo al siguiente, pero con <code>detach()</code>.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>torch.manual_seed(0)
+rnn = nn.RNN(1, 16, batch_first=True)
+serie = torch.randn(1, 60, 1)
+h = None
+for inicio in range(0, 60, 20):                        # tres trozos de 20 pasos
+    trozo = serie[:, inicio:inicio + 20]
+    estados, h = rnn(trozo, h)
+    perdida = estados[:, -1].pow(2).mean()
+    rnn.zero_grad()
+    perdida.backward()
+    print(f'trozo {inicio}-{inicio + 19}: pérdida {perdida.item():.4f} · norma del gradiente {rnn.weight_hh_l0.grad.norm():.4f}')
+    h = h.detach()                                     # cortamos: el pasado ya no se retropropaga</code></pre>
+<pre class="salida">trozo 0-19: pérdida 0.0580 · norma del gradiente 0.1016
+trozo 20-39: pérdida 0.0655 · norma del gradiente 0.0983
+trozo 40-59: pérdida 0.0639 · norma del gradiente 0.1215</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> cada trozo tiene su pérdida y su gradiente, y cada <code>backward()</code> solo recorre 20 pasos. Aquí no actualizamos los pesos (solo miramos los gradientes); en un entrenamiento real, entre trozo y trozo iría un <code>optimizador.step()</code>.</p>
+    </div>
+    <div class="caja aplicacion"><div class="caja-titulo">Cambia esto y observa</div><ul>
+      <li>En el bloque 1, añade <code>0.99</code> a la tupla de factores: a los 100 pasos queda $0.99^{100} = 0.366$. Un factor muy cercano a 1 conserva mucho más.</li>
+      <li>En el bloque 5, cambia la lista por <code>[25, 30]</code> para afinar dónde está la frontera entre 20 y 40.</li>
+      <li>En el bloque 7, cambia <code>max_norm=1.0</code> por <code>max_norm=100.0</code>: como 26.4 es menor que 100, el recorte no actúa y la norma después es la misma que antes.</li>
+    </ul></div>
+  </section>
+
+  <section class="etapa" id="laboratorio" data-corto="Laboratorio"><h2>Laboratorio interactivo</h2>
+    <div class="lab" id="lab-factor">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 1</span><span class="lab-titulo">El factor que se repite</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-factor-lienzo"></div><div class="lab-panel" id="lab-factor-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong></p><ul>
+        <li>El factor por paso es $u \cdot d$, donde $d$ es la derivada media de la tangente ($1 - h^2$, entre 0 y 1). La curva es lo que llega a cada paso, contando hacia atrás desde el último, en escala logarítmica.</li>
+        <li>Con $u = 0.9$ y $d = 1$ llegan 0.1216 a 20 pasos, como en la pregunta del apartado 3.2. Baja $d$ a 0.6: aunque $u$ no cambie, la señal se apaga mucho antes. Saturar la tangente empeora el desvanecimiento.</li>
+        <li>Busca valores con $u \cdot d$ justo por encima de 1: la curva sube y, a 100 pasos, el gradiente es enorme.</li>
+      </ul></div>
+    </div>
+    <div class="lab" id="lab-recorte">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 2</span><span class="lab-titulo">Recortar un gradiente</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-recorte-lienzo"></div><div class="lab-panel" id="lab-recorte-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong></p><ul>
+        <li>La flecha gris es el gradiente original; la azul, el recortado; el círculo, el tope $c$. Con $(6, 8)$ y $c = 1$, el recortado es $(0.6, 0.8)$.</li>
+        <li>Mueve el gradiente hasta que quede dentro del círculo: las dos flechas coinciden. El recorte solo actúa fuera.</li>
+        <li>La dirección nunca cambia; solo la longitud.</li>
+      </ul></div>
+    </div>
+  </section>
+
+  <section class="etapa" id="ejemplos" data-corto="Ejemplos"><h2>Ejemplos resueltos</h2>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 1 <span class="nombre">Directo: cuánto llega</span></span></div>
+      <div class="enunciado"><p>En una celda sin tangente, $h_t = 0.9\,h_{t-1} + x_t$. ¿Cuánto cambia $h_{20}$ si $h_0$ cambia en una unidad? ¿Y $h_{30}$?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p>Cada paso multiplica el cambio por 0.9: $0.9^{20} = 0.1216$.</p></div>
+        <div class="paso"><p>$0.9^{30} = 0.0424$. Diez pasos más y la influencia se divide casi por tres. <span class="resultado">0.1216 y 0.0424</span></p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 2 <span class="nombre">Aplicado: el factor real de la celda con tangente</span></span></div>
+      <div class="enunciado"><p>En la celda de la ficha ($u = 0.8$), los estados fueron $h_1 = 0.4621$, $h_2 = 0.5509$, $h_3 = -0.0592$. ¿Por qué factor total se multiplica el mensaje al ir del paso 3 al paso 1?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Del 3 al 2.</strong> $u(1 - h_3^2) = 0.8 \cdot 0.9965 = 0.7972$.</p></div>
+        <div class="paso"><p><strong>Del 2 al 1.</strong> $u(1 - h_2^2) = 0.8 \cdot 0.6965 = 0.5572$.</p></div>
+        <div class="paso"><p>Producto: $0.7972 \cdot 0.5572 = 0.4442$. Comprobación: $\delta_1 / \delta_3 = -0.3191 / -0.7184 = 0.4442$. Con estados grandes, la tangente encoge mucho el factor. <span class="resultado">0.4442</span></p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 3 <span class="nombre">Al límite: explotar y recortar</span></span></div>
+      <div class="enunciado"><p>Una red tiene un factor por paso de 1.2. El gradiente que llega 20 pasos atrás se multiplica por $1.2^{20}$. Si en un momento dado el gradiente total es $(6, 8)$, ¿cómo queda tras recortar con tope 1?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p>$1.2^{20} = 38.3$: casi cuarenta veces más grande. Un paso de entrenamiento con esto puede mandar los pesos lejísimos.</p></div>
+        <div class="paso"><p>La norma de $(6, 8)$ es $10 &gt; 1$. Se multiplica por $1/10$: $(0.6, 0.8)$.</p></div>
+        <div class="paso"><p>El recorte evita el desastre del paso enorme. Pero si el factor fuera 0.8 en lugar de 1.2, $0.8^{20} = 0.0115$, y el recorte no podría hacer nada por esa señal tan débil. <span class="resultado">$(0.6, 0.8)$</span></p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="etapa" id="errores" data-corto="Errores"><h2>Errores frecuentes y cómo depurarlos</h2>
+    <div class="bloque-py" data-bloque="9" data-titulo="Un error frecuente: olvidar el detach()">
+      <p>El bucle truncado del bloque 8, pero sin <code>h = h.detach()</code>. Mostramos solo la primera frase del mensaje.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>h = None
+try:
+    for inicio in range(0, 60, 20):
+        estados, h = rnn(serie[:, inicio:inicio + 20], h)
+        estados[:, -1].pow(2).mean().backward()        # sin h.detach()
+except RuntimeError as error:
+    print('RuntimeError:', str(error).split('.')[0] + '.')</code></pre>
+<pre class="salida">RuntimeError: Trying to backward through the graph a second time (or directly access saved tensors after they have already been freed).</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> en el segundo trozo, el estado <code>h</code> sigue conectado al grafo del primero. <code>backward()</code> intenta volver a recorrer ese grafo, que PyTorch ya liberó tras el primer <code>backward()</code>. La solución es cortar con <code>detach()</code>, no añadir <code>retain_graph=True</code>, que haría crecer el grafo sin fin.</p>
+    </div>
+    <div class="tabla-scroll"><table class="tabla-datos tabla-errores"><thead><tr><th>Síntoma</th><th>Causa probable</th><th>Cómo comprobarlo</th><th>Arreglo</th></tr></thead><tbody>
+      <tr><td><code>Trying to backward through the graph a second time</code></td><td>El estado pasa entre trozos sin <code>detach()</code></td><td>Busca dónde se reutiliza <code>h</code> tras un <code>backward()</code></td><td><code>h = h.detach()</code> antes del trozo siguiente</td></tr>
+      <tr><td>La pérdida se vuelve <code>nan</code> o da saltos enormes</td><td>Gradientes que explotan</td><td>Imprime el valor que devuelve <code>clip_grad_norm_</code> en cada paso</td><td>Recortar con <code>clip_grad_norm_</code> y bajar la tasa de aprendizaje</td></tr>
+      <tr><td>La pérdida se queda en $\ln 4 = 1.386$ y el acierto en el azar</td><td>El gradiente no llega a los pasos donde está la información</td><td>Mide el gradiente por paso (bloque 3); prueba la misma tarea con secuencias más cortas</td><td>Usar una celda con puertas (<a href="3-2-3.html">ia-3.2.3</a>)</td></tr>
+      <tr><td>El recorte no cambia nada</td><td>El tope es mayor que la norma real</td><td>Compara la norma devuelta con <code>max_norm</code></td><td>Elegir un tope del orden de las normas habituales</td></tr>
+      <tr><td><code>clip_grad_norm_</code> no tiene efecto aunque la norma sea grande</td><td>Se llama antes de <code>backward()</code> o después de <code>step()</code></td><td>Revisa el orden de las líneas del bucle</td><td>Orden correcto: <code>backward()</code>, <code>clip_grad_norm_</code>, <code>step()</code></td></tr>
+    </tbody></table></div>
+  </section>
+
+  <section class="etapa" id="ejercicios" data-corto="Ejercicios"><h2>Ejercicios</h2>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 1</span><span class="nivel nivel-1">básico</span></div>
+      <p>Con un factor por paso de 0.5, ¿qué fracción del gradiente llega 10 pasos atrás?</p>
+      <details class="pista"><summary>Pista</summary><div><p>$0.5^{10}$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="0.000977" data-tol="0.00001" data-etiqueta="fracción $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$0.5^{10} = 0.000977$, menos de una milésima. Coincide con el bloque 1.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 2</span><span class="nivel nivel-1">básico</span></div>
+      <p>El gradiente $(3, 4)$ se recorta con tope $c = 2$. ¿Cuánto vale su primera componente después?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Su norma es 5. Se multiplica por $2/5$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="1.2" data-tol="0.001" data-etiqueta="primera componente $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$(3, 4) \cdot 0.4 = (1.2, 1.6)$, que mide 2.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 3</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>En el ejemplo 2, ¿qué factor total hay entre el paso 2 y el paso 1, si en lugar de $u = 0.8$ fuera $u = 0.4$ (con los mismos estados)?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Es $u(1 - h_2^2)$ con $1 - h_2^2 = 0.6965$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="0.2786" data-tol="0.001" data-etiqueta="factor $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$0.4 \cdot 0.6965 = 0.2786$: la mitad que con $u = 0.8$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 4</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Predice la salida: ¿cuántas veces se imprime una línea si la serie tiene 120 pasos y los trozos son de 30?</p>
+<pre class="codigo" data-lenguaje="python"><code>for inicio in range(0, 120, 30):
+    ...                                   # un trozo, un backward()
+    print('trozo', inicio)</code></pre>
+      <details class="pista"><summary>Pista</summary><div><p><code>range(0, 120, 30)</code> da 0, 30, 60 y 90.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="4" data-tol="0" data-etiqueta="líneas $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>Cuatro trozos: empiezan en 0, 30, 60 y 90.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 5</span><span class="nivel nivel-3">avanzado</span></div>
+      <p>Completa la línea que hay que poner al final de cada trozo para que la retropropagación truncada funcione, con el estado guardado en <code>h</code>.</p>
+      <details class="pista"><summary>Pista</summary><div><p>Tienes que conservar los valores y cortar el grafo.</p></div></details>
+      <div class="comprobar" data-tipo="texto" data-respuesta="h = h.detach()" data-aceptar="h = h.detach()|h=h.detach()|h = h.detach( )" data-etiqueta="Línea:"></div>
+      <details class="solucion"><summary>Solución</summary><div><p><code>h = h.detach()</code>, como en el bloque 8.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 6</span><span class="nivel nivel-3">avanzado</span></div>
+      <p>¿Cuántos pasos hacen falta, con factor 0.9, para que llegue menos del 1 % del gradiente? (Número entero más pequeño.)</p>
+      <details class="pista"><summary>Pista</summary><div><p>Busca el menor $n$ con $0.9^n &lt; 0.01$, es decir, $n &gt; \ln(0.01)/\ln(0.9) = 43.7$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="44" data-tol="0" data-etiqueta="$n =$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$0.9^{43} = 0.0108$ y $0.9^{44} = 0.0097$: hacen falta 44 pasos.</p></div></details>
+    </div>
+  </section>
+
+  <section class="etapa" id="evaluacion" data-corto="Cuestionario"><h2>Cuestionario</h2>
+    <p>Con un 70 % la clase queda aprobada.</p>
+    <div class="quiz" data-quiz="ia-3.2.2"></div>
+  </section>
+
+  <section id="resumen"><h2>Resumen y siguiente paso</h2>
+    <ul>
+      <li>La BPTT es la retropropagación de siempre sobre la red desenrollada, sumando lo que aporta cada copia a los pesos compartidos.</li>
+      <li>Hacia atrás, el mensaje se multiplica en cada paso por el mismo factor $u(1 - h_t^2)$.</li>
+      <li>Si ese factor es menor que 1, el gradiente se desvanece; si es mayor, explota.</li>
+      <li>El recorte arregla la explosión; la versión truncada ahorra memoria, pero limita aún más lo que se aprende hacia atrás.</li>
+      <li>En la tarea de memoria, la red simple acierta el 100 % hasta 20 pasos y se queda en el azar con 40 y 80.</li>
+    </ul>
+    <div class="caja definicion"><div class="caja-titulo">Chuleta</div>
+      <p>$\delta_{t-1} = \delta_t\,u(1 - h_t^2)$ · $\partial L/\partial w = \sum_t \delta_t (1 - h_t^2) x_t$ · <code>perdida.backward()</code> · <code>nn.utils.clip_grad_norm_(modelo.parameters(), 1.0)</code> · <code>h = h.detach()</code></p></div>
+    <p><strong>Volvemos al problema inicial:</strong> la red recurrente simple recuerda el primer símbolo con 20 pasos, pero no con 40. No es falta de capacidad: es que el gradiente que tendría que enseñarle a guardar ese símbolo llega multiplicado por factores menores que 1 decenas de veces y se queda en nada.</p>
+    <p><strong>Lo que viene:</strong> en <a href="3-2-3.html">ia-3.2.3</a> cambiaremos la celda por una con una «cinta de memoria» y puertas, la LSTM y la GRU, y repetiremos esta misma tarea.</p>
+  </section>
+
+  <section id="fuentes"><h2>Fuentes</h2>
+    <ul class="referencias">
+      <li><a href="https://en.wikipedia.org/wiki/Backpropagation_through_time" target="_blank" rel="noopener">Wikipedia (en inglés): Backpropagation through time</a> — desenrollado con parámetros compartidos, suma de las actualizaciones de cada copia, autores (Robinson y Fallside, Werbos, Mozer) y la versión truncada por ventanas de $k$ pasos.</li>
+      <li><a href="https://arxiv.org/abs/1211.5063" target="_blank" rel="noopener">Pascanu, Mikolov y Bengio (2012): On the difficulty of training Recurrent Neural Networks</a> — análisis del desvanecimiento y la explosión del gradiente en redes recurrentes y propuesta del recorte por norma.</li>
+      <li><a href="https://docs.pytorch.org/docs/2.11/generated/torch.nn.utils.clip_grad_norm_.html" target="_blank" rel="noopener">Documentación de PyTorch: clip_grad_norm_</a> — recorta la norma de todos los gradientes como un único vector, <code>max_norm</code>, norma 2 por defecto, y devuelve la norma total.</li>
+      <li><a href="https://docs.pytorch.org/docs/2.11/generated/torch.nn.RNN.html" target="_blank" rel="noopener">Documentación de PyTorch: torch.nn.RNN</a> — la celda, sus pesos <code>weight_hh_l0</code> y su inicialización.</li>
+      <li><a href="https://es.wikipedia.org/wiki/Red_neuronal_recurrente" target="_blank" rel="noopener">Wikipedia: Red neuronal recurrente</a> — entrenamiento por BPTT y el problema del desvanecimiento del gradiente en dependencias a largo plazo.</li>
+    </ul>
+  </section>
+</article>
+</main>
+<script>
+Curso.alCargar(function () {
+  'use strict';
+  function log10(x) { return Math.log(x) / Math.LN10; }
+
+  (function () { // figura de la sección 2: 0.9^t y 1.1^t
+    const p = new Viz.Plot2D('#fig-eco', { xmin: 0, xmax: 50, ymin: -3, ymax: 3, height: 240, xlabel: 'pasos hacia atrás', ylabel: 'log₁₀ de lo que llega', xticks: 10, yticks: 1 });
+    p.draw = function (q) {
+      q.fn(function (t) { return t * log10(0.9); }, { color: 'azul', width: 2.5 });
+      q.fn(function (t) { return t * log10(1.1); }, { color: 'rojo', width: 2.5 });
+      q.hline(0, { color: 'tenue' });
+    };
+    p.legend([{ label: 'factor 0.9', color: 'azul' }, { label: 'factor 1.1', color: 'rojo' }]);
+  })();
+
+  (function () { // Lab 1: el factor que se repite
+    let u = 0.9, d = 1, T = 100;
+    const p = new Viz.Plot2D('#lab-factor-lienzo', { xmin: 0, xmax: 100, ymin: -12, ymax: 6, height: 280, xlabel: 'pasos hacia atrás', ylabel: 'log₁₀ de lo que llega', xticks: 10, yticks: 2 });
+    const panel = Viz.panel('#lab-factor-panel');
+    const lec = panel.readouts([['f', 'Factor por paso $u \\cdot d$'], ['a20', 'Llega a 20 pasos'], ['a100', 'Llega a 100 pasos']]);
+    panel.slider({ label: '$u$ (peso recurrente)', min: 0.1, max: 1.5, step: 0.01, value: u, onInput: function (a) { u = a; pintar(); } });
+    panel.slider({ label: '$d$ (derivada media de tanh)', min: 0.1, max: 1, step: 0.01, value: d, onInput: function (a) { d = a; pintar(); } });
+    function pintar() {
+      const f = u * d;
+      lec.set('f', Curso.fmt(f, 4));
+      lec.set('a20', Curso.fmt(Math.pow(f, 20), 4));
+      lec.set('a100', Curso.fmt(Math.pow(f, T), 4));
+      p.redraw();
+    }
+    p.draw = function (q) {
+      const f = u * d;
+      q.fn(function (t) { return Math.max(-12, Math.min(6, t * log10(f))); }, { color: 0, width: 2.5 });
+      q.hline(0, { color: 'tenue' });
+      q.vline(20, { color: 'gris' });
+    };
+    pintar();
+  })();
+
+  (function () { // Lab 2: recortar un gradiente
+    let gx = 6, gy = 8, c = 1;
+    const p = new Viz.Plot2D('#lab-recorte-lienzo', { xmin: -10, xmax: 10, ymin: -10, ymax: 10, height: 320, equal: true, xticks: 2, yticks: 2 });
+    const panel = Viz.panel('#lab-recorte-panel');
+    const lec = panel.readouts([['n', 'Norma original'], ['r', 'Gradiente recortado'], ['nr', 'Norma recortada']]);
+    panel.slider({ label: 'componente 1', min: -10, max: 10, step: 0.1, value: gx, onInput: function (a) { gx = a; pintar(); } });
+    panel.slider({ label: 'componente 2', min: -10, max: 10, step: 0.1, value: gy, onInput: function (a) { gy = a; pintar(); } });
+    panel.slider({ label: 'tope $c$', min: 0.5, max: 8, step: 0.1, value: c, onInput: function (a) { c = a; pintar(); } });
+    function recortado() {
+      const n = Math.hypot(gx, gy);
+      const k = n > c ? c / n : 1;
+      return [gx * k, gy * k];
+    }
+    function pintar() {
+      const r = recortado();
+      lec.set('n', Curso.fmt(Math.hypot(gx, gy), 4));
+      lec.set('r', '(' + Curso.fmt(r[0], 3) + ', ' + Curso.fmt(r[1], 3) + ')');
+      lec.set('nr', Curso.fmt(Math.hypot(r[0], r[1]), 4));
+      p.redraw();
+    }
+    p.draw = function (q) {
+      q.circle(0, 0, c, { color: 'verde', width: 1.5, dash: [4, 4] });
+      q.arrow(0, 0, gx, gy, { color: 'gris', width: 2 });
+      const r = recortado();
+      q.arrow(0, 0, r[0], r[1], { color: 'azul', width: 3 });
+    };
+    pintar();
+  })();
+});
+</script>
+</body>
+</html>

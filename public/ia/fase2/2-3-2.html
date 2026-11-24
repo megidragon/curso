@@ -1,0 +1,533 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ia-2.3.2 Inicialización y gradientes que se desvanecen o explotan · Redes neuronales e IA</title>
+<link rel="stylesheet" href="../../assets/css/curso.css">
+<script src="../../assets/js/cursos/ia-data.js"></script>
+<script src="../../assets/js/core.js"></script>
+<script src="../../assets/js/num.js"></script>
+<script src="../../assets/js/viz.js"></script>
+<script src="../../assets/js/quiz.js"></script>
+<script src="../../assets/quiz/ia/2-3-2.js"></script>
+</head>
+<body data-id="ia-2.3.2" data-root="../..">
+<main class="contenido">
+<article class="ancho leccion">
+  <header class="leccion-cabecera">
+    <h1>Inicialización y gradientes que se desvanecen o explotan</h1>
+    <p class="subtitulo">En una frase: por qué una red profunda puede no aprender nada, y cómo se evita eligiendo bien la escala de los pesos iniciales.</p>
+    <div class="chips"><span class="chip">⏱ 3 h</span><span class="chip">Nivel: intermedio</span><span class="chip">Necesitas: <a href="2-1-3.html">ia-2.1.3</a> (activaciones) y <a href="2-2-4.html">ia-2.2.4</a> (retropropagación con matrices)</span></div>
+  </header>
+  <section class="objetivos"><h2>Al terminar sabrás</h2><ul>
+    <li>Explicar por qué no se pueden iniciar todos los pesos al mismo valor.</li>
+    <li>Calcular cómo crece o se apaga la señal al atravesar muchas capas.</li>
+    <li>Aplicar las inicializaciones de Xavier y de He y saber cuándo usar cada una.</li>
+    <li>Medir los gradientes capa a capa y recortarlos cuando explotan.</li>
+  </ul></section>
+
+  <section class="etapa" id="para-que" data-corto="¿Para qué?"><h2>¿Para qué sirve?</h2>
+    <p>Tienes la red de dígitos de <a href="2-2-4.html">ia-2.2.4</a>, que con una capa oculta funcionaba bien, y decides hacerla profunda: <strong>diez capas</strong> de 64 neuronas con ReLU. Mismo código, mismos datos. La entrenas y la pérdida se queda clavada en 2.30 época tras época; el acierto, en torno al 10 %, el de adivinar al azar entre diez dígitos.</p>
+    <p>No hay ningún error en el código. El problema está en un detalle que parecía sin importancia: <strong>con qué números empiezan los pesos</strong>. Al final de la clase verás que, cambiando solo esa línea, la misma red de diez capas pasa de un 9.5 % a un 70 % de acierto en ocho épocas.</p>
+  </section>
+
+  <section class="etapa" id="idea" data-corto="La idea"><h2>La idea, sin fórmulas</h2>
+    <p>Piensa en el juego del teléfono escacharrado con diez personas en fila. Si cada una repite el mensaje un poco más bajo que lo oyó, al final no se oye nada. Si cada una lo repite un poco más alto, el último grita. Una red profunda es esa fila: cada capa multiplica la señal por sus pesos, y si en promedio la hace un poco más pequeña o un poco más grande, tras muchas capas la señal <strong>se apaga</strong> o <strong>se dispara</strong>.</p>
+    <p><strong>Un ejemplo diminuto a mano.</strong> Multiplica un 1 por 0.9 cincuenta veces: queda $0.9^{50} \approx 0.005$. Multiplícalo por 1.1 cincuenta veces: $1.1^{50} \approx 117$. Un 10 % de diferencia por capa se convierte en un factor de más de 20 000 entre los dos casos. Solo el factor exacto 1 deja la señal igual.</p>
+    <figure class="figura"><div id="fig-factor"></div><figcaption>Lo que queda de una señal de tamaño 1 tras $k$ capas que la multiplican por 0.9 (azul), por 1 (gris) y por 1.1 (rojo). Eje vertical en escala logarítmica: cada marca es un factor 10.</figcaption></figure>
+    <p>Lo mismo pasa <strong>hacia atrás</strong>: la retropropagación multiplica el gradiente por una cantidad parecida en cada capa. Si se apaga, las primeras capas no reciben señal de error y no aprenden.</p>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Desvanecimiento y explosión del gradiente</span></div>
+      <p><strong>Qué es:</strong> que el gradiente se haga diminuto (se desvanece) o enorme (explota) al retropropagarse por muchas capas. <strong>Ejemplo:</strong> diez capas que lo multiplican por 0.25 lo dejan en una millonésima. <strong>Por qué importa aquí:</strong> es la razón por la que la red de diez capas del problema no aprende.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Inicialización</span></div>
+      <p><strong>Qué es:</strong> la elección de los valores con los que empiezan los pesos antes de entrenar. <strong>Ejemplo:</strong> números al azar de una campana de Gauss con media 0 y desviación 0.05. <strong>Por qué importa aquí:</strong> la desviación de esa campana fija el factor por capa del teléfono escacharrado.</p></div>
+  </section>
+
+  <section class="etapa" id="paso-a-paso" data-corto="Paso a paso"><h2>Paso a paso</h2>
+    <h3 id="s31">3.1 Por qué no todos los pesos a cero (ni a un mismo valor)</h3>
+    <p>Si todas las neuronas de una capa empiezan con los mismos pesos, reciben la misma entrada, calculan lo mismo y, en la retropropagación, reciben el mismo gradiente. Tras cada paso siguen siendo iguales: son <strong>clones</strong>, y una capa de cien clones vale lo que una neurona. Con todo a cero es aún peor: con <code>tanh</code>, las salidas ocultas valen 0 y los gradientes de los pesos también. El artículo de Wikipedia sobre inicialización de pesos lo resume así: los ceros se usan para los sesgos, no para los pesos, porque crean simetría y todas las neuronas aprenden lo mismo.</p>
+    <p>La solución es <strong>romper la simetría</strong> con números al azar. En el bloque 2 lo verás: con todos los pesos a 0.5, las cuatro columnas de la capa oculta siguen idénticas tras 3000 pasos.</p>
+
+    <h3 id="s32">3.2 La señal hacia delante: cuánto crece en cada capa</h3>
+    <p>Una neurona suma $n$ productos $w_i a_i$. Si los pesos y las entradas son independientes y tienen media 0, las varianzas se suman (lo viste en <a href="../fase0/0-2-5.html">ia-0.2.5</a>): la varianza de la suma es $n \cdot \mathrm{Var}(w) \cdot \mathrm{Var}(a)$. Para que la señal no cambie de tamaño hace falta $n\,\mathrm{Var}(w) = 1$.</p>
+    <p><strong>Cálculo a mano.</strong> Con $n = 256$ entradas y desviación de los pesos $0.01$, la desviación de la salida es $\sqrt{256} \cdot 0.01 = 0.16$ veces la de la entrada. Tras dos capas, $0.16^2 = 0.026$; tras cinco, $0.16^5 \approx 10^{-4}$. El bloque 3 da 0.156 y 0.025 en las dos primeras capas (un poco menos, porque <code>tanh</code> aplasta algo los valores).</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Problema de desvanecimiento del gradiente</span></div>
+      <div class="ff-formula">$$\frac{\partial L}{\partial a_0} = \frac{\partial L}{\partial a_K} \cdot \prod_{k=1}^{K} w_k\, f'(z_k)$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>La regla de la cadena aplicada a una red de $K$ capas de una neurona cada una: el gradiente que llega a la primera capa es el de la salida multiplicado por un factor por capa.</dd>
+        <dt>Cada símbolo</dt><dd>$L$: pérdida; $a_0$: entrada de la red; $a_K$: salida de la última capa; $w_k$: peso de la capa $k$; $z_k$: su suma ponderada; $f'(z_k)$: derivada de la activación en ese punto; $\prod$: producto de los $K$ factores.</dd>
+        <dt>Cómo trabaja</dt><dd>Si cada factor $w_k f'(z_k)$ vale 0.9, con 50 capas el gradiente se multiplica por $0.9^{50} = 0.0052$: se desvanece. Si vale 1.1, por $1.1^{50} = 117$: explota. Con la sigmoide, cuya derivada es como mucho 0.25 (<a href="2-1-3.html">ia-2.1.3</a>), y pesos de tamaño 1, diez capas dan como mucho $0.25^{10} \approx 10^{-6}$. Con matrices el producto es de matrices, pero la idea es la misma.</dd>
+        <dt>En Python</dt><dd><code>delta = (delta @ W.T) * (z &gt; 0)</code>, repetido capa a capa (bloque 6)</dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para entender por qué las capas cercanas a la entrada dejan de aprender.</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Problema_de_desvanecimiento_de_gradiente" target="_blank" rel="noopener">Problema de desvanecimiento de gradiente en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <p>Según esa página de Wikipedia, el problema lo identificó formalmente Sepp Hochreiter en su tesis de diploma de 1991, y afecta tanto a las redes profundas como a las recurrentes.</p>
+
+    <h3 id="s33">3.3 Las inicializaciones de Xavier y de He</h3>
+    <p>La receta de 3.2 ($n\,\mathrm{Var}(w) = 1$) dice qué desviación usar. Xavier Glorot y Yoshua Bengio (2010) estudiaron por qué las redes profundas entrenaban mal y propusieron una «inicialización normalizada» que equilibra la señal hacia delante y el gradiente hacia atrás, promediando entradas y salidas. Kaiming He y sus coautores (2015) tuvieron en cuenta que ReLU anula la mitad de los valores y, con ello, la mitad de la varianza; por eso doblan la varianza.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Inicialización de Xavier y de He</span></div>
+      <div class="ff-formula">$$\text{Xavier: } W \sim \mathcal{U}\!\left[-\sqrt{\tfrac{6}{n_e + n_s}},\ \sqrt{\tfrac{6}{n_e + n_s}}\right] \ \ \text{o}\ \ \mathcal{N}\!\left(0,\ \tfrac{2}{n_e + n_s}\right) \qquad \text{He: } W \sim \mathcal{N}\!\left(0,\ \tfrac{2}{n_e}\right)$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>Dos reglas para elegir la escala de los pesos al azar de modo que la señal mantenga su tamaño capa a capa: Xavier para activaciones simétricas como <code>tanh</code>, He para ReLU.</dd>
+        <dt>Cada símbolo</dt><dd>$n_e$: número de entradas de la capa; $n_s$: número de salidas; $\mathcal{U}[-c, c]$: números al azar repartidos por igual entre $-c$ y $c$; $\mathcal{N}(0, \sigma^2)$: campana de Gauss de media 0 y varianza $\sigma^2$ (desviación $\sigma$).</dd>
+        <dt>Cómo trabaja</dt><dd>Para una capa 784 → 128: Xavier da límite $\sqrt{6/912} = 0.081$ en la versión uniforme y desviación $\sqrt{2/912} = 0.047$ en la normal (una uniforme en $[-c, c]$ tiene varianza $c^2/3$, así que las dos tienen la misma varianza). He da desviación $\sqrt{2/784} = 0.0505$. Si $n_e = n_s = n$, Xavier queda en $\mathrm{Var}(w) = 1/n$: exactamente la receta de 3.2.</dd>
+        <dt>En Python</dt><dd>Xavier: <code>rng.normal(0, np.sqrt(2 / (ne + ns)), (ne, ns))</code> · He: <code>rng.normal(0, np.sqrt(2 / ne), (ne, ns))</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para que la red de diez capas del problema empiece en condiciones de aprender.</dd>
+        <dt>Saber más</dt><dd><a href="https://en.wikipedia.org/wiki/Weight_initialization" target="_blank" rel="noopener">Weight initialization en Wikipedia (en inglés)</a></dd>
+      </dl>
+    </div>
+    <p><strong>Cálculo a mano.</strong> Con ReLU, la mitad de las sumas son negativas y pasan a 0, así que la media de los cuadrados se reduce a la mitad. Para compensar, la varianza de los pesos ha de ser el doble: $2/n$. Con $n = 256$, la desviación de He es $\sqrt{2/256} = 0.088$, frente a $0.0625$ de Xavier.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿qué desviación da He a una capa con 512 entradas?</summary><div><p>$\sqrt{2/512} = \sqrt{1/256} = 0.0625$.</p></div></details>
+
+    <h3 id="s34">3.4 Hacia atrás: el mismo problema en los gradientes</h3>
+    <p>En la retropropagación, el gradiente pasa de una capa a la anterior multiplicándose por la matriz de pesos transpuesta y por la derivada de la activación (<a href="2-2-4.html">ia-2.2.4</a>). Es el teléfono escacharrado al revés. Con la inicialización de He y ReLU, el tamaño del gradiente se mantiene; con pesos pequeños, se apaga hacia la entrada. Lo medirás en el bloque 6.</p>
+
+    <h3 id="s35">3.5 Recortar el gradiente</h3>
+    <p>A veces, sobre todo en redes recurrentes, un gradiente explota de golpe y un solo paso destroza lo aprendido. Razvan Pascanu, Tomas Mikolov y Yoshua Bengio (2012) propusieron una solución sencilla: si la norma del gradiente supera un umbral, se reescala para que su norma sea el umbral, sin cambiar su dirección.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Recorte del gradiente por su norma</span></div>
+      <div class="ff-formula">$$\text{si } \lVert g \rVert > c: \quad g \leftarrow \frac{c}{\lVert g \rVert}\, g$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>Un tope a la longitud del gradiente: si es demasiado largo, se acorta manteniendo la dirección.</dd>
+        <dt>Cada símbolo</dt><dd>$g$: el vector gradiente (todos los pesos juntos o los de una capa); $\lVert g \rVert$: su norma, la raíz de la suma de los cuadrados (<a href="../fase0/0-2-1.html">ia-0.2.1</a>); $c$: el umbral, un hiperparámetro.</dd>
+        <dt>Cómo trabaja</dt><dd>$g = (30, -40)$ tiene norma $\sqrt{900 + 1600} = 50$. Con $c = 5$: $g \leftarrow (5/50)\,(30, -40) = (3, -4)$, de norma 5. Un gradiente de norma 0.5 no se toca. El artículo sugiere elegir $c$ mirando la norma media durante el entrenamiento.</dd>
+        <dt>En Python</dt><dd><code>if np.linalg.norm(g) &gt; c: g = g * (c / np.linalg.norm(g))</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Como red de seguridad contra las explosiones.</dd>
+        <dt>Saber más</dt><dd><a href="https://en.wikipedia.org/wiki/Vanishing_gradient_problem#RNN" target="_blank" rel="noopener">Vanishing gradient problem en Wikipedia (en inglés)</a></dd>
+      </dl>
+    </div>
+    <details class="pista"><summary>Pregunta rápida: ¿recortar el gradiente arregla que se desvanezca?</summary><div><p>No. El recorte solo limita los gradientes grandes; uno diminuto pasa sin cambios. Contra el desvanecimiento sirven la buena inicialización, ReLU y la normalización (<a href="2-3-4.html">ia-2.3.4</a>).</p></div></details>
+  </section>
+
+  <section class="etapa" id="python" data-corto="Python"><h2>Hazlo en Python</h2>
+    <p>El código completo está en <a href="../codigo/2-3-2.py" download>2-3-2.py</a>. Todo es NumPy; las inicializaciones son una línea con <code>rng.normal</code>.</p>
+    <div class="bloque-py" data-bloque="1" data-titulo="Multiplicar cincuenta veces">
+      <p>El ejemplo diminuto de la sección 2.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import numpy as np
+import matplotlib.pyplot as plt
+
+print('0.9 ** 50 =', 0.9**50)
+print('1.1 ** 50 =', 1.1**50)
+print('1.0 ** 50 =', 1.0**50)</code></pre>
+<pre class="salida">0.9 ** 50 = 0.00515377520732012
+1.1 ** 50 = 117.39085287969579
+1.0 ** 50 = 1.0</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> 0.0052 y 117.4. Solo el 1 se mantiene.</p>
+    </div>
+    <div class="bloque-py" data-bloque="2" data-titulo="Todos los pesos iguales: neuronas clonadas">
+      <p>Una red 2-4-1 con <code>tanh</code> aprende a separar 200 puntos inventados según si sus dos coordenadas tienen el mismo signo. La entrenamos dos veces: con todos los pesos a 0.5 y con pesos al azar.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>rng = np.random.default_rng(0)
+X = rng.uniform(-1, 1, (200, 2))                # 200 puntos inventados, forma: (200, 2)
+y = (X[:, 0] * X[:, 1] &gt; 0).astype(float)       # clase 1 si los dos signos coinciden
+
+def entrenar_pequena(W1, W2, pasos=3000, lr=1.0):
+    b1, b2 = np.zeros(W1.shape[1]), 0.0
+    for _ in range(pasos):
+        h = np.tanh(X @ W1 + b1)                # forma: (200, 4)
+        p = 1 / (1 + np.exp(-(h @ W2 + b2)))    # forma: (200,)
+        d2 = (p - y) / len(y)                   # gradiente en la salida
+        dh = np.outer(d2, W2) * (1 - h**2)      # hacia atrás por tanh
+        W2 = W2 - lr * h.T @ d2;  b2 = b2 - lr * d2.sum()
+        W1 = W1 - lr * X.T @ dh;  b1 = b1 - lr * dh.sum(axis=0)
+    return W1, np.mean((p &gt; 0.5) == y)
+
+W1c, acierto_c = entrenar_pequena(np.full((2, 4), 0.5), np.full(4, 0.5))
+W1a, acierto_a = entrenar_pequena(rng.normal(0, 1, (2, 4)), rng.normal(0, 1, 4))
+print('pesos de la capa oculta, inicio constante:\n', np.round(W1c, 3))
+print('acierto con inicio constante:', acierto_c)
+print('acierto con inicio aleatorio:', acierto_a)</code></pre>
+<pre class="salida">pesos de la capa oculta, inicio constante:
+ [[3.551 3.551 3.551 3.551]
+ [3.055 3.055 3.055 3.055]]
+acierto con inicio constante: 0.695
+acierto con inicio aleatorio: 0.99</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> con inicio constante, las cuatro columnas de pesos (una por neurona oculta) son idénticas tras 3000 pasos: la red se comporta como si tuviera una sola neurona y acierta un 69.5 %. Con inicio aleatorio, un 99 %.</p>
+    </div>
+    <div class="bloque-py" data-bloque="3" data-titulo="La señal atraviesa diez capas con tanh">
+      <p>Mil entradas al azar atraviesan diez capas de 256 neuronas con <code>tanh</code>. Imprimimos la desviación típica de las activaciones de cada capa con tres desviaciones de pesos: 0.01, Xavier ($\sqrt{2/512} = 0.0625$) y 1.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def propagar(desv, activacion, capas=10, ancho=256, semilla=1):
+    r = np.random.default_rng(semilla)
+    a = r.normal(0, 1, (1000, ancho))           # 1000 entradas, forma: (1000, 256)
+    salidas = []
+    for _ in range(capas):
+        W = r.normal(0, desv, (ancho, ancho))   # pesos con desviación «desv»
+        a = activacion(a @ W)
+        salidas.append(a)
+    return salidas
+
+relu = lambda z: np.maximum(0, z)
+ancho = 256
+inits = {'pequeña (0.01)': 0.01, 'Xavier': np.sqrt(2 / (ancho + ancho)), 'grande (1.0)': 1.0}
+for nombre, desv in inits.items():
+    s = propagar(desv, np.tanh)
+    print(f'{nombre:15s}', ' '.join(f'{a.std():.3f}' for a in s))</code></pre>
+<pre class="salida">pequeña (0.01)  0.156 0.025 0.004 0.001 0.000 0.000 0.000 0.000 0.000 0.000
+Xavier          0.627 0.486 0.408 0.356 0.319 0.294 0.273 0.256 0.239 0.227
+grande (1.0)    0.975 0.974 0.974 0.974 0.974 0.974 0.974 0.974 0.974 0.974</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> con 0.01 la señal se apaga (0.156, 0.025, 0.004…, cero a partir de la quinta capa). Con 1, todas las neuronas se saturan cerca de ±1 (desviación 0.974 en todas las capas). Con Xavier, la señal baja despacio de 0.627 a 0.227 pero sigue viva.</p>
+    </div>
+    <div class="bloque-py" data-bloque="4" data-titulo="Histogramas de las activaciones, capa a capa">
+      <p>Los mismos tres casos, dibujados como histogramas de las capas 1, 3, 5, 7 y 10.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>fig, ejes = plt.subplots(3, 5, figsize=(11, 6), sharey='row')
+for fila, (nombre, desv) in enumerate(inits.items()):
+    s = propagar(desv, np.tanh)
+    for col, capa in enumerate([0, 2, 4, 6, 9]):
+        ejes[fila, col].hist(s[capa].ravel(), bins=40, range=(-1, 1))
+        ejes[fila, col].set_yticks([])
+        if fila == 0: ejes[fila, col].set_title(f'capa {capa + 1}')
+    ejes[fila, 0].set_ylabel(nombre)
+plt.tight_layout()
+plt.show()</code></pre>
+<figure class="salida-fig"><img src="../img/2-3-2-b4-1.png" alt="Gráfica que produce el bloque 4: Histogramas de las activaciones, capa a capa" width="1210" height="660" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> arriba, todo se concentra en 0; abajo, en los extremos −1 y 1 (saturación: la derivada de <code>tanh</code> allí es casi 0); en el centro, Xavier mantiene una campana repartida.</p>
+    </div>
+    <div class="bloque-py" data-bloque="5" data-titulo="Con ReLU: Xavier frente a He">
+      <p>Ahora con ReLU. Comparamos Xavier ($0.0625$) con He ($\sqrt{2/256} = 0.088$).</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>for nombre, desv in [('Xavier', np.sqrt(2 / (ancho + ancho))), ('He', np.sqrt(2 / ancho))]:
+    s = propagar(desv, relu)
+    print(f'{nombre:7s}', ' '.join(f'{a.std():.3f}' for a in s))</code></pre>
+<pre class="salida">Xavier  0.581 0.402 0.280 0.186 0.127 0.090 0.066 0.049 0.031 0.024
+He      0.822 0.803 0.792 0.744 0.720 0.720 0.750 0.781 0.700 0.773</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> con Xavier, cada capa reduce la señal (de 0.581 a 0.024 en diez capas), porque ReLU tira la mitad de la varianza. Con He se mantiene entre 0.70 y 0.82.</p>
+    </div>
+    <div class="bloque-py" data-bloque="6" data-titulo="Los gradientes, capa a capa, hacia atrás">
+      <p>Hacemos la propagación con ReLU, inventamos un gradiente en la salida y lo retropropagamos. Imprimimos el tamaño (la norma) del gradiente que llega a cada capa, de la 1 a la 10.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def normas_gradiente(desv, capas=10, ancho=256, semilla=1):
+    r = np.random.default_rng(semilla)
+    a = r.normal(0, 1, (1000, ancho))
+    Ws, entradas, zs = [], [], []
+    for _ in range(capas):                      # hacia delante, guardando lo necesario
+        W = r.normal(0, desv, (ancho, ancho))
+        z = a @ W
+        Ws.append(W); entradas.append(a); zs.append(z)
+        a = relu(z)
+    delta = r.normal(0, 1, a.shape) / len(a)    # gradiente inventado que llega a la salida
+    normas = []
+    for W, a_ant, z in zip(Ws[::-1], entradas[::-1], zs[::-1]):
+        delta = delta * (z &gt; 0)                 # derivada de ReLU
+        normas.append(np.linalg.norm(delta))   # tamaño del gradiente que llega a esta capa
+        delta = delta @ W.T                     # pasa a la capa anterior
+    return normas[::-1]                         # de la capa 1 a la 10
+
+for nombre, desv in [('pequeña', 0.01), ('Xavier', np.sqrt(2 / (ancho + ancho))), ('He', np.sqrt(2 / ancho))]:
+    print(f'{nombre:8s}', ' '.join(f'{n:.1e}' for n in normas_gradiente(desv)))</code></pre>
+<pre class="salida">pequeña  1.1e-09 9.7e-09 8.6e-08 7.6e-07 6.8e-06 5.8e-05 5.2e-04 4.6e-03 4.1e-02 3.7e-01
+Xavier   1.6e-02 2.3e-02 3.2e-02 4.5e-02 6.5e-02 8.9e-02 1.3e-01 1.8e-01 2.6e-01 3.7e-01
+He       3.6e-01 3.6e-01 3.6e-01 3.6e-01 3.7e-01 3.6e-01 3.6e-01 3.6e-01 3.6e-01 3.7e-01</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> todas empiezan en la capa 10 con unos 0.37. Con pesos pequeños, el gradiente se divide por unos 9 en cada capa y llega a la primera con $10^{-9}$. Con Xavier llega con 0.016, unas 23 veces menos. Con He, 0.36 en todas las capas.</p>
+    </div>
+    <div class="bloque-py" data-bloque="7" data-titulo="Entrenar una red de 10 capas con cada inicialización">
+      <p>La red del problema inicial: 784 → nueve capas ocultas de 64 con ReLU → 10, con softmax y entropía cruzada. Es la red de <a href="2-2-4.html">ia-2.2.4</a>, resumida y alargada. Usamos 5000 imágenes del subconjunto <code>mnist.npz</code> (el MNIST original tiene 60 000 de entrenamiento y 10 000 de prueba), 8 épocas de minilotes de 64 y tasa 0.003.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>d = np.load('mnist.npz')
+Xm = d['x_entreno'][:5000].reshape(-1, 784) / 255     # forma: (5000, 784)
+ym = d['y_entreno'][:5000]
+Xp = d['x_prueba'][:1000].reshape(-1, 784) / 255
+yp = d['y_prueba'][:1000]
+
+def red_profunda(desv_fn, capas=10, ancho=64, epocas=8, lr=0.003, semilla=0):
+    r = np.random.default_rng(semilla)
+    tam = [784] + [ancho] * (capas - 1) + [10]
+    Ws = [r.normal(0, desv_fn(tam[i], tam[i + 1]), (tam[i], tam[i + 1])) for i in range(capas)]
+    bs = [np.zeros(t) for t in tam[1:]]
+    def adelante(x):
+        acts = [x]
+        for i in range(capas - 1):
+            acts.append(relu(acts[-1] @ Ws[i] + bs[i]))
+        z = acts[-1] @ Ws[-1] + bs[-1]
+        e = np.exp(z - z.max(axis=1, keepdims=True))
+        return acts, e / e.sum(axis=1, keepdims=True)  # softmax
+    perdidas = []
+    for _ in range(epocas):
+        orden = r.permutation(len(Xm))
+        for k in range(0, len(Xm), 64):
+            idx = orden[k:k + 64]
+            acts, p = adelante(Xm[idx])
+            delta = p.copy(); delta[np.arange(len(idx)), ym[idx]] -= 1; delta /= len(idx)
+            for i in range(capas - 1, -1, -1):          # retropropagación
+                gW, gb = acts[i].T @ delta, delta.sum(axis=0)
+                if i &gt; 0: delta = (delta @ Ws[i].T) * (acts[i] &gt; 0)
+                Ws[i] -= lr * gW; bs[i] -= lr * gb
+        _, p = adelante(Xm)
+        perdidas.append(-np.mean(np.log(p[np.arange(len(ym)), ym] + 1e-12)))
+    _, pp = adelante(Xp)
+    return perdidas, np.mean(pp.argmax(axis=1) == yp)
+
+curvas = {}
+for nombre, fn in [('pequeña (0.01)', lambda e, s: 0.01),
+                  ('Xavier', lambda e, s: np.sqrt(2 / (e + s))),   # e: entradas, s: salidas
+                  ('He', lambda e, s: np.sqrt(2 / e))]:
+    curvas[nombre], acierto = red_profunda(fn)
+    print(f'{nombre:15s} pérdida por época:', np.round(curvas[nombre], 3), ' acierto prueba:', acierto)</code></pre>
+<pre class="salida">pequeña (0.01)  pérdida por época: [2.303 2.303 2.302 2.302 2.302 2.302 2.302 2.302]  acierto prueba: 0.095
+Xavier          pérdida por época: [2.304 2.303 2.302 2.301 2.3   2.299 2.298 2.298]  acierto prueba: 0.169
+He              pérdida por época: [2.287 2.234 2.149 2.006 1.763 1.456 1.106 0.971]  acierto prueba: 0.702</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> con desviación 0.01 la pérdida no se mueve de 2.302 y el acierto es 0.095. Con Xavier apenas baja a 2.298 (acierto 0.169): la señal se ha apagado demasiado para aprender en 8 épocas. Con He baja de 2.287 a 0.971 y acierta un 70.2 %. Solo ha cambiado una línea.</p>
+    </div>
+    <div class="bloque-py" data-bloque="8" data-titulo="Las curvas de pérdida">
+      <p>Las tres curvas, con la línea de $\ln 10 \approx 2.303$, la pérdida de quien reparte la probabilidad por igual entre los diez dígitos (<a href="../fase1/1-2-2.html">ia-1.2.2</a>).</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>for nombre, c in curvas.items():
+    plt.plot(range(1, 9), c, 'o-', label=nombre)
+plt.axhline(np.log(10), color='gray', ls='--', label='ln 10 (adivinar al azar)')
+plt.xlabel('época'); plt.ylabel('pérdida de entrenamiento'); plt.legend()
+plt.show()</code></pre>
+<figure class="salida-fig"><img src="../img/2-3-2-b8-1.png" alt="Gráfica que produce el bloque 8: Las curvas de pérdida" width="704" height="528" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> dos curvas pegadas a la línea de adivinar; solo la de He se despega.</p>
+    </div>
+    <div class="bloque-py" data-bloque="9" data-titulo="Recorte del gradiente por su norma">
+      <p>La función de la ficha 3.5, probada con un gradiente grande y con uno pequeño.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def recortar(g, umbral):
+    norma = np.linalg.norm(g)
+    if norma &gt; umbral:
+        g = g * (umbral / norma)               # misma dirección, longitud = umbral
+    return g
+
+g = np.array([30.0, -40.0])                     # un gradiente «explotado», norma 50
+print('recortado:', recortar(g, 5.0), ' norma:', np.linalg.norm(recortar(g, 5.0)))
+print('pequeño, sin tocar:', recortar(np.array([0.3, 0.4]), 5.0))</code></pre>
+<pre class="salida">recortado: [ 3. -4.]  norma: 5.0
+pequeño, sin tocar: [0.3 0.4]</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> $(30, -40)$ pasa a $(3, -4)$, de norma 5; $(0.3, 0.4)$ no se toca.</p>
+    </div>
+    <div class="caja aplicacion"><div class="caja-titulo">Cambia esto y observa</div><ul>
+      <li>En el bloque 7, con He, sube la tasa a <code>lr=0.05</code> y pon <code>epocas=5</code>: la pérdida salta a 0.999, 2.792, 1.918, 0.485, 0.7. Sin normalización, una red profunda es muy sensible a la tasa.</li>
+      <li>En el bloque 7, pon <code>capas=3</code>: con Xavier la red ya aprende (acierto 0.662). Con pocas capas, la señal no tiene tiempo de apagarse.</li>
+    </ul></div>
+  </section>
+
+  <section class="etapa" id="laboratorio" data-corto="Laboratorio"><h2>Laboratorio interactivo</h2>
+    <div class="lab" id="lab-senal">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 1</span><span class="lab-titulo">La señal capa a capa</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-senal-lienzo"></div><div class="lab-panel" id="lab-senal-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> 200 entradas al azar atraviesan capas de 64 neuronas; las barras son la desviación de las activaciones en cada capa. Usa <code>Num.rng</code>, así que las cifras no son las de Python, pero el comportamiento sí.</p><ul>
+        <li>Con ReLU, compara el multiplicador 1 (Xavier, $\sqrt{1/64}$) con $\sqrt{2} \approx 1.41$ (He). ¿Cuál mantiene las barras planas?</li>
+        <li>Con <code>tanh</code> y multiplicador 8, mira la lectura de saturación: ¿qué fracción de neuronas está por encima de 0.99 en valor absoluto?</li>
+        <li>Sube las capas a 30 con un multiplicador de 0.9: ¿cuánto queda en la última?</li>
+      </ul></div>
+    </div>
+    <div class="lab" id="lab-factor">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 2</span><span class="lab-titulo">El factor por capa</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-factor-lienzo"></div><div class="lab-panel" id="lab-factor-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> la curva es $f^k$ en escala logarítmica. Con $f = 0.9$ y 50 capas la lectura coincide con el bloque 1 (0.00515).</p><ul>
+        <li>Busca el factor que, en 50 capas, deja la señal entre 0.5 y 2. ¿Qué margen tienes alrededor de 1?</li>
+        <li>Con $f = 0.25$ (la derivada máxima de la sigmoide), ¿cuántas capas bastan para bajar de $10^{-6}$?</li>
+      </ul></div>
+    </div>
+  </section>
+
+  <section class="etapa" id="ejemplos" data-corto="Ejemplos"><h2>Ejemplos resueltos</h2>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 1 <span class="nombre">Directo: las tres escalas de una capa</span></span></div>
+      <div class="enunciado"><p>Una capa tiene 784 entradas y 128 salidas. Calcula la desviación de Xavier (versión normal), el límite de Xavier (versión uniforme) y la desviación de He.</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p>Xavier normal: $\sqrt{2/(784 + 128)} = \sqrt{2/912} = 0.0468$. Uniforme: $\sqrt{6/912} = 0.0811$.</p></div>
+        <div class="paso"><p>He: $\sqrt{2/784} = 0.0505$. <span class="resultado">$0.0468$, $0.0811$, $0.0505$</span></p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 2 <span class="nombre">Aplicado: diagnosticar una red que no aprende</span></span></div>
+      <div class="enunciado"><p>Una red de 8 capas con ReLU, iniciada con <code>rng.normal(0, 0.01, …)</code>, tiene la pérdida clavada en 2.30 con diez clases. Supón (datos inventados) que al imprimir la desviación de las activaciones ves 0.08, 0.006, 0.0005… ¿Qué pasa y cómo lo arreglas?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p>La pérdida 2.30 es $\ln 10$: la red reparte la probabilidad por igual. La señal se divide por más de 10 en cada capa: se desvanece y la salida no depende de la entrada.</p></div>
+        <div class="paso"><p>Arreglo: usar He, $\sqrt{2/n_e}$ en cada capa. Comprobación: las desviaciones deben quedar parecidas en todas las capas. <span class="resultado">Inicialización de He</span></p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 3 <span class="nombre">Al límite: cuántas capas aguanta un error del 5 %</span></span></div>
+      <div class="enunciado"><p>Te equivocas un 5 % en la escala: cada capa multiplica la señal por 0.95 o por 1.05. ¿Qué queda tras 100 capas en cada caso?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p>$0.95^{100} = 0.0059$ y $1.05^{100} = 131.5$.</p></div>
+        <div class="paso"><p>Con 100 capas, un 5 % de error multiplica o divide la señal por más de 100. Por eso las redes muy profundas necesitan, además, normalización (<a href="2-3-4.html">ia-2.3.4</a>) o conexiones residuales, que según Wikipedia evitan que el gradiente se desvanezca. <span class="resultado">$0.0059$ y $131.5$</span></p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="etapa" id="errores" data-corto="Errores"><h2>Errores frecuentes y cómo depurarlos</h2>
+    <div class="bloque-py" data-bloque="10" data-titulo="Detectar la explosión antes de que sea tarde">
+      <p>Cuando la señal explota, <code>np.exp</code> desborda y NumPy solo avisa. Con <code>np.errstate(over='raise')</code> el aviso se convierte en un error que para el programa justo donde ocurre:</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>z = np.array([10.0, 500.0, 1000.0])             # puntuaciones que han «explotado»
+with np.errstate(over='raise'):                 # convierte el aviso en un error
+    print(np.exp(z))</code></pre>
+<pre class="salida error">Traceback (most recent call last):
+  File "2-3-2.py", line 152, in &lt;module&gt;
+    print(np.exp(z))
+          ~~~~~~^^^
+FloatingPointError: overflow encountered in exp</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> <code>FloatingPointError: overflow encountered in exp</code>, en la línea exacta. Sin <code>errstate</code> saldría <code>inf</code> y, unas líneas después, <code>nan</code> en la pérdida.</p>
+    </div>
+    <div class="tabla-scroll"><table class="tabla-datos tabla-errores"><thead><tr><th>Síntoma</th><th>Causa probable</th><th>Cómo comprobarlo</th><th>Arreglo</th></tr></thead><tbody>
+      <tr><td>La pérdida se queda en $\ln(\text{clases})$ (2.30 con 10) desde el principio</td><td>La señal se apaga: pesos demasiado pequeños</td><td>Imprime <code>a.std()</code> de cada capa en la primera pasada</td><td>He (ReLU) o Xavier (<code>tanh</code>)</td></tr>
+      <tr><td>Las neuronas ocultas tienen pesos idénticos</td><td>Inicio constante o a cero</td><td>Compara columnas de <code>W</code>: <code>np.allclose(W[:, 0], W[:, 1])</code></td><td>Pesos al azar; sesgos a cero</td></tr>
+      <tr><td><code>nan</code> o <code>inf</code> en la pérdida a los pocos pasos</td><td>Explosión: pesos demasiado grandes o tasa alta</td><td><code>np.errstate(over='raise')</code> y la norma del gradiente por capa</td><td>Escala correcta, tasa menor, recorte del gradiente</td></tr>
+      <tr><td>Con <code>tanh</code>, la red aprende muy despacio</td><td>Saturación: activaciones cerca de ±1</td><td><code>np.mean(np.abs(a) &gt; 0.99)</code> por capa</td><td>Pesos más pequeños (Xavier)</td></tr>
+    </tbody></table></div>
+  </section>
+
+  <section class="etapa" id="ejercicios" data-corto="Ejercicios"><h2>Ejercicios</h2>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 1</span><span class="nivel nivel-1">básico</span></div>
+      <p>Calcula el límite $c$ de la inicialización uniforme de Xavier para una capa de 100 entradas y 50 salidas.</p>
+      <details class="pista"><summary>Pista</summary><div><p>$c = \sqrt{6/(n_e + n_s)}$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="0.2" data-tol="0.01" data-etiqueta="$c=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$\sqrt{6/150} = \sqrt{0.04} = 0.2$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 2</span><span class="nivel nivel-1">básico</span></div>
+      <p>Cada capa multiplica el gradiente por 0.8. ¿Qué fracción queda tras 20 capas?</p>
+      <details class="pista"><summary>Pista</summary><div><p>$0.8^{20}$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="0.8^20" data-tol="0.01" data-etiqueta="fracción $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$0.8^{20} = 0.0115$: algo más del 1 %.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 3</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Recorta el gradiente $g = (6, 8)$ con umbral $c = 2$. ¿Cuánto vale su primera componente?</p>
+      <details class="pista"><summary>Pista</summary><div><p>La norma de $(6, 8)$ es 10.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="1.2" data-tol="0.01" data-etiqueta="$g_1=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$(2/10) \cdot (6, 8) = (1.2, 1.6)$, de norma 2.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 4</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Una capa con 400 entradas y ReLU. ¿Qué desviación de los pesos da He?</p>
+      <details class="pista"><summary>Pista</summary><div><p>$\sqrt{2/n_e}$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="sqrt(2/400)" data-tol="0.01" data-etiqueta="$\sigma=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$\sqrt{2/400} = \sqrt{0.005} = 0.0707$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 5</span><span class="nivel nivel-2">intermedio</span></div>
+      <p><strong>Predice la salida.</strong> Con la función <code>recortar</code> del bloque 9, ¿qué imprime esta línea?</p>
+      <pre class="codigo" data-lenguaje="python"><code>print(np.linalg.norm(recortar(np.array([0.6, 0.8]), 5.0)))</code></pre>
+      <details class="pista"><summary>Pista</summary><div><p>¿Supera la norma de $(0.6, 0.8)$ el umbral?</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="1" data-tol="0.001" data-etiqueta="salida $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>La norma es $\sqrt{0.36 + 0.64} = 1 \lt 5$: no se recorta y se imprime <code>1.0</code>.</p></div></details>
+    </div>
+  </section>
+
+  <section class="etapa" id="evaluacion" data-corto="Cuestionario"><h2>Cuestionario</h2>
+    <p>Con un 70 % la clase queda aprobada.</p>
+    <div class="quiz" data-quiz="ia-2.3.2"></div>
+  </section>
+
+  <section id="resumen"><h2>Resumen y siguiente paso</h2>
+    <ul>
+      <li>Pesos iguales crean neuronas clones: hay que iniciar al azar.</li>
+      <li>Cada capa multiplica la señal (y el gradiente) por un factor; tras muchas capas se apaga o explota.</li>
+      <li>Para mantenerla, $\mathrm{Var}(w) \approx 1/n$: Xavier, $2/(n_e + n_s)$, para <code>tanh</code>; He, $2/n_e$, para ReLU.</li>
+      <li>Mide la desviación de las activaciones y la norma del gradiente por capa para diagnosticar.</li>
+      <li>El recorte del gradiente limita las explosiones, no el desvanecimiento.</li>
+    </ul>
+    <div class="caja definicion"><div class="caja-titulo">Chuleta</div>
+      <p>He: <code>rng.normal(0, np.sqrt(2/ne), (ne, ns))</code> · Xavier: <code>rng.normal(0, np.sqrt(2/(ne+ns)), (ne, ns))</code></p>
+      <p>Recorte: $g \leftarrow g \cdot c/\lVert g \rVert$ si $\lVert g \rVert \gt c$ · Detectar desbordes: <code>with np.errstate(over='raise'):</code></p>
+    </div>
+    <p><strong>Volvemos al problema inicial:</strong> la red de diez capas no aprendía porque la señal se apagaba. Con desviación 0.01 acierta un 9.5 %; con Xavier, pensada para <code>tanh</code>, un 16.9 % en ocho épocas; con He, pensada para ReLU, un 70.2 %.</p>
+    <p><strong>Qué viene después:</strong> la red ya aprende, pero con capacidad de sobra puede memorizar. En <a href="2-3-3.html">ia-2.3.3</a> verás cómo obligarla a generalizar.</p>
+  </section>
+
+  <section id="fuentes"><h2>Fuentes</h2>
+    <ul class="referencias">
+      <li><a href="https://proceedings.mlr.press/v9/glorot10a.html" target="_blank" rel="noopener">Glorot y Bengio, «Understanding the difficulty of training deep feedforward neural networks», AISTATS 2010 (PMLR 9)</a> — la inicialización normalizada (ecuación 16, uniforme con límite $\sqrt{6}/\sqrt{n_j + n_{j+1}}$) y su análisis de activaciones y gradientes por capa.</li>
+      <li><a href="https://arxiv.org/abs/1502.01852" target="_blank" rel="noopener">He, Zhang, Ren y Sun, «Delving Deep into Rectifiers», arXiv:1502.01852 (2015)</a> — la inicialización para ReLU: gaussiana de media 0 y desviación $\sqrt{2/n}$, sesgos a 0.</li>
+      <li><a href="https://arxiv.org/abs/1211.5063" target="_blank" rel="noopener">Pascanu, Mikolov y Bengio, «On the difficulty of training Recurrent Neural Networks», arXiv:1211.5063 (2012)</a> — el recorte del gradiente por su norma (algoritmo 1) y cómo elegir el umbral.</li>
+      <li><a href="https://es.wikipedia.org/wiki/Problema_de_desvanecimiento_de_gradiente" target="_blank" rel="noopener">Wikipedia: Problema de desvanecimiento de gradiente</a> — definición, causa (producto de derivadas pequeñas), explosión, y la tesis de Hochreiter de 1991.</li>
+      <li><a href="https://en.wikipedia.org/wiki/Weight_initialization" target="_blank" rel="noopener">Wikipedia (en inglés): Weight initialization</a> — fórmulas de Glorot y de He; los ceros solo para sesgos por la simetría.</li>
+      <li><a href="https://en.wikipedia.org/wiki/Vanishing_gradient_problem" target="_blank" rel="noopener">Wikipedia (en inglés): Vanishing gradient problem</a> — el recorte como remedio para la explosión y las conexiones residuales.</li>
+      <li><a href="https://en.wikipedia.org/wiki/MNIST_database" target="_blank" rel="noopener">Wikipedia (en inglés): MNIST database</a> y <a href="https://huggingface.co/datasets/ylecun/mnist" target="_blank" rel="noopener">ficha del conjunto en Hugging Face</a> — MNIST, de LeCun, Cortes y Burges, con 60 000 imágenes de entrenamiento y 10 000 de prueba de 28×28; la ficha indica licencia MIT. <code>mnist.npz</code> es un subconjunto equilibrado.</li>
+    </ul>
+  </section>
+</article>
+</main>
+<script>
+Curso.alCargar(function () {
+  'use strict';
+  function log10(x) { return Math.log(x) / Math.LN10; }
+
+  (function () { // figura de la sección 2
+    const p = new Viz.Plot2D('#fig-factor', { xmin: 0, xmax: 50, ymin: -3, ymax: 3, height: 230, xlabel: 'capas k', ylabel: 'log₁₀ de la señal' });
+    p.draw = function (q) {
+      q.fn(function (k) { return k * log10(0.9); }, { color: 'azul', width: 2.5 });
+      q.fn(function () { return 0; }, { color: 'gris', width: 2 });
+      q.fn(function (k) { return k * log10(1.1); }, { color: 'rojo', width: 2.5 });
+    };
+    p.legend([{ label: '× 0.9', color: 'azul' }, { label: '× 1', color: 'gris' }, { label: '× 1.1', color: 'rojo' }]);
+  })();
+
+  (function () { // Lab 1
+    const N = 200, A = 64;
+    let act = 'relu', mult = 1, capas = 10, desv = [], sat = 0;
+    const p = new Viz.Plot2D('#lab-senal-lienzo', { xmin: 0.3, xmax: 10.7, ymin: 0, ymax: 1.2, height: 280, xlabel: 'capa', ylabel: 'desviación de las activaciones' });
+    const panel = Viz.panel('#lab-senal-panel');
+    panel.select({ label: 'Activación', options: [['relu', 'ReLU'], ['tanh', 'tanh'], ['lin', 'lineal']], value: act, onChange: function (v) { act = v; pintar(); } });
+    panel.slider({ label: 'multiplicador de $\\sqrt{1/64}$', min: 0.1, max: 8, step: 0.01, value: mult, onInput: function (v) { mult = v; pintar(); } });
+    panel.slider({ label: 'capas', min: 2, max: 30, step: 1, value: capas, onInput: function (v) { capas = v; pintar(); } });
+    const lec = panel.readouts([['d1', 'Desviación en la capa 1'], ['dn', 'Desviación en la última'], ['s', 'Saturadas (|a| > 0.99), última capa']]);
+    function f(z) { return act === 'relu' ? Math.max(0, z) : act === 'tanh' ? Math.tanh(z) : z; }
+    function pintar() {
+      const r = Num.rng(7);
+      let a = []; for (let i = 0; i < N; i++) { const fila = []; for (let j = 0; j < A; j++) fila.push(r.gauss()); a.push(fila); }
+      desv = [];
+      const s = mult * Math.sqrt(1 / A);
+      for (let c = 0; c < capas; c++) {
+        const W = []; for (let i = 0; i < A; i++) { const fila = []; for (let j = 0; j < A; j++) fila.push(s * r.gauss()); W.push(fila); }
+        const b = [];
+        let suma = 0, suma2 = 0, n = 0, ns = 0;
+        for (let i = 0; i < N; i++) {
+          const fila = new Array(A).fill(0), x = a[i];
+          for (let k = 0; k < A; k++) { const xk = x[k]; if (xk === 0) continue; const Wk = W[k]; for (let j = 0; j < A; j++) fila[j] += xk * Wk[j]; }
+          for (let j = 0; j < A; j++) { const v = f(fila[j]); fila[j] = v; suma += v; suma2 += v * v; n++; if (Math.abs(v) > 0.99) ns++; }
+          b.push(fila);
+        }
+        a = b; const m = suma / n; desv.push(Math.sqrt(Math.max(0, suma2 / n - m * m))); sat = ns / n;
+      }
+      lec.set('d1', Curso.fmt(desv[0], 3)); lec.set('dn', Curso.fmt(desv[desv.length - 1], 3)); lec.set('s', Curso.fmt(sat, 3));
+      const top = Math.max(1.2, Math.min(1e6, Math.max.apply(null, desv) * 1.1));
+      p.setView(0.3, capas + 0.7, 0, isFinite(top) ? top : 1.2);
+      p.redraw();
+    }
+    p.draw = function (q) {
+      const xs = desv.map(function (_, i) { return i + 1; });
+      q.bars(xs, desv.map(function (d) { return isFinite(d) ? d : 0; }), 0.7, { color: 0 });
+    };
+    pintar();
+  })();
+
+  (function () { // Lab 2
+    let fac = 0.9, n = 50;
+    const p = new Viz.Plot2D('#lab-factor-lienzo', { xmin: 0, xmax: 100, ymin: -8, ymax: 4, height: 260, xlabel: 'capas k', ylabel: 'log₁₀ de la señal' });
+    const panel = Viz.panel('#lab-factor-panel');
+    panel.slider({ label: 'factor por capa $f$', min: 0.2, max: 1.5, step: 0.01, value: fac, onInput: function (v) { fac = v; pintar(); } });
+    panel.slider({ label: 'capas $n$', min: 1, max: 100, step: 1, value: n, onInput: function (v) { n = v; pintar(); } });
+    const lec = panel.readouts([['v', 'Señal tras n capas, $f^n$'], ['l', 'log₁₀']]);
+    function pintar() { const v = Math.pow(fac, n); lec.set('v', Curso.fmt(v, 3)); lec.set('l', (n * log10(fac)).toFixed(2)); p.redraw(); }
+    p.draw = function (q) {
+      q.hline(0, { color: 'tenue' }); q.hline(-6, { color: 'tenue', dash: [4, 4] });
+      q.fn(function (k) { return k * log10(fac); }, { color: 'azul', width: 2.5 });
+      q.point(n, n * log10(fac), { r: 5, color: 'rojo' });
+    };
+    pintar();
+  })();
+});
+</script>
+</body>
+</html>

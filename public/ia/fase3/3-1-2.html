@@ -1,0 +1,579 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ia-3.1.2 Construir una red convolucional · Redes neuronales e IA</title>
+<link rel="stylesheet" href="../../assets/css/curso.css">
+<script src="../../assets/js/cursos/ia-data.js"></script>
+<script src="../../assets/js/core.js"></script>
+<script src="../../assets/js/num.js"></script>
+<script src="../../assets/js/viz.js"></script>
+<script src="../../assets/js/quiz.js"></script>
+<script src="../../assets/quiz/ia/3-1-2.js"></script>
+</head>
+<body data-id="ia-3.1.2" data-root="../..">
+<main class="contenido">
+<article class="ancho leccion">
+  <header class="leccion-cabecera">
+    <h1>Construir una red convolucional</h1>
+    <p class="subtitulo">En una frase: apilar capas de filtros y de reducción para que la red aprenda ella sola qué buscar en una imagen.</p>
+    <div class="chips"><span class="chip">⏱ 3 h</span><span class="chip">Nivel: intermedio</span><span class="chip">Necesitas: <a href="3-1-1.html">ia-3.1.1</a> (la convolución) y <a href="../fase2/2-4-2.html">ia-2.4.2</a> (el bucle de entrenamiento)</span></div>
+  </header>
+  <section class="objetivos"><h2>Al terminar sabrás</h2><ul>
+    <li>Explicar qué hace una capa convolucional con varios canales de entrada y de salida, y contar sus parámetros.</li>
+    <li>Aplicar a mano una reducción por máximo (<em>max pooling</em>) y decir para qué sirve.</li>
+    <li>Seguir el tamaño de una imagen de 28×28 capa a capa y calcular el campo receptivo de una neurona.</li>
+    <li>Programar en PyTorch una red al estilo LeNet y compararla con un perceptrón multicapa en dígitos y en fotos en color.</li>
+    <li>Dibujar los filtros aprendidos y los mapas de activación de la primera capa.</li>
+  </ul></section>
+
+  <section class="etapa" id="para-que" data-corto="¿Para qué?"><h2>¿Para qué sirve?</h2>
+    <p>En la Fase 2 entrenaste un perceptrón que reconocía dígitos escritos a mano con más del 95 % de acierto. Ahora te piden lo mismo para fotos pequeñas en color: aviones, coches, pájaros, gatos, ciervos, perros, ranas, caballos, barcos y camiones. ¿Basta con cambiar el tamaño de la entrada del perceptrón?</p>
+    <p>En <a href="3-1-1.html">ia-3.1.1</a> viste que un filtro de 3×3 encuentra bordes con 10 números y que reconoce el mismo borde en cualquier sitio. Pero allí los filtros los diseñabas tú. En esta clase construirás una <strong>red convolucional</strong>: varias capas de filtros cuyos números se aprenden con retropropagación. Al final compararás, con los mismos datos y el mismo bucle, cuántos parámetros necesita cada red y cuánto acierta.</p>
+  </section>
+
+  <section class="etapa" id="idea" data-corto="La idea"><h2>La idea, sin fórmulas</h2>
+    <p>Piensa en una cadena de montaje que revisa fotos. El primer puesto tiene ocho operarios, cada uno con una lupa distinta: uno busca rayas verticales, otro horizontales, otro manchas claras. Cada operario entrega una hoja con sus marcas: un <strong>mapa</strong>. El segundo puesto no mira la foto: mira las ocho hojas a la vez y busca combinaciones, como «raya vertical junto a raya horizontal», es decir, una esquina. El tercer puesto combina esquinas y curvas en formas: un bucle, un trazo cerrado. Al final de la cadena, un jefe mira el resumen de formas y decide: «es un 8».</p>
+    <p>Entre puesto y puesto, alguien <strong>reduce</strong> cada hoja: la divide en cuadritos de 2×2 y se queda solo con la marca más fuerte de cada cuadrito. La hoja ocupa la cuarta parte y lo importante («aquí, más o menos, había una esquina») se conserva.</p>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Canal</span></div>
+      <p><strong>Qué es:</strong> cada una de las «hojas» que forman una imagen o un conjunto de mapas. <strong>Ejemplo:</strong> una foto en color tiene 3 canales (rojo, verde y azul); la salida de una capa con 8 filtros tiene 8 canales, uno por filtro. <strong>Por qué importa aquí:</strong> cada filtro mira todos los canales de entrada a la vez y produce un canal de salida.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Reducción (<em>pooling</em>)</span></div>
+      <p><strong>Qué es:</strong> resumir cada bloque pequeño de un mapa con un solo número, normalmente el máximo. <strong>Ejemplo:</strong> el bloque de 2×2 con 1, 3, 4 y 6 se resume en 6. <strong>Por qué importa aquí:</strong> encoge los mapas, ahorra cálculo y hace que un pequeño desplazamiento no cambie el resultado.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Campo receptivo</span></div>
+      <p><strong>Qué es:</strong> la zona de la imagen original de la que depende una neurona. <strong>Ejemplo:</strong> una neurona de la primera capa con filtros de 3×3 ve 3×3 píxeles; una de la segunda, más. <strong>Por qué importa aquí:</strong> las capas profundas «ven» trozos grandes de la imagen, y por eso pueden reconocer formas enteras.</p></div>
+    <figure class="figura"><div id="fig-cadena"></div><figcaption>La red de esta clase. Cada caja es un conjunto de mapas: el número de arriba es de canales y el de abajo, el lado del mapa. Las convoluciones añaden canales; las reducciones dividen el lado entre dos. Al final, los mapas se aplanan y dos capas densas deciden.</figcaption></figure>
+    <h3>Un ejemplo diminuto, a mano</h3>
+    <p>Reduce por máximo, con ventanas de 2×2 y paso 2, el mapa de 4×4 con filas (1, 3, 2, 0), (4, 6, 1, 1), (0, 2, 9, 5) y (3, 1, 4, 7). Los cuatro bloques son: arriba a la izquierda {1, 3, 4, 6} → <strong>6</strong>; arriba a la derecha {2, 0, 1, 1} → <strong>2</strong>; abajo a la izquierda {0, 2, 3, 1} → <strong>3</strong>; abajo a la derecha {9, 5, 4, 7} → <strong>9</strong>. El mapa pasa de 16 números a 4. Lo comprobarás en el bloque 2.</p>
+  </section>
+
+  <section class="etapa" id="paso-a-paso" data-corto="Paso a paso"><h2>Paso a paso</h2>
+    <h3 id="s31">3.1 Una capa convolucional con varios canales</h3>
+    <p>En la clase anterior, la imagen tenía un canal y el filtro era una tabla de 3×3. Si la entrada tiene $C$ canales, cada filtro es un <strong>bloque</strong> de $C \times 3 \times 3$ números: mira los $C$ canales a la vez, multiplica casilla a casilla en todos y lo suma todo en un único número. Una capa con $C'$ filtros produce $C'$ mapas. Cada filtro tiene además un sesgo, como las neuronas de <a href="../fase2/2-1-1.html">ia-2.1.1</a>. Detrás de cada capa convolucional va una activación, normalmente la <a href="../fase2/2-1-3.html">ReLU</a>.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Capa convolucional con varios canales</span></div>
+      <div class="ff-formula">$$Y_{c'}[i, j] = b_{c'} + \sum_{c=1}^{C} \sum_{m=0}^{k-1} \sum_{n=0}^{k-1} X_c[i+m,\, j+n]\; W_{c', c}[m, n] \qquad \text{parámetros} = C'\,(C\,k^2 + 1)$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>Cómo se calcula cada mapa de salida de una capa convolucional y cuántos números se aprenden.</dd>
+        <dt>Cada símbolo</dt><dd>$X_c$ es el canal $c$ de la entrada; hay $C$ canales. $W_{c', c}$ es la tabla de $k \times k$ con la que el filtro $c'$ mira el canal $c$. $b_{c'}$ es el sesgo del filtro $c'$. $Y_{c'}$ es el mapa de salida número $c'$; hay $C'$ filtros, así que salen $C'$ mapas. $i, j$ es la posición y $m, n$ recorren el filtro, como en la <a href="3-1-1.html">ficha de convolución</a>.</dd>
+        <dt>Cómo trabaja</dt><dd>Con entrada en color ($C = 3$), filtros de 3×3 ($k = 3$) y 8 filtros ($C' = 8$): cada filtro tiene $3 \cdot 9 = 27$ pesos y 1 sesgo, y la capa, $8 \cdot 28 = 224$ parámetros. Con $C = 1$ y $C' = 1$ es exactamente la convolución de la clase anterior más un sesgo. El número de parámetros no depende del tamaño de la imagen.</dd>
+        <dt>En Python</dt><dd><code>nn.Conv2d(in_channels=3, out_channels=8, kernel_size=3, padding=1)</code>; sus pesos tienen forma <code>(8, 3, 3, 3)</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Es la pieza básica de las dos redes de la clase.</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Red_neuronal_convolucional" target="_blank" rel="noopener">Red neuronal convolucional en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿cuántos parámetros tiene <code>nn.Conv2d(8, 16, 3)</code>?</summary><div><p>$16 \cdot (8 \cdot 9 + 1) = 16 \cdot 73 = 1168$.</p></div></details>
+
+    <h3 id="s32">3.2 La reducción por máximo</h3>
+    <p>La capa de reducción no tiene nada que aprender: recorre cada canal por separado con una ventana, normalmente de 2×2 y paso 2, y se queda con el máximo. Así el lado del mapa se divide entre dos y se descarta el 75 % de los valores. El canal no se mezcla con los demás: 8 mapas de 28×28 pasan a 8 mapas de 14×14.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Reducción por máximo (<em>max pooling</em>)</span></div>
+      <div class="ff-formula">$$Y_c[i, j] = \max_{0 \le m, n &lt; s} \; X_c[s\,i + m,\; s\,j + n]$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>Cada casilla de salida es el valor más alto de un bloque de $s \times s$ casillas de entrada.</dd>
+        <dt>Cada símbolo</dt><dd>$X_c$ es el canal $c$ de la entrada; $s$ es el lado de la ventana y también el paso (en PyTorch, el paso por defecto es igual a la ventana); $m, n$ recorren el bloque; $Y_c$ es el canal reducido.</dd>
+        <dt>Cómo trabaja</dt><dd>En el ejemplo de la idea, con $s = 2$: $Y[0,0] = \max(1, 3, 4, 6) = 6$ y $Y[1,1] = \max(9, 5, 4, 7) = 9$. Si un valor alto se mueve una casilla <em>dentro</em> de su bloque, el resultado no cambia: por eso la reducción tolera pequeños desplazamientos. Si cruza a otro bloque, sí cambia.</dd>
+        <dt>En Python</dt><dd><code>nn.MaxPool2d(kernel_size=2)</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para encoger los mapas entre capa y capa: 28 → 14 → 7.</dd>
+        <dt>Saber más</dt><dd><a href="https://en.wikipedia.org/wiki/Convolutional_neural_network#Pooling_layer" target="_blank" rel="noopener">Convolutional neural network, apartado «Pooling layer», en Wikipedia (en inglés)</a></dd>
+      </dl>
+    </div>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿qué tamaño tienen 16 mapas de 14×14 tras <code>nn.MaxPool2d(2)</code>?</summary><div><p>16 mapas de 7×7: el canal no cambia y el lado se divide entre 2.</p></div></details>
+
+    <h3 id="s33">3.3 El campo receptivo: cuánto ve cada neurona</h3>
+    <p>Una neurona de la primera capa, con filtros de 3×3, depende de 3×3 píxeles. Tras una reducción de 2×2, cada casilla resume un bloque de 2×2 casillas que, a su vez, vienen de ventanas de 3×3 que se solapan: en total, 4×4 píxeles. Una convolución de 3×3 sobre ese mapa reducido mira 3 casillas seguidas, y cada casilla está a 2 píxeles de la siguiente en la imagen original: añade $2 \cdot 2 = 4$ píxeles, y el campo pasa a 8×8. La regla general sale de ese razonamiento.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Campo receptivo de una pila de capas</span></div>
+      <div class="ff-formula">$$r_\ell = r_{\ell-1} + (k_\ell - 1)\, d_{\ell-1}, \qquad d_\ell = d_{\ell-1}\, s_\ell, \qquad r_0 = d_0 = 1$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>Una receta para saber de cuántos píxeles de lado depende una neurona de la capa $\ell$.</dd>
+        <dt>Cada símbolo</dt><dd>$r_\ell$ es el lado del campo receptivo tras la capa $\ell$; $k_\ell$ es el lado de la ventana de esa capa (3 para la convolución, 2 para la reducción); $s_\ell$ es su paso; $d_\ell$ es la distancia, en píxeles de la imagen original, entre dos casillas vecinas del mapa de la capa $\ell$.</dd>
+        <dt>Cómo trabaja</dt><dd>Convolución 3×3: $r = 1 + 2 \cdot 1 = 3$, $d = 1$. Reducción 2×2: $r = 3 + 1 \cdot 1 = 4$, $d = 2$. Convolución 3×3: $r = 4 + 2 \cdot 2 = 8$. Reducción 2×2: $r = 8 + 1 \cdot 2 = 10$, $d = 4$. Una capa con $k = 1$ no agranda el campo.</dd>
+        <dt>En Python</dt><dd><code>r = r + (k - 1) * d; d = d * s</code>, capa a capa</dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para entender por qué las capas profundas reconocen formas y no solo bordes. En el bloque 5 lo medimos con gradientes.</dd>
+        <dt>Saber más</dt><dd><a href="https://en.wikipedia.org/wiki/Convolutional_neural_network#Receptive_field" target="_blank" rel="noopener">Convolutional neural network, apartado «Receptive field», en Wikipedia (en inglés)</a></dd>
+      </dl>
+    </div>
+    <details class="pista"><summary>Comprueba que lo has entendido: tras las cuatro capas anteriores, añades otra convolución de 3×3. ¿Cuánto vale $r$?</summary><div><p>$d = 4$, así que $r = 10 + 2 \cdot 4 = 18$: más de la mitad de un dígito de 28×28.</p></div></details>
+
+    <h3 id="s34">3.4 La receta clásica: LeNet</h3>
+    <p>Las redes convolucionales tienen antecedentes: Wikipedia sitúa el origen en el neocognitrón de Kunihiko Fukushima (1980). La forma que todavía se usa la fijó LeNet, una serie de redes del grupo de Yann LeCun en los laboratorios Bell de AT&amp;T. En 1989 una primera versión leía códigos postales escritos a mano, y la versión más conocida, LeNet-5, se publicó en 1998. La receta es: <strong>convolución, reducción, convolución, reducción y capas densas al final</strong>. Los apuntes del curso CS231n de Stanford la resumen como «[convolución → ReLU] varias veces → reducción», repetido, y después capas densas.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">LeNet-5</span></div>
+      <div class="ff-formula">$$32{\times}32 \xrightarrow{\text{C1: }6@5{\times}5} 6@28{\times}28 \xrightarrow{\text{S2}} 6@14{\times}14 \xrightarrow{\text{C3: }16@5{\times}5} 16@10{\times}10 \xrightarrow{\text{S4}} 16@5{\times}5 \xrightarrow{\text{C5}} 120 \xrightarrow{\text{F6}} 84 \xrightarrow{} 10$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>El esquema de la red LeNet-5: el camino de una imagen de 32×32 hasta las 10 puntuaciones de los dígitos.</dd>
+        <dt>Cada símbolo</dt><dd>«6@28×28» significa 6 mapas de 28×28. C son capas convolucionales (C1 con 6 filtros de 5×5, C3 con 16); S son capas de submuestreo, una reducción; C5 tiene 120 mapas de 1×1; F6 es una capa densa de 84 neuronas; la salida tiene una unidad por dígito.</dd>
+        <dt>Cómo trabaja</dt><dd>C1 sin relleno: $32 - 5 + 1 = 28$. S2 divide entre 2: 14. C3: $14 - 5 + 1 = 10$. S4: 5. C5 aplica filtros de 5×5 a mapas de 5×5: cabe en un solo sitio, $5 - 5 + 1 = 1$. En total, unos 60 000 parámetros entrenables, según Wikipedia.</dd>
+        <dt>En Python</dt><dd>La red del bloque 4 sigue la misma receta: <code>Conv2d → ReLU → MaxPool2d</code> dos veces, <code>Flatten</code> y dos <code>Linear</code>.</dd>
+        <dt>Para qué la usamos aquí</dt><dd>Como modelo de la red que construimos para los dígitos.</dd>
+        <dt>Saber más</dt><dd><a href="https://en.wikipedia.org/wiki/LeNet" target="_blank" rel="noopener">LeNet en Wikipedia (en inglés)</a></dd>
+      </dl>
+    </div>
+    <details class="pista"><summary>Comprueba que lo has entendido: si C1 recibiera un dígito de 28×28 sin relleno, ¿de qué lado serían sus mapas?</summary><div><p>$28 - 5 + 1 = 24$. Nuestra red usa filtros de 3×3 con relleno 1, que conservan los 28.</p></div></details>
+
+    <h3 id="s35">3.5 Qué aprende cada capa</h3>
+    <p>Nadie le dice a la red que busque bordes. Pero cuando Zeiler y Fergus (2013) proyectaron de vuelta a la imagen lo que activa cada capa de una red grande, vieron una jerarquía: la capa 2 responde a esquinas y a combinaciones de borde y color; la 3, a texturas; la 4, a partes de objetos, como caras de perro; y la 5, a objetos enteros. Los apuntes de CS231n añaden que los filtros de la primera capa son los más fáciles de interpretar, porque miran directamente los píxeles, y que en una red bien entrenada salen suaves, sin ruido. En el bloque 8 dibujarás los ocho filtros de tu primera capa.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿por qué una neurona de la capa 5 puede reconocer un objeto entero y una de la capa 1 no?</summary><div><p>Por el campo receptivo: la neurona de la capa 1 solo ve una ventana diminuta, y la de la capa 5 depende de una zona grande de la imagen.</p></div></details>
+  </section>
+
+  <section class="etapa" id="python" data-corto="Python"><h2>Hazlo en Python</h2>
+    <p>El código completo está en <a href="../codigo/3-1-2.py" download>3-1-2.py</a>. Usa los subconjuntos de dígitos y de CIFAR-10 de la carpeta de datos del curso. Tarda alrededor de un minuto en un ordenador normal, sin tarjeta gráfica.</p>
+    <div class="bloque-py" data-bloque="1" data-titulo="Una capa con varios canales">
+      <p>Creamos una capa de 8 filtros para imágenes en color y comprobamos la forma de sus pesos y la de la salida. Con <code>padding=1</code>, el lado no cambia.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import numpy as np
+import torch
+from torch import nn
+
+torch.manual_seed(0)
+capa = nn.Conv2d(in_channels=3, out_channels=8, kernel_size=3, padding=1)
+print('pesos:', tuple(capa.weight.shape), '· sesgos:', tuple(capa.bias.shape))
+print('parámetros:', sum(p.numel() for p in capa.parameters()), '= 8 · (3·3·3) + 8')
+foto = torch.rand(1, 3, 32, 32)                 # un lote con una imagen en color: (lote, canales, alto, ancho)
+print('entrada:', tuple(foto.shape), '-&gt; salida:', tuple(capa(foto).shape))</code></pre>
+<pre class="salida">pesos: (8, 3, 3, 3) · sesgos: (8,)
+parámetros: 224 = 8 · (3·3·3) + 8
+entrada: (1, 3, 32, 32) -&gt; salida: (1, 8, 32, 32)</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> los pesos tienen forma (8, 3, 3, 3): 8 filtros, cada uno con una tabla de 3×3 por canal de entrada. En total, 224 parámetros, como en la ficha. La imagen de 3 canales sale con 8.</p>
+    </div>
+    <div class="bloque-py" data-bloque="2" data-titulo="La reducción por máximo, a mano y con PyTorch">
+      <p>El ejemplo de la idea. A mano usamos un truco de NumPy: <code>reshape(2, 2, 2, 2)</code> separa el mapa en bloques de 2×2 y <code>max(axis=(1, 3))</code> toma el máximo dentro de cada bloque.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>mapa = np.array([[1, 3, 2, 0],
+                 [4, 6, 1, 1],
+                 [0, 2, 9, 5],
+                 [3, 1, 4, 7]], dtype=float)     # forma: (4, 4)
+reducido = mapa.reshape(2, 2, 2, 2).max(axis=(1, 3))   # bloques de 2×2 -&gt; su máximo
+print(reducido)
+pool = nn.MaxPool2d(kernel_size=2)               # el paso, por defecto, es igual a la ventana
+print(pool(torch.tensor(mapa).reshape(1, 1, 4, 4))[0, 0])</code></pre>
+<pre class="salida">[[6. 2.]
+ [3. 9.]]
+tensor([[6., 2.],
+        [3., 9.]], dtype=torch.float64)</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> las dos maneras dan 6, 2, 3 y 9, lo mismo que a mano.</p>
+    </div>
+    <div class="bloque-py" data-bloque="3" data-titulo="Los dígitos, como imágenes">
+      <p>Cargamos el subconjunto de MNIST del curso. Esta vez <strong>no aplanamos</strong>: <code>unsqueeze(1)</code> añade el eje de canal, porque las capas convolucionales quieren (lote, canales, alto, ancho).</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>datos = np.load('mnist.npz')
+x_ent = torch.from_numpy(datos['x_entreno']).float().unsqueeze(1) / 255   # forma: (20000, 1, 28, 28)
+y_ent = torch.from_numpy(datos['y_entreno']).long()                       # forma: (20000,)
+x_pru = torch.from_numpy(datos['x_prueba']).float().unsqueeze(1) / 255    # forma: (4000, 1, 28, 28)
+y_pru = torch.from_numpy(datos['y_prueba']).long()                        # forma: (4000,)
+print('entrenamiento:', tuple(x_ent.shape), '· prueba:', tuple(x_pru.shape))</code></pre>
+<pre class="salida">entrenamiento: (20000, 1, 28, 28) · prueba: (4000, 1, 28, 28)</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> 20 000 dígitos de entrenamiento y 4000 de prueba, cada uno con 1 canal de 28×28.</p>
+    </div>
+    <div class="bloque-py" data-bloque="4" data-titulo="Una red al estilo LeNet, capa a capa">
+      <p><code>nn.Sequential</code> encadena capas en orden. Pasamos una imagen por la red capa a capa e imprimimos la forma tras cada una. <code>nn.Flatten</code> convierte los mapas en un vector para las capas densas.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def red_conv():
+    return nn.Sequential(
+        nn.Conv2d(1, 8, 3, padding=1), nn.ReLU(), nn.MaxPool2d(2),    # 8 filtros de 3×3
+        nn.Conv2d(8, 16, 3, padding=1), nn.ReLU(), nn.MaxPool2d(2),   # 16 filtros de 3×3×8
+        nn.Flatten(),                                                 # aplanar para las capas densas
+        nn.Linear(16 * 7 * 7, 32), nn.ReLU(),
+        nn.Linear(32, 10))
+
+torch.manual_seed(0)
+cnn = red_conv()
+h = x_ent[:1]                                   # una sola imagen, forma: (1, 1, 28, 28)
+for capa in cnn:
+    h = capa(h)
+    print(f'{capa.__class__.__name__:10s} -&gt; {tuple(h.shape)}')</code></pre>
+<pre class="salida">Conv2d     -&gt; (1, 8, 28, 28)
+ReLU       -&gt; (1, 8, 28, 28)
+MaxPool2d  -&gt; (1, 8, 14, 14)
+Conv2d     -&gt; (1, 16, 14, 14)
+ReLU       -&gt; (1, 16, 14, 14)
+MaxPool2d  -&gt; (1, 16, 7, 7)
+Flatten    -&gt; (1, 784)
+Linear     -&gt; (1, 32)
+ReLU       -&gt; (1, 32)
+Linear     -&gt; (1, 10)</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> 1 canal de 28×28 → 8 de 28×28 → 8 de 14×14 → 16 de 14×14 → 16 de 7×7 → un vector de $16 \cdot 7 \cdot 7 = 784$ → 32 → 10 puntuaciones. Las ReLU no cambian la forma.</p>
+    </div>
+    <div class="bloque-py" data-bloque="5" data-titulo="Cuánto ve cada neurona: el campo receptivo">
+      <p>Medimos el campo receptivo sin fórmulas: calculamos con <code>backward()</code> el gradiente de la neurona central respecto a la imagen; los píxeles con gradiente distinto de cero son los que la afectan. Ponemos todos los pesos a 1 para que ningún gradiente se anule por casualidad, y cambiamos la reducción por máximo por una por media (<code>AvgPool2d</code>), que mira la ventana entera: el máximo solo pasa el gradiente al píxel ganador.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def campo_receptivo(capas):
+    x = torch.rand(1, 1, 28, 28, requires_grad=True)
+    salida = capas(x)                           # forma: (1, canales, alto, ancho)
+    c = salida.shape[2] // 2                    # la neurona del centro del mapa
+    salida[0, 0, c, c].backward()               # ¿de qué píxeles depende?
+    usados = (x.grad[0, 0] != 0).nonzero()      # píxeles con gradiente distinto de cero
+    return int(usados[:, 0].max() - usados[:, 0].min() + 1)
+
+torch.manual_seed(0)
+sonda = red_conv()
+sonda[2], sonda[5] = nn.AvgPool2d(2), nn.AvgPool2d(2)   # la media mira la ventana entera
+with torch.no_grad():
+    for p in sonda.parameters():
+        p.fill_(1.0)                            # pesos a 1: ningún gradiente se anula por azar
+for n in [1, 3, 4, 6]:                          # tras conv1, pool1, conv2 y pool2
+    print(f'tras {n} capas ({sonda[n - 1].__class__.__name__}): campo receptivo de',
+          campo_receptivo(sonda[:n]), 'píxeles de lado')</code></pre>
+<pre class="salida">tras 1 capas (Conv2d): campo receptivo de 3 píxeles de lado
+tras 3 capas (AvgPool2d): campo receptivo de 4 píxeles de lado
+tras 4 capas (Conv2d): campo receptivo de 8 píxeles de lado
+tras 6 capas (AvgPool2d): campo receptivo de 10 píxeles de lado</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> 3, 4, 8 y 10 píxeles de lado, lo mismo que la fórmula de 3.3. Una neurona del final de la parte convolucional ve un trozo de 10×10 de un dígito de 28×28.</p>
+    </div>
+    <div class="bloque-py" data-bloque="6" data-titulo="Entrenar: la red convolucional frente al perceptrón">
+      <p>Entrenamos, con el mismo bucle, los mismos datos, el optimizador Adam (<a href="../fase2/2-3-1.html">ia-2.3.1</a>) y 3 épocas, un perceptrón 784-128-10 como el de la Fase 2 y la red convolucional.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>from torch.utils.data import DataLoader, TensorDataset
+
+def entrenar(modelo, x, y, epocas, tasa=1e-3, semilla=0):
+    g = torch.Generator().manual_seed(semilla)
+    cargador = DataLoader(TensorDataset(x, y), batch_size=64, shuffle=True, generator=g)
+    opt = torch.optim.Adam(modelo.parameters(), lr=tasa)
+    perdida_fn = nn.CrossEntropyLoss()
+    for _ in range(epocas):
+        modelo.train()
+        for xb, yb in cargador:
+            opt.zero_grad()
+            perdida_fn(modelo(xb), yb).backward()
+            opt.step()
+    return modelo
+
+def acierto(modelo, x, y):
+    modelo.eval()
+    with torch.no_grad():
+        return (modelo(x).argmax(dim=1) == y).float().mean().item()
+
+def contar(modelo):
+    return sum(p.numel() for p in modelo.parameters())
+
+torch.manual_seed(0)
+mlp = nn.Sequential(nn.Flatten(), nn.Linear(784, 128), nn.ReLU(), nn.Linear(128, 10))
+torch.manual_seed(0)
+cnn = red_conv()
+entrenar(mlp, x_ent, y_ent, epocas=3)
+entrenar(cnn, x_ent, y_ent, epocas=3)
+print(f'perceptrón 784-128-10: {contar(mlp):6d} parámetros · acierto en prueba {acierto(mlp, x_pru, y_pru):.3f}')
+print(f'red convolucional:     {contar(cnn):6d} parámetros · acierto en prueba {acierto(cnn, x_pru, y_pru):.3f}')</code></pre>
+<pre class="salida">perceptrón 784-128-10: 101770 parámetros · acierto en prueba 0.939
+red convolucional:      26698 parámetros · acierto en prueba 0.953</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la red convolucional acierta 0.953 con 26 698 parámetros; el perceptrón, 0.939 con 101 770. Casi cuatro veces menos parámetros y más acierto. Fíjate en que la mayoría de los parámetros de la red convolucional están en la primera capa densa ($784 \cdot 32 + 32 = 25\,120$): los filtros son baratos.</p>
+    </div>
+    <div class="bloque-py" data-bloque="7" data-titulo="¿Y si los dígitos se mueven?">
+      <p>Desplazamos todos los dígitos de prueba 3 píxeles a la derecha con <code>torch.roll</code> y medimos de nuevo, sin reentrenar.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>movidos = torch.roll(x_pru, shifts=3, dims=3)   # cada dígito, 3 píxeles a la derecha
+print(f'perceptrón con dígitos movidos:        {acierto(mlp, movidos, y_pru):.3f}')
+print(f'red convolucional con dígitos movidos: {acierto(cnn, movidos, y_pru):.3f}')</code></pre>
+<pre class="salida">perceptrón con dígitos movidos:        0.488
+red convolucional con dígitos movidos: 0.643</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> las dos redes empeoran mucho: el perceptrón baja a 0.488 y la convolucional, a 0.643. La convolucional aguanta mejor, pero no es inmune. Las convoluciones mueven el mapa junto con la imagen, pero las capas densas del final esperan cada rasgo en una posición concreta, y una reducción de 2×2 solo perdona movimientos dentro de su bloque. Para que una red tolere desplazamientos mayores se le enseñan imágenes desplazadas al entrenar (el aumento de datos de <a href="../fase2/2-3-3.html">ia-2.3.3</a>).</p>
+    </div>
+    <div class="bloque-py" data-bloque="8" data-titulo="Los filtros que ha aprendido">
+      <p>Arriba, los ocho filtros de 3×3 de la primera capa (azul, negativo; rojo, positivo). Abajo, el mapa que produce cada uno con el primer dígito de prueba, tras la ReLU.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import matplotlib.pyplot as plt
+
+filtros = cnn[0].weight.detach()[:, 0]          # forma: (8, 3, 3)
+mapas = torch.relu(cnn[0](x_pru[:1])).detach()[0]   # forma: (8, 28, 28)
+fig, ejes = plt.subplots(2, 9, figsize=(12, 3))
+ejes[0, 0].imshow(x_pru[0, 0], cmap='gray'); ejes[0, 0].set_title('entrada', fontsize=8)
+ejes[1, 0].axis('off')
+for i in range(8):
+    m = filtros.abs().max()                     # escala simétrica: blanco = 0
+    ejes[0, i + 1].imshow(filtros[i], cmap='coolwarm', vmin=-m, vmax=m)
+    ejes[0, i + 1].set_title(f'filtro {i}', fontsize=8)
+    ejes[1, i + 1].imshow(mapas[i], cmap='gray')
+for eje in ejes.ravel():
+    eje.set_xticks([]); eje.set_yticks([])
+plt.show()</code></pre>
+<figure class="salida-fig"><img src="../img/3-1-2-b8-1.png" alt="Gráfica que produce el bloque 8: Los filtros que ha aprendido" width="1320" height="330" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> mira los filtros con un lado rojo y el opuesto azul: calculan «un lado menos el otro», como Sobel, y su mapa se ilumina en los trazos con esa orientación. El filtro 6, por ejemplo, tiene la fila de arriba roja y la de abajo azul, y su mapa destaca sobre todo la barra horizontal del siete. Otros filtros, como el 3, responden al fondo y se apagan sobre el trazo. Nadie los ha diseñado: han salido de la retropropagación.</p>
+    </div>
+    <div class="bloque-py" data-bloque="9" data-titulo="Imágenes en color: CIFAR-10">
+      <p>Ahora, el problema inicial. CIFAR-10 guarda las fotos como (alto, ancho, canales); <code>permute(0, 3, 1, 2)</code> reordena los ejes a (lote, canales, alto, ancho). Entrenamos una red con tres bloques de convolución y reducción y un perceptrón, 15 épocas cada uno.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>cifar = np.load('cifar10.npz')
+xc_ent = torch.from_numpy(cifar['x_entreno']).float().permute(0, 3, 1, 2) / 255   # forma: (5000, 3, 32, 32)
+yc_ent = torch.from_numpy(cifar['y_entreno']).long()
+xc_pru = torch.from_numpy(cifar['x_prueba']).float().permute(0, 3, 1, 2) / 255    # forma: (1000, 3, 32, 32)
+yc_pru = torch.from_numpy(cifar['y_prueba']).long()
+print('entrenamiento:', tuple(xc_ent.shape), '· prueba:', tuple(xc_pru.shape))
+
+torch.manual_seed(0)
+cnn_color = nn.Sequential(
+    nn.Conv2d(3, 16, 3, padding=1), nn.ReLU(), nn.MaxPool2d(2),       # 32 -&gt; 16
+    nn.Conv2d(16, 32, 3, padding=1), nn.ReLU(), nn.MaxPool2d(2),      # 16 -&gt; 8
+    nn.Conv2d(32, 64, 3, padding=1), nn.ReLU(), nn.MaxPool2d(2),      # 8 -&gt; 4
+    nn.Flatten(), nn.Linear(64 * 4 * 4, 10))
+torch.manual_seed(0)
+mlp_color = nn.Sequential(nn.Flatten(), nn.Linear(3 * 32 * 32, 128), nn.ReLU(), nn.Linear(128, 10))
+entrenar(cnn_color, xc_ent, yc_ent, epocas=15)
+entrenar(mlp_color, xc_ent, yc_ent, epocas=15)
+print(f'perceptrón:        {contar(mlp_color):6d} parámetros · acierto en prueba {acierto(mlp_color, xc_pru, yc_pru):.3f}')
+print(f'red convolucional: {contar(cnn_color):6d} parámetros · acierto en prueba {acierto(cnn_color, xc_pru, yc_pru):.3f}')</code></pre>
+<pre class="salida">entrenamiento: (5000, 3, 32, 32) · prueba: (1000, 3, 32, 32)
+perceptrón:        394634 parámetros · acierto en prueba 0.401
+red convolucional:  33834 parámetros · acierto en prueba 0.548</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> el perceptrón necesita 394 634 parámetros (la foto aplanada tiene 3072 números) y acierta 0.401; la red convolucional, con 33 834, acierta 0.548. El azar daría 0.1. Las cifras son modestas porque solo usamos 5000 fotos y unas pocas épocas en CPU; con las 50 000 imágenes de entrenamiento originales y redes más profundas se llega mucho más lejos, como verás en la clase siguiente.</p>
+    </div>
+    <div class="caja aplicacion"><div class="caja-titulo">Cambia esto y observa</div><ul>
+      <li>En el bloque 1, pon <code>padding=0</code>: la salida pasa a (1, 8, 30, 30), porque $32 - 3 + 1 = 30$.</li>
+      <li>En el bloque 4, cambia la segunda <code>nn.MaxPool2d(2)</code> por <code>nn.Identity()</code> (una capa que no hace nada): el vector aplanado pasa de 784 a $16 \cdot 14 \cdot 14 = 3136$ y PyTorch lanzará el error <code>mat1 and mat2 shapes cannot be multiplied</code> hasta que cambies <code>16 * 7 * 7</code> por <code>16 * 14 * 14</code>.</li>
+      <li>En el bloque 5, añade una tercera convolución: la fórmula predice un campo de 18 píxeles.</li>
+    </ul></div>
+  </section>
+
+  <section class="etapa" id="laboratorio" data-corto="Laboratorio"><h2>Laboratorio interactivo</h2>
+    <div class="lab" id="lab-capas">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 1</span><span class="lab-titulo">Diseña la red y sigue las formas</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-capas-lienzo"></div><div class="lab-panel" id="lab-capas-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> cada barra es una capa; su altura es proporcional al lado del mapa y el número indica los canales. A la derecha, los parámetros.</p><ul>
+        <li>Con los valores iniciales (los del bloque 4) deberías leer 26 698 parámetros.</li>
+        <li>Quita las reducciones: el vector aplanado crece y la primera capa densa se lleva casi todos los parámetros.</li>
+        <li>Dobla los filtros de la segunda capa: los parámetros convolucionales crecen, pero mucho menos que la capa densa.</li>
+      </ul></div>
+    </div>
+    <div class="lab" id="lab-campo">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 2</span><span class="lab-titulo">Crece el campo receptivo</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-campo-lienzo"></div><div class="lab-panel" id="lab-campo-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> la cuadrícula es un dígito de 28×28 píxeles y el cuadrado, el campo receptivo de la neurona central de la última capa añadida.</p><ul>
+        <li>Añade convolución, reducción, convolución, reducción: deberías leer 3, 4, 8 y 10, como en el bloque 5.</li>
+        <li>Añade solo convoluciones de 3×3: el campo crece de 2 en 2. Intercala reducciones y crece cada vez más deprisa.</li>
+        <li>¿Cuántas capas necesitas para que el campo cubra los 28 píxeles?</li>
+      </ul></div>
+    </div>
+  </section>
+
+  <section class="etapa" id="ejemplos" data-corto="Ejemplos"><h2>Ejemplos resueltos</h2>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 1 <span class="nombre">Directo: los parámetros de la red de dígitos</span></span></div>
+      <div class="enunciado"><p>Cuenta los parámetros de la red del bloque 4.</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Convoluciones.</strong> <code>Conv2d(1, 8, 3)</code>: $8 \cdot (1 \cdot 9 + 1) = 80$. <code>Conv2d(8, 16, 3)</code>: $16 \cdot (8 \cdot 9 + 1) = 1168$.</p></div>
+        <div class="paso"><p><strong>Densas.</strong> <code>Linear(784, 32)</code>: $784 \cdot 32 + 32 = 25\,120$. <code>Linear(32, 10)</code>: $32 \cdot 10 + 10 = 330$. Las ReLU, las reducciones y <code>Flatten</code> no tienen parámetros.</p></div>
+        <div class="paso"><p>$80 + 1168 + 25\,120 + 330$. <span class="resultado">26 698 parámetros, como imprime el bloque 6</span></p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 2 <span class="nombre">Aplicado: la red de CIFAR-10, capa a capa</span></span></div>
+      <div class="enunciado"><p>Sigue una foto de 3×32×32 por la red del bloque 9 y cuenta sus parámetros.</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Formas.</strong> Cada convolución lleva relleno 1 y conserva el lado; cada reducción lo divide entre 2: $3@32 \to 16@32 \to 16@16 \to 32@16 \to 32@8 \to 64@8 \to 64@4$. Aplanado: $64 \cdot 4 \cdot 4 = 1024$.</p></div>
+        <div class="paso"><p><strong>Parámetros.</strong> $16(27 + 1) = 448$; $32(144 + 1) = 4640$; $64(288 + 1) = 18\,496$; densa $1024 \cdot 10 + 10 = 10\,250$.</p></div>
+        <div class="paso"><p>Suma: $448 + 4640 + 18\,496 + 10\,250$. <span class="resultado">33 834 parámetros</span></p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 3 <span class="nombre">Al límite: reducir hasta que no quede nada</span></span></div>
+      <div class="enunciado"><p>Una imagen de 28×28 pasa por bloques de <code>Conv2d(…, 3, padding=1)</code> + <code>MaxPool2d(2)</code>. ¿Cuántos bloques caben antes de que el mapa desaparezca?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p>La convolución conserva el lado y la reducción lo divide entre 2, redondeando hacia abajo: $28 \to 14 \to 7 \to 3 \to 1$.</p></div>
+        <div class="paso"><p>Un quinto bloque intentaría reducir un mapa de 1×1 con una ventana de 2×2: la fórmula de la ficha de PyTorch da $\lfloor (1 - 2)/2 \rfloor + 1 = 0$, y PyTorch lanza un error porque la salida sería demasiado pequeña.</p></div>
+        <div class="paso"><p>Además, al pasar de 7 a 3 se pierde la última fila y columna. Por eso las redes grandes eligen tamaños de entrada que se dividen bien entre 2. <span class="resultado">4 bloques; el quinto falla</span></p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="etapa" id="errores" data-corto="Errores"><h2>Errores frecuentes y cómo depurarlos</h2>
+    <div class="bloque-py" data-bloque="10" data-titulo="El error de olvidar el canal">
+      <p>Pasamos 5 dígitos con forma (5, 28, 28), sin el eje de canal.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>try:
+    cnn(x_pru[:5, 0])                           # forma: (5, 28, 28), sin el eje de canal
+except RuntimeError as error:
+    print('RuntimeError:', error)</code></pre>
+<pre class="salida">RuntimeError: Given groups=1, weight of size [8, 1, 3, 3], expected input[1, 5, 28, 28] to have 1 channels, but got 5 channels instead</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> PyTorch interpreta la entrada como una sola imagen sin lote de 5 canales, y la primera capa espera 1. Se arregla con <code>x.unsqueeze(1)</code>, que da (5, 1, 28, 28).</p>
+    </div>
+    <div class="tabla-scroll"><table class="tabla-datos tabla-errores"><thead><tr><th>Síntoma</th><th>Causa probable</th><th>Cómo comprobarlo</th><th>Arreglo</th></tr></thead><tbody>
+      <tr><td><code>expected input[…] to have 1 channels, but got 5 channels</code></td><td>Falta el eje de canal, o los ejes están en otro orden</td><td><code>print(x.shape)</code></td><td><code>x.unsqueeze(1)</code> para imágenes en gris</td></tr>
+      <tr><td><code>expected input to have 3 channels, but got 32</code> con fotos en color</td><td>Las fotos están como (lote, alto, ancho, canales)</td><td><code>print(x.shape)</code>: el 3 está al final</td><td><code>x.permute(0, 3, 1, 2)</code></td></tr>
+      <tr><td><code>mat1 and mat2 shapes cannot be multiplied (64x3136 and 784x32)</code></td><td>El tamaño aplanado no coincide con la entrada de la primera <code>Linear</code></td><td>Pasa una imagen capa a capa e imprime las formas (bloque 4)</td><td>Pon en <code>Linear</code> el número que imprime <code>Flatten</code></td></tr>
+      <tr><td>El acierto se queda cerca de 0.1</td><td>Imágenes sin dividir entre 255, o tasa de aprendizaje muy alta</td><td><code>print(x.max())</code> y la pérdida de las primeras épocas</td><td>Divide entre 255; prueba <code>lr=1e-3</code> con Adam</td></tr>
+      <tr><td>Los filtros dibujados parecen ruido</td><td>Pocas épocas o tasa demasiado alta</td><td>Mira si la pérdida sigue bajando</td><td>Entrena más o baja la tasa</td></tr>
+    </tbody></table></div>
+  </section>
+
+  <section class="etapa" id="ejercicios" data-corto="Ejercicios"><h2>Ejercicios</h2>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 1</span><span class="nivel nivel-1">básico</span></div>
+      <p>¿Cuántos parámetros tiene <code>nn.Conv2d(3, 16, 5)</code>?</p>
+      <details class="pista"><summary>Pista</summary><div><p>$C'(C k^2 + 1)$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="1216" data-tol="0.0001" data-etiqueta="parámetros $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$16 \cdot (3 \cdot 25 + 1) = 16 \cdot 76 = 1216$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 2</span><span class="nivel nivel-1">básico</span></div>
+      <p>Reduce por máximo (2×2, paso 2) el mapa con filas (5, 1, 0, 2), (2, 3, 8, 1), (7, 0, 1, 1), (4, 6, 3, 0). ¿Cuánto suman las cuatro casillas resultantes?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Separa los cuatro bloques de 2×2 y toma el máximo de cada uno.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="23" data-tol="0.0001" data-etiqueta="suma $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>Bloques: {5, 1, 2, 3} → 5; {0, 2, 8, 1} → 8; {7, 0, 4, 6} → 7; {1, 1, 3, 0} → 3. Suma: 23.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 3</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Una foto de 3×64×64 pasa por <code>Conv2d(3, 32, 3, padding=1)</code>, <code>MaxPool2d(2)</code>, <code>Conv2d(32, 64, 3, padding=1)</code>, <code>MaxPool2d(2)</code> y <code>Flatten</code>. ¿Cuántos números tiene el vector aplanado?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Sigue el lado: 64 → 64 → 32 → 32 → 16.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="16384" data-tol="0.0001" data-etiqueta="longitud $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>Al final hay 64 mapas de 16×16: $64 \cdot 256 = 16\,384$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 4</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Tres convoluciones de 3×3 seguidas, con paso 1 y sin reducciones. ¿Cuál es el campo receptivo?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Con $d = 1$ siempre, cada capa suma $k - 1 = 2$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="7" data-tol="0.0001" data-etiqueta="$r=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$1 + 2 + 2 + 2 = 7$. Tres filtros de 3×3 ven lo mismo que uno de 7×7, con $3 \cdot 9 = 27$ pesos por canal en lugar de 49.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 5</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Predice sin ejecutar el segundo número de <code>nn.Conv2d(8, 16, 3, padding=1)(torch.zeros(4, 8, 14, 14)).shape</code>.</p>
+      <details class="pista"><summary>Pista</summary><div><p>La forma es (lote, canales, alto, ancho).</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="16" data-tol="0.0001" data-etiqueta="segundo número $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>La forma es (4, 16, 14, 14): el segundo número es el de canales de salida, 16.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 6</span><span class="nivel nivel-3">avanzado</span></div>
+      <p>En la red del bloque 4 cambias la primera capa densa por <code>nn.Linear(784, 128)</code> (y la siguiente por <code>nn.Linear(128, 10)</code>). ¿Cuántos parámetros tiene ahora la red?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Las convoluciones no cambian: 80 + 1168.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="103018" data-tol="0.0001" data-etiqueta="parámetros $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$80 + 1168 + (784 \cdot 128 + 128) + (128 \cdot 10 + 10) = 80 + 1168 + 100\,480 + 1290 = 103\,018$. Casi lo mismo que el perceptrón: la cabeza densa manda en el recuento.</p></div></details>
+    </div>
+  </section>
+
+  <section class="etapa" id="evaluacion" data-corto="Cuestionario"><h2>Cuestionario</h2>
+    <p>Con un 70 % la clase queda aprobada.</p>
+    <div class="quiz" data-quiz="ia-3.1.2"></div>
+  </section>
+
+  <section id="resumen"><h2>Resumen y siguiente paso</h2>
+    <ul>
+      <li>Cada filtro de una capa convolucional mira todos los canales de entrada y produce un canal de salida: $C'(Ck^2 + 1)$ parámetros.</li>
+      <li>La reducción por máximo divide el lado entre 2, no tiene parámetros y tolera pequeños desplazamientos.</li>
+      <li>El campo receptivo crece con cada capa, y más deprisa tras cada reducción: $r_\ell = r_{\ell-1} + (k_\ell - 1)d_{\ell-1}$.</li>
+      <li>La receta LeNet: convolución y reducción, varias veces, y capas densas al final.</li>
+      <li>Las primeras capas aprenden bordes; las profundas, texturas, partes y objetos.</li>
+    </ul>
+    <div class="caja definicion"><div class="caja-titulo">Chuleta</div>
+      <p>$\text{parámetros} = C'(Ck^2 + 1)$ · $Y_c[i,j] = \max_{m,n} X_c[si+m, sj+n]$ · $r_\ell = r_{\ell-1} + (k_\ell - 1)d_{\ell-1}$</p>
+      <p><code>nn.Conv2d(C, C2, 3, padding=1)</code> · <code>nn.MaxPool2d(2)</code> · <code>nn.Flatten()</code> · <code>x.unsqueeze(1)</code> · <code>x.permute(0, 3, 1, 2)</code></p></div>
+    <p><strong>Volvemos al problema inicial:</strong> cambiar el tamaño de la entrada del perceptrón no basta. En CIFAR-10, con los mismos datos y épocas, la red convolucional acierta 0.548 con 33 834 parámetros, y el perceptrón 0.401 con 394 634.</p>
+    <p><strong>Qué viene después:</strong> para pasar de ahí hacen falta redes mucho más profundas, y apilar capas sin más deja de funcionar. En <a href="3-1-3.html">ia-3.1.3</a> verás el truco de las conexiones residuales.</p>
+  </section>
+
+  <section id="fuentes"><h2>Fuentes</h2>
+    <ul class="referencias">
+      <li><a href="https://es.wikipedia.org/wiki/Red_neuronal_convolucional" target="_blank" rel="noopener">Wikipedia: Red neuronal convolucional</a> — estructura de convolución, reducción y capas finales; el neocognitrón de Fukushima (1980).</li>
+      <li><a href="https://en.wikipedia.org/wiki/LeNet" target="_blank" rel="noopener">Wikipedia: LeNet (en inglés)</a> — grupo de LeCun en Bell Labs, versión de 1989 para códigos postales, arquitectura de LeNet-5 (1998) y unos 60 000 parámetros.</li>
+      <li><a href="https://en.wikipedia.org/wiki/Convolutional_neural_network" target="_blank" rel="noopener">Wikipedia: Convolutional neural network (en inglés)</a> — reducción por máximo (2×2 con paso 2 descarta el 75 %) y crecimiento del campo receptivo con la profundidad.</li>
+      <li><a href="https://cs231n.github.io/convolutional-networks/" target="_blank" rel="noopener">CS231n: Convolutional Neural Networks</a> — patrón de capas [CONV → RELU]·N → POOL y capas densas finales.</li>
+      <li><a href="https://cs231n.github.io/understanding-cnn/" target="_blank" rel="noopener">CS231n: Visualizing what ConvNets learn</a> — los filtros de la primera capa son los más interpretables y salen suaves en una red bien entrenada.</li>
+      <li><a href="https://arxiv.org/abs/1311.2901" target="_blank" rel="noopener">Zeiler y Fergus (2013), Visualizing and Understanding Convolutional Networks</a> — jerarquía de rasgos por capas (esquinas, texturas, partes, objetos).</li>
+      <li><a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.Conv2d.html" target="_blank" rel="noopener">PyTorch: torch.nn.Conv2d</a> y <a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.MaxPool2d.html" target="_blank" rel="noopener">torch.nn.MaxPool2d</a> — formas de los pesos y paso por defecto igual a la ventana.</li>
+      <li><a href="https://en.wikipedia.org/wiki/MNIST_database" target="_blank" rel="noopener">Wikipedia: MNIST database</a> — origen del conjunto de dígitos (LeCun, Cortes y Burges, a partir de datos de NIST; 60 000 + 10 000 imágenes de 28×28). El curso usa un subconjunto equilibrado de 20 000 + 4000.</li>
+      <li><a href="https://cave.cs.toronto.edu/kriz/cifar.html" target="_blank" rel="noopener">The CIFAR-10 dataset</a> — Krizhevsky, Nair y Hinton; 60 000 fotos de 32×32 en 10 clases (50 000 + 10 000); informe técnico de Krizhevsky (2009). La página no indica licencia. El curso usa un subconjunto equilibrado de 5000 + 1000.</li>
+    </ul>
+  </section>
+</article>
+</main>
+<script>
+Curso.alCargar(function () {
+  'use strict';
+
+  (function () { // figura de la sección 2
+    const capas = [['entrada', 1, 28], ['conv', 8, 28], ['reducción', 8, 14], ['conv', 16, 14], ['reducción', 16, 7], ['aplanar', 784, 0], ['densa', 32, 0], ['salida', 10, 0]];
+    const p = new Viz.Plot2D('#fig-cadena', { xmin: -0.2, xmax: 16, ymin: -1.2, ymax: 4.2, height: 220, axes: false, grid: false });
+    p.draw = function (q) {
+      capas.forEach(function (c, i) {
+        const x = i * 2, alto = c[2] ? c[2] / 28 * 3 : 0.4 + Math.min(3, c[1] / 784 * 3);
+        const col = c[0] === 'conv' ? 'azul' : c[0] === 'reducción' ? 'verde' : c[0] === 'entrada' ? 'gris' : 'naranja';
+        q.rect(x, 1.5 - alto / 2, 1.3, alto, { color: col, fill: col, fillAlpha: 0.25, width: 1.5 });
+        q.text(c[0], x + 0.65, -0.8, { size: 10, align: 'center' });
+        q.text(String(c[1]), x + 0.65, 3.6, { size: 11, align: 'center', bold: true });
+        if (c[2]) q.text(c[2] + '×' + c[2], x + 0.65, -0.3, { size: 9, align: 'center', color: 'gris' });
+        if (i < capas.length - 1) q.arrow(x + 1.35, 1.5, x + 1.95, 1.5, { color: 'gris', width: 1 });
+      });
+    };
+  })();
+
+  (function () { // Lab 1
+    let lado = 28, cin = 1, f1 = 8, f2 = 16, pool = true, oculta = 32;
+    const p = new Viz.Plot2D('#lab-capas-lienzo', { xmin: -0.2, xmax: 16, ymin: -1.3, ymax: 4.3, height: 260, axes: false, grid: false });
+    const panel = Viz.panel('#lab-capas-panel');
+    panel.select({ label: 'Entrada', options: [['28', 'dígito 1×28×28'], ['32', 'foto 3×32×32']], value: '28', onChange: function (v) { lado = +v; cin = lado === 28 ? 1 : 3; pintar(); } });
+    panel.slider({ label: 'Filtros de la capa 1', min: 2, max: 32, step: 2, value: f1, onInput: function (v) { f1 = v; pintar(); } });
+    panel.slider({ label: 'Filtros de la capa 2', min: 2, max: 64, step: 2, value: f2, onInput: function (v) { f2 = v; pintar(); } });
+    panel.slider({ label: 'Neuronas de la capa densa', min: 8, max: 256, step: 8, value: oculta, onInput: function (v) { oculta = v; pintar(); } });
+    panel.checkbox({ label: 'Con reducciones 2×2', value: true, onChange: function (v) { pool = v; pintar(); } });
+    const lec = panel.readouts([['a', 'Vector aplanado'], ['c', 'Parámetros convolucionales'], ['d', 'Parámetros densos'], ['t', 'Total']]);
+    let capas = [];
+    function pintar() {
+      const l2 = pool ? Math.floor(lado / 2) : lado, l3 = pool ? Math.floor(l2 / 2) : l2;
+      const plano = f2 * l3 * l3;
+      const pc = f1 * (cin * 9 + 1) + f2 * (f1 * 9 + 1), pd = plano * oculta + oculta + oculta * 10 + 10;
+      capas = [['entrada', cin, lado], ['conv', f1, lado]];
+      if (pool) capas.push(['reducción', f1, l2]);
+      capas.push(['conv', f2, l2]);
+      if (pool) capas.push(['reducción', f2, l3]);
+      capas.push(['aplanar', plano, 0], ['densa', oculta, 0], ['salida', 10, 0]);
+      lec.set('a', String(plano)); lec.set('c', String(pc)); lec.set('d', String(pd)); lec.set('t', '<strong>' + (pc + pd) + '</strong>');
+      p.redraw();
+    }
+    p.draw = function (q) {
+      capas.forEach(function (c, i) {
+        const x = i * 2, alto = c[2] ? c[2] / 32 * 3 : 0.3 + Math.min(3, Math.log10(c[1] + 1) / 4.5 * 3);
+        const col = c[0] === 'conv' ? 'azul' : c[0] === 'reducción' ? 'verde' : c[0] === 'entrada' ? 'gris' : 'naranja';
+        q.rect(x, 1.5 - alto / 2, 1.3, alto, { color: col, fill: col, fillAlpha: 0.25, width: 1.5 });
+        q.text(c[0], x + 0.65, -0.9, { size: 10, align: 'center' });
+        q.text(String(c[1]), x + 0.65, 3.7, { size: 11, align: 'center', bold: true });
+        if (c[2]) q.text(c[2] + '×' + c[2], x + 0.65, -0.4, { size: 9, align: 'center', color: 'gris' });
+      });
+    };
+    pintar();
+  })();
+
+  (function () { // Lab 2
+    let pila = [];
+    const p = new Viz.Plot2D('#lab-campo-lienzo', { xmin: -0.5, xmax: 28.5, ymin: -0.5, ymax: 28.5, height: 320, equal: true, axes: false, grid: false });
+    const panel = Viz.panel('#lab-campo-panel');
+    panel.buttons([
+      { label: '+ conv 3×3', primary: true, onClick: function () { pila.push(['conv', 3, 1]); pintar(); } },
+      { label: '+ conv 5×5', onClick: function () { pila.push(['conv', 5, 1]); pintar(); } },
+      { label: '+ reducción 2×2', onClick: function () { pila.push(['red', 2, 2]); pintar(); } },
+      { label: 'Reiniciar', onClick: function () { pila = []; pintar(); } }
+    ]);
+    const lec = panel.readouts([['n', 'Capas'], ['r', 'Campo receptivo $r$'], ['d', 'Separación $d$'], ['l', 'Lista']]);
+    let r = 1, d = 1;
+    function pintar() {
+      r = 1; d = 1;
+      pila.forEach(function (c) { r = r + (c[1] - 1) * d; d = d * c[2]; });
+      lec.set('n', String(pila.length));
+      lec.set('r', r + ' píxeles' + (r >= 28 ? ' (cubre el dígito)' : ''));
+      lec.set('d', String(d));
+      lec.set('l', pila.length ? pila.map(function (c) { return c[0] === 'conv' ? 'conv ' + c[1] : 'red'; }).join(' · ') : '—');
+      p.redraw();
+    }
+    p.draw = function (q) {
+      for (let i = 0; i <= 28; i += 1) {
+        q.line(i, 0, i, 28, { color: 'tenue', width: i % 7 === 0 ? 1 : 0.4 });
+        q.line(0, i, 28, i, { color: 'tenue', width: i % 7 === 0 ? 1 : 0.4 });
+      }
+      const lado = Math.min(r, 28), x0 = 14 - lado / 2;
+      q.rect(x0, x0, lado, lado, { color: 'rojo', fill: 'rojo', fillAlpha: 0.2, width: 2 });
+      q.rect(13.5, 13.5, 1, 1, { color: 'azul', fill: 'azul', fillAlpha: 0.8, width: 1 });
+    };
+    pintar();
+  })();
+});
+</script>
+</body>
+</html>

@@ -1,0 +1,546 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ia-3.1.4 Aprendizaje por transferencia: reutilizar una red ya entrenada · Redes neuronales e IA</title>
+<link rel="stylesheet" href="../../assets/css/curso.css">
+<script src="../../assets/js/cursos/ia-data.js"></script>
+<script src="../../assets/js/core.js"></script>
+<script src="../../assets/js/num.js"></script>
+<script src="../../assets/js/viz.js"></script>
+<script src="../../assets/js/quiz.js"></script>
+<script src="../../assets/quiz/ia/3-1-4.js"></script>
+</head>
+<body data-id="ia-3.1.4" data-root="../..">
+<main class="contenido">
+<article class="ancho leccion">
+  <header class="leccion-cabecera">
+    <h1>Aprendizaje por transferencia: reutilizar una red ya entrenada</h1>
+    <p class="subtitulo">En una frase: aprovechar lo que una red aprendió con millones de fotos para resolver tu problema con unas pocas.</p>
+    <div class="chips"><span class="chip">⏱ 2–3 h</span><span class="chip">Nivel: intermedio</span><span class="chip">Necesitas: <a href="3-1-3.html">ia-3.1.3</a> (ResNet) y <a href="../fase2/2-4-3.html">ia-2.4.3</a> (guardar y cargar modelos)</span></div>
+  </header>
+  <section class="objetivos"><h2>Al terminar sabrás</h2><ul>
+    <li>Explicar qué aprende una red entrenada en ImageNet y por qué sus primeras capas sirven para otros problemas.</li>
+    <li>Cargar una ResNet-18 preentrenada con <code>torchvision</code>, congelarla y usarla como extractor de características.</li>
+    <li>Sustituir su última capa y entrenar solo esa capa con un centenar de fotos por clase.</li>
+    <li>Hacer un ajuste fino de toda la red con una tasa pequeña y aumento de datos, y compararlo con entrenar desde cero.</li>
+    <li>Elegir entre extractor, ajuste fino o entrenamiento desde cero según cuántos datos tienes y cuánto se parecen a los originales.</li>
+  </ul></section>
+
+  <section class="etapa" id="para-que" data-corto="¿Para qué?"><h2>¿Para qué sirve?</h2>
+    <p>Quieres un programa que distinga fotos de <strong>gatos</strong> de fotos de <strong>perros</strong>. Tienes cien fotos de cada. En <a href="3-1-3.html">ia-3.1.3</a> viste que las redes que funcionan bien tienen millones de parámetros y se entrenan con más de un millón de imágenes durante días. Con doscientas fotos, una red así se las aprendería de memoria y fallaría con fotos nuevas. ¿Hay que renunciar?</p>
+    <p>No. Alguien ya entrenó una ResNet-18 con más de un millón de imágenes de ImageNet, y sus pesos se descargan en una línea. Esa red ya sabe ver bordes, texturas, ojos, orejas y pelaje. Solo hay que enseñarle tu pregunta concreta. Al final de la clase tendrás el clasificador de gatos y perros, con su acierto medido en fotos que nunca vio, y lo habrás comparado con una red entrenada desde cero con las mismas doscientas fotos.</p>
+  </section>
+
+  <section class="etapa" id="idea" data-corto="La idea"><h2>La idea, sin fórmulas</h2>
+    <p>Piensa en una persona que lleva años trabajando como restauradora de cuadros. Si le pides que distinga las obras de dos pintores que no conoce, no necesita aprender a ver desde cero: ya distingue pinceladas, pigmentos y texturas. Le bastan unos pocos cuadros de cada pintor para fijarse en lo que los diferencia. Su experiencia <strong>se transfiere</strong>.</p>
+    <p>Una red entrenada en ImageNet es esa restauradora. Sus capas forman una cadena: las primeras detectan bordes y manchas de color; las del medio, texturas y partes; las últimas combinan todo eso para decidir entre las 1000 categorías de ImageNet. La parte que <em>ve</em> es útil para casi cualquier foto; solo la última capa, la que <em>decide</em>, es específica de aquellas 1000 categorías. Así que la cambias por una nueva con dos salidas, gato y perro, y entrenas solo esa.</p>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Aprendizaje por transferencia</span></div>
+      <p><strong>Qué es:</strong> reutilizar lo aprendido en una tarea para mejorar otra relacionada. <strong>Ejemplo:</strong> lo aprendido al reconocer coches ayuda a reconocer camiones. <strong>Por qué importa aquí:</strong> nos permite entrenar con 200 fotos en lugar de un millón.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Red preentrenada</span></div>
+      <p><strong>Qué es:</strong> una red cuyos pesos ya se entrenaron con un conjunto grande y se publican para que otros los usen. <strong>Ejemplo:</strong> la ResNet-18 de <code>torchvision</code>, entrenada con ImageNet. <strong>Por qué importa aquí:</strong> es el punto de partida de toda la clase.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Congelar capas</span></div>
+      <p><strong>Qué es:</strong> impedir que los pesos de unas capas cambien durante el entrenamiento. <strong>Ejemplo:</strong> en PyTorch, <code>p.requires_grad = False</code> hace que <code>backward()</code> no calcule gradiente para <code>p</code>, así que el optimizador no la mueve. <strong>Por qué importa aquí:</strong> así conservamos lo que la red aprendió y solo entrenamos la capa nueva.</p></div>
+    <figure class="figura"><div id="fig-transferencia"></div><figcaption>Arriba, la ResNet-18 tal como viene: la parte convolucional (azul) termina en 512 números y la capa final da 1000 puntuaciones. Abajo, la misma parte congelada (borde discontinuo) con una capa nueva de 2 salidas (naranja), la única que se entrena.</figcaption></figure>
+    <h3>Un ejemplo diminuto, a mano</h3>
+    <p>Imagina que la red congelada resume cada foto con solo dos números (en realidad son 512): «cuánto pelaje con rayas» y «cuánto hocico alargado». Un gato da $(0.9, 0.1)$ y un perro, $(0.2, 0.8)$. La capa nueva solo tiene que aprender una regla sencilla, por ejemplo: puntuación de perro $= 2 \cdot \text{hocico} - 2 \cdot \text{rayas}$. Para el gato, $2 \cdot 0.1 - 2 \cdot 0.9 = -1.6$ (negativo: gato); para el perro, $2 \cdot 0.8 - 2 \cdot 0.2 = 1.2$ (positivo: perro). Con dos pesos basta. El trabajo difícil, convertir píxeles en «rayas» y «hocico», lo hizo ImageNet.</p>
+  </section>
+
+  <section class="etapa" id="paso-a-paso" data-corto="Paso a paso"><h2>Paso a paso</h2>
+    <h3 id="s31">3.1 Qué aprende una red entrenada con millones de fotos</h3>
+    <p>ImageNet tiene más de catorce millones de imágenes etiquetadas a mano; su competición usa 1000 categorías y 1 281 167 fotos de entrenamiento. Yosinski, Clune, Bengio y Lipson (2014) estudiaron cuánto se puede reutilizar cada capa de una red entrenada así. Observaron que las primeras capas de las redes entrenadas con fotos naturales aprenden filtros parecidos a detectores de bordes orientados (filtros de Gabor) y manchas de color, sea cual sea la tarea: son rasgos <strong>generales</strong>. Las últimas capas, en cambio, son <strong>específicas</strong> de la tarea original. Y comprobaron que empezar con capas transferidas mejora la generalización, incluso después de reajustarlas.</p>
+    <p>La documentación de <code>torchvision</code> resume la ResNet-18 preentrenada (<code>ResNet18_Weights.IMAGENET1K_V1</code>): 11 689 512 parámetros, un archivo de 44.7 MB, y un acierto en ImageNet de 69.758 % en la primera opción y 89.078 % entre las cinco primeras.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿qué capas de una red preentrenada son más fáciles de reutilizar, las primeras o las últimas?</summary><div><p>Las primeras: detectan bordes y colores, útiles para cualquier foto. Las últimas están especializadas en las categorías originales.</p></div></details>
+
+    <h3 id="s32">3.2 Preparar las fotos como espera la red</h3>
+    <p>Una red preentrenada solo funciona bien si le das las imágenes como las vio al entrenar. La documentación de la ResNet-18 indica: escalar el lado corto a 256 píxeles, recortar el centro a 224×224, pasar los valores a $[0, 1]$ y normalizar cada canal con las medias $(0.485, 0.456, 0.406)$ y las desviaciones $(0.229, 0.224, 0.225)$. Es la <a href="../fase0/0-3-2.html">normalización</a> que ya conoces, $(x - \mu)/\sigma$, con los números de ImageNet. Nuestras fotos son de 32×32, así que las <strong>ampliamos</strong> directamente a 224×224 con interpolación bilineal (<code>F.interpolate</code>), que rellena los píxeles nuevos promediando los vecinos. Salen borrosas: la red verá fotos mucho más pobres que las de ImageNet.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: un píxel rojo vale 0.6 en $[0, 1]$. ¿Cuánto vale tras normalizar?</summary><div><p>$(0.6 - 0.485)/0.229 \approx 0.502$.</p></div></details>
+
+    <h3 id="s33">3.3 Primera estrategia: extractor de características</h3>
+    <p>El tutorial oficial de PyTorch describe dos maneras de transferir. La primera es usar la red como <strong>extractor de características congelado</strong>: congelas todas las capas, quitas la última y pones una nueva que es la única que se entrena. Como la red no cambia, puedes pasar cada foto por ella <strong>una sola vez</strong>, guardar sus 512 números y entrenar la capa nueva sobre esos números, que es instantáneo. Es lo que hace el bloque 4.</p>
+    <p>La capa nueva es una <code>nn.Linear(512, 2)</code>: $512 \cdot 2 + 2 = 1026$ parámetros, frente a los once millones y medio de la red. Con 200 fotos, aprender 1026 números es razonable; aprender once millones no lo es.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿cuántos parámetros tiene la capa nueva si clasificas cinco razas de perro?</summary><div><p>$512 \cdot 5 + 5 = 2565$.</p></div></details>
+
+    <h3 id="s34">3.4 Segunda estrategia: ajuste fino</h3>
+    <p>La segunda manera es el <strong>ajuste fino</strong>: partes de los pesos preentrenados y entrenas <em>toda</em> la red con tus fotos, para que también las capas convolucionales se adapten. Los apuntes de CS231n aconsejan usar una tasa de aprendizaje más pequeña para los pesos preentrenados que para la capa nueva: se supone que ya son buenos y no conviene deformarlos deprisa. Por eso es habitual entrenar primero la capa nueva (estrategia 1) y después descongelar todo con una tasa pequeña. El tutorial de PyTorch usa SGD con tasa 0.001 y momento 0.9; nosotros también.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿por qué no empezar el ajuste fino con la capa nueva al azar?</summary><div><p>Porque al principio sus errores serían grandes, y los gradientes grandes que produce viajarían hacia atrás y estropearían los pesos preentrenados antes de que la capa nueva aprendiera algo.</p></div></details>
+
+    <h3 id="s35">3.5 Aumento de datos para imágenes</h3>
+    <p>Con pocas fotos, se pueden fabricar más: una foto de un gato en espejo sigue siendo un gato, y desplazada unos píxeles también. El aumento de datos (que ya tuvo su ficha en <a href="../fase2/2-3-3.html">ia-2.3.3</a>) genera en cada paso versiones distintas de las mismas fotos, para que la red no memorice detalles irrelevantes. <code>torchvision</code> trae transformaciones listas; por ejemplo, <code>RandomHorizontalFlip</code> voltea la imagen con probabilidad 0.5 por defecto. En el bloque 6 lo programamos a mano con <code>flip</code> y <code>roll</code>. Ojo: no todo aumento vale para todo. Voltear de arriba abajo una foto de un perro da un perro boca abajo, raro en fotos reales; voltear un 6 lo convierte en un 9.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿es buena idea voltear horizontalmente fotos de señales de tráfico con flechas?</summary><div><p>No: una flecha a la izquierda pasaría a ser una flecha a la derecha y cambiaría la etiqueta.</p></div></details>
+
+    <h3 id="s36">3.6 ¿Cuántos datos hacen falta?</h3>
+    <p>Los apuntes de CS231n dan una guía según dos preguntas: ¿tienes pocos o muchos datos?, ¿se parecen o no a los de ImageNet?</p>
+    <div class="tabla-scroll"><table class="tabla-datos"><thead><tr><th></th><th>Parecidos a ImageNet</th><th>Muy distintos</th></tr></thead><tbody>
+      <tr><th>Pocos datos</th><td>Clasificador lineal sobre las características (estrategia 1). El ajuste fino probablemente sobreajustaría.</td><td>Clasificador lineal, pero sobre las activaciones de una capa anterior, menos específica.</td></tr>
+      <tr><th>Muchos datos</th><td>Ajuste fino de toda la red.</td><td>Se podría entrenar desde cero, pero partir de los pesos preentrenados suele ayudar: ajuste fino.</td></tr>
+    </tbody></table></div>
+    <p>Gatos y perros están entre las categorías de ImageNet y tenemos 200 fotos: la casilla de arriba a la izquierda. La guía predice que la estrategia 1 será la buena, y en los bloques 7 y 8 lo pondremos a prueba. Los mismos apuntes recuerdan que muy poca gente entrena una red convolucional entera desde cero, porque pocos tienen un conjunto de datos lo bastante grande.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: tienes 50 000 radiografías de tórax. ¿Qué casilla te toca?</summary><div><p>Muchos datos y muy distintos de las fotos de ImageNet: ajuste fino de toda la red partiendo de los pesos preentrenados (o, si hay recursos, desde cero).</p></div></details>
+  </section>
+
+  <section class="etapa" id="python" data-corto="Python"><h2>Hazlo en Python</h2>
+    <p>El código completo está en <a href="../codigo/3-1-4.py" download>3-1-4.py</a>. <strong>La primera ejecución descarga los pesos de la ResNet-18 (44.7 MB)</strong> y los guarda en la caché de PyTorch; las siguientes los leen de ahí. El resto tarda menos de un minuto en CPU.</p>
+    <div class="bloque-py" data-bloque="1" data-titulo="Una ResNet-18 entrenada en ImageNet">
+      <p>Cargamos la red con sus pesos. <code>red.eval()</code> pone la normalización por lotes en modo evaluación, como pide la documentación para predecir. Las categorías vienen en <code>pesos.meta['categories']</code>.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import numpy as np
+import torch
+from torch import nn
+import torch.nn.functional as F
+from torchvision import models
+
+pesos = models.ResNet18_Weights.IMAGENET1K_V1
+red = models.resnet18(weights=pesos)                  # la primera vez descarga los pesos (44.7 MB)
+red.eval()
+print('parámetros:', sum(p.numel() for p in red.parameters()))
+print('última capa:', red.fc)
+categorias = pesos.meta['categories']
+print('categorías:', len(categorias), '· por ejemplo:', categorias[281:286])</code></pre>
+<pre class="salida">parámetros: 11689512
+última capa: Linear(in_features=512, out_features=1000, bias=True)
+categorías: 1000 · por ejemplo: ['tabby', 'tiger cat', 'Persian cat', 'Siamese cat', 'Egyptian cat']</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> 11 689 512 parámetros, los de la documentación. La última capa, <code>fc</code>, recibe 512 números y da 1000 puntuaciones. Entre las 1000 categorías hay cinco tipos de gato (de la 281 a la 285).</p>
+    </div>
+    <div class="bloque-py" data-bloque="2" data-titulo="Cien gatos y cien perros">
+      <p>Elegimos las 100 primeras fotos de gatos y de perros del subconjunto de CIFAR-10 para entrenar, y las 100 de cada clase de su parte de prueba. Las ampliamos a 224×224 y las normalizamos como dice la documentación.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>cifar = np.load('cifar10.npz')
+GATO, PERRO = 3, 5                                    # posiciones en la lista de clases de CIFAR-10
+
+def elegir(x, y, por_clase):
+    idx = np.concatenate([np.where(y == c)[0][:por_clase] for c in (GATO, PERRO)])
+    return x[idx], (y[idx] == PERRO).astype(np.int64)  # 0 = gato, 1 = perro
+
+xg_ent, yg_ent = elegir(cifar['x_entreno'], cifar['y_entreno'], 100)   # forma: (200, 32, 32, 3)
+xg_pru, yg_pru = elegir(cifar['x_prueba'], cifar['y_prueba'], 100)     # forma: (200, 32, 32, 3)
+
+MEDIA = torch.tensor([0.485, 0.456, 0.406]).reshape(1, 3, 1, 1)   # la normalización de ImageNet
+DESV = torch.tensor([0.229, 0.224, 0.225]).reshape(1, 3, 1, 1)
+
+def preparar(x):                                      # uint8 (n, 32, 32, 3) -&gt; (n, 3, 224, 224)
+    t = torch.from_numpy(x).float().permute(0, 3, 1, 2) / 255
+    t = F.interpolate(t, size=224, mode='bilinear', align_corners=False)
+    return (t - MEDIA) / DESV
+
+x_ent, x_pru = preparar(xg_ent), preparar(xg_pru)
+y_ent, y_pru = torch.from_numpy(yg_ent), torch.from_numpy(yg_pru)
+print('entrenamiento:', tuple(x_ent.shape), '· gatos y perros:', np.bincount(yg_ent))
+print('prueba:       ', tuple(x_pru.shape), '· gatos y perros:', np.bincount(yg_pru))</code></pre>
+<pre class="salida">entrenamiento: (200, 3, 224, 224) · gatos y perros: [100 100]
+prueba:        (200, 3, 224, 224) · gatos y perros: [100 100]</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> 200 fotos de entrenamiento y 200 de prueba, 100 de cada clase, ya con la forma que espera la red: (lote, 3, 224, 224).</p>
+    </div>
+    <div class="bloque-py" data-bloque="3" data-titulo="¿Qué ve la red tal como viene?">
+      <p>Antes de tocar nada, preguntamos a la red qué ve en tres gatos y tres perros de prueba. <code>F.softmax</code> convierte las puntuaciones en probabilidades (<a href="../fase1/1-2-3.html">ia-1.2.3</a>).</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>with torch.no_grad():
+    probs = F.softmax(red(x_pru[[0, 1, 2, 100, 101, 102]]), dim=1)   # 3 gatos y 3 perros
+for p, real in zip(probs, ['gato'] * 3 + ['perro'] * 3):
+    k = p.argmax().item()
+    print(f'{real:5s} -&gt; {categorias[k]:22s} ({p[k].item():.2f})')</code></pre>
+<pre class="salida">gato  -&gt; Egyptian cat           (0.17)
+gato  -&gt; patas                  (0.08)
+gato  -&gt; waffle iron            (0.09)
+perro -&gt; Japanese spaniel       (0.92)
+perro -&gt; English foxhound       (0.49)
+perro -&gt; English foxhound       (0.16)</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> acierta la especie en algunos casos (un gato egipcio, dos razas de perro) y en otros dice disparates como «waffle iron» (gofrera) o «patas» (un mono). Las fotos de 32×32 ampliadas son muy borrosas, y la red reparte su probabilidad entre 1000 categorías. Pero reconoce cosas: por dentro tiene rasgos útiles.</p>
+    </div>
+    <div class="bloque-py" data-bloque="4" data-titulo="La red como extractor de características">
+      <p>Cambiamos <code>fc</code> por <code>nn.Identity()</code> (una capa que no hace nada), así que la red devuelve sus 512 números. La congelamos, calculamos los 512 números de cada foto una sola vez y entrenamos una <code>nn.Linear(512, 2)</code> sobre ellos.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>red.fc = nn.Identity()                                # quitamos la última capa: salen 512 números
+for p in red.parameters():
+    p.requires_grad = False                           # congelada: ningún peso de la red se moverá
+print('parámetros entrenables de la red congelada:', sum(p.numel() for p in red.parameters() if p.requires_grad))
+
+def caracteristicas(x):
+    with torch.no_grad():                             # nada se aprende aquí
+        return torch.cat([red(x[i:i + 50]) for i in range(0, len(x), 50)])
+
+c_ent, c_pru = caracteristicas(x_ent), caracteristicas(x_pru)   # forma: (200, 512) cada una
+print('características:', tuple(c_ent.shape), tuple(c_pru.shape))
+
+def entrenar_cabeza(c, y, pasos=300, semilla=0):
+    torch.manual_seed(semilla)
+    cabeza = nn.Linear(512, 2)                        # la única capa que se entrena
+    opt = torch.optim.Adam(cabeza.parameters(), lr=1e-3)
+    for _ in range(pasos):
+        opt.zero_grad()
+        F.cross_entropy(cabeza(c), y).backward()
+        opt.step()
+    return cabeza
+
+cabeza = entrenar_cabeza(c_ent, y_ent)
+print('parámetros de la cabeza:', sum(p.numel() for p in cabeza.parameters()))
+acierto_cabeza = (cabeza(c_pru).argmax(1) == y_pru).float().mean().item()
+print(f'solo la última capa: acierto en prueba {acierto_cabeza:.3f}')</code></pre>
+<pre class="salida">parámetros entrenables de la red congelada: 0
+características: (200, 512) (200, 512)
+parámetros de la cabeza: 1026
+solo la última capa: acierto en prueba 0.885</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la red congelada tiene 0 parámetros entrenables y la cabeza, 1026. Entrenando solo esos 1026 números con 200 fotos, el acierto en las 200 fotos de prueba es <strong>0.885</strong>.</p>
+    </div>
+    <div class="bloque-py" data-bloque="5" data-titulo="¿Cuántas fotos hacen falta?">
+      <p>Repetimos con 5, 10, 25, 50 y 100 fotos por clase. Las características ya están calculadas, así que es inmediato.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>for n in [5, 10, 25, 50, 100]:
+    idx = torch.cat([torch.arange(n), 100 + torch.arange(n)])   # n gatos y n perros
+    c = entrenar_cabeza(c_ent[idx], y_ent[idx])
+    print(f'{n:3d} fotos por clase -&gt; acierto en prueba {(c(c_pru).argmax(1) == y_pru).float().mean().item():.3f}')</code></pre>
+<pre class="salida">  5 fotos por clase -&gt; acierto en prueba 0.690
+ 10 fotos por clase -&gt; acierto en prueba 0.770
+ 25 fotos por clase -&gt; acierto en prueba 0.770
+ 50 fotos por clase -&gt; acierto en prueba 0.785
+100 fotos por clase -&gt; acierto en prueba 0.885</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> con solo 5 fotos de cada clase ya acierta 0.69; con 10, 0.77; con 100, 0.885. La curva no sube siempre (25 da lo mismo que 10): con tan pocas fotos, cuáles te tocan importa mucho. Con 200 fotos de prueba, cada foto vale medio punto.</p>
+    </div>
+    <div class="bloque-py" data-bloque="6" data-titulo="Aumento de datos: la misma foto, varias versiones">
+      <p>Una función que voltea la mitad de las fotos y las desplaza hasta 16 píxeles. Deshacemos la normalización solo para dibujar.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import matplotlib.pyplot as plt
+
+def aumentar(x, g):                                   # x: (n, 3, 224, 224)
+    volteo = torch.rand(len(x), generator=g) &lt; 0.5    # la mitad, en espejo
+    x = torch.where(volteo.reshape(-1, 1, 1, 1), x.flip(3), x)
+    dx, dy = torch.randint(-16, 17, (2,), generator=g).tolist()
+    return torch.roll(x, shifts=(dy, dx), dims=(2, 3))   # y un pequeño desplazamiento
+
+g = torch.Generator().manual_seed(0)
+fig, ejes = plt.subplots(1, 5, figsize=(11, 2.5))
+for i, eje in enumerate(ejes):
+    v = x_ent[:1] if i == 0 else aumentar(x_ent[:1], g)
+    eje.imshow((v[0] * DESV[0] + MEDIA[0]).permute(1, 2, 0).clamp(0, 1))
+    eje.set_title('original' if i == 0 else f'versión {i}', fontsize=9)
+    eje.axis('off')
+plt.show()</code></pre>
+<figure class="salida-fig"><img src="../img/3-1-4-b6-1.png" alt="Gráfica que produce el bloque 6: Aumento de datos: la misma foto, varias versiones" width="1210" height="275" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> el mismo gato, en espejo o desplazado. <code>torch.roll</code> pasa al otro lado lo que sale por un borde; las bibliotecas suelen recortar o rellenar, pero para la idea basta.</p>
+    </div>
+    <div class="bloque-py" data-bloque="7" data-titulo="Ajuste fino de toda la red">
+      <p>Ponemos como <code>fc</code> la cabeza ya entrenada, descongelamos todo y damos 10 pasos de SGD (tasa 0.001, momento 0.9) con lotes de 20 fotos aumentadas.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>red.fc = nn.Linear(512, 2)
+red.fc.load_state_dict(cabeza.state_dict())           # empezamos con la cabeza ya entrenada
+for p in red.parameters():
+    p.requires_grad = True                            # descongelamos todo
+opt = torch.optim.SGD(red.parameters(), lr=1e-3, momentum=0.9)   # tasa pequeña: solo retocar
+g = torch.Generator().manual_seed(0)
+red.train()
+for paso in range(10):                                # una época: 10 lotes de 20 fotos
+    idx = torch.randperm(200, generator=g)[:20]
+    opt.zero_grad()
+    perdida = F.cross_entropy(red(aumentar(x_ent[idx], g)), y_ent[idx])
+    perdida.backward()
+    opt.step()
+    if paso % 3 == 0:
+        print(f'paso {paso + 1:2d} · pérdida del lote {perdida.item():.3f}')
+red.eval()
+with torch.no_grad():
+    pred = torch.cat([red(x_pru[i:i + 50]).argmax(1) for i in range(0, 200, 50)])
+acierto_fino = (pred == y_pru).float().mean().item()
+print(f'tras el ajuste fino: acierto en prueba {acierto_fino:.3f}')</code></pre>
+<pre class="salida">paso  1 · pérdida del lote 0.604
+paso  4 · pérdida del lote 0.285
+paso  7 · pérdida del lote 0.530
+paso 10 · pérdida del lote 0.295
+tras el ajuste fino: acierto en prueba 0.800</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la pérdida de los lotes baja y sube a saltos, y el acierto en prueba <strong>baja</strong> de 0.885 a 0.800. Con 200 fotos y lotes de 20, cada paso mueve once millones y medio de pesos según muy pocos ejemplos, y en modo entrenamiento la normalización por lotes recalcula sus estadísticas con esos lotes pequeños de fotos borrosas. Es lo que anticipaba la guía de 3.6: con pocos datos parecidos a ImageNet, el ajuste fino no compensa. Con miles de fotos y más épocas, sí suele hacerlo.</p>
+    </div>
+    <div class="bloque-py" data-bloque="8" data-titulo="Comparación: una red pequeña entrenada desde cero">
+      <p>Una red convolucional pequeña, como la de <a href="3-1-2.html">ia-3.1.2</a>, entrenada desde pesos al azar con las mismas 200 fotos en su tamaño original de 32×32.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def pequena():
+    return nn.Sequential(
+        nn.Conv2d(3, 16, 3, padding=1), nn.ReLU(), nn.MaxPool2d(2),
+        nn.Conv2d(16, 32, 3, padding=1), nn.ReLU(), nn.MaxPool2d(2),
+        nn.Flatten(), nn.Linear(32 * 8 * 8, 2))
+
+x32_ent = torch.from_numpy(xg_ent).float().permute(0, 3, 1, 2) / 255   # forma: (200, 3, 32, 32)
+x32_pru = torch.from_numpy(xg_pru).float().permute(0, 3, 1, 2) / 255
+torch.manual_seed(0)
+desde_cero = pequena()
+opt = torch.optim.Adam(desde_cero.parameters(), lr=1e-3)
+for epoca in range(60):                               # 60 pasadas por las 200 fotos
+    opt.zero_grad()
+    F.cross_entropy(desde_cero(x32_ent), y_ent).backward()
+    opt.step()
+with torch.no_grad():
+    a_ent = (desde_cero(x32_ent).argmax(1) == y_ent).float().mean().item()
+    a_pru = (desde_cero(x32_pru).argmax(1) == y_pru).float().mean().item()
+print(f'desde cero: acierto en entrenamiento {a_ent:.3f} · en prueba {a_pru:.3f}')
+print(f'transferencia: solo la cabeza {acierto_cabeza:.3f} · ajuste fino {acierto_fino:.3f}')</code></pre>
+<pre class="salida">desde cero: acierto en entrenamiento 0.885 · en prueba 0.585
+transferencia: solo la cabeza 0.885 · ajuste fino 0.800</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> desde cero acierta 0.885 en las fotos de entrenamiento pero solo 0.585 en las de prueba: memoriza en lugar de generalizar. Con transferencia, 0.885 en prueba solo entrenando la cabeza. Es la respuesta al problema inicial.</p>
+    </div>
+    <div class="caja aplicacion"><div class="caja-titulo">Cambia esto y observa</div><ul>
+      <li>En el bloque 7, cambia la tasa a <code>lr=1e-4</code>: el acierto tras el ajuste fino queda en 0.810, todavía por debajo de la cabeza sola.</li>
+      <li>En el bloque 3, mira otras fotos (por ejemplo, índices 10 y 110): verás qué otras categorías de ImageNet confunde.</li>
+      <li>En el bloque 2, cambia <code>GATO, PERRO = 3, 5</code> por <code>0, 1</code> (aviones y coches) y vuelve a ejecutar: mide tú el acierto de la estrategia 1 con otras dos clases.</li>
+    </ul></div>
+  </section>
+
+  <section class="etapa" id="laboratorio" data-corto="Laboratorio"><h2>Laboratorio interactivo</h2>
+    <div class="lab" id="lab-aum">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 1</span><span class="lab-titulo">Aumento de datos en una imagen de 12×12</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-aum-lienzo"></div><div class="lab-panel" id="lab-aum-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> a la izquierda, una «cara de gato» de 12×12 píxeles; a la derecha, la versión aumentada que vería la red.</p><ul>
+        <li>Activa el espejo: la etiqueta sigue siendo «gato», pero casi todos los píxeles han cambiado de sitio.</li>
+        <li>Desplaza 2 o 3 píxeles: para un perceptrón sería otra imagen; para una red convolucional, casi la misma.</li>
+        <li>Pulsa «Voltear de arriba abajo»: ¿seguirías llamándolo un gato normal?</li>
+      </ul></div>
+    </div>
+    <div class="lab" id="lab-estrategia">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 2</span><span class="lab-titulo">¿Qué estrategia me conviene?</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-estrategia-lienzo"></div><div class="lab-panel" id="lab-estrategia-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> el punto rojo es tu problema en la tabla de 3.6; los puntos azules son las cifras medidas en el bloque 5 (acierto frente a fotos por clase).</p><ul>
+        <li>Con 100 fotos por clase y datos parecidos, la recomendación es la estrategia 1: coincide con lo que vimos en el bloque 7.</li>
+        <li>Lleva el parecido al mínimo (por ejemplo, imágenes médicas): la recomendación cambia de capa.</li>
+        <li>Sube a 10 000 fotos por clase: el ajuste fino pasa a ser lo recomendado.</li>
+      </ul></div>
+    </div>
+  </section>
+
+  <section class="etapa" id="ejemplos" data-corto="Ejemplos"><h2>Ejemplos resueltos</h2>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 1 <span class="nombre">Directo: la cabeza nueva</span></span></div>
+      <div class="enunciado"><p>Quieres distinguir 3 tipos de hoja con una ResNet-18 congelada. ¿Qué línea sustituye la última capa y cuántos parámetros se entrenan?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p>La capa anterior da 512 números (<code>red.fc.in_features</code>). La nueva: <code>red.fc = nn.Linear(512, 3)</code>.</p></div>
+        <div class="paso"><p>Parámetros: $512 \cdot 3 + 3 = 1539$. <span class="resultado">1539 parámetros entrenables</span></p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 2 <span class="nombre">Aplicado: cuánto tiempo ahorra extraer una vez</span></span></div>
+      <div class="enunciado"><p>Según su documentación, una pasada de la ResNet-18 cuesta unos 1.81 GFLOPS (miles de millones de operaciones) por imagen. Entrenas la cabeza 300 pasos con las 200 fotos. ¿Cuántas operaciones de la red te ahorras extrayendo las características una sola vez?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Sin guardar.</strong> 300 pasos × 200 fotos = 60 000 pasadas hacia delante: $60\,000 \cdot 1.81 \approx 108\,600$ GFLOP.</p></div>
+        <div class="paso"><p><strong>Guardando.</strong> 200 pasadas: $200 \cdot 1.81 = 362$ GFLOP.</p></div>
+        <div class="paso"><p>Trescientas veces menos. Solo funciona si la red está congelada y sin aumento de datos: si las fotos o los pesos cambian en cada paso, hay que volver a pasarlas. <span class="resultado">unos 108 000 GFLOP ahorrados (300 veces menos)</span></p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 3 <span class="nombre">Al límite: cuando el ajuste fino empeora</span></span></div>
+      <div class="enunciado"><p>En el bloque 7 el ajuste fino bajó el acierto de 0.885 a 0.800. ¿Cuántas fotos de prueba más se fallan? ¿Qué cambiarías?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p>Con 200 fotos: $0.885 \cdot 200 = 177$ aciertos frente a $0.800 \cdot 200 = 160$. Se fallan 17 fotos más.</p></div>
+        <div class="paso"><p>Opciones razonables según las fuentes: quedarse con la estrategia 1 (es lo que recomienda la guía con pocos datos parecidos), usar una tasa menor para la red que para la cabeza, conseguir más fotos, o congelar las primeras capas y ajustar solo las últimas.</p></div>
+        <div class="paso"><p>Lo que no vale es elegir el método mirando el acierto en prueba muchas veces: para decidir hace falta un conjunto de validación aparte (<a href="../fase2/2-3-5.html">ia-2.3.5</a>). <span class="resultado">17 fallos más; con pocos datos, mejor la cabeza sola</span></p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="etapa" id="errores" data-corto="Errores"><h2>Errores frecuentes y cómo depurarlos</h2>
+    <div class="bloque-py" data-bloque="9" data-titulo="El error de la cabeza mal medida">
+      <p>Ponemos una capa nueva que espera 1000 entradas, pensando en las 1000 categorías.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>otra = models.resnet18(weights=None)
+otra.fc = nn.Linear(1000, 2)                          # ¡la capa anterior da 512, no 1000!
+try:
+    otra(torch.zeros(1, 3, 224, 224))
+except RuntimeError as error:
+    print('RuntimeError:', error)
+print('lo que entra en fc:', models.resnet18(weights=None).fc.in_features)</code></pre>
+<pre class="salida">RuntimeError: mat1 and mat2 shapes cannot be multiplied (1x512 and 1000x2)
+lo que entra en fc: 512</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> a <code>fc</code> le llegan 512 números, no 1000. Las 1000 eran sus <em>salidas</em>. <code>red.fc.in_features</code> da el número correcto.</p>
+    </div>
+    <div class="tabla-scroll"><table class="tabla-datos tabla-errores"><thead><tr><th>Síntoma</th><th>Causa probable</th><th>Cómo comprobarlo</th><th>Arreglo</th></tr></thead><tbody>
+      <tr><td><code>mat1 and mat2 shapes cannot be multiplied (1x512 and 1000x2)</code></td><td>La capa nueva no recibe el tamaño que da la anterior</td><td><code>print(red.fc.in_features)</code></td><td><code>nn.Linear(red.fc.in_features, n_clases)</code></td></tr>
+      <tr><td>La red preentrenada acierta mucho menos de lo esperado</td><td>Fotos sin normalizar con las medias y desviaciones de ImageNet, o en otro orden de canales</td><td><code>print(x.mean(dim=(0, 2, 3)))</code>: debería estar cerca de 0</td><td>Usa <code>pesos.transforms()</code> o normaliza como la documentación</td></tr>
+      <tr><td>Predicciones distintas cada vez con la misma foto, o peores que en entrenamiento</td><td>Falta <code>red.eval()</code>: la normalización por lotes usa el lote en lugar de sus estadísticas guardadas</td><td><code>print(red.training)</code></td><td><code>red.eval()</code> antes de predecir</td></tr>
+      <tr><td>El entrenamiento de la «cabeza» es lentísimo</td><td>Se pasan las fotos por la red entera en cada paso, o la red no está congelada</td><td>Cuenta los parámetros con <code>requires_grad</code></td><td>Congela y extrae las características una vez (bloque 4)</td></tr>
+      <tr><td>El ajuste fino empeora el acierto</td><td>Pocos datos, tasa demasiado alta o lotes muy pequeños con normalización por lotes</td><td>Compara con la cabeza sola en un conjunto de validación</td><td>Tasa menor para la red, más datos, o quédate con el extractor</td></tr>
+    </tbody></table></div>
+  </section>
+
+  <section class="etapa" id="ejercicios" data-corto="Ejercicios"><h2>Ejercicios</h2>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 1</span><span class="nivel nivel-1">básico</span></div>
+      <p>¿Cuántos parámetros tiene <code>nn.Linear(512, 10)</code>, la cabeza para las 10 clases de CIFAR-10?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Pesos más sesgos.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="5130" data-tol="0.0001" data-etiqueta="parámetros $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$512 \cdot 10 + 10 = 5130$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 2</span><span class="nivel nivel-1">básico</span></div>
+      <p>Un píxel azul vale 0.2 en $[0, 1]$. Normalízalo con la media 0.406 y la desviación 0.225 del canal azul de ImageNet (tres decimales).</p>
+      <details class="pista"><summary>Pista</summary><div><p>$(x - \mu)/\sigma$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="-0.916" data-tol="0.005" data-etiqueta="valor $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$(0.2 - 0.406)/0.225 = -0.206/0.225 \approx -0.916$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 3</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Una imagen de 32×32 se amplía a 224×224. ¿Cuántas veces más píxeles tiene?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Cada lado se multiplica por $224/32$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="49" data-tol="0.0001" data-etiqueta="veces $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$(224/32)^2 = 7^2 = 49$. Ninguno de esos píxeles nuevos trae información: por eso la red ve fotos borrosas.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 4</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Predice la salida: tras <code>for p in red.parameters(): p.requires_grad = False</code> y después <code>red.fc = nn.Linear(512, 2)</code>, ¿cuánto da <code>sum(p.numel() for p in red.parameters() if p.requires_grad)</code>?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Una capa recién creada tiene <code>requires_grad = True</code> por defecto.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="1026" data-tol="0.0001" data-etiqueta="entrenables $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>Solo la capa nueva es entrenable: $512 \cdot 2 + 2 = 1026$. Así lo hace el tutorial de PyTorch.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 5</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>En el bloque 5, con 5 fotos por clase el acierto fue 0.69 sobre 200 fotos de prueba. ¿Cuántas fotos acertó?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Multiplica.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="138" data-tol="0.0001" data-etiqueta="aciertos $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$0.69 \cdot 200 = 138$, con solo 10 fotos de entrenamiento.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 6</span><span class="nivel nivel-3">avanzado</span></div>
+      <p>La red desde cero del bloque 8 tiene <code>Conv2d(3, 16, 3)</code>, <code>Conv2d(16, 32, 3)</code> y <code>Linear(2048, 2)</code>. ¿Cuántos parámetros tiene? Compáralo con las 200 fotos.</p>
+      <details class="pista"><summary>Pista</summary><div><p>$C'(Ck^2 + 1)$ para cada convolución.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="9186" data-tol="0.0001" data-etiqueta="parámetros $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$16 \cdot (27 + 1) + 32 \cdot (144 + 1) + (2048 \cdot 2 + 2) = 448 + 4640 + 4098 = 9186$. Son más de 45 parámetros por foto de entrenamiento: con tan pocas fotos, la red puede memorizarlas, y eso es lo que pasa en el bloque 8.</p></div></details>
+    </div>
+  </section>
+
+  <section class="etapa" id="evaluacion" data-corto="Cuestionario"><h2>Cuestionario</h2>
+    <p>Con un 70 % la clase queda aprobada.</p>
+    <div class="quiz" data-quiz="ia-3.1.4"></div>
+  </section>
+
+  <section id="resumen"><h2>Resumen y siguiente paso</h2>
+    <ul>
+      <li>Una red entrenada en ImageNet aprende rasgos generales en sus primeras capas y específicos en las últimas.</li>
+      <li>Extractor: congelas la red, cambias la última capa y entrenas solo esa; con las características guardadas es instantáneo.</li>
+      <li>Ajuste fino: descongelas todo y entrenas con una tasa pequeña, después de entrenar la cabeza.</li>
+      <li>Las fotos deben prepararse como las vio la red: tamaño, escala y normalización de ImageNet.</li>
+      <li>Con pocos datos parecidos, el extractor gana; con muchos datos, el ajuste fino.</li>
+    </ul>
+    <div class="caja definicion"><div class="caja-titulo">Chuleta</div>
+      <p><code>pesos = models.ResNet18_Weights.IMAGENET1K_V1</code> · <code>red = models.resnet18(weights=pesos)</code> · <code>red.eval()</code> · <code>for p in red.parameters(): p.requires_grad = False</code> · <code>red.fc = nn.Linear(red.fc.in_features, n)</code> · normalizar con medias $(0.485, 0.456, 0.406)$ y desviaciones $(0.229, 0.224, 0.225)$</p></div>
+    <p><strong>Volvemos al problema inicial:</strong> con cien fotos de gatos y cien de perros, una ResNet-18 congelada más una capa de 1026 parámetros acierta 0.885 en fotos nuevas; una red pequeña entrenada desde cero con las mismas fotos, 0.585.</p>
+    <p><strong>Qué viene después:</strong> hasta ahora la red dice <em>qué</em> hay en la foto. En <a href="3-1-5.html">ia-3.1.5</a> usarás redes preentrenadas que dicen también <em>dónde</em>: cajas alrededor de cada objeto y máscaras píxel a píxel.</p>
+  </section>
+
+  <section id="fuentes"><h2>Fuentes</h2>
+    <ul class="referencias">
+      <li><a href="https://docs.pytorch.org/vision/stable/models/generated/torchvision.models.resnet18.html" target="_blank" rel="noopener">torchvision: resnet18</a> — pesos <code>IMAGENET1K_V1</code>, 11 689 512 parámetros, 44.7 MB, 1.81 GFLOPS, acierto 69.758 / 89.078 y preprocesado (256, 224, medias y desviaciones).</li>
+      <li><a href="https://docs.pytorch.org/vision/stable/models.html" target="_blank" rel="noopener">torchvision: Models and pre-trained weights</a> — la descarga a la caché, <code>weights.meta["categories"]</code>, <code>weights.transforms()</code> y la necesidad de <code>model.eval()</code>.</li>
+      <li><a href="https://docs.pytorch.org/tutorials/beginner/transfer_learning_tutorial.html" target="_blank" rel="noopener">Tutorial de PyTorch: Transfer Learning for Computer Vision</a> — las dos estrategias, congelar con <code>requires_grad = False</code>, sustituir <code>fc</code> y SGD con tasa 0.001 y momento 0.9.</li>
+      <li><a href="https://cs231n.github.io/transfer-learning/" target="_blank" rel="noopener">CS231n: Transfer Learning</a> — guía según tamaño y parecido de los datos, tasa menor para los pesos preentrenados y que pocos entrenan desde cero.</li>
+      <li><a href="https://arxiv.org/abs/1411.1792" target="_blank" rel="noopener">Yosinski, Clune, Bengio y Lipson (2014), How transferable are features in deep neural networks?</a> — primeras capas generales (filtros tipo Gabor y manchas de color), últimas específicas, y mejora al transferir.</li>
+      <li><a href="https://es.wikipedia.org/wiki/Aprendizaje_por_transferencia" target="_blank" rel="noopener">Wikipedia: Aprendizaje por transferencia</a> — definición y ejemplo de coches y camiones.</li>
+      <li><a href="https://en.wikipedia.org/wiki/ImageNet" target="_blank" rel="noopener">Wikipedia: ImageNet (en inglés)</a> — tamaño del conjunto y de su competición.</li>
+      <li><a href="https://docs.pytorch.org/vision/stable/generated/torchvision.transforms.v2.RandomHorizontalFlip.html" target="_blank" rel="noopener">torchvision: RandomHorizontalFlip</a> — volteo horizontal con probabilidad 0.5 por defecto.</li>
+      <li><a href="https://cave.cs.toronto.edu/kriz/cifar.html" target="_blank" rel="noopener">The CIFAR-10 dataset</a> — origen de las fotos de gatos y perros (Krizhevsky, Nair y Hinton); el curso usa un subconjunto.</li>
+    </ul>
+  </section>
+</article>
+</main>
+<script>
+Curso.alCargar(function () {
+  'use strict';
+
+  (function () { // figura de la sección 2
+    const p = new Viz.Plot2D('#fig-transferencia', { xmin: 0, xmax: 12, ymin: 0, ymax: 5, height: 230, axes: false, grid: false });
+    p.draw = function (q) {
+      [[3.6, false], [1.2, true]].forEach(function (f) {
+        const y = f[0];
+        q.text('foto', 0.6, y + 0.3, { size: 11, align: 'center' });
+        q.arrow(1.1, y + 0.4, 1.6, y + 0.4, { color: 'gris', width: 1.5 });
+        q.rect(1.7, y - 0.1, 5.2, 1, { color: 'azul', fill: 'azul', fillAlpha: f[1] ? 0.08 : 0.2, width: 1.5, dash: f[1] ? [4, 3] : null });
+        q.text(f[1] ? 'ResNet-18 congelada' : 'ResNet-18 (convoluciones y bloques residuales)', 4.3, y + 0.3, { size: 11, align: 'center' });
+        q.arrow(7, y + 0.4, 7.7, y + 0.4, { color: 'gris', width: 1.5 });
+        q.text('512', 7.35, y + 0.65, { size: 10, align: 'center', color: 'gris' });
+        const col = f[1] ? 'naranja' : 'gris';
+        q.rect(7.8, y - 0.1, 2.2, 1, { color: col, fill: col, fillAlpha: 0.2, width: 1.5 });
+        q.text(f[1] ? 'Linear(512, 2)' : 'fc: Linear(512, 1000)', 8.9, y + 0.3, { size: 10, align: 'center' });
+        q.arrow(10.1, y + 0.4, 10.6, y + 0.4, { color: 'gris', width: 1.5 });
+        q.text(f[1] ? 'gato / perro' : '1000 categorías', 11.3, y + 0.3, { size: 10, align: 'center' });
+      });
+    };
+  })();
+
+  (function () { // Lab 1
+    const B = [
+      '............', '.X........X.', '.XX......XX.', '.XXXXXXXXXX.', '.XXXXXXXXXX.', '.XX.XXXX.XX.',
+      '.XXXXXXXXXX.', '.XXXXX.XXXX.', '..XXXXXXXX..', '...XX..XX...', '....XXXX....', '............'];
+    const base = B.map(function (f) { return f.split('').map(function (c) { return c === 'X' ? 1 : 0; }); });
+    base[7][6] = 0; base[7][5] = 1;   // una nariz descentrada para que el espejo se note
+    let espejo = false, vertical = false, dx = 0, dy = 0, brillo = 1;
+    const p = new Viz.Plot2D('#lab-aum-lienzo', { xmin: -0.5, xmax: 26, ymin: -1.2, ymax: 12.5, height: 280, equal: true, axes: false, grid: false });
+    const panel = Viz.panel('#lab-aum-panel');
+    panel.checkbox({ label: 'Espejo (izquierda-derecha)', value: false, onChange: function (v) { espejo = v; pintar(); } });
+    panel.slider({ label: 'Desplazamiento horizontal', min: -3, max: 3, step: 1, value: 0, onInput: function (v) { dx = v; pintar(); } });
+    panel.slider({ label: 'Desplazamiento vertical', min: -3, max: 3, step: 1, value: 0, onInput: function (v) { dy = v; pintar(); } });
+    panel.slider({ label: 'Brillo', min: 0.3, max: 1, step: 0.05, value: 1, onInput: function (v) { brillo = v; pintar(); } });
+    panel.buttons([{ label: 'Voltear de arriba abajo', onClick: function () { vertical = !vertical; pintar(); } }]);
+    const lec = panel.readouts([['e', 'Etiqueta'], ['d', 'Píxeles que cambian'], ['n', 'Aviso']]);
+    let aum = [];
+    function pintar() {
+      aum = [];
+      let dif = 0;
+      for (let i = 0; i < 12; i++) { aum.push([]); for (let j = 0; j < 12; j++) {
+        let si = i - dy, sj = j - dx;
+        if (espejo) sj = 11 - sj;
+        if (vertical) si = 11 - si;
+        const v = (si >= 0 && si < 12 && sj >= 0 && sj < 12) ? base[si][sj] * brillo : 0;
+        aum[i].push(v);
+        if (Math.abs(v - base[i][j]) > 1e-9) dif++;
+      } }
+      lec.set('e', 'gato');
+      lec.set('d', dif + ' de 144');
+      lec.set('n', vertical ? 'un gato boca abajo: aumento dudoso' : '—');
+      p.redraw();
+    }
+    function dibujar(q, M, x0) {
+      for (let i = 0; i < 12; i++) for (let j = 0; j < 12; j++)
+        q.rect(x0 + j, 11 - i, 1, 1, { color: 'tenue', fill: 'texto', fillAlpha: M[i][j] * 0.75, width: 0.5 });
+    }
+    p.draw = function (q) {
+      dibujar(q, base, 0); dibujar(q, aum, 13.5);
+      q.text('original', 6, -0.8, { size: 11, align: 'center' });
+      q.text('aumentada', 19.5, -0.8, { size: 11, align: 'center' });
+    };
+    pintar();
+  })();
+
+  (function () { // Lab 2
+    const MEDIDO = [[5, 0.69], [10, 0.77], [25, 0.77], [50, 0.785], [100, 0.885]];   // bloque 5
+    let n = 100, parecido = 0.8;
+    const p = new Viz.Plot2D('#lab-estrategia-lienzo', { xmin: 0, xmax: 4.2, ymin: 0, ymax: 1.05, height: 290, xlabel: 'log₁₀ de fotos por clase', ylabel: 'parecido / acierto' });
+    const panel = Viz.panel('#lab-estrategia-panel');
+    panel.slider({ label: 'Fotos por clase', min: 0.7, max: 4, step: 0.05, value: 2, fmt: function (v) { return String(Math.round(Math.pow(10, v))); }, onInput: function (v) { n = Math.round(Math.pow(10, v)); pintar(); } });
+    panel.slider({ label: 'Parecido con ImageNet (0 a 1)', min: 0, max: 1, step: 0.05, value: parecido, onInput: function (v) { parecido = v; pintar(); } });
+    const lec = panel.readouts([['c', 'Casilla'], ['r', 'Recomendación (CS231n)']]);
+    function pintar() {
+      const muchos = n >= 1000, similar = parecido >= 0.5;
+      lec.set('c', (muchos ? 'muchos datos' : 'pocos datos') + ' · ' + (similar ? 'parecidos' : 'muy distintos'));
+      lec.set('r', !muchos && similar ? 'extractor: clasificador lineal sobre las características' :
+        !muchos ? 'clasificador lineal sobre una capa anterior' :
+        similar ? 'ajuste fino de toda la red' : 'ajuste fino partiendo de los pesos (o desde cero)');
+      p.redraw();
+    }
+    p.draw = function (q) {
+      q.vline(3, { color: 'tenue', dash: [4, 4] });
+      q.hline(0.5, { color: 'tenue', dash: [4, 4] });
+      q.text('pocos datos', 1.5, 1.0, { size: 10, align: 'center', color: 'gris' });
+      q.text('muchos datos', 3.6, 1.0, { size: 10, align: 'center', color: 'gris' });
+      q.path(MEDIDO.map(function (m) { return [Math.log10(m[0]), m[1]]; }), { color: 'azul', width: 1.5 });
+      MEDIDO.forEach(function (m) { q.point(Math.log10(m[0]), m[1], { r: 4, color: 'azul' }); });
+      q.point(Math.log10(n), parecido, { r: 8, color: 'rojo' });
+    };
+    pintar();
+  })();
+});
+</script>
+</body>
+</html>

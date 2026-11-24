@@ -1,0 +1,652 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ia-2.2.3 Construye tu propio motor de derivación automática · Redes neuronales e IA</title>
+<link rel="stylesheet" href="../../assets/css/curso.css">
+<script src="../../assets/js/cursos/ia-data.js"></script>
+<script src="../../assets/js/core.js"></script>
+<script src="../../assets/js/num.js"></script>
+<script src="../../assets/js/viz.js"></script>
+<script src="../../assets/js/quiz.js"></script>
+<script src="../../assets/quiz/ia/2-2-3.js"></script>
+</head>
+<body data-id="ia-2.2.3" data-root="../..">
+<main class="contenido">
+<article class="ancho leccion">
+  <header class="leccion-cabecera">
+    <h1>Construye tu propio motor de derivación automática</h1>
+    <p class="subtitulo">En una frase: un pequeño programa que, mientras calculas, va apuntando cada operación, y después recorre esas anotaciones hacia atrás para darte todas las derivadas: lo que hace PyTorch por dentro, en un centenar de líneas.</p>
+    <div class="chips"><span class="chip">⏱ 3–4 h</span><span class="chip">Nivel: medio</span><span class="chip">Necesitas: <a href="2-2-1.html">ia-2.2.1</a> (grafo de cálculo), <a href="2-2-2.html">ia-2.2.2</a> (retropropagación), <a href="../fase0/0-1-2.html">ia-0.1.2</a> (funciones y clases en Python)</span></div>
+  </header>
+  <section class="objetivos"><h2>Al terminar sabrás</h2><ul>
+    <li>Programar un objeto <code>Valor</code> que guarda un número, de qué operación salió y cómo repartir su gradiente.</li>
+    <li>Hacer que <code>+</code>, <code>*</code> y <code>**</code> funcionen con tus objetos sobrecargando operadores de Python.</li>
+    <li>Explicar por qué hay que recorrer el grafo en orden topológico inverso y programar ese orden.</li>
+    <li>Construir neuronas, capas y redes sobre esa pieza y entrenar una red que separa dos lunas.</li>
+    <li>Comprobar que tus gradientes coinciden con los de PyTorch.</li>
+  </ul></section>
+
+  <section class="etapa" id="para-que" data-corto="¿Para qué?"><h2>¿Para qué sirve?</h2>
+    <p>En <a href="2-2-2.html">ia-2.2.2</a> escribiste a mano cada derivada de una red 2-2-1. Funcionó, pero si añades una capa, cambias la sigmoide por otra activación o usas otra pérdida, tienes que volver a deducirlo todo. Las bibliotecas profesionales no funcionan así: tú escribes solo la pasada hacia delante y ellas obtienen las derivadas solas. Esa capacidad se llama <strong>derivación automática</strong> (la diferenciación automática de <a href="2-2-1.html">ia-2.2.1</a>).</p>
+    <p>El problema de esta clase: <strong>tienes 60 puntos en el plano, de dos clases, con forma de dos lunas entrelazadas. Ninguna recta las separa. Quieres entrenar una red con dos capas ocultas sin escribir ni una sola derivada a mano.</strong> Al final lo conseguirás con un motor propio, inspirado en el proyecto educativo <em>micrograd</em>, y comprobarás que da los mismos gradientes que PyTorch.</p>
+  </section>
+
+  <section class="etapa" id="idea" data-corto="La idea"><h2>La idea, sin fórmulas</h2>
+    <p>Piensa en un contable que anota cada movimiento en un libro: «el valor 4 salió de sumar −6 y 10», «el valor −6 salió de multiplicar 2 por −3». Al terminar, el libro contiene el grafo de cálculo completo. Para derivar, basta con leer el libro <em>de atrás hacia delante</em> y aplicar, en cada anotación, la regla local que ya conoces: la suma reparte el gradiente, el producto lo cruza.</p>
+    <p>Nuestro motor hará exactamente eso. Cada número será un objeto que recuerda de dónde viene; cada operación creará un objeto nuevo y apuntará cómo devolver el gradiente a sus entradas. Una sola orden, <code>retro()</code>, leerá el libro al revés.</p>
+
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Clase y objeto (repaso)</span></div>
+      <p><strong>Qué es:</strong> una <em>clase</em> de Python es un molde que define qué datos guarda un objeto (sus <em>atributos</em>) y qué sabe hacer (sus <em>métodos</em>); cada objeto creado con el molde es una <em>instancia</em>. <strong>Ejemplo:</strong> <code>a = Valor(2.0)</code> crea un objeto con <code>a.dato == 2.0</code> y <code>a.grad == 0.0</code>. El método especial <code>__init__</code> se ejecuta al crearlo y <code>self</code> es el propio objeto. <strong>Por qué importa aquí:</strong> el motor entero es una clase, <code>Valor</code>.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Sobrecarga de operadores</span></div>
+      <p><strong>Qué es:</strong> enseñar a Python qué hacer con <code>+</code>, <code>*</code> o <code>**</code> cuando los operandos son tus objetos. Para evaluar <code>x + y</code>, Python llama al método <code>x.__add__(y)</code>; para <code>x * y</code>, a <code>__mul__</code>. <strong>Ejemplo:</strong> si <code>Valor</code> define <code>__add__</code>, entonces <code>Valor(2) + Valor(3)</code> devuelve un <code>Valor(5)</code>. <strong>Por qué importa aquí:</strong> así podemos escribir <code>(a * b + c) ** 2</code> con naturalidad y que el grafo se construya solo.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Clausura (función que recuerda)</span></div>
+      <p><strong>Qué es:</strong> una función definida dentro de otra, que recuerda las variables de la función exterior aunque esta haya terminado. <strong>Ejemplo:</strong> dentro de la suma definimos <code>_atras()</code>, que usa <code>self</code>, <code>otro</code> y <code>sal</code>; la guardamos en <code>sal._atras</code> y la llamamos más tarde, durante la pasada hacia atrás. <strong>Por qué importa aquí:</strong> cada nodo guarda así «su» regla local, lista para usar.</p></div>
+
+    <figure class="figura"><div id="fig-orden"></div><figcaption>El grafo de $(a\cdot b + c)^2$ con el número de orden topológico de cada nodo. La pasada hacia atrás los visita del 6 al 1.</figcaption></figure>
+
+    <p><strong>Un ejemplo diminuto hecho a mano.</strong> Escribimos <code>d = a * b + c</code> con $a = 2$, $b = -3$, $c = 10$. Python hace primero <code>a * b</code>: el motor crea un nodo con dato $-6$, apunta «salí de $a$ y $b$ por un producto». Después suma $c$: crea un nodo con dato $4$, apunta «salí de $-6$ y $c$ por una suma». Al pedir <code>d.retro()</code>, el motor pone <code>d.grad = 1</code>; el nodo suma pasa 1 a sus dos entradas; el nodo producto pasa $1 \cdot b = -3$ a $a$ y $1 \cdot a = 2$ a $b$. Resultado: $\partial d/\partial a = -3$, $\partial d/\partial b = 2$, $\partial d/\partial c = 1$, sin que nadie haya escrito la derivada de $d$.</p>
+  </section>
+
+  <section class="etapa" id="paso-a-paso" data-corto="Paso a paso"><h2>Paso a paso</h2>
+    <h3 id="s31">3.1 Un número que recuerda de dónde viene</h3>
+    <p><strong>La pregunta:</strong> ¿qué tiene que guardar cada nodo? Cuatro cosas: su número (<code>dato</code>), el gradiente de la salida respecto a él (<code>grad</code>, que empieza en 0), los valores de los que salió (<code>_hijos</code>) y una función <code>_atras</code> que reparte su gradiente entre esos hijos. Las hojas (entradas y pesos) no tienen hijos y su <code>_atras</code> no hace nada.</p>
+    <p><strong>Cálculo a mano.</strong> Para <code>p = a * b</code> con $a = 2$, $b = -3$: <code>p.dato = -6</code>, <code>p.grad = 0</code>, <code>p._hijos = (a, b)</code>, <code>p._op = '*'</code>.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿qué hijos tiene la hoja <code>c = Valor(10.0)</code>?</summary><div><p>Ninguno: es una entrada, no sale de ninguna operación. <code>len(c._hijos) == 0</code>.</p></div></details>
+
+    <h3 id="s32">3.2 Cada operación sabe repartir su gradiente</h3>
+    <p><strong>La pregunta:</strong> ¿cómo escribe cada operación su regla local? Con las reglas de <a href="2-2-1.html">ia-2.2.1</a>, en forma de código. Para la salida <code>sal</code> de una suma, la función guardada hace <code>self.grad += sal.grad</code> y <code>otro.grad += sal.grad</code>. Para un producto, <code>self.grad += otro.dato * sal.grad</code> y al revés. Para la potencia $x^n$, <code>self.grad += n * x**(n-1) * sal.grad</code>. Para la tangente hiperbólica $t = \tanh(x)$, cuya derivada es $1 - t^2$ (<a href="2-1-3.html">ia-2.1.3</a>), <code>self.grad += (1 - t**2) * sal.grad</code>.</p>
+    <p>Fíjate en el <code>+=</code>: si un valor se usa en dos sitios, cada uso suma su parte. Es la regla de los usos de <a href="2-2-1.html">ia-2.2.1</a>, gratis.</p>
+    <p>Con suma, producto y potencia se construye todo lo demás: la resta $a - b$ es $a + (-1)\cdot b$ y la división $a/b$ es $a \cdot b^{-1}$. Y para que funcione <code>2 * a</code> (un número de Python delante), se define <code>__rmul__</code>: Python lo llama cuando el operando de la izquierda no sabe hacer la operación con un <code>Valor</code>.</p>
+    <p><strong>Cálculo a mano.</strong> Si a la salida de <code>p = a * b</code> le llega <code>p.grad = 8</code>, su <code>_atras</code> suma $-3 \cdot 8 = -24$ a <code>a.grad</code> y $2 \cdot 8 = 16$ a <code>b.grad</code>.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿qué gradiente recibe <code>a</code> en <code>a ** 3</code> con $a = 2$, si a la salida le llega 1?</summary><div><p>$3 \cdot 2^2 \cdot 1 = 12$.</p></div></details>
+
+    <h3 id="s33">3.3 El orden correcto: orden topológico</h3>
+    <p><strong>La pregunta:</strong> ¿en qué orden se llaman las funciones <code>_atras</code>? Un nodo solo puede repartir su gradiente cuando ya lo tiene <em>completo</em>, es decir, cuando ya han terminado todos los nodos que lo usan. Si el nodo suma de $(a\cdot b + c)^2$ repartiera antes de que el cuadrado le hubiera pasado su gradiente, repartiría un 0.</p>
+    <p>La solución es ordenar los nodos de forma que cada uno aparezca <em>después</em> de todos aquellos de los que depende, y recorrer esa lista al revés. Esa ordenación tiene nombre.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Ordenamiento topológico</span></div>
+      <div class="ff-formula">$$\text{orden } v_1, v_2, \dots, v_n \ \text{ tal que, si hay una flecha } u \to v,\ \text{ entonces } u \text{ va antes que } v$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>Una forma de poner en fila los nodos de un grafo dirigido sin ciclos para que cada flecha vaya siempre de un nodo anterior a uno posterior. En nuestro grafo: cada valor aparece después de los valores de los que salió.</dd>
+        <dt>Cada símbolo</dt><dd>$v_1, \dots, v_n$ son los $n$ nodos ya ordenados. $u \to v$ es una flecha: el valor $u$ entra en la operación que produce $v$. «Sin ciclos» significa que siguiendo flechas nunca vuelves al punto de partida (un cálculo nunca usa su propio resultado).</dd>
+        <dt>Cómo trabaja</dt><dd>Para $(a\cdot b + c)^2$, una ordenación válida es $a, b, p, c, d, f$: el producto $p$ va después de $a$ y $b$; la suma $d$, después de $p$ y $c$; el cuadrado $f$, al final. También vale $c, a, b, p, d, f$: el orden no es único. Lo que no vale es poner $d$ antes que $p$. Recorrida al revés, $f, d, c, p, b, a$, cada nodo se visita cuando ya tiene su gradiente completo. Si el grafo tuviera un ciclo, no existiría ningún orden válido.</dd>
+        <dt>En Python</dt><dd>Búsqueda en profundidad: <code>def visitar(v): if v no visto: marcar; for h in v._hijos: visitar(h); orden.append(v)</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para que <code>retro()</code> llame a las funciones <code>_atras</code> en un orden en el que nadie reparte un gradiente incompleto.</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Ordenamiento_topológico" target="_blank" rel="noopener">Ordenamiento topológico en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <p>El algoritmo es una búsqueda en profundidad: para colocar un nodo, primero colocas (recursivamente) todos sus hijos, y después el propio nodo. Un conjunto <code>visto</code> evita colocar dos veces un valor que se usa en dos sitios.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: en $g = (a\cdot b + a)^2$, ¿es válido el orden $a, b, p, q, g$?</summary><div><p>Sí: $p$ va después de $a$ y $b$; $q = p + a$ va después de $p$ y de $a$; $g$ al final. La $a$ aparece una sola vez aunque se use dos veces.</p></div></details>
+
+    <h3 id="s34">3.4 Neuronas, capas y redes sobre <code>Valor</code></h3>
+    <p><strong>La pregunta:</strong> ¿cómo se construye una red con estas piezas? Igual que en <a href="2-1-4.html">ia-2.1.4</a>, pero cada número es un <code>Valor</code>:</p>
+    <ul>
+      <li>Una <strong>neurona</strong> guarda una lista de pesos y un sesgo, y al llamarla con una entrada calcula $\tanh(w_1x_1 + w_2x_2 + \dots + b)$.</li>
+      <li>Una <strong>capa</strong> es una lista de neuronas que reciben la misma entrada.</li>
+      <li>Una <strong>red</strong> es una lista de capas: la salida de una es la entrada de la siguiente.</li>
+    </ul>
+    <p>Cada pieza tiene un método <code>parametros()</code> que devuelve todos sus pesos y sesgos en una lista, para poder actualizarlos. Usamos $\tanh$ porque su salida va de $-1$ a $1$ y así podemos codificar las dos clases como $-1$ y $+1$.</p>
+    <p><strong>Cálculo a mano.</strong> Una red <code>[2, 8, 8, 1]</code> tiene $8\cdot(2+1) = 24$ números en la primera capa, $8\cdot(8+1) = 72$ en la segunda y $1\cdot(8+1) = 9$ en la de salida: $105$ en total.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿cuántos parámetros tiene una red <code>[2, 4, 1]</code>?</summary><div><p>$4\cdot 3 + 1\cdot 5 = 17$.</p></div></details>
+
+    <h3 id="s35">3.5 El bucle de entrenamiento</h3>
+    <p><strong>La pregunta:</strong> ¿cómo se entrena con el motor? Con los cuatro pasos de <a href="2-2-2.html">ia-2.2.2</a>, más uno nuevo: <strong>poner los gradientes a cero</strong> antes de cada pasada hacia atrás. Como <code>_atras</code> suma con <code>+=</code>, si no los borras se acumularían los gradientes de todos los pasos anteriores. PyTorch hace lo mismo: su documentación avisa de que los gradientes se acumulan y de que puede hacer falta ponerlos a cero.</p>
+    <p>La pérdida es el error cuadrático medio entre la salida y la clase ($\pm 1$), y el acierto cuenta como correcto un punto si la salida tiene el mismo signo que su clase.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: si un peso tiene <code>grad = 0.3</code> de un paso anterior y en el nuevo paso le llegan $-0.1$, ¿qué gradiente usaría si no borras?</summary><div><p>$0.3 + (-0.1) = 0.2$, en lugar del correcto $-0.1$: incluso con el signo cambiado.</p></div></details>
+  </section>
+
+  <section class="etapa" id="python" data-corto="Python"><h2>Hazlo en Python</h2>
+    <p>El código completo de la clase está en <a href="../codigo/2-2-3.py" download>2-2-3.py</a>. El diseño sigue el de <a href="https://github.com/karpathy/micrograd" target="_blank" rel="noopener">micrograd</a>, un motor educativo de derivación automática en modo inverso sobre valores escalares, publicado con licencia MIT; nombres, comentarios y algunos detalles son nuestros. Para que cada bloque añada una pieza, los métodos se definen como funciones y se asignan a la clase después (<code>Valor.__add__ = _suma</code>); en un programa normal irían dentro de la clase.</p>
+    <div class="bloque-py" data-bloque="1" data-titulo="La pieza: un Valor que recuerda de dónde viene">
+      <p>La clase con sus cuatro atributos y <code>__repr__</code>, el método que decide cómo se imprime un objeto.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>class Valor:
+    def __init__(self, dato, hijos=(), op=''):
+        self.dato = dato                 # el número
+        self.grad = 0.0                  # d(salida)/d(este valor); empieza en 0
+        self._hijos = tuple(hijos)       # los valores de los que salió
+        self._op = op                    # la operación que lo creó
+        self._atras = lambda: None       # cómo repartir su gradiente (lo define cada operación)
+
+    def __repr__(self):
+        return f'Valor(dato={self.dato:.4f}, grad={self.grad:.4f})'
+
+a = Valor(2.0)
+print(a, a._op == '', len(a._hijos))</code></pre>
+<pre class="salida">Valor(dato=2.0000, grad=0.0000) True 0</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> una hoja con dato 2, gradiente 0, sin operación y sin hijos.</p>
+    </div>
+    <div class="bloque-py" data-bloque="2" data-titulo="Suma y producto que construyen el grafo">
+      <p>Cada operación crea el <code>Valor</code> de salida, apunta sus hijos y guarda su regla local en <code>_atras</code>. Si el otro operando es un número normal, primero lo envuelve en un <code>Valor</code>.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def _suma(self, otro):
+    otro = otro if isinstance(otro, Valor) else Valor(otro)
+    sal = Valor(self.dato + otro.dato, (self, otro), '+')
+    def _atras():
+        self.grad += 1.0 * sal.grad      # la suma copia el gradiente a sus dos entradas
+        otro.grad += 1.0 * sal.grad
+    sal._atras = _atras
+    return sal
+
+def _producto(self, otro):
+    otro = otro if isinstance(otro, Valor) else Valor(otro)
+    sal = Valor(self.dato * otro.dato, (self, otro), '*')
+    def _atras():
+        self.grad += otro.dato * sal.grad   # el producto multiplica por la otra entrada
+        otro.grad += self.dato * sal.grad
+    sal._atras = _atras
+    return sal
+
+Valor.__add__ = _suma
+Valor.__mul__ = _producto
+b, c = Valor(-3.0), Valor(10.0)
+d = a * b + c                        # Python llama a __mul__ y después a __add__
+print(d, d._op, sorted(h.dato for h in d._hijos))</code></pre>
+<pre class="salida">Valor(dato=4.0000, grad=0.0000) + [-6.0, 10.0]</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> <code>d</code> vale 4, salió de una suma, y sus hijos son el nodo producto ($-6$) y la hoja $c$ ($10$). El grafo se ha construido solo, al escribir la expresión.</p>
+    </div>
+    <div class="bloque-py" data-bloque="3" data-titulo="Potencia, el resto de operaciones y tanh">
+      <p>Añadimos la potencia y la tangente hiperbólica, y construimos la resta, la división y las versiones «reflejadas» (<code>__radd__</code>, <code>__rmul__</code>, <code>__rsub__</code>) a partir de suma, producto y potencia. <code>lambda</code> crea una función de una línea.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import math
+
+def _potencia(self, n):              # n es un número normal, no un Valor
+    sal = Valor(self.dato ** n, (self,), f'**{n}')
+    def _atras():
+        self.grad += n * self.dato ** (n - 1) * sal.grad
+    sal._atras = _atras
+    return sal
+
+def _tanh(self):
+    t = math.tanh(self.dato)
+    sal = Valor(t, (self,), 'tanh')
+    def _atras():
+        self.grad += (1 - t ** 2) * sal.grad
+    sal._atras = _atras
+    return sal
+
+Valor.__pow__ = _potencia
+Valor.tanh = _tanh
+Valor.__neg__ = lambda self: self * -1
+Valor.__sub__ = lambda self, otro: self + (-otro)
+Valor.__radd__ = lambda self, otro: self + otro      # para 2 + Valor
+Valor.__rmul__ = lambda self, otro: self * otro      # para 2 * Valor
+Valor.__rsub__ = lambda self, otro: otro + (-self)   # para 2 - Valor
+Valor.__truediv__ = lambda self, otro: self * otro ** -1
+print(2 * a + 1, (a ** 2).dato, (1 - a).dato, round(Valor(0.5).tanh().dato, 4))</code></pre>
+<pre class="salida">Valor(dato=5.0000, grad=0.0000) 4.0 -1.0 0.4621</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> <code>2 * a + 1</code> da 5 (gracias a <code>__rmul__</code>), $a^2 = 4$, $1 - a = -1$ (gracias a <code>__rsub__</code>) y $\tanh(0.5) \approx 0.4621$.</p>
+    </div>
+    <div class="bloque-py" data-bloque="4" data-titulo="Orden topológico y retropropagación">
+      <p>La búsqueda en profundidad de 3.3 y el método <code>retro</code>: gradiente 1 en la salida y <code>_atras</code> de cada nodo en orden inverso. Imprimimos el orden de los nodos de $(a\cdot b + c)^2$: las hojas con su número, el resto con su operación.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def orden_topologico(raiz):
+    orden, visto = [], set()
+    def visitar(v):
+        if v not in visto:
+            visto.add(v)
+            for hijo in v._hijos:        # primero, todo aquello de lo que depende
+                visitar(hijo)
+            orden.append(v)              # después, el propio valor
+    visitar(raiz)
+    return orden
+
+def _retro(self):
+    orden = orden_topologico(self)
+    self.grad = 1.0                      # d(salida)/d(salida) = 1
+    for v in reversed(orden):            # de la salida hacia las entradas
+        v._atras()
+
+Valor.retro = _retro
+f = d ** 2
+print([v._op or v.dato for v in orden_topologico(f)])</code></pre>
+<pre class="salida">[2.0, -3.0, '*', 10.0, '+', '**2']</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> el orden es $a$, $b$, producto, $c$, suma, cuadrado: cada nodo después de sus hijos. Es el orden de la figura de la sección 2.</p>
+    </div>
+    <div class="bloque-py" data-bloque="5" data-titulo="La expresión de la clase ia-2.2.1">
+      <p>Repetimos con el motor las dos expresiones de <a href="2-2-1.html">ia-2.2.1</a>. Esta vez no escribimos ninguna derivada: solo la expresión y <code>retro()</code>.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>a, b, c = Valor(2.0), Valor(-3.0), Valor(10.0)
+f = (a * b + c) ** 2
+f.retro()
+print('f =', f.dato)
+print('df/da =', a.grad, '  df/db =', b.grad, '  df/dc =', c.grad)
+a, b = Valor(2.0), Valor(-3.0)
+g = (a * b + a) ** 2                 # a se usa dos veces
+g.retro()
+print('g =', g.dato, '  dg/da =', a.grad, '  dg/db =', b.grad)</code></pre>
+<pre class="salida">f = 16.0
+df/da = -24.0   df/db = 16.0   df/dc = 8.0
+g = 16.0   dg/da = 16.0   dg/db = -16.0</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> $-24$, $16$ y $8$, y para $g$, $16$ y $-16$: exactamente los números que obtuvimos a mano. El <code>+=</code> ha sumado solo los dos caminos de $a$ en $g$.</p>
+    </div>
+    <div class="bloque-py" data-bloque="6" data-titulo="Neurona, Capa y Red">
+      <p>Las tres clases de 3.4. <code>random.uniform(-1, 1)</code> da pesos iniciales al azar entre $-1$ y $1$, con semilla fija. <code>sum(lista, inicio)</code> suma empezando por <code>inicio</code>: aquí, por el sesgo.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import random
+
+class Neurona:
+    def __init__(self, n_entradas):
+        self.w = [Valor(random.uniform(-1, 1)) for _ in range(n_entradas)]
+        self.b = Valor(0.0)
+    def __call__(self, x):
+        z = sum((wi * xi for wi, xi in zip(self.w, x)), self.b)   # suma ponderada más sesgo
+        return z.tanh()
+    def parametros(self):
+        return self.w + [self.b]
+
+class Capa:
+    def __init__(self, n_entradas, n_salidas):
+        self.neuronas = [Neurona(n_entradas) for _ in range(n_salidas)]
+    def __call__(self, x):
+        sal = [n(x) for n in self.neuronas]
+        return sal[0] if len(sal) == 1 else sal
+    def parametros(self):
+        return [p for n in self.neuronas for p in n.parametros()]
+
+class Red:
+    def __init__(self, tamanos):             # por ejemplo [2, 8, 8, 1]
+        self.capas = [Capa(tamanos[i], tamanos[i + 1]) for i in range(len(tamanos) - 1)]
+    def __call__(self, x):
+        for capa in self.capas:
+            x = capa(x)
+        return x
+    def parametros(self):
+        return [p for c in self.capas for p in c.parametros()]
+
+random.seed(0)
+red = Red([2, 8, 8, 1])
+print('parámetros:', len(red.parametros()))
+print(red([0.5, -1.0]))</code></pre>
+<pre class="salida">parámetros: 105
+Valor(dato=0.5749, grad=0.0000)</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> 105 parámetros, como el cálculo a mano, y la red ya responde (0.5749) para la entrada $(0.5, -1)$, aunque todavía al azar.</p>
+    </div>
+    <div class="bloque-py" data-bloque="7" data-titulo="Las dos lunas">
+      <p><code>make_moons</code> de scikit-learn genera dos medias lunas entrelazadas con ruido gaussiano; no descarga nada. Pasamos las clases de $\{0, 1\}$ a $\{-1, +1\}$.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import numpy as np
+from sklearn.datasets import make_moons
+
+X, y = make_moons(n_samples=60, noise=0.1, random_state=0)   # X forma: (60, 2), y forma: (60,)
+y = 2 * y - 1                                 # clases -1 y +1, como la salida de tanh
+print(X.shape, y.shape, X[:3].round(3).tolist(), y[:3].tolist())</code></pre>
+<pre class="salida">(60, 2) (60,) [[-1.036, 0.275], [0.089, -0.148], [1.989, 0.591]] [-1, 1, 1]</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> 60 puntos con dos coordenadas cada uno y 60 etiquetas. Los puntos se ven en la figura del bloque 9.</p>
+    </div>
+    <div class="bloque-py" data-bloque="8" data-titulo="El bucle de entrenamiento">
+      <p>80 pasos de descenso de gradiente con todos los puntos a la vez y tasa 0.5. Atento a la línea que pone los gradientes a cero. ⏱ Tarda unos segundos: el motor crea miles de objetos <code>Valor</code> en cada paso.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def perdida_y_acierto():
+    salidas = [red(list(xi)) for xi in X]
+    perdida = sum((s - yi) ** 2 for s, yi in zip(salidas, y)) * (1 / len(y))   # error cuadrático medio
+    acierto = np.mean([(s.dato &gt; 0) == (yi &gt; 0) for s, yi in zip(salidas, y)])
+    return perdida, acierto
+
+tasa = 0.5
+for paso in range(80):
+    perdida, acierto = perdida_y_acierto()   # 1 y 2: hacia delante y pérdida
+    for p in red.parametros():
+        p.grad = 0.0                         # borrar los gradientes del paso anterior
+    perdida.retro()                          # 3: hacia atrás
+    for p in red.parametros():
+        p.dato -= tasa * p.grad              # 4: actualizar
+    if paso % 10 == 0 or paso == 79:
+        print(f'paso {paso:2d}   pérdida {perdida.dato:.4f}   acierto {acierto:.3f}')</code></pre>
+<pre class="salida">paso  0   pérdida 0.8522   acierto 0.733
+paso 10   pérdida 0.3833   acierto 0.867
+paso 20   pérdida 0.3695   acierto 0.883
+paso 30   pérdida 0.3112   acierto 0.917
+paso 40   pérdida 0.1728   acierto 0.983
+paso 50   pérdida 0.3610   acierto 0.917
+paso 60   pérdida 0.1480   acierto 0.950
+paso 70   pérdida 0.0197   acierto 1.000
+paso 79   pérdida 0.0153   acierto 1.000</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la pérdida baja de 0.85 a 0.015 y el acierto sube del 73 % al 100 %. El camino no es recto: en el paso 50 la pérdida ha vuelto a subir a 0.36 antes de bajar del todo, señal de que la tasa 0.5 hace pasos algo largos. Ninguna derivada se ha escrito a mano.</p>
+    </div>
+    <div class="bloque-py" data-bloque="9" data-titulo="La frontera aprendida">
+      <p>Evaluamos la red en una rejilla de 60×40 puntos y coloreamos según el signo de la salida.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import matplotlib.pyplot as plt
+
+xs = np.linspace(-1.6, 2.6, 60)
+ys = np.linspace(-1.1, 1.6, 40)
+Z = np.array([[red([u, v]).dato for u in xs] for v in ys])   # forma: (40, 60)
+plt.contourf(xs, ys, Z &gt; 0, alpha=0.3, cmap='coolwarm')
+plt.scatter(X[:, 0], X[:, 1], c=y, cmap='coolwarm', edgecolors='k')
+plt.xlabel('x1')
+plt.ylabel('x2')
+plt.show()</code></pre>
+<figure class="salida-fig"><img src="../img/2-2-3-b9-1.png" alt="Gráfica que produce el bloque 9: La frontera aprendida" width="704" height="528" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la frontera es una curva que se mete entre las dos lunas. Una sola neurona solo podría dibujar una recta (<a href="2-1-2.html">ia-2.1.2</a>); las capas ocultas la doblan.</p>
+    </div>
+    <div class="bloque-py" data-bloque="10" data-titulo="Comparar con PyTorch">
+      <p>PyTorch, la biblioteca que usarás desde <a href="2-4-1.html">ia-2.4.1</a>, tiene su propio motor. Un <em>tensor</em> es su versión de un array de NumPy; con <code>requires_grad=True</code> registra las operaciones en un grafo y <code>backward()</code> lo recorre hacia atrás dejando el gradiente en <code>.grad</code>. Usamos <code>float64</code> para comparar con todos los decimales. Comprobamos la expresión de <a href="2-2-1.html">ia-2.2.1</a> y una neurona de nuestra red.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import torch
+
+ta = torch.tensor(2.0, dtype=torch.float64, requires_grad=True)
+tb = torch.tensor(-3.0, dtype=torch.float64, requires_grad=True)
+tc = torch.tensor(10.0, dtype=torch.float64, requires_grad=True)
+tf = (ta * tb + tc) ** 2
+tf.backward()                                # PyTorch recorre su propio grafo hacia atrás
+print('PyTorch:', ta.grad.item(), tb.grad.item(), tc.grad.item())
+
+n = red.capas[0].neuronas[0]                 # la primera neurona de nuestra red
+for p in red.parametros():
+    p.grad = 0.0
+sal = n([0.5, -1.0]); sal.retro()
+tw = torch.tensor([w.dato for w in n.w], dtype=torch.float64, requires_grad=True)
+tsal = torch.tanh(tw @ torch.tensor([0.5, -1.0], dtype=torch.float64) + n.b.dato)
+tsal.backward()
+print('nuestro motor:', [round(w.grad, 6) for w in n.w])
+print('PyTorch:      ', [round(g, 6) for g in tw.grad.tolist()])</code></pre>
+<pre class="salida">PyTorch: -24.0 16.0 8.0
+nuestro motor: [0.39165, -0.783301]
+PyTorch:       [0.39165, -0.783301]</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> PyTorch da $-24$, $16$ y $8$, y para la neurona los mismos gradientes que nuestro motor con seis decimales. Por dentro, PyTorch hace lo mismo que tu motor, pero con tensores enteros en cada nodo en lugar de números sueltos, y por eso es miles de veces más rápido.</p>
+    </div>
+    <div class="caja aplicacion"><div class="caja-titulo">Cambia esto y observa</div><ul>
+      <li>En el bloque 8 pon <code>tasa = 0.1</code>: tras 80 pasos la pérdida solo baja a 0.3348 y el acierto se queda en el 86.7 %. Con <code>tasa = 1.0</code> llega a 0.0949 y un 95 %, con más altibajos por el camino.</li>
+      <li>Borra la línea <code>p.grad = 0.0</code> del bucle. Los gradientes se acumulan paso a paso, cada paso usa la suma de todos los anteriores y el entrenamiento se atasca: tras 80 pasos la pérdida se queda en 0.3333 y el acierto en el 91.7 %.</li>
+      <li>En el bloque 6 prueba <code>Red([2, 16, 16, 1])</code>: más parámetros (337), más capacidad, y cada paso tarda más.</li>
+    </ul></div>
+  </section>
+
+  <section class="etapa" id="laboratorio" data-corto="Laboratorio"><h2>Laboratorio interactivo</h2>
+    <div class="lab" id="lab-retro">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 1</span><span class="lab-titulo">La pasada hacia atrás, nodo a nodo</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-retro-lienzo"></div><div class="lab-panel" id="lab-retro-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> cada pulsación de «Siguiente nodo» ejecuta el <code>_atras</code> de un nodo, en el orden elegido. En rojo, el <code>grad</code> de cada nodo.</p><ul>
+        <li>Con el orden topológico inverso, al final $a$, $b$, $c$ tienen $-24$, $16$ y $8$.</li>
+        <li>Elige «orden equivocado» (las hojas y la suma antes que el cuadrado): ¿qué gradientes quedan? ¿Por qué el nodo suma reparte un 0?</li>
+      </ul></div>
+    </div>
+    <div class="lab" id="lab-lunas">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 2</span><span class="lab-titulo">Entrena una red 2-8-8-1 sobre dos lunas</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-lunas-lienzo"></div><div class="lab-panel" id="lab-lunas-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> la misma red y la misma pérdida que en Python (tanh, clases $\pm1$, error cuadrático medio, todos los puntos en cada paso), con datos parecidos a dos lunas generados en el navegador. Los datos y los pesos iniciales salen de <code>Num.rng</code>, así que las cifras no son las del bloque 8.</p><ul>
+        <li>Da 80 pasos con tasa 0.5 y mira cómo se dobla la frontera.</li>
+        <li>Prueba una tasa de 0.05 y otra de 2: ¿cuál llega antes al 100 %? ¿Alguna se queda atascada o da saltos?</li>
+        <li>Sube el ruido y reinicia: ¿sigue siendo posible acertar todos los puntos?</li>
+      </ul></div>
+    </div>
+  </section>
+
+  <section class="etapa" id="ejemplos" data-corto="Ejemplos"><h2>Ejemplos resueltos</h2>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 1 <span class="nombre">Directo: seguir el motor a mano</span></span></div>
+      <div class="enunciado"><p>Con el motor, se calcula <code>e = a * a + b</code> con <code>a = Valor(3.0)</code> y <code>b = Valor(1.0)</code>, y se llama a <code>e.retro()</code>. ¿Qué valen <code>a.grad</code> y <code>b.grad</code>?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> Nodos: $m = a\cdot a$ (producto con la misma hoja dos veces) y $e = m + b$.</p></div>
+        <div class="paso"><p>Orden topológico: $a, m, b, e$. Al revés: <code>e.grad = 1</code>; la suma suma 1 a <code>m.grad</code> y a <code>b.grad</code>; el producto suma <code>otro.dato * 1 = 3</code> a <code>self.grad</code> y <code>self.dato * 1 = 3</code> a <code>otro.grad</code>, y los dos son <code>a</code>. <span class="resultado"><code>a.grad = 6</code>, <code>b.grad = 1</code></span></p></div>
+        <div class="paso"><p><strong>Comentario.</strong> La derivada de $a^2 + b$ respecto a $a$ es $2a = 6$. El <code>+=</code> sumó las dos contribuciones de la misma hoja; con <code>=</code> habría salido 3.</p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 2 <span class="nombre">Aplicado: ¿cuántos nodos crea un paso?</span></span></div>
+      <div class="enunciado"><p>Estima cuántos objetos <code>Valor</code> crea una sola neurona de la primera capa (2 entradas) al procesar un punto, y explica por qué el motor es lento.</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> Cuenta las operaciones de <code>Neurona.__call__</code>.</p></div>
+        <div class="paso"><p>Las entradas $x_i$ son números normales, así que cada producto <code>wi * xi</code> crea un <code>Valor</code> para envolver $x_i$ y otro para el resultado: 4. Cada suma de <code>sum</code> crea uno: 2. La $\tanh$ crea uno. Total: 7 por neurona y punto. <span class="resultado">7 objetos</span></p></div>
+        <div class="paso"><p><strong>Comentario.</strong> Con 17 neuronas más grandes (las de 8 entradas crean bastantes más), 60 puntos y la pérdida, cada paso crea miles de objetos que Python tiene que reservar, enlazar y recorrer. Las bibliotecas reales hacen un solo nodo por cada <em>operación con matrices</em>: «multiplicar 60×8 por 8×8» es un nodo, no 3840. Eso es lo que harás en <a href="2-2-4.html">ia-2.2.4</a> con NumPy.</p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 3 <span class="nombre">Al límite: llamar dos veces a retro()</span></span></div>
+      <div class="enunciado"><p>Con <code>a = Valor(2.0)</code>, <code>b = Valor(-3.0)</code>, <code>c = Valor(10.0)</code> y <code>f = (a * b + c) ** 2</code>, llamas a <code>f.retro()</code> dos veces seguidas. ¿Qué vale <code>a.grad</code>?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> <code>retro()</code> pone <code>f.grad = 1</code>, pero no borra los gradientes de los demás nodos, y cada <code>_atras</code> suma.</p></div>
+        <div class="paso"><p>Tras la primera llamada, <code>a.grad = -24</code>. En la segunda, los nodos intermedios ya tenían su gradiente y les vuelve a llegar otro tanto: el nodo suma acumula $8 + 8 = 16$ y reparte esos 16 al producto, que ya tenía 8 y pasa a 24; el producto suma $24 \cdot (-3) = -72$ a <code>a.grad</code>. <span class="resultado"><code>a.grad = -96</code>, no $-48$ ni $-24$</span></p></div>
+        <div class="paso"><p><strong>Comentario.</strong> La acumulación se contagia por todo el grafo, y el resultado ni siquiera es «el doble». Por eso el bucle borra todos los gradientes antes de cada pasada, y por eso PyTorch obliga a hacerlo explícitamente.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="etapa" id="errores" data-corto="Errores"><h2>Errores frecuentes y cómo depurarlos</h2>
+    <div class="bloque-py" data-bloque="11" data-titulo="Por qué hace falta __radd__">
+      <p>La función <code>sum</code> de Python empieza sumando <code>0 + primer_elemento</code>. Si el objeto no define <code>__radd__</code>, el entero 0 no sabe sumarse con él. Este bloque falla a propósito.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>class ValorCorto:                            # un Valor sin __radd__
+    def __init__(self, dato):
+        self.dato = dato
+    def __add__(self, otro):
+        return ValorCorto(self.dato + (otro.dato if isinstance(otro, ValorCorto) else otro))
+
+print(sum([ValorCorto(1.0), ValorCorto(2.0)]))   # sum empieza por 0 + ValorCorto(1.0)</code></pre>
+<pre class="salida error">Traceback (most recent call last):
+  File "2-2-3.py", line 207, in &lt;module&gt;
+    print(sum([ValorCorto(1.0), ValorCorto(2.0)]))   # sum empieza por 0 + ValorCorto(1.0)
+          ~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+TypeError: unsupported operand type(s) for +: 'int' and 'ValorCorto'</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> <code>TypeError: unsupported operand type(s) for +</code> entre un <code>int</code> y nuestro objeto. Python probó <code>int.__add__</code>, no supo, buscó <code>ValorCorto.__radd__</code> y no existía. Por eso <code>Valor</code> define <code>__radd__</code> (y en <code>Neurona</code> pasamos el sesgo como valor inicial de <code>sum</code>).</p>
+    </div>
+    <div class="tabla-scroll"><table class="tabla-datos tabla-errores"><thead><tr><th>Síntoma</th><th>Causa probable</th><th>Cómo comprobarlo</th><th>Arreglo</th></tr></thead><tbody>
+      <tr><td><code>TypeError: unsupported operand type(s) for +: 'int' and 'Valor'</code></td><td>Falta <code>__radd__</code> (o <code>__rmul__</code>, <code>__rsub__</code>) y el número está a la izquierda</td><td>Prueba <code>2 + Valor(1)</code> y <code>Valor(1) + 2</code></td><td>Define los métodos reflejados</td></tr>
+      <tr><td>El entrenamiento se atasca o se comporta de forma extraña</td><td>No se ponen a cero antes de <code>retro()</code></td><td>Imprime <code>p.grad</code> de un peso en dos pasos seguidos</td><td><code>for p in red.parametros(): p.grad = 0.0</code></td></tr>
+      <tr><td>Un valor usado dos veces tiene la mitad del gradiente correcto</td><td><code>_atras</code> usa <code>=</code> en lugar de <code>+=</code></td><td>Prueba <code>(a * a).retro()</code>: debe dar <code>a.grad == 2 * a.dato</code></td><td>Siempre <code>+=</code></td></tr>
+      <tr><td>Algunos gradientes salen 0 sin motivo</td><td>Los nodos se recorren en un orden que no es topológico inverso</td><td>Imprime el orden: cada nodo debe ir después de sus hijos</td><td>Usa <code>orden_topologico</code> y recórrelo con <code>reversed</code></td></tr>
+      <tr><td><code>RecursionError: maximum recursion depth exceeded</code></td><td>Grafo muy profundo (miles de operaciones encadenadas) para la búsqueda recursiva</td><td>Cuenta los nodos con <code>len(orden_topologico(f))</code></td><td>Redes más pequeñas, o una versión de la búsqueda sin recursión</td></tr>
+    </tbody></table></div>
+  </section>
+
+  <section class="etapa" id="ejercicios" data-corto="Ejercicios"><h2>Ejercicios</h2>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 1</span><span class="nivel nivel-1">básico</span></div>
+      <p>Con <code>a = Valor(4.0)</code> y <code>f = a ** 2 + a</code>, ¿qué vale <code>a.grad</code> después de <code>f.retro()</code>?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Dos usos: la potencia aporta $2a$ y la suma aporta 1.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="9" data-tol="0.001" data-etiqueta="a.grad $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$2\cdot 4 + 1 = 9$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 2</span><span class="nivel nivel-1">básico</span></div>
+      <p>¿Cuántos parámetros tiene <code>Red([3, 5, 2])</code>?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Cada neurona tiene tantos pesos como entradas, más un sesgo.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="32" data-tol="0.001" data-etiqueta="parámetros $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$5\cdot(3+1) + 2\cdot(5+1) = 20 + 12 = 32$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 3</span><span class="nivel nivel-2">intermedio</span></div>
+      <p><strong>Completa la línea.</strong> Quieres añadir al motor la exponencial, $s = e^{x}$, cuya derivada es la propia $e^{x}$. Dentro de <code>_atras</code>, la línea es <code>self.grad += ____ * sal.grad</code>. ¿Qué va en el hueco? (Escribe una expresión de Python con <code>sal</code>.)</p>
+      <details class="pista"><summary>Pista</summary><div><p>El resultado de la exponencial ya está guardado en la salida.</p></div></details>
+      <div class="comprobar" data-tipo="texto" data-respuesta="sal.dato" data-aceptar="sal.dato|math.exp(self.dato)|np.exp(self.dato)" data-etiqueta="hueco:"></div>
+      <details class="solucion"><summary>Solución</summary><div><p><code>sal.dato</code>, que vale $e^{x}$. También sirve <code>math.exp(self.dato)</code>, pero repite un cálculo ya hecho.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 4</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>¿Cuál de estos órdenes <em>no</em> es topológico para $(a\cdot b + c)^2$? Escribe la letra. (A) $a, b, p, c, d, f$ · (B) $c, b, a, p, d, f$ · (C) $a, b, c, d, p, f$ · (D) $b, a, c, p, d, f$.</p>
+      <details class="pista"><summary>Pista</summary><div><p>Cada nodo debe ir después de todos sus hijos. ¿De quién depende $d$?</p></div></details>
+      <div class="comprobar" data-tipo="texto" data-respuesta="C" data-aceptar="C|c|(C)" data-etiqueta="letra:"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>(C): coloca $d = p + c$ antes que $p$. Recorrido al revés, el nodo $p$ repartiría su gradiente antes de que $d$ se lo hubiera dado.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 5</span><span class="nivel nivel-3">avanzado</span></div>
+      <p>Con el motor: <code>x = Valor(0.0)</code>, <code>y = (x * 2).tanh()</code>, <code>y.retro()</code>. ¿Qué vale <code>x.grad</code>?</p>
+      <details class="pista"><summary>Pista</summary><div><p>$\tanh(0) = 0$, así que la derivada local de la $\tanh$ es $1 - 0^2$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="2" data-tol="0.001" data-etiqueta="x.grad $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>La $\tanh$ pasa $1 \cdot 1 = 1$ al producto; el producto lo multiplica por el otro factor, 2: <code>x.grad = 2</code>.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 6</span><span class="nivel nivel-3">avanzado</span></div>
+      <p><strong>Exploración.</strong> Añade al motor la activación ReLU (<a href="2-1-3.html">ia-2.1.3</a>), con salida <code>max(0, x)</code> y derivada 1 si $x &gt; 0$ y 0 si no. Cambia <code>tanh</code> por ReLU en las capas ocultas (deja <code>tanh</code> en la salida) y compara la pérdida tras 80 pasos. Con la semilla 0 de la clase, ¿cuántos parámetros tiene la red? (No cambia al cambiar la activación.)</p>
+      <details class="pista"><summary>Pista</summary><div><p><code>self.grad += (sal.dato &gt; 0) * sal.grad</code>.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="105" data-tol="0.001" data-etiqueta="parámetros $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>Siguen siendo 105: la activación no tiene parámetros. El resultado del entrenamiento depende de la tasa; prueba varias y compáralas con las de «Cambia esto y observa».</p></div></details>
+    </div>
+  </section>
+
+  <section class="etapa" id="evaluacion" data-corto="Cuestionario"><h2>Cuestionario</h2>
+    <p>Con un 70 % la clase queda aprobada.</p>
+    <div class="quiz" data-quiz="ia-2.2.3"></div>
+  </section>
+
+  <section id="resumen"><h2>Resumen y siguiente paso</h2>
+    <ul>
+      <li>Un <code>Valor</code> guarda su número, su gradiente, sus hijos y una función que reparte su gradiente entre ellos.</li>
+      <li>Sobrecargando <code>+</code>, <code>*</code> y <code>**</code>, el grafo se construye solo al escribir la expresión.</li>
+      <li>La pasada hacia atrás recorre los nodos en orden topológico inverso, para que cada uno reparta un gradiente completo.</li>
+      <li>El <code>+=</code> suma las contribuciones de un valor usado varias veces, y obliga a poner los gradientes a cero en cada paso.</li>
+      <li>Con neuronas, capas y redes hechas de <code>Valor</code>, entrenar es escribir la pérdida y llamar a <code>retro()</code>.</li>
+    </ul>
+    <div class="caja definicion"><div class="caja-titulo">Chuleta</div>
+      <p>suma: <code>self.grad += sal.grad</code> · producto: <code>self.grad += otro.dato * sal.grad</code> · potencia: <code>self.grad += n * x**(n-1) * sal.grad</code> · tanh: <code>self.grad += (1 - t**2) * sal.grad</code></p>
+      <p><code>for v in reversed(orden_topologico(f)): v._atras()</code> · <code>p.grad = 0.0</code> antes de cada <code>retro()</code> · <code>p.dato -= tasa * p.grad</code> · PyTorch: <code>requires_grad=True</code>, <code>.backward()</code>, <code>.grad</code></p></div>
+    <p><strong>Volvemos al problema inicial:</strong> una red 2-8-8-1 hecha de objetos <code>Valor</code> separa las dos lunas: tras 80 pasos acierta los 60 puntos, con pérdida 0.0153, y no hemos escrito ni una derivada. Los gradientes de nuestro motor coinciden con los de PyTorch.</p>
+    <p><strong>Lo que viene:</strong> el motor escalar es claro pero lento. En <a href="2-2-4.html">ia-2.2.4</a> escribimos la retropropagación con matrices de NumPy, que procesa un lote entero de imágenes a la vez, y entrenamos una red que reconoce dígitos escritos a mano.</p>
+  </section>
+
+  <section id="fuentes"><h2>Fuentes</h2>
+    <ul class="referencias">
+      <li><a href="https://github.com/karpathy/micrograd" target="_blank" rel="noopener">micrograd (repositorio en GitHub)</a> — motor educativo de derivación automática en modo inverso sobre un grafo dinámico de escalares, con una pequeña biblioteca de redes al estilo de PyTorch (unas 100 + 50 líneas); demo con dos lunas; licencia MIT. Nuestro motor se inspira en su diseño.</li>
+      <li><a href="https://es.wikipedia.org/wiki/Ordenamiento_topológico" target="_blank" rel="noopener">Wikipedia: Ordenamiento topológico</a> — definición para grafos dirigidos sin ciclos, no unicidad del orden y algoritmo basado en búsqueda en profundidad.</li>
+      <li><a href="https://docs.python.org/es/3/reference/datamodel.html" target="_blank" rel="noopener">Documentación de Python: modelo de datos</a> — <code>__repr__</code>, <code>__add__</code>, <code>__mul__</code>, <code>__pow__</code>, <code>__neg__</code> y los métodos reflejados (<code>__radd__</code>…), que se llaman cuando el operando izquierdo no admite la operación.</li>
+      <li><a href="https://scikit-learn.org/stable/modules/generated/sklearn.datasets.make_moons.html" target="_blank" rel="noopener">Documentación de scikit-learn: make_moons</a> — genera dos semicírculos entrelazados; parámetros <code>n_samples</code>, <code>noise</code> (desviación del ruido gaussiano) y <code>random_state</code>; devuelve <code>X</code> de forma <code>(n, 2)</code> e <code>y</code> con 0 y 1.</li>
+      <li><a href="https://docs.pytorch.org/docs/stable/notes/autograd.html" target="_blank" rel="noopener">Documentación de PyTorch: Autograd mechanics</a> — autograd registra las operaciones en un grafo dirigido sin ciclos que recorre hacia atrás con la regla de la cadena; el grafo se rehace en cada iteración; solo las hojas con <code>requires_grad</code> reciben <code>.grad</code>.</li>
+      <li><a href="https://docs.pytorch.org/docs/stable/generated/torch.Tensor.backward.html" target="_blank" rel="noopener">Documentación de PyTorch: torch.Tensor.backward</a> — calcula el gradiente respecto a las hojas; los gradientes se acumulan y puede hacer falta ponerlos a cero.</li>
+    </ul>
+  </section>
+</article>
+</main>
+<script>
+Curso.alCargar(function () {
+  'use strict';
+  // ---- Grafo de (a·b + c)² con orden topológico (figura y Lab 1)
+  const POS = { a: [1, 4.4], b: [1, 2.6], p: [3.8, 3.5], c: [3.8, 1.2], d: [6.3, 2.35], f: [8.7, 2.35] };
+  const ETQ = { a: 'a', b: 'b', p: '×', c: 'c', d: '+', f: '²' };
+  const ORDEN = ['a', 'b', 'p', 'c', 'd', 'f'];
+  const ARISTAS = [['a', 'p'], ['b', 'p'], ['p', 'd'], ['c', 'd'], ['d', 'f']];
+  const DATO = { a: 2, b: -3, c: 10, p: -6, d: 4, f: 16 };
+  function dibujarOrden(q, grad, activo) {
+    ARISTAS.forEach(function (e) {
+      const u = POS[e[0]], v = POS[e[1]];
+      q.arrow(u[0] + 0.4, u[1], v[0] - 0.4, v[1], { color: 'eje', width: 1.5 });
+    });
+    ORDEN.forEach(function (k, i) {
+      const p = POS[k], hoja = 'abc'.indexOf(k) >= 0;
+      q.circle(p[0], p[1], 0.38, { color: k === activo ? 'naranja' : (hoja ? 'gris' : 'azul'), fill: k === activo ? 'naranja' : (hoja ? 'gris' : 'azul'), fillAlpha: k === activo ? 0.4 : 0.15, width: 2 });
+      q.text(ETQ[k], p[0], p[1], { size: 15, bold: true, color: 'texto' });
+      q.text('n.º ' + (i + 1) + ' · ' + DATO[k], p[0], p[1], { dy: -26, size: 11, color: 'texto' });
+      if (grad) q.text('grad ' + Curso.fmt(grad[k], 4), p[0], p[1], { dy: 26, size: 12, color: 'rojo', bold: true });
+    });
+  }
+  // _atras de cada nodo
+  const ATRAS = {
+    f: function (g) { g.d += 2 * DATO.d * g.f; },
+    d: function (g) { g.p += g.d; g.c += g.d; },
+    p: function (g) { g.a += DATO.b * g.p; g.b += DATO.a * g.p; },
+    a: function () {}, b: function () {}, c: function () {}
+  };
+
+  (function () { // figura de la sección 2
+    const p = new Viz.Plot2D('#fig-orden', { xmin: 0.2, xmax: 9.5, ymin: 0.5, ymax: 5.1, height: 250, axes: false, grid: false, equal: true });
+    p.draw = function (q) { dibujarOrden(q, null, null); };
+  })();
+
+  (function () { // Lab 1
+    const ordenes = { bien: ['f', 'd', 'c', 'p', 'b', 'a'], mal: ['a', 'b', 'c', 'd', 'p', 'f'] };
+    let modo = 'bien', k = 0, g;
+    const p = new Viz.Plot2D('#lab-retro-lienzo', { xmin: 0.2, xmax: 9.5, ymin: 0.5, ymax: 5.1, height: 300, axes: false, grid: false, equal: true });
+    const panel = Viz.panel('#lab-retro-panel');
+    panel.radio({ label: 'Orden de la pasada', options: [['bien', 'topológico inverso'], ['mal', 'orden equivocado']], value: 'bien', onChange: function (v) { modo = v; reiniciar(); } });
+    panel.buttons([
+      { label: 'Siguiente nodo', primary: true, onClick: function () { if (k < 6) { ATRAS[ordenes[modo][k]](g); k++; pintar(); } } },
+      { label: 'Reiniciar', onClick: function () { reiniciar(); } }
+    ]);
+    const lec = panel.readouts([['n', 'Nodos procesados'], ['sig', 'Siguiente'], ['abc', 'grad de a, b, c']]);
+    function reiniciar() { g = { a: 0, b: 0, c: 0, p: 0, d: 0, f: 1 }; k = 0; pintar(); }
+    function pintar() {
+      const sig = k < 6 ? ordenes[modo][k] : null;
+      lec.set('n', k + ' de 6');
+      lec.set('sig', sig ? ETQ[sig] + ' (n.º ' + (ORDEN.indexOf(sig) + 1) + ')' : 'terminado');
+      lec.set('abc', Curso.fmt(g.a, 4) + ', ' + Curso.fmt(g.b, 4) + ', ' + Curso.fmt(g.c, 4));
+      p.draw = function (q) { dibujarOrden(q, g, sig); };
+    }
+    reiniciar();
+  })();
+
+  (function () { // Lab 2: red 2-8-8-1 con tanh, entrenada con retropropagación escrita a mano (mismas cuentas que el motor)
+    let ruido = 0.1, tasa = 0.5, pasos = 0, datos, red, ultima = { L: 0, a: 0 };
+    const p = new Viz.Plot2D('#lab-lunas-lienzo', { xmin: -1.6, xmax: 2.6, ymin: -1.1, ymax: 1.6, height: 300, xlabel: 'x1', ylabel: 'x2' });
+    const panel = Viz.panel('#lab-lunas-panel');
+    panel.slider({ label: 'tasa', min: 0.05, max: 2, step: 0.05, value: tasa, onInput: function (v) { tasa = v; } });
+    panel.slider({ label: 'ruido de los datos', min: 0, max: 0.3, step: 0.05, value: ruido, onChange: function (v) { ruido = v; reiniciar(); } });
+    panel.buttons([
+      { label: '10 pasos', primary: true, onClick: function () { entrenar(10); } },
+      { label: '80 pasos', onClick: function () { entrenar(80); } },
+      { label: 'Reiniciar', onClick: function () { reiniciar(); } }
+    ]);
+    const lec = panel.readouts([['n', 'Pasos dados'], ['L', 'Pérdida'], ['a', 'Acierto']]);
+    function lunas() {
+      const r = Num.rng(7), X = [], Y = [];
+      for (let i = 0; i < 60; i++) {
+        const t = Math.PI * r(), c = i % 2;
+        const x = c === 0 ? Math.cos(t) : 1 - Math.cos(t), y = c === 0 ? Math.sin(t) : 0.5 - Math.sin(t);
+        X.push([x + ruido * r.gauss(), y + ruido * r.gauss()]); Y.push(c === 0 ? -1 : 1);
+      }
+      return { X: X, Y: Y };
+    }
+    function capa(r, nent, nsal) { const W = []; for (let j = 0; j < nsal; j++) { const f = []; for (let i = 0; i < nent; i++) f.push(r.uniform(-1, 1)); W.push(f); } return { W: W, b: new Array(nsal).fill(0) }; }
+    function adelanteCapa(c, x) { return c.W.map(function (f, j) { let z = c.b[j]; for (let i = 0; i < x.length; i++) z += f[i] * x[i]; return Math.tanh(z); }); }
+    function salida(x) { let h = x; red.forEach(function (c) { h = adelanteCapa(c, h); }); return h[0]; }
+    function entrenar(n) {
+      for (let s = 0; s < n; s++) {
+        const G = red.map(function (c) { return { W: c.W.map(function (f) { return f.map(function () { return 0; }); }), b: c.b.map(function () { return 0; }) }; });
+        let L = 0, ac = 0;
+        datos.X.forEach(function (x, m) {
+          const A = [x];
+          red.forEach(function (c) { A.push(adelanteCapa(c, A[A.length - 1])); });
+          const o = A[A.length - 1][0], y = datos.Y[m];
+          L += (o - y) * (o - y) / 60; if ((o > 0) === (y > 0)) ac++;
+          let dA = [2 * (o - y) / 60];
+          for (let l = red.length - 1; l >= 0; l--) {
+            const a = A[l + 1], ent = A[l], dz = a.map(function (v, j) { return dA[j] * (1 - v * v); });
+            const dEnt = new Array(ent.length).fill(0);
+            for (let j = 0; j < dz.length; j++) { G[l].b[j] += dz[j]; for (let i = 0; i < ent.length; i++) { G[l].W[j][i] += dz[j] * ent[i]; dEnt[i] += dz[j] * red[l].W[j][i]; } }
+            dA = dEnt;
+          }
+        });
+        red.forEach(function (c, l) { c.W.forEach(function (f, j) { for (let i = 0; i < f.length; i++) f[i] -= tasa * G[l].W[j][i]; c.b[j] -= tasa * G[l].b[j]; }); });
+        ultima = { L: L, a: ac / 60 }; pasos++;
+      }
+      pintar();
+    }
+    function medir() {
+      let L = 0, ac = 0;
+      datos.X.forEach(function (x, m) { const o = salida(x), y = datos.Y[m]; L += (o - y) * (o - y) / 60; if ((o > 0) === (y > 0)) ac++; });
+      ultima = { L: L, a: ac / 60 };
+    }
+    function reiniciar() { const r = Num.rng(3); datos = lunas(); red = [capa(r, 2, 8), capa(r, 8, 8), capa(r, 8, 1)]; pasos = 0; medir(); pintar(); }
+    function pintar() {
+      lec.set('n', String(pasos));
+      lec.set('L', Curso.fmt(ultima.L, 4));
+      lec.set('a', Curso.fmt(100 * ultima.a, 3) + ' %');
+      p.redraw();
+    }
+    p.draw = function (q) {
+      if (!red) return;
+      const NX = 42, NY = 27, dx = 4.2 / NX, dy = 2.7 / NY;
+      for (let j = 0; j < NY; j++) for (let i = 0; i < NX; i++) {
+        const x = -1.6 + (i + 0.5) * dx, y = -1.1 + (j + 0.5) * dy, o = salida([x, y]);
+        q.rect(x - dx / 2, y - dy / 2, dx, dy, { color: o > 0 ? 'rojo' : 'azul', fill: o > 0 ? 'rojo' : 'azul', fillAlpha: 0.08 + 0.25 * Math.min(1, Math.abs(o)), width: 0 });
+      }
+      datos.X.forEach(function (x, m) { q.point(x[0], x[1], { r: 4, color: datos.Y[m] > 0 ? 'rojo' : 'azul' }); });
+    };
+    reiniciar();
+  })();
+});
+</script>
+</body>
+</html>

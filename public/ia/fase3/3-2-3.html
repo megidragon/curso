@@ -1,0 +1,596 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ia-3.2.3 LSTM y GRU: memoria con puertas · Redes neuronales e IA</title>
+<link rel="stylesheet" href="../../assets/css/curso.css">
+<script src="../../assets/js/cursos/ia-data.js"></script>
+<script src="../../assets/js/core.js"></script>
+<script src="../../assets/js/num.js"></script>
+<script src="../../assets/js/viz.js"></script>
+<script src="../../assets/js/quiz.js"></script>
+<script src="../../assets/quiz/ia/3-2-3.js"></script>
+</head>
+<body data-id="ia-3.2.3" data-root="../..">
+<main class="contenido">
+<article class="ancho leccion">
+  <header class="leccion-cabecera">
+    <h1>LSTM y GRU: memoria con puertas</h1>
+    <p class="subtitulo">En una frase: celdas que aprenden qué recordar, qué olvidar y qué mostrar.</p>
+    <div class="chips"><span class="chip">⏱ 3 h</span><span class="chip">Nivel: intermedio</span><span class="chip">Necesitas: <a href="3-2-2.html">ia-3.2.2</a> (la memoria corta de la red simple) y <a href="../fase1/1-2-1.html">ia-1.2.1</a> (la función sigmoide)</span></div>
+  </header>
+  <section class="objetivos"><h2>Al terminar sabrás</h2><ul>
+    <li>Explicar la cinta de memoria de la LSTM y el papel de sus tres puertas: olvido, entrada y salida.</li>
+    <li>Seguir a mano una celda LSTM durante dos pasos.</li>
+    <li>Explicar por qué el gradiente sobrevive mejor por la cinta que por la celda simple.</li>
+    <li>Escribir las ecuaciones de la GRU y contar los parámetros de RNN, GRU y LSTM.</li>
+    <li>Usar <code>nn.LSTM</code> y <code>nn.GRU</code> en la tarea de memoria y en la predicción de una serie de temperaturas.</li>
+  </ul></section>
+
+  <section class="etapa" id="para-que" data-corto="¿Para qué?"><h2>¿Para qué sirve?</h2>
+    <p>En <a href="3-2-2.html">ia-3.2.2</a> la red recurrente simple aprendió a recordar el primer símbolo de una secuencia de 20, pero con 40 y con 80 se quedó en el azar: el gradiente no llegaba tan atrás. Las secuencias reales son mucho más largas que 40 pasos: un párrafo tiene cientos de letras, un año de temperaturas diarias tiene 365 valores.</p>
+    <p><strong>El problema de esta clase</strong> tiene dos partes. Primero, conseguir una red que resuelva la tarea de memoria con 40 y 80 pasos. Después, usar esas mismas celdas para predecir la temperatura de mañana a partir del último mes, en una serie <strong>inventada</strong> de cuatro años de temperaturas diarias (estaciones más «frentes» que van y vienen, con ruido aleatorio de semilla fija).</p>
+  </section>
+
+  <section class="etapa" id="idea" data-corto="La idea"><h2>La idea, sin fórmulas</h2>
+    <p>Imagina una <strong>cinta transportadora</strong> que recorre una fábrica. Sobre ella viajan los recuerdos. A lo largo del camino hay tres operarios con una válvula cada uno:</p>
+    <ul>
+      <li>El de <strong>olvido</strong> decide qué parte de lo que viene en la cinta se tira. Si su válvula está abierta del todo, no se tira nada.</li>
+      <li>El de <strong>entrada</strong> decide cuánto de lo nuevo se pone en la cinta.</li>
+      <li>El de <strong>salida</strong> decide cuánto de lo que lleva la cinta se enseña hacia fuera en este paso.</li>
+    </ul>
+    <p>La clave: la cinta <strong>no pasa por ninguna máquina que la deforme</strong>. En la red simple, el recuerdo se mezcla con el dato y pasa por la tangente en cada paso, y se va gastando. En la cinta, si nadie la toca, el recuerdo llega intacto. Cada paso se modifica poco a poco: se borra un poco, se escribe un poco.</p>
+    <p>Esta es la celda <strong>LSTM</strong> (del inglés <em>long short-term memory</em>, memoria larga a corto plazo). Según Wikipedia, Sepp Hochreiter y Jürgen Schmidhuber la publicaron en 1997 en <em>Neural Computation</em>, tras un informe técnico de 1995, precisamente para atacar el desvanecimiento del gradiente. La puerta de olvido no estaba en la versión original: la añadieron Felix Gers, Schmidhuber y Fred Cummins en 1999.</p>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Puerta</span></div>
+      <p><strong>Qué es:</strong> un vector de números entre 0 y 1 que multiplica, número a número, a otro vector. Un 0 cierra el paso; un 1 lo deja pasar entero; 0.5 deja pasar la mitad. Se calcula con la sigmoide (<a href="../fase1/1-2-1.html">ia-1.2.1</a>), que convierte cualquier número en un valor entre 0 y 1. <strong>Ejemplo:</strong> la puerta $(1, 0)$ por el vector $(5, 7)$ da $(5, 0)$. <strong>Por qué importa aquí:</strong> la red aprende los pesos que calculan cada puerta, así que aprende cuándo abrir y cuándo cerrar.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Producto elemento a elemento ($\odot$)</span></div>
+      <p><strong>Qué es:</strong> multiplicar dos vectores del mismo tamaño posición por posición. <strong>Ejemplo:</strong> $(0.5, 1) \odot (4, 6) = (2, 6)$. <strong>Por qué importa aquí:</strong> es como actúan las puertas. En NumPy y PyTorch es el operador <code>*</code>.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Estado de la celda ($c_t$)</span></div>
+      <p><strong>Qué es:</strong> la cinta: un vector aparte del estado oculto $h_t$ que guarda la memoria a largo plazo. <strong>Ejemplo:</strong> tras ver un 2, una celda de un número puede tener $c = 0.8491$ y mostrar $h = 0.5049$. <strong>Por qué importa aquí:</strong> la LSTM lleva dos vectores de un paso al siguiente, $c_t$ (lo que recuerda) y $h_t$ (lo que muestra).</p></div>
+    <figure class="figura"><div id="fig-lstm"></div><figcaption>Una celda LSTM. Arriba corre la cinta $c$: solo se multiplica por la puerta de olvido $f$ y se le suma lo nuevo ($i \odot g$). Abajo entran $x_t$ y $h_{t-1}$, que deciden las tres puertas y el candidato $g$. A la derecha sale $h_t$, la cinta pasada por $\tanh$ y filtrada por la puerta de salida $o$.</figcaption></figure>
+    <h3>Un ejemplo diminuto, a mano</h3>
+    <p>Una celda de un solo número, con puertas sencillas: la de olvido siempre vale $\sigma(2) = 0.8808$; la de entrada, $\sigma(x)$; la de salida, $\sigma(1) = 0.7311$; y el candidato que se quiere escribir es $\tanh(x)$. Lee un 2 y luego un 0, desde $c = 0$:</p>
+    <ul>
+      <li>Paso 1 ($x = 2$): entrada $\sigma(2) = 0.8808$, candidato $\tanh(2) = 0.9640$. Cinta: $0.8808 \cdot 0 + 0.8808 \cdot 0.9640 = 0.8491$. Muestra $h = 0.7311 \cdot \tanh(0.8491) = 0.5049$.</li>
+      <li>Paso 2 ($x = 0$): entrada $\sigma(0) = 0.5$, pero el candidato es $\tanh(0) = 0$: no hay nada que escribir. Cinta: $0.8808 \cdot 0.8491 = 0.7479$. Muestra $h = 0.7311 \cdot \tanh(0.7479) = 0.4634$.</li>
+    </ul>
+    <p>El recuerdo del 2 se conserva casi entero: solo se ha perdido lo que la puerta de olvido decidió tirar (un 12 %). Si esa puerta valiera 1, la cinta seguiría en 0.8491 para siempre.</p>
+  </section>
+
+  <section class="etapa" id="paso-a-paso" data-corto="Paso a paso"><h2>Paso a paso</h2>
+    <h3 id="s31">3.1 Las ecuaciones de la LSTM</h3>
+    <p>Cada puerta es una pequeña capa con su propia matriz de pesos, como la celda simple de <a href="3-2-1.html">ia-3.2.1</a>, pero con sigmoide en lugar de tangente. Las cuatro piezas (tres puertas y el candidato) leen lo mismo: el dato $x_t$ y el estado anterior $h_{t-1}$.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Celda LSTM (memoria larga a corto plazo)</span></div>
+      <div class="ff-formula">$$\begin{aligned} f_t &amp;= \sigma(W_f x_t + U_f h_{t-1} + b_f) &amp; i_t &amp;= \sigma(W_i x_t + U_i h_{t-1} + b_i) \\ g_t &amp;= \tanh(W_g x_t + U_g h_{t-1} + b_g) &amp; o_t &amp;= \sigma(W_o x_t + U_o h_{t-1} + b_o) \\ c_t &amp;= f_t \odot c_{t-1} + i_t \odot g_t &amp; h_t &amp;= o_t \odot \tanh(c_t) \end{aligned}$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>La regla de la celda LSTM en cada paso: tres puertas entre 0 y 1 deciden cuánto se borra de la cinta, cuánto se escribe en ella y cuánto se muestra.</dd>
+        <dt>Cada símbolo</dt><dd>$x_t$ es el dato; $h_{t-1}$ y $h_t$, el estado oculto anterior y el nuevo; $c_{t-1}$ y $c_t$, la cinta anterior y la nueva (las dos empiezan en 0). $f_t$ es la puerta de olvido (<em>forget</em>), $i_t$ la de entrada (<em>input</em>), $o_t$ la de salida (<em>output</em>) y $g_t$ el candidato, lo que se querría escribir. Cada pieza tiene su matriz $W$ para el dato, su matriz $U$ para el estado y su sesgo $b$. $\sigma$ es la sigmoide y $\odot$ el producto elemento a elemento.</dd>
+        <dt>Cómo trabaja</dt><dd>Con un número, $f = 0.8808$, $o = 0.7311$ y el dato 2: $i = 0.8808$, $g = 0.9640$, $c_1 = 0.8491$, $h_1 = 0.5049$. Con el dato 0 después: $c_2 = 0.8808 \cdot 0.8491 = 0.7479$ y $h_2 = 0.4634$. Casos extremos: con $f = 1$ e $i = 0$ la cinta no cambia nunca (memoria perfecta); con $f = 0$ se borra entera en cada paso; con $o = 0$ la celda recuerda pero no muestra nada.</dd>
+        <dt>En Python</dt><dd><code>c = f * c + i * g</code> y <code>h = o * np.tanh(c)</code>; en PyTorch, <code>nn.LSTM(n_x, n_h)</code>, que devuelve <code>salida, (h_n, c_n)</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para resolver la tarea de memoria que la red simple no resolvía y para predecir temperaturas.</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Memoria_larga_a_corto_plazo" target="_blank" rel="noopener">Memoria larga a corto plazo en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <p>La documentación de PyTorch escribe las mismas seis ecuaciones para <code>nn.LSTM</code>, con dos sesgos por pieza en lugar de uno, y guarda las cuatro matrices apiladas en un solo tensor en el orden $i, f, g, o$. Por eso una LSTM tiene cuatro veces los pesos de una celda simple del mismo tamaño.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿qué valores de las puertas hacen que la cinta no cambie de un paso al siguiente?</summary><div><p>$f_t = 1$ (no se borra nada) e $i_t = 0$ (no se escribe nada). Entonces $c_t = c_{t-1}$.</p></div></details>
+
+    <h3 id="s32">3.2 Por qué el gradiente sobrevive</h3>
+    <p>En <a href="3-2-2.html">ia-3.2.2</a> viste que, en la red simple, el mensaje de error se multiplica en cada paso hacia atrás por $u(1 - h_t^2)$, un factor que suele ser menor que 1 y que pasa por la tangente. En la LSTM, el camino por la cinta es $c_t = f_t \odot c_{t-1} + \dots$: hacia atrás, la parte del mensaje que viaja por la cinta se multiplica en cada paso <strong>solo por la puerta de olvido</strong> $f_t$, sin tangente ni matriz de por medio.</p>
+    <p>Si la red aprende a dejar la puerta de olvido cerca de 1 mientras quiere recordar algo, el gradiente llega lejos. Con $f = 0.95$, tras 40 pasos llega $0.95^{40} = 0.1285$; con $f = 0.5$, llegaría $0.5^{40} = 9 \cdot 10^{-13}$. La red controla su propio factor: lo sube cuando necesita memoria y lo baja cuando quiere olvidar.</p>
+    <p>Hay un detalle práctico que veremos en el código. Si al empezar las puertas de olvido valen 0.5 (sesgo 0), la LSTM recién creada olvida tan deprisa como la red simple, y puede no aprender nunca a guardar nada. Por eso se suele empezar con el sesgo de olvido positivo, para que la celda «recuerde por defecto». Jozefowicz, Zaremba y Sutskever (2015) recomiendan sumar 1 al sesgo de la puerta de olvido; en nuestro experimento, con 1 no bastó y usamos 3 (lo comprobamos ejecutando).</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: con la puerta de olvido fija en 0.8808, ¿qué fracción de la cinta queda tras 10 pasos sin escribir nada?</summary><div><p>$0.8808^{10} = 0.281$.</p></div></details>
+
+    <h3 id="s33">3.3 La GRU: una versión simplificada</h3>
+    <p>En 2014, Kyunghyun Cho y sus coautores propusieron una celda con puertas más sencilla: la <strong>GRU</strong> (<em>gated recurrent unit</em>, unidad recurrente con puertas). No tiene cinta aparte ni puerta de salida: un único estado $h_t$ y dos puertas. La puerta de <strong>actualización</strong> $z_t$ decide cuánto del estado viejo se conserva y cuánto se sustituye por un candidato nuevo; la de <strong>reinicio</strong> $r_t$ decide cuánto del estado viejo se usa para calcular ese candidato.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Celda GRU (unidad recurrente con puertas)</span></div>
+      <div class="ff-formula">$$\begin{aligned} r_t &amp;= \sigma(W_r x_t + U_r h_{t-1} + b_r) &amp; z_t &amp;= \sigma(W_z x_t + U_z h_{t-1} + b_z) \\ n_t &amp;= \tanh\big(W_n x_t + r_t \odot (U_n h_{t-1} + b_{hn}) + b_n\big) &amp; h_t &amp;= (1 - z_t) \odot n_t + z_t \odot h_{t-1} \end{aligned}$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>La regla de la GRU en cada paso: el nuevo estado es una mezcla entre el estado viejo y un candidato nuevo, y la proporción de la mezcla la decide una puerta.</dd>
+        <dt>Cada símbolo</dt><dd>$x_t$ es el dato y $h_{t-1}$, $h_t$ los estados anterior y nuevo. $r_t$ es la puerta de reinicio (<em>reset</em>) y $z_t$ la de actualización (<em>update</em>), ambas entre 0 y 1. $n_t$ es el candidato. Cada pieza tiene sus matrices $W$, $U$ y sus sesgos $b$ ($b_{hn}$ es el sesgo que va con $U_n$). $\sigma$ es la sigmoide y $\odot$ el producto elemento a elemento.</dd>
+        <dt>Cómo trabaja</dt><dd>Con un número: si $z = 0.9$, $h_{t-1} = 1$ y el candidato $n = -1$, el nuevo estado es $0.1 \cdot (-1) + 0.9 \cdot 1 = 0.8$: se conserva casi todo lo viejo. Casos extremos: con $z = 1$ el estado no cambia nunca (como la cinta con $f = 1$); con $z = 0$ se reemplaza entero por el candidato; con $r = 0$ el candidato ignora el pasado.</dd>
+        <dt>En Python</dt><dd><code>h = (1 - z) * n + z * h</code>; en PyTorch, <code>nn.GRU(n_x, n_h)</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para comparar con la LSTM en las dos tareas y, en <a href="3-2-4.html">ia-3.2.4</a>, como pieza del traductor de fechas.</dd>
+        <dt>Saber más</dt><dd><a href="https://en.wikipedia.org/wiki/Gated_recurrent_unit" target="_blank" rel="noopener">Gated recurrent unit en Wikipedia (en inglés)</a></dd>
+      </dl>
+    </div>
+    <p>Hemos escrito la ficha como la escribe la documentación de PyTorch. Tiene dos diferencias con la versión de Wikipedia: los papeles de $z$ y $1 - z$ están intercambiados (es solo un convenio sobre qué significa $z = 1$) y la puerta de reinicio se aplica después de multiplicar por $U_n$; la documentación avisa de que esto difiere del artículo original a propósito, por eficiencia.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: en la GRU de PyTorch, ¿qué valor de $z$ hace que la celda «recuerde por defecto»?</summary><div><p>Un valor cercano a 1: entonces $h_t \approx h_{t-1}$.</p></div></details>
+
+    <h3 id="s34">3.4 ¿Cuál elegir?</h3>
+    <p>Por pesos: la GRU tiene tres piezas (dos puertas y un candidato) y la LSTM cuatro, así que la GRU tiene unos tres cuartos de los parámetros de la LSTM, y las dos tienen tres y cuatro veces los de la celda simple. Por resultados: Wikipedia resume que en varias tareas de música, voz y lenguaje la GRU rinde de forma parecida a la LSTM, y que los estudios no llegaron a una conclusión firme sobre cuál es mejor. Jozefowicz y sus coautores encontraron que, con el sesgo de olvido sumado, la LSTM cierra la diferencia que tenía con la GRU. En la práctica: prueba las dos; la GRU es algo más ligera y la LSTM es la más usada.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿qué tiene la LSTM que no tiene la GRU?</summary><div><p>Una cinta aparte ($c_t$) y una puerta de salida. La GRU usa un solo estado y dos puertas.</p></div></details>
+  </section>
+
+  <section class="etapa" id="python" data-corto="Python"><h2>Hazlo en Python</h2>
+    <p>El código completo de la clase está en <a href="../codigo/3-2-3.py" download>3-2-3.py</a>.</p>
+    <div class="bloque-py" data-bloque="1" data-titulo="Una celda LSTM de un solo número, paso a paso">
+      <p>La celda del ejemplo a mano, programada con un diccionario de pesos de juguete. Deberíamos ver $c = 0.8491$ y $h = 0.5049$ en el paso 1.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import numpy as np
+
+def sigmoide(z):
+    return 1 / (1 + np.exp(-z))
+
+# pesos de juguete: (peso de la entrada, peso del estado anterior, sesgo) para cada pieza
+P = {'f': (0.0, 0.0, 2.0),     # puerta de olvido: casi siempre abierta
+     'i': (1.0, 0.0, 0.0),     # puerta de entrada: se abre con x grande
+     'g': (1.0, 0.0, 0.0),     # candidato: lo que se quiere escribir
+     'o': (0.0, 0.0, 1.0)}     # puerta de salida: bastante abierta
+
+def paso_lstm(x, h, c):
+    z = {k: a * x + b * h + s for k, (a, b, s) in P.items()}
+    f, i, o = sigmoide(z['f']), sigmoide(z['i']), sigmoide(z['o'])
+    g = np.tanh(z['g'])
+    c = f * c + i * g                  # la cinta: se borra un poco y se escribe un poco
+    h = o * np.tanh(c)                 # lo que la celda muestra
+    return h, c, (f, i, g, o)
+
+h, c = 0.0, 0.0
+for t, x in enumerate([2.0, 0.0], start=1):
+    h, c, (f, i, g, o) = paso_lstm(x, h, c)
+    print(f'paso {t}: x={x}  f={f:.4f} i={i:.4f} g={g:.4f} o={o:.4f}  -&gt;  c={c:.4f}  h={h:.4f}')</code></pre>
+<pre class="salida">paso 1: x=2.0  f=0.8808 i=0.8808 g=0.9640 o=0.7311  -&gt;  c=0.8491  h=0.5049
+paso 2: x=0.0  f=0.8808 i=0.5000 g=0.0000 o=0.7311  -&gt;  c=0.7479  h=0.4634</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> coincide con el cálculo a mano. En el paso 2 la puerta de entrada vale 0.5, pero el candidato es 0, así que no se escribe nada: la cinta solo pierde lo que tira la puerta de olvido (de 0.8491 a 0.7479).</p>
+    </div>
+    <div class="bloque-py" data-bloque="2" data-titulo="nn.LSTM hace la misma cuenta">
+      <p>Copiamos los pesos de juguete en una <code>nn.LSTM</code> de un número, respetando su orden de piezas ($i, f, g, o$).</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import torch
+from torch import nn
+
+lstm = nn.LSTM(input_size=1, hidden_size=1, batch_first=True)
+print({n: tuple(p.shape) for n, p in lstm.named_parameters()})
+with torch.no_grad():                  # PyTorch apila las piezas en el orden i, f, g, o
+    orden = ['i', 'f', 'g', 'o']
+    lstm.weight_ih_l0.copy_(torch.tensor([[P[k][0]] for k in orden]))
+    lstm.weight_hh_l0.copy_(torch.tensor([[P[k][1]] for k in orden]))
+    lstm.bias_ih_l0.copy_(torch.tensor([P[k][2] for k in orden]))
+    lstm.bias_hh_l0.zero_()
+    salida, (h_n, c_n) = lstm(torch.tensor([[[2.0], [0.0]]]))   # forma de la entrada: (1, 2, 1)
+print('h en cada paso:', np.round(salida[0, :, 0].numpy(), 4), '· c final:', round(c_n.item(), 4))</code></pre>
+<pre class="salida">{'weight_ih_l0': (4, 1), 'weight_hh_l0': (4, 1), 'bias_ih_l0': (4,), 'bias_hh_l0': (4,)}
+h en cada paso: [0.5049 0.4634] · c final: 0.7479</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> cada tensor de pesos tiene 4 filas, una por pieza. Los estados (0.5049 y 0.4634) y la cinta final (0.7479) coinciden con NumPy. Fíjate en que <code>nn.LSTM</code> devuelve la cinta final <code>c_n</code> junto a <code>h_n</code>.</p>
+    </div>
+    <div class="bloque-py" data-bloque="3" data-titulo="¿Cuántos parámetros tiene cada celda?">
+      <p>Las tres celdas con 4 entradas y 32 números de estado, como en la tarea de memoria.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>base = sum(p.numel() for p in nn.RNN(4, 32).parameters())
+for celda in (nn.RNN, nn.GRU, nn.LSTM):
+    capa = celda(input_size=4, hidden_size=32)
+    n = sum(p.numel() for p in capa.parameters())
+    print(f'{celda.__name__:5s}: {n:5d} parámetros  ({n / base:.0f} × los de la RNN)')</code></pre>
+<pre class="salida">RNN  :  1216 parámetros  (1 × los de la RNN)
+GRU  :  3648 parámetros  (3 × los de la RNN)
+LSTM :  4864 parámetros  (4 × los de la RNN)</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> 1216, 3648 y 4864: exactamente 1, 3 y 4 veces. Cada pieza de una celda con puertas tiene el tamaño de una celda simple entera.</p>
+    </div>
+    <div class="bloque-py" data-bloque="4" data-titulo="El gradiente que llega a cada paso, con y sin puertas">
+      <p>El experimento del bloque 3 de <a href="3-2-2.html">ia-3.2.2</a>: 100 pasos, una «pérdida» que solo mira el último estado, y el gradiente que llega a cada dato. Comparamos la red simple, una LSTM recién creada y una LSTM a la que ponemos el sesgo de olvido en 3 ($\sigma(3) = 0.9526$).</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import matplotlib.pyplot as plt
+
+T = 100
+torch.manual_seed(0)
+x = torch.randn(1, T, 1)                                 # forma: (1, 100, 1)
+
+def gradiente_por_paso(capa):
+    entrada = x.clone().requires_grad_(True)
+    estados, _ = capa(entrada)
+    estados[0, -1].sum().backward()
+    return entrada.grad[0, :, 0].abs()                   # forma: (100,)
+
+torch.manual_seed(1)
+casos = {'RNN simple': nn.RNN(1, 32, batch_first=True),
+         'LSTM recién creada': nn.LSTM(1, 32, batch_first=True)}
+torch.manual_seed(1)
+abierta = nn.LSTM(1, 32, batch_first=True)
+with torch.no_grad():
+    abierta.bias_ih_l0[32:64] = 3.0                      # sesgo de la puerta de olvido: f ≈ 0.95
+casos['LSTM con olvido abierto'] = abierta
+
+plt.figure(figsize=(8, 3))
+for nombre, capa in casos.items():
+    g = gradiente_por_paso(capa)
+    print(f'{nombre:24s} t=100: {g[-1]:.2e} · t=50: {g[49]:.2e} · t=1: {g[0]:.2e}')
+    plt.semilogy(range(1, T + 1), g.numpy() + 1e-30, label=nombre)
+plt.xlabel('paso de tiempo t')
+plt.ylabel('|∂ pérdida / ∂ x_t|')
+plt.legend()
+plt.show()</code></pre>
+<pre class="salida">RNN simple               t=100: 3.21e-01 · t=50: 6.50e-14 · t=1: 9.10e-26
+LSTM recién creada       t=100: 2.10e-01 · t=50: 6.12e-12 · t=1: 1.03e-22
+LSTM con olvido abierto  t=100: 2.66e-01 · t=50: 4.02e-02 · t=1: 7.11e-03</pre>
+<figure class="salida-fig"><img src="../img/3-2-3-b4-1.png" alt="Gráfica que produce el bloque 4: El gradiente que llega a cada paso, con y sin puertas" width="880" height="330" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la LSTM recién creada no mejora mucho: al paso 1 le llega $10^{-22}$, frente a $10^{-26}$ de la red simple. Con el olvido abierto, al paso 1 le llega $7 \cdot 10^{-3}$: veinte órdenes de magnitud más. Las puertas no garantizan memoria; dan a la red un mando con el que conseguirla.</p>
+    </div>
+    <div class="bloque-py" data-bloque="5" data-titulo="La tarea de memoria otra vez (igual que en ia-3.2.2)">
+      <p>Mismas secuencias, mismo entrenamiento (400 pasos, Adam, recorte), misma prueba. Las GRU y LSTM empiezan con el segundo bloque de sesgos en 3: en la LSTM es la puerta de olvido; en la GRU, la de actualización. Primero, una LSTM sin ese ajuste.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def lote_memoria(n, L, generador):
+    simbolos = torch.randint(0, 4, (n, L), generator=generador)
+    return nn.functional.one_hot(simbolos, 4).float(), simbolos[:, 0]   # (n, L, 4) y (n,)
+
+class Memoria(nn.Module):
+    def __init__(self, celda, n_h=32, abrir=True):
+        super().__init__()
+        self.rnn = celda(4, n_h, batch_first=True)
+        self.salida = nn.Linear(n_h, 4)
+        if abrir and celda in (nn.LSTM, nn.GRU):
+            with torch.no_grad():                        # segundo bloque de sesgos: olvido (LSTM) o actualización (GRU)
+                self.rnn.bias_ih_l0[n_h:2 * n_h] = 3.0   # puerta casi abierta al empezar: «recuerda por defecto»
+    def forward(self, x):
+        estados, _ = self.rnn(x)                         # vale para RNN, GRU y LSTM
+        return self.salida(estados[:, -1])
+
+def entrenar_memoria(L, celda, pasos=400, semilla=0, abrir=True):
+    torch.manual_seed(semilla)
+    g = torch.Generator().manual_seed(semilla)
+    modelo = Memoria(celda, abrir=abrir)
+    opt = torch.optim.Adam(modelo.parameters(), lr=0.005)
+    for _ in range(pasos):
+        x, y = lote_memoria(128, L, g)
+        perdida = nn.functional.cross_entropy(modelo(x), y)
+        opt.zero_grad()
+        perdida.backward()
+        nn.utils.clip_grad_norm_(modelo.parameters(), 1.0)
+        opt.step()
+    x, y = lote_memoria(2000, L, torch.Generator().manual_seed(99))
+    with torch.no_grad():
+        return (modelo(x).argmax(1) == y).float().mean().item()
+
+print(f'LSTM sin abrir la puerta, longitud 40: {entrenar_memoria(40, nn.LSTM, abrir=False):.3f}')
+for L in (40, 80):
+    fila = {c.__name__: entrenar_memoria(L, c) for c in (nn.RNN, nn.GRU, nn.LSTM)}
+    print(f'longitud {L:2d}: ' + ' · '.join(f'{k} {v:.3f}' for k, v in fila.items()))</code></pre>
+<pre class="salida">LSTM sin abrir la puerta, longitud 40: 0.250
+longitud 40: RNN 0.257 · GRU 1.000 · LSTM 1.000
+longitud 80: RNN 0.240 · GRU 1.000 · LSTM 0.751</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> sin abrir la puerta, la LSTM se queda en el azar (0.250) con 40 pasos, igual que la red simple. Con la puerta abierta al empezar, la GRU y la LSTM aciertan el 100 % con 40 pasos, donde la red simple da 0.257. Con 80 pasos, la GRU sigue en 1.000 y la LSTM llega a 0.751 en estos 400 pasos de entrenamiento: está aprendiendo, pero aún no ha terminado. La red simple se queda en 0.240.</p>
+    </div>
+    <div class="bloque-py" data-bloque="6" data-titulo="Una serie de temperaturas (inventada)">
+      <p>Cuatro años de temperaturas diarias: una curva de estaciones (media 15 °C, ±9 °C) más una oscilación que depende de los dos días anteriores y un ruido diario de desviación 0.6 °C. Normalizamos con la media y la desviación de los tres primeros años y hacemos ventanas de 30 días.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>rng = np.random.default_rng(3)
+dias = np.arange(4 * 365)                                # cuatro años, un valor por día
+estacion = 15 - 9 * np.cos(2 * np.pi * (dias - 15) / 365)
+ruido = np.zeros(dias.size)
+for d in range(2, dias.size):                            # frentes que van y vienen: pesan ayer y anteayer
+    ruido[d] = 1.6 * ruido[d - 1] - 0.8 * ruido[d - 2] + rng.normal(0, 0.6)
+temp = estacion + ruido                                  # forma: (1460,)
+media, desv = temp[:1095].mean(), temp[:1095].std()      # con los tres primeros años
+z = (temp - media) / desv                                # normalizada
+L = 30
+X = torch.tensor(np.stack([z[i:i + L] for i in range(len(z) - L)]), dtype=torch.float32).unsqueeze(-1)
+Y = torch.tensor(z[L:], dtype=torch.float32).unsqueeze(-1)
+corte = 1095 - L
+x_ent, y_ent, x_pru, y_pru = X[:corte], Y[:corte], X[corte:], Y[corte:]
+print('entreno:', tuple(x_ent.shape), '· prueba:', tuple(x_pru.shape))
+
+plt.figure(figsize=(8, 2.8))
+plt.plot(dias, temp, lw=0.7)
+plt.axvline(1095, color='gray', ls='--')
+plt.xlabel('día')
+plt.ylabel('temperatura (°C)')
+plt.title('Temperatura diaria inventada: 3 años para aprender, 1 para examinar')
+plt.show()</code></pre>
+<pre class="salida">entreno: (1065, 30, 1) · prueba: (365, 30, 1)</pre>
+<figure class="salida-fig"><img src="../img/3-2-3-b6-1.png" alt="Gráfica que produce el bloque 6: Una serie de temperaturas (inventada)" width="880" height="308" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> 1065 ventanas para aprender y 365 (el cuarto año) para examinar. En la gráfica se ven las estaciones y, encima, subidas y bajadas de unos días.</p>
+    </div>
+    <div class="bloque-py" data-bloque="7" data-titulo="LSTM y GRU predicen la temperatura de mañana">
+      <p>Tres redes iguales salvo la celda (32 números de estado, 300 pasos de Adam). El «error típico» es la raíz del error cuadrático medio, pasada a grados.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>class Pronostico(nn.Module):
+    def __init__(self, celda):
+        super().__init__()
+        self.rnn = celda(1, 32, batch_first=True)
+        self.salida = nn.Linear(32, 1)
+    def forward(self, x):
+        estados, _ = self.rnn(x)
+        return self.salida(estados[:, -1])
+
+def a_grados(e):                                         # error cuadrático medio, en °C
+    return float(np.sqrt(e)) * desv
+
+resultados = {}
+for celda in (nn.RNN, nn.GRU, nn.LSTM):
+    torch.manual_seed(0)
+    modelo = Pronostico(celda)
+    opt = torch.optim.Adam(modelo.parameters(), lr=0.005)
+    for paso in range(300):
+        opt.zero_grad()
+        perdida = nn.functional.mse_loss(modelo(x_ent), y_ent)
+        perdida.backward()
+        opt.step()
+    with torch.no_grad():
+        pred = modelo(x_pru)
+    resultados[celda.__name__] = pred
+    print(f'{celda.__name__:5s}: error típico en prueba {a_grados(nn.functional.mse_loss(pred, y_pru).item()):.2f} °C')
+copia = nn.functional.mse_loss(x_pru[:, -1], y_pru).item()
+print(f'«mañana igual que hoy»: {a_grados(copia):.2f} °C')</code></pre>
+<pre class="salida">RNN  : error típico en prueba 0.71 °C
+GRU  : error típico en prueba 0.63 °C
+LSTM : error típico en prueba 0.61 °C
+«mañana igual que hoy»: 0.94 °C</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> LSTM 0.61 °C, GRU 0.63 °C, red simple 0.71 °C y «mañana igual que hoy» 0.94 °C. Recuerda que el ruido diario que añadimos tiene una desviación de 0.6 °C, imposible de predecir: la LSTM y la GRU están casi en ese suelo. Aquí basta con mirar unos pocos días atrás, así que la red simple también funciona, aunque algo peor.</p>
+    </div>
+    <div class="bloque-py" data-bloque="8" data-titulo="Cómo se ven las predicciones">
+      <p>Los 120 primeros días del año de prueba, en grados.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>plt.figure(figsize=(8, 2.8))
+real = y_pru[:120, 0] * desv + media
+plt.plot(real, lw=1.5, label='real')
+plt.plot(resultados['LSTM'][:120, 0] * desv + media, '--', label='LSTM')
+plt.plot(resultados['GRU'][:120, 0] * desv + media, ':', label='GRU')
+plt.xlabel('día del año de prueba')
+plt.ylabel('°C')
+plt.legend()
+plt.show()</code></pre>
+<figure class="salida-fig"><img src="../img/3-2-3-b8-1.png" alt="Gráfica que produce el bloque 8: Cómo se ven las predicciones" width="880" height="308" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> las dos redes siguen las subidas y bajadas de varios días; el temblor de un día a otro no lo pueden adivinar.</p>
+    </div>
+    <div class="caja aplicacion"><div class="caja-titulo">Cambia esto y observa</div><ul>
+      <li>En el bloque 1, cambia el sesgo de la puerta de olvido de <code>2.0</code> a <code>10.0</code>: $f$ pasa a 1.0000 (redondeado) y la cinta del paso 2 se queda prácticamente en el valor del paso 1.</li>
+      <li>En el bloque 4, cambia el <code>3.0</code> por <code>1.0</code>, el valor que recomiendan Jozefowicz y sus coautores, y compara el gradiente que llega al paso 1.</li>
+      <li>En el bloque 5, quita <code>abrir=False</code> de la primera línea de resultados para ver la LSTM ajustada con 40 pasos.</li>
+    </ul></div>
+  </section>
+
+  <section class="etapa" id="laboratorio" data-corto="Laboratorio"><h2>Laboratorio interactivo</h2>
+    <div class="lab" id="lab-cinta">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 1</span><span class="lab-titulo">La cinta de una celda LSTM</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-cinta-lienzo"></div><div class="lab-panel" id="lab-cinta-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong></p><ul>
+        <li>Es la celda del bloque 1: entra un 2 en el paso 1 y luego ceros. Con los sesgos iniciales verás $c_1 = 0.8491$, $h_1 = 0.5049$ y $c_2 = 0.7479$.</li>
+        <li>Sube el sesgo de olvido: la cinta (azul) apenas baja en 30 pasos. Bájalo a −2: se olvida en dos o tres pasos.</li>
+        <li>Baja el sesgo de salida: $h$ (rojo) se hace pequeño, pero la cinta no cambia. La celda recuerda sin mostrarlo.</li>
+        <li>Activa «Escribir otro 2 en el paso 15»: la puerta de entrada añade a la cinta lo nuevo sobre lo que quedaba.</li>
+      </ul></div>
+    </div>
+    <div class="lab" id="lab-camino">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 2</span><span class="lab-titulo">Dos caminos para el gradiente</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-camino-lienzo"></div><div class="lab-panel" id="lab-camino-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong></p><ul>
+        <li>Rojo: lo que llega por la red simple, multiplicando por $u \cdot d$ en cada paso. Azul: lo que llega por la cinta de la LSTM, multiplicando por la puerta de olvido $f$.</li>
+        <li>Con $f = 0.95$ llega 0.1285 a 40 pasos, como en el apartado 3.2.</li>
+        <li>Pon $f = 0.5$ (alrededor de lo que vale con el sesgo en 0): la LSTM recién creada no tiene ventaja. Por eso hace falta abrir la puerta al empezar.</li>
+      </ul></div>
+    </div>
+  </section>
+
+  <section class="etapa" id="ejemplos" data-corto="Ejemplos"><h2>Ejemplos resueltos</h2>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 1 <span class="nombre">Directo: un paso de la cinta</span></span></div>
+      <div class="enunciado"><p>Una celda LSTM de un número tiene $c_{t-1} = 1$, $f_t = 0.8808$, $i_t = 0.5$ y $g_t = 0.4$. ¿Cuánto vale $c_t$? Si $o_t = 0.7311$, ¿cuánto vale $h_t$?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p>$c_t = 0.8808 \cdot 1 + 0.5 \cdot 0.4 = 0.8808 + 0.2 = 1.0808$.</p></div>
+        <div class="paso"><p>$h_t = 0.7311 \cdot \tanh(1.0808)$. Con $\tanh(1.0808) = 0.7935$, sale $0.5801$. <span class="resultado">$c_t = 1.0808$, $h_t = 0.5801$</span></p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 2 <span class="nombre">Aplicado: el tamaño del pronosticador</span></span></div>
+      <div class="enunciado"><p>¿Cuántos parámetros tiene el pronosticador LSTM del bloque 7: <code>nn.LSTM(1, 32)</code> más <code>nn.Linear(32, 1)</code>?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Una pieza</strong> (como una celda simple): $32 \cdot 1 + 32 \cdot 32 + 2 \cdot 32 = 1120$.</p></div>
+        <div class="paso"><p><strong>Cuatro piezas:</strong> $4 \cdot 1120 = 4480$. <strong>Capa lineal:</strong> 33.</p></div>
+        <div class="paso"><p>$4480 + 33 = 4513$. La versión con red simple del bloque 7 tiene $1120 + 33 = 1153$, como el predictor de <a href="3-2-1.html">ia-3.2.1</a>. <span class="resultado">4513 parámetros</span></p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 3 <span class="nombre">Al límite: ¿cuánto aguanta la cinta?</span></span></div>
+      <div class="enunciado"><p>Una LSTM tiene la puerta de olvido fija en $f = 0.95$ y no escribe nada nuevo. ¿Cuántos pasos tardan en quedar menos del 1 % del recuerdo? ¿Y con $f = 0.5$?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p>Tras $n$ pasos queda $0.95^n$. Buscamos $0.95^n &lt; 0.01$: $n &gt; \ln(0.01)/\ln(0.95) = 89.8$, es decir, 90 pasos ($0.95^{89} = 0.0104$, $0.95^{90} = 0.0099$).</p></div>
+        <div class="paso"><p>Con $f = 0.5$: $0.5^7 = 0.0078$, así que bastan 7 pasos.</p></div>
+        <div class="paso"><p>La diferencia entre 0.5 y 0.95 es la diferencia entre olvidar en una semana o en tres meses de datos diarios. Y con $f$ todavía más cerca de 1, el recuerdo dura aún más. <span class="resultado">90 pasos y 7 pasos</span></p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="etapa" id="errores" data-corto="Errores"><h2>Errores frecuentes y cómo depurarlos</h2>
+    <div class="bloque-py" data-bloque="9" data-titulo="Un error frecuente: el estado de la LSTM son dos tensores">
+      <p>A <code>nn.RNN</code> y <code>nn.GRU</code> se les pasa un estado inicial; a <code>nn.LSTM</code>, una pareja <code>(h0, c0)</code>. ¿Qué pasa si le das solo <code>h0</code>?</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>h0 = torch.zeros(1, 4, 32)                               # forma: (capas, lote, n_h)
+lstm = nn.LSTM(1, 32, batch_first=True)
+try:
+    lstm(torch.randn(4, 30, 1), h0)                      # le falta c0
+except Exception as error:
+    print(type(error).__name__ + ':', error)
+salida, (h_n, c_n) = lstm(torch.randn(4, 30, 1), (h0, torch.zeros(1, 4, 32)))
+print('con (h0, c0):', tuple(salida.shape), tuple(h_n.shape), tuple(c_n.shape))</code></pre>
+<pre class="salida">IndexError: index 1 is out of bounds for dimension 0 with size 1
+con (h0, c0): (4, 30, 32) (1, 4, 32) (1, 4, 32)</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> el mensaje es poco claro: PyTorch intenta coger el segundo elemento de lo que le pasaste (esperaba la pareja) y, como recibió un tensor de forma (1, 4, 32), toma su primer eje, que solo tiene tamaño 1. Con la pareja <code>(h0, c0)</code> todo encaja.</p>
+    </div>
+    <div class="tabla-scroll"><table class="tabla-datos tabla-errores"><thead><tr><th>Síntoma</th><th>Causa probable</th><th>Cómo comprobarlo</th><th>Arreglo</th></tr></thead><tbody>
+      <tr><td><code>IndexError: index 1 is out of bounds</code> al llamar a la LSTM</td><td>Se pasó solo <code>h0</code> en lugar de <code>(h0, c0)</code></td><td>Mira qué le das como segundo argumento</td><td>Pasar la pareja o no pasar nada (empieza en ceros)</td></tr>
+      <tr><td><code>too many values to unpack</code> o <code>cannot unpack</code> al recoger la salida</td><td>Se cambió <code>nn.GRU</code> por <code>nn.LSTM</code> (o al revés) sin cambiar el desempaquetado</td><td><code>print(type(capa(x)[1]))</code></td><td>LSTM: <code>salida, (h, c) = …</code>; GRU y RNN: <code>salida, h = …</code></td></tr>
+      <tr><td>La LSTM se queda en el azar en una tarea de memoria</td><td>Puerta de olvido en 0.5 al empezar: olvida tan rápido como la red simple</td><td>Mide el gradiente por paso (bloque 4)</td><td>Empezar con el sesgo de olvido positivo (bloque 5)</td></tr>
+      <tr><td>Al copiar pesos a mano, los resultados no coinciden</td><td>Orden de las piezas equivocado</td><td>Documentación: LSTM apila $i, f, g, o$; GRU apila $r, z, n$</td><td>Respetar ese orden al copiar o al tocar sesgos</td></tr>
+      <tr><td>La predicción es casi igual a «mañana igual que hoy»</td><td>La red no ha aprendido aún o los datos no están normalizados</td><td>Compara su error con el de la copia ingenua</td><td>Normalizar la serie, entrenar más pasos o bajar la tasa de aprendizaje</td></tr>
+    </tbody></table></div>
+  </section>
+
+  <section class="etapa" id="ejercicios" data-corto="Ejercicios"><h2>Ejercicios</h2>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 1</span><span class="nivel nivel-1">básico</span></div>
+      <p>Una LSTM de un número tiene $c_{t-1} = 2$, $f_t = 0.5$, $i_t = 1$ y $g_t = -0.5$. ¿Cuánto vale $c_t$?</p>
+      <details class="pista"><summary>Pista</summary><div><p>$c_t = f_t c_{t-1} + i_t g_t$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="0.5" data-tol="0.001" data-etiqueta="$c_t =$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$0.5 \cdot 2 + 1 \cdot (-0.5) = 1 - 0.5 = 0.5$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 2</span><span class="nivel nivel-1">básico</span></div>
+      <p>En una GRU de PyTorch, $z = 0.9$, $h_{t-1} = 1$ y el candidato es $n = -1$. ¿Cuánto vale $h_t$?</p>
+      <details class="pista"><summary>Pista</summary><div><p>$h_t = (1 - z)\,n + z\,h_{t-1}$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="0.8" data-tol="0.001" data-etiqueta="$h_t =$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$0.1 \cdot (-1) + 0.9 \cdot 1 = 0.8$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 3</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>¿Cuántos parámetros tiene <code>nn.GRU(input_size=2, hidden_size=8)</code>?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Tres piezas; cada una, $8 \cdot 2 + 8 \cdot 8 + 2 \cdot 8$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="288" data-tol="0" data-etiqueta="parámetros $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>Cada pieza: $16 + 64 + 16 = 96$. Tres piezas: 288.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 4</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Predice la salida:</p>
+<pre class="codigo" data-lenguaje="python"><code>lstm = nn.LSTM(3, 5, batch_first=True)
+salida, (h, c) = lstm(torch.randn(2, 7, 3))
+print(tuple(c.shape))</code></pre>
+      <details class="pista"><summary>Pista</summary><div><p><code>c_n</code> tiene la misma forma que <code>h_n</code>: (capas, lote, n_h).</p></div></details>
+      <div class="comprobar" data-tipo="texto" data-respuesta="(1, 2, 5)" data-aceptar="(1, 2, 5)|(1,2,5)|1, 2, 5|1 2 5|[1, 2, 5]" data-etiqueta="Salida:"></div>
+      <details class="solucion"><summary>Solución</summary><div><p><code>(1, 2, 5)</code>: una capa, dos secuencias, cinco números de cinta.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 5</span><span class="nivel nivel-3">avanzado</span></div>
+      <p>Completa la línea que actualiza la cinta en una celda LSTM escrita con NumPy (variables <code>f</code>, <code>i</code>, <code>g</code>, <code>c</code>).</p>
+      <details class="pista"><summary>Pista</summary><div><p>Se borra con la puerta de olvido y se escribe con la de entrada.</p></div></details>
+      <div class="comprobar" data-tipo="texto" data-respuesta="c = f * c + i * g" data-aceptar="c = f * c + i * g|c=f*c+i*g|c = i * g + f * c|c = c * f + i * g|c = f * c + g * i" data-etiqueta="Línea:"></div>
+      <details class="solucion"><summary>Solución</summary><div><p><code>c = f * c + i * g</code>, como en el bloque 1.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 6</span><span class="nivel nivel-3">avanzado</span></div>
+      <p>El sesgo de la puerta de olvido vale 3 y los pesos que la alimentan son cero, así que $f = \sigma(3) = 0.9526$. ¿Qué fracción de la cinta queda tras 30 pasos sin escribir nada? (Tres decimales.)</p>
+      <details class="pista"><summary>Pista</summary><div><p>$0.9526^{30}$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="0.233" data-tol="0.002" data-etiqueta="fracción $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$\sigma(3)^{30} = 0.233$. Con el sesgo en 0 ($f = 0.5$) quedaría $0.5^{30} \approx 10^{-9}$.</p></div></details>
+    </div>
+  </section>
+
+  <section class="etapa" id="evaluacion" data-corto="Cuestionario"><h2>Cuestionario</h2>
+    <p>Con un 70 % la clase queda aprobada.</p>
+    <div class="quiz" data-quiz="ia-3.2.3"></div>
+  </section>
+
+  <section id="resumen"><h2>Resumen y siguiente paso</h2>
+    <ul>
+      <li>La LSTM lleva una cinta $c_t$ que solo se borra (con $f$) y se escribe (con $i$) poco a poco; la puerta $o$ decide qué se muestra.</li>
+      <li>Hacia atrás, el gradiente que viaja por la cinta se multiplica solo por la puerta de olvido: si está cerca de 1, llega lejos.</li>
+      <li>Conviene empezar con la puerta de olvido abierta; si no, la LSTM recién creada olvida como la red simple.</li>
+      <li>La GRU usa un solo estado y dos puertas (reinicio y actualización): unos tres cuartos de los pesos de la LSTM.</li>
+      <li>En la tarea de memoria, GRU y LSTM aciertan el 100 % con 40 pasos, donde la red simple se queda en el azar.</li>
+    </ul>
+    <div class="caja definicion"><div class="caja-titulo">Chuleta</div>
+      <p>$c_t = f_t \odot c_{t-1} + i_t \odot g_t$ · $h_t = o_t \odot \tanh(c_t)$ · GRU: $h_t = (1 - z_t) \odot n_t + z_t \odot h_{t-1}$ · <code>salida, (h_n, c_n) = nn.LSTM(n_x, n_h, batch_first=True)(x)</code> · <code>salida, h_n = nn.GRU(…)(x)</code></p></div>
+    <p><strong>Volvemos al problema inicial:</strong> con la puerta de olvido (o de actualización) abierta al empezar, la LSTM y la GRU recuerdan el primer símbolo de 40 pasos sin fallar, y la GRU también de 80. En la serie de temperaturas, LSTM y GRU se quedan a 0.61 y 0.63 °C de error típico, casi en el suelo de 0.6 °C del ruido, frente a 0.94 °C de la copia ingenua.</p>
+    <p><strong>Lo que viene:</strong> en <a href="3-2-4.html">ia-3.2.4</a> uniremos dos GRU, una que lee y otra que escribe, para traducir una secuencia en otra de distinta longitud.</p>
+  </section>
+
+  <section id="fuentes"><h2>Fuentes</h2>
+    <ul class="referencias">
+      <li><a href="https://es.wikipedia.org/wiki/Memoria_larga_a_corto_plazo" target="_blank" rel="noopener">Wikipedia: Memoria larga a corto plazo</a> — Hochreiter y Schmidhuber (informe de 1995, artículo de 1997 en <em>Neural Computation</em>), puerta de olvido de Gers, Schmidhuber y Cummins (1999), las puertas y la cinta.</li>
+      <li><a href="https://en.wikipedia.org/wiki/Gated_recurrent_unit" target="_blank" rel="noopener">Wikipedia (en inglés): Gated recurrent unit</a> — Cho y otros (2014), ecuaciones, menos parámetros que la LSTM y comparaciones de rendimiento sin conclusión firme.</li>
+      <li><a href="https://docs.pytorch.org/docs/2.11/generated/torch.nn.LSTM.html" target="_blank" rel="noopener">Documentación de PyTorch: torch.nn.LSTM</a> — ecuaciones, orden $i, f, g, o$ de los pesos, formas y la salida <code>(h_n, c_n)</code>.</li>
+      <li><a href="https://docs.pytorch.org/docs/2.11/generated/torch.nn.GRU.html" target="_blank" rel="noopener">Documentación de PyTorch: torch.nn.GRU</a> — ecuaciones con $h_t = (1 - z_t) \odot n_t + z_t \odot h_{t-1}$, orden $r, z, n$ y la diferencia intencionada con el artículo original.</li>
+      <li><a href="https://proceedings.mlr.press/v37/jozefowicz15.html" target="_blank" rel="noopener">Jozefowicz, Zaremba y Sutskever (2015): An Empirical Exploration of Recurrent Network Architectures</a> — sumar 1 al sesgo de la puerta de olvido cierra la diferencia entre LSTM y GRU.</li>
+      <li><a href="https://en.wikipedia.org/wiki/Recurrent_neural_network" target="_blank" rel="noopener">Wikipedia (en inglés): Recurrent neural network</a> — la LSTM como arquitectura recurrente más usada y la GRU como simplificación sin puerta de salida.</li>
+    </ul>
+  </section>
+</article>
+</main>
+<script>
+Curso.alCargar(function () {
+  'use strict';
+  function sig(z) { return 1 / (1 + Math.exp(-z)); }
+  function log10(x) { return Math.log(x) / Math.LN10; }
+
+  (function () { // figura de la sección 2: la celda LSTM
+    const p = new Viz.Plot2D('#fig-lstm', { xmin: 0, xmax: 10, ymin: 0, ymax: 5, height: 260, axes: false, grid: false });
+    p.draw = function (q) {
+      q.arrow(0.3, 4.2, 9.7, 4.2, { color: 'azul', width: 3 });
+      q.text('c(t−1)', 0.6, 4.55, { size: 11, color: 'azul' });
+      q.text('c(t)', 9.3, 4.55, { size: 11, color: 'azul' });
+      q.circle(3, 4.2, 0.3, { color: 'rojo', width: 2, fill: 'rojo', fillAlpha: 0.15 }); q.text('×', 3, 4.2, { size: 14, align: 'center' });
+      q.circle(5.5, 4.2, 0.3, { color: 'verde', width: 2, fill: 'verde', fillAlpha: 0.15 }); q.text('+', 5.5, 4.2, { size: 14, align: 'center' });
+      const piezas = [['f', 3, 'olvido'], ['i', 4.8, 'entrada'], ['g', 6.2, 'candidato'], ['o', 7.8, 'salida']];
+      piezas.forEach(function (pz) {
+        q.rect(pz[1] - 0.45, 1.6, 0.9, 0.7, { color: 'gris', fill: 'gris', fillAlpha: 0.12, width: 1.2 });
+        q.text(pz[0], pz[1], 1.95, { size: 13, bold: true, align: 'center' });
+        q.text(pz[2], pz[1], 1.35, { size: 9, align: 'center', color: 'gris' });
+      });
+      q.arrow(3, 2.3, 3, 3.9, { color: 'gris', width: 1.3 });
+      q.arrow(5.5, 2.9, 5.5, 3.9, { color: 'gris', width: 1.3 });
+      q.line(4.8, 2.3, 5.5, 2.9, { color: 'gris', width: 1.3 }); q.line(6.2, 2.3, 5.5, 2.9, { color: 'gris', width: 1.3 });
+      q.text('i ⊙ g', 5.85, 3.2, { size: 10 });
+      q.line(0.5, 0.6, 7.8, 0.6, { color: 'gris', width: 1.3 });
+      [3, 4.8, 6.2, 7.8].forEach(function (x) { q.arrow(x, 0.6, x, 1.55, { color: 'gris', width: 1.1 }); });
+      q.text('x(t), h(t−1)', 0.5, 0.3, { size: 11 });
+      q.line(8.6, 4.2, 8.6, 2.9, { color: 'azul', width: 1.3, dash: [3, 3] });
+      q.text('tanh', 8.85, 3.5, { size: 10, color: 'azul' });
+      q.arrow(7.8, 2.3, 8.55, 2.75, { color: 'gris', width: 1.1 });
+      q.circle(8.6, 2.75, 0.22, { color: 'rojo', width: 1.5 }); q.text('×', 8.6, 2.75, { size: 12, align: 'center' });
+      q.arrow(8.85, 2.75, 9.8, 2.75, { color: 'rojo', width: 2 });
+      q.text('h(t)', 9.4, 2.4, { size: 11, color: 'rojo' });
+    };
+  })();
+
+  (function () { // Lab 1: la cinta de una celda LSTM
+    let bf = 2, bi = 0, bo = 1, otro = false;
+    const N = 30;
+    const p = new Viz.Plot2D('#lab-cinta-lienzo', { xmin: 0, xmax: N + 1, ymin: -0.05, ymax: 2, height: 280, xlabel: 'paso', ylabel: 'valor', xticks: 5 });
+    const panel = Viz.panel('#lab-cinta-panel');
+    const lec = panel.readouts([['c1', '$c_1$'], ['h1', '$h_1$'], ['c2', '$c_2$'], ['c30', '$c_{30}$']]);
+    panel.slider({ label: 'sesgo de olvido', min: -2, max: 8, step: 0.1, value: bf, onInput: function (a) { bf = a; pintar(); } });
+    panel.slider({ label: 'sesgo de entrada', min: -4, max: 4, step: 0.1, value: bi, onInput: function (a) { bi = a; pintar(); } });
+    panel.slider({ label: 'sesgo de salida', min: -4, max: 4, step: 0.1, value: bo, onInput: function (a) { bo = a; pintar(); } });
+    panel.checkbox({ label: 'Escribir otro 2 en el paso 15', value: false, onChange: function (v) { otro = v; pintar(); } });
+    let C = [], H = [];
+    function pintar() {
+      C = []; H = []; let c = 0;
+      for (let t = 1; t <= N; t++) {
+        const x = (t === 1 || (otro && t === 15)) ? 2 : 0;
+        const f = sig(bf), i = sig(x + bi), g = Math.tanh(x), o = sig(bo);
+        c = f * c + i * g; C.push(c); H.push(o * Math.tanh(c));
+      }
+      lec.set('c1', Curso.fmt(C[0], 4)); lec.set('h1', Curso.fmt(H[0], 4)); lec.set('c2', Curso.fmt(C[1], 4)); lec.set('c30', Curso.fmt(C[29], 4));
+      p.redraw();
+    }
+    p.draw = function (q) {
+      q.path(C.map(function (v, k) { return [k + 1, v]; }), { color: 'azul', width: 2.5 });
+      q.path(H.map(function (v, k) { return [k + 1, v]; }), { color: 'rojo', width: 2, dash: [5, 4] });
+    };
+    p.legend([{ label: 'cinta $c_t$', color: 'azul' }, { label: 'estado $h_t$', color: 'rojo', dash: true }]);
+    pintar();
+  })();
+
+  (function () { // Lab 2: dos caminos para el gradiente
+    let f = 0.95, ud = 0.9;
+    const p = new Viz.Plot2D('#lab-camino-lienzo', { xmin: 0, xmax: 100, ymin: -14, ymax: 1, height: 280, xlabel: 'pasos hacia atrás', ylabel: 'log₁₀ de lo que llega', xticks: 10, yticks: 2 });
+    const panel = Viz.panel('#lab-camino-panel');
+    const lec = panel.readouts([['l40', 'Cinta, 40 pasos'], ['r40', 'Red simple, 40 pasos']]);
+    panel.slider({ label: 'puerta de olvido $f$', min: 0.3, max: 1, step: 0.005, value: f, onInput: function (a) { f = a; pintar(); } });
+    panel.slider({ label: 'red simple: $u \\cdot d$', min: 0.3, max: 1, step: 0.005, value: ud, onInput: function (a) { ud = a; pintar(); } });
+    function pintar() {
+      lec.set('l40', Curso.fmt(Math.pow(f, 40), 4));
+      lec.set('r40', Curso.fmt(Math.pow(ud, 40), 4));
+      p.redraw();
+    }
+    p.draw = function (q) {
+      q.fn(function (t) { return Math.max(-14, t * log10(f)); }, { color: 'azul', width: 2.5 });
+      q.fn(function (t) { return Math.max(-14, t * log10(ud)); }, { color: 'rojo', width: 2.5 });
+      q.vline(40, { color: 'gris' });
+    };
+    p.legend([{ label: 'por la cinta (LSTM)', color: 'azul' }, { label: 'red simple', color: 'rojo' }]);
+    pintar();
+  })();
+});
+</script>
+</body>
+</html>

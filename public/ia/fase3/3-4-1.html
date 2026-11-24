@@ -1,0 +1,641 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ia-3.4.1 Redes generativas antagónicas (GAN) · Redes neuronales e IA</title>
+<link rel="stylesheet" href="../../assets/css/curso.css">
+<script src="../../assets/js/cursos/ia-data.js"></script>
+<script src="../../assets/js/core.js"></script>
+<script src="../../assets/js/num.js"></script>
+<script src="../../assets/js/viz.js"></script>
+<script src="../../assets/js/quiz.js"></script>
+<script src="../../assets/quiz/ia/3-4-1.js"></script>
+</head>
+<body data-id="ia-3.4.1" data-root="../..">
+<main class="contenido">
+<article class="ancho leccion">
+  <header class="leccion-cabecera">
+    <h1>Redes generativas antagónicas (GAN)</h1>
+    <p class="subtitulo">En una frase: dos redes que compiten, una que falsifica datos y otra que intenta descubrir la falsificación, hasta que las falsificaciones parecen reales.</p>
+    <div class="chips"><span class="chip">⏱ 3 h</span><span class="chip">Nivel: intermedio</span><span class="chip">Necesitas: <a href="../fase2/2-4-2.html">ia-2.4.2</a> (el bucle de entrenamiento en PyTorch), <a href="../fase1/1-2-2.html">ia-1.2.2</a> (entropía cruzada binaria) y <a href="3-1-2.html">ia-3.1.2</a> (redes convolucionales)</span></div>
+  </header>
+  <section class="objetivos"><h2>Al terminar sabrás</h2><ul>
+    <li>Explicar qué hacen el generador y el discriminador y por qué se entrenan por turnos.</li>
+    <li>Calcular a mano la función de valor de una GAN y el discriminador óptimo para unas probabilidades dadas.</li>
+    <li>Programar en PyTorch una GAN que aprende a dibujar puntos sobre un anillo y otra, convolucional, que dibuja dígitos.</li>
+    <li>Reconocer el colapso de modos y explicar por qué el generador usa una pérdida distinta de la teórica.</li>
+  </ul></section>
+
+  <section class="etapa" id="para-que" data-corto="¿Para qué?"><h2>¿Para qué sirve?</h2>
+    <p>Hasta ahora tus redes recibían un dato y devolvían una etiqueta o un número. Ahora queremos una red que <strong>invente datos nuevos</strong> parecidos a los de entrenamiento.</p>
+    <p><strong>El problema de esta clase:</strong> tienes 1 797 dígitos escritos a mano de 8×8 píxeles (el conjunto <code>load_digits</code> de scikit-learn). Quieres una red que, cada vez que la llames, dibuje un dígito que no esté en ese conjunto pero que una persona aceptaría como escrito a mano. ¿Con qué comparas la salida para saber si está bien?</p>
+    <p>La respuesta de 2014: entrenar a la vez una segunda red que haga de juez entre dígitos reales e inventados.</p>
+  </section>
+
+  <section class="etapa" id="idea" data-corto="La idea"><h2>La idea, sin fórmulas</h2>
+    <p>El artículo que presentó estas redes, de Ian Goodfellow y siete coautores en 2014, usa esta comparación: el modelo generativo es como un equipo de <strong>falsificadores de billetes</strong> que intenta colar moneda falsa sin que la detecten, y el modelo que discrimina es como la <strong>policía</strong>, que intenta detectar los billetes falsos. La competición obliga a los dos a mejorar hasta que las falsificaciones no se distinguen de los billetes auténticos.</p>
+    <p>Lo curioso: el falsificador <strong>nunca ve un billete auténtico</strong>; solo recibe la opinión de la policía sobre sus falsificaciones y se corrige con eso.</p>
+    <figure class="figura"><div id="fig-esquema"></div><figcaption>El generador convierte ruido en un dato falso. El discriminador recibe datos reales y falsos y devuelve la probabilidad de que cada uno sea real. Su opinión vuelve al generador como señal de aprendizaje.</figcaption></figure>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Generador</span></div>
+      <p><strong>Qué es:</strong> una red que recibe un vector de números al azar (el <em>ruido</em>) y devuelve un dato: un punto, una imagen. <strong>Ejemplo:</strong> recibe $z = (0.3, -1.2)$ y devuelve el punto $(1.4, 1.5)$. <strong>Por qué importa aquí:</strong> es el falsificador; cada ruido distinto da un dato distinto.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Discriminador</span></div>
+      <p><strong>Qué es:</strong> un clasificador binario, como la regresión logística de la Fase 1, que recibe un dato y devuelve la probabilidad de que sea real. <strong>Ejemplo:</strong> ante un dígito bien dibujado dice 0.9; ante una mancha, 0.05. <strong>Por qué importa aquí:</strong> es la policía; su opinión es la única señal que recibe el generador.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Ruido (vector latente)</span></div>
+      <p><strong>Qué es:</strong> un vector de números al azar de una normal de media 0 y desviación 1 (<a href="../fase0/0-2-5.html">ia-0.2.5</a>). <strong>Ejemplo:</strong> <code>torch.randn(2)</code>. <strong>Por qué importa aquí:</strong> es la materia prima del generador; cada ruido da un dato distinto.</p></div>
+    <h3>Un ejemplo diminuto, a mano</h3>
+    <p>Imagina un mundo de juguete donde los billetes auténticos miden siempre 2 cm y el falsificador empieza haciéndolos de 0 cm. Ronda a ronda:</p>
+    <ol>
+      <li><strong>Ronda 1.</strong> La policía ve billetes de 2 cm (reales) y de 0 cm (falsos) y aprende: «si mide más de 1 cm, es real».</li>
+      <li><strong>Ronda 2.</strong> El falsificador nota que los billetes más largos le parecen a la policía un poco más reales y los alarga a 1.2 cm. La regla falla; la policía la sube a 1.6 cm, y el falsificador alarga a 1.8 cm.</li>
+      <li>Al final, los falsos miden 2 cm y la policía acierta la mitad de las veces, como si tirara una moneda.</li>
+    </ol>
+    <p>Ese «acierta la mitad» es el punto de llegada que predice la teoría.</p>
+  </section>
+
+  <section class="etapa" id="paso-a-paso" data-corto="Paso a paso"><h2>Paso a paso</h2>
+    <h3 id="s31">3.1 El juego: uno minimiza lo que el otro maximiza</h3>
+    <p><strong>La pregunta:</strong> ¿cómo se escribe «competir» en una sola fórmula? Con un número que el discriminador quiere hacer grande y el generador quiere hacer pequeño. Antes hace falta una idea de la teoría de juegos.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Minimax</span></div>
+      <div class="ff-formula">$$\min_{a}\;\max_{b}\; V(a, b)$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>La regla de decisión de un juego entre dos rivales: eliges tu jugada suponiendo que el rival responderá con la jugada que más te perjudica, y entre esas respuestas buscas la menos mala.</dd>
+        <dt>Cada símbolo</dt><dd>$a$ es la jugada del jugador que minimiza; $b$, la del que maximiza; $V(a, b)$ es el marcador del juego (cuánto gana el que maximiza); $\max_b$ significa «el mejor valor que puede conseguir $b$»; $\min_a$, «el más pequeño de esos mejores valores».</dd>
+        <dt>Cómo trabaja</dt><dd>Dos jugadas por jugador y este marcador: $V(a_1,b_1)=3$, $V(a_1,b_2)=5$, $V(a_2,b_1)=4$, $V(a_2,b_2)=1$. Si el primero elige $a_1$, el rival responde $b_2$ y el marcador es 5. Si elige $a_2$, el rival responde $b_1$ y el marcador es 4. El primero elige $a_2$: el valor minimax es $\min(5, 4) = 4$.</dd>
+        <dt>En Python</dt><dd><code>V = np.array([[3, 5], [4, 1]]); V.max(axis=1).min()</code> devuelve <code>4</code>.</dd>
+        <dt>Para qué la usamos aquí</dt><dd>El generador es el jugador que minimiza y el discriminador el que maximiza.</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Minimax" target="_blank" rel="noopener">Minimax en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <p>El «marcador» de una GAN usa el logaritmo de la probabilidad que da el discriminador, como la <a href="../fase1/1-2-2.html">entropía cruzada binaria de ia-1.2.2</a>.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Red generativa antagónica (función de valor)</span></div>
+      <div class="ff-formula">$$\min_G\;\max_D\; V(D, G) = \mathbb{E}_{x \sim p_\text{datos}}\big[\log D(x)\big] + \mathbb{E}_{z \sim p_z}\big[\log\big(1 - D(G(z))\big)\big]$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>El marcador del juego entre las dos redes: grande cuando el discriminador acierta, pequeño cuando el generador lo engaña.</dd>
+        <dt>Cada símbolo</dt><dd>$G$: generador; $D$: discriminador. $x \sim p_\text{datos}$: un dato real. $z \sim p_z$: un ruido al azar, y $G(z)$ el falso que fabrica. $D(\cdot)$: probabilidad de «real», entre 0 y 1. $\mathbb{E}[\cdot]$: media sobre muchos datos o ruidos. $\log$: logaritmo natural.</dd>
+        <dt>Cómo trabaja</dt><dd>Si $D$ da 0.9 a los reales y 0.1 a los falsos: $\log 0.9 + \log(1 - 0.1) = -0.105 - 0.105 = -0.211$, cerca del máximo posible, 0. Si da 0.5 a todo: $2 \log 0.5 = -1.386$. Si se equivoca (0.1 a reales y 0.9 a falsos): $\log 0.1 + \log 0.1 = -4.605$. Cuanto más se equivoca $D$, más negativo es $V$, y eso es lo que busca $G$.</dd>
+        <dt>En Python</dt><dd><code>np.mean(np.log(d_reales)) + np.mean(np.log(1 - d_falsos))</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>De ella salen las pérdidas del discriminador ($-V$) y del generador.</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Red_generativa_adversativa" target="_blank" rel="noopener">Red generativa adversativa en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <details class="pista"><summary>Comprueba que lo has entendido: si $D$ da 0.8 a los reales y 0.3 a los falsos, ¿cuánto vale $V$?</summary><div><p>$\log 0.8 + \log(1 - 0.3) = -0.223 + (-0.357) = -0.580$.</p></div></details>
+
+    <h3 id="s32">3.2 El mejor policía posible y el punto de llegada</h3>
+    <p><strong>La pregunta:</strong> si el generador se queda quieto, ¿qué debería responder el discriminador perfecto? Piensa en un dato concreto $x$. Puede venir de los reales, con probabilidad (densidad) $p_\text{datos}(x)$, o de los falsos, con $p_g(x)$. Lo más sensato es responder qué parte de las veces que aparece $x$ viene de los reales.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Discriminador óptimo</span></div>
+      <div class="ff-formula">$$D^*(x) = \frac{p_\text{datos}(x)}{p_\text{datos}(x) + p_g(x)}$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>La mejor respuesta del discriminador a un generador fijo: la proporción de veces que un dato como $x$ es real.</dd>
+        <dt>Cada símbolo</dt><dd>$p_\text{datos}(x)$: lo frecuente que es $x$ entre los datos reales. $p_g(x)$: lo frecuente que es $x$ entre los falsos. $D^*(x)$: la probabilidad de «real» que da el discriminador óptimo.</dd>
+        <dt>Cómo trabaja</dt><dd>Con $p_\text{datos} = 0.30$ y $p_g = 0.10$: $D^* = 0.30/0.40 = 0.75$. Con $0.20$ y $0.20$: $0.5$, no hay pista. Con $0.05$ y $0.25$: $0.05/0.30 = 0.167$. Si $p_g = 0$ (el generador nunca produce $x$), $D^* = 1$. Cuando $p_g = p_\text{datos}$ en todas partes, $D^* = 0.5$ en todas partes y $V = \log 0.5 + \log 0.5 = -\log 4 \approx -1.386$.</dd>
+        <dt>En Python</dt><dd><code>p_datos / (p_datos + p_g)</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Dice dónde acaba el juego: $p_g = p_\text{datos}$, $D = 0.5$ y $V = -\log 4$ (Proposición 1 y Teorema 1 del artículo original).</dd>
+        <dt>Saber más</dt><dd><a href="https://en.wikipedia.org/wiki/Generative_adversarial_network" target="_blank" rel="noopener">Generative adversarial network en Wikipedia (en inglés)</a></dd>
+      </dl>
+    </div>
+    <p>Pista práctica: si las pérdidas se quedan cerca de $\log 4 \approx 1.386$ (D) y $\log 2 \approx 0.693$ (G), el juego está cerca del equilibrio (bloque 5).</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: con $p_\text{datos}(x) = 0.12$ y $p_g(x) = 0.04$, ¿cuánto vale $D^*(x)$?</summary><div><p>$0.12 / (0.12 + 0.04) = 0.12/0.16 = 0.75$.</p></div></details>
+
+    <h3 id="s33">3.3 El entrenamiento por turnos</h3>
+    <p><strong>La pregunta:</strong> ¿cómo se entrena un «min max» con descenso de gradiente? Alternando. El artículo original propone dar $k$ pasos al discriminador y uno al generador, y usó $k = 1$, la opción más barata. Cada vuelta del bucle hace esto:</p>
+    <ol>
+      <li><strong>Turno del discriminador.</strong> Toma un lote de datos reales (etiqueta 1) y un lote de falsos recién fabricados (etiqueta 0). Calcula la entropía cruzada binaria y da un paso de su optimizador. Los falsos se pasan con <code>.detach()</code>, para que este paso no toque el generador.</li>
+      <li><strong>Turno del generador.</strong> Fabrica falsos, se los enseña al discriminador y calcula la pérdida <em>como si fueran reales</em> (etiqueta 1). El gradiente atraviesa el discriminador (que no se actualiza) y llega al generador.</li>
+    </ol>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">.detach()</span></div>
+      <p><strong>Qué es:</strong> un método de los tensores de PyTorch que devuelve el mismo tensor pero desconectado del grafo de cálculo (ia-2.4.1): por él no pasan gradientes. <strong>Ejemplo:</strong> <code>G(z).detach()</code> son los mismos puntos falsos, pero <code>backward()</code> no llegará a <code>G</code>. <strong>Por qué importa aquí:</strong> en el turno del discriminador solo debe aprender el discriminador.</p></div>
+    <p><strong>Cálculo a mano.</strong> En un turno, el discriminador da 0.7 a un real y 0.4 a un falso. Su pérdida es la entropía cruzada: $-\log 0.7 - \log(1 - 0.4) = 0.357 + 0.511 = 0.868$. El generador, en su turno, quiere que ese falso reciba etiqueta 1: su pérdida es $-\log 0.4 = 0.916$.</p>
+    <h3 id="s34">3.4 Por qué el generador usa otra pérdida</h3>
+    <p><strong>La pregunta:</strong> si el generador minimiza $\log(1 - D(G(z)))$, ¿por qué el código usa «etiqueta 1», que equivale a minimizar $-\log D(G(z))$? Porque al principio el discriminador rechaza los falsos con mucha seguridad ($D(G(z))$ cerca de 0) y la pérdida original se queda casi plana: <strong>se satura</strong>. El artículo original propone el cambio, que lleva al mismo equilibrio con gradientes mucho más fuertes al principio.</p>
+    <p><strong>Cálculo a mano.</strong> Con $D = \sigma(\ell)$, donde $\ell$ es el <em>logit</em> que entra en la sigmoide, y las derivadas de ia-1.2.2:</p>
+    <ul>
+      <li>pérdida original $\log(1 - \sigma(\ell))$: su derivada respecto a $\ell$ es $-\sigma(\ell) = -D$;</li>
+      <li>pérdida alternativa $-\log \sigma(\ell)$: su derivada es $-(1 - \sigma(\ell)) = -(1 - D)$.</li>
+    </ul>
+    <p>Con $D = 0.01$: $-0.01$ frente a $-0.99$, casi cien veces más señal (bloque 3).</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: con $D(G(z)) = 0.2$, ¿cuántas veces mayor (en valor absoluto) es el gradiente de la pérdida alternativa?</summary><div><p>Original: $0.2$. Alternativa: $1 - 0.2 = 0.8$. Es $0.8/0.2 = 4$ veces mayor.</p></div></details>
+
+    <h3 id="s35">3.5 Por qué es inestable y qué es el colapso de modos</h3>
+    <p><strong>La pregunta:</strong> ¿qué puede salir mal? Cada red cambia el problema de la otra, y si el discriminador se queda atrás, el generador explota un truco que lo engaña. El artículo original avisa de que el generador no debe entrenarse demasiado sin actualizar el discriminador, para evitar que lleve demasiados valores de $z$ al mismo dato y pierda variedad.</p>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Modo y colapso de modos</span></div>
+      <p><strong>Qué es:</strong> un <em>modo</em> es una zona donde se concentran los datos (en dígitos, cada cifra es un modo). Hay <em>colapso de modos</em> cuando el generador produce mucha menos variedad que los datos: solo uno o unos pocos modos. <strong>Ejemplo:</strong> un generador de dígitos que solo dibuja unos. <strong>Por qué importa aquí:</strong> es el fallo más típico de las GAN y lo vas a provocar en el bloque 7.</p></div>
+    <p>Wikipedia recoge remedios como actualizar las dos redes con tasas distintas, la Wasserstein GAN o regularizar el discriminador.</p>
+    <p>Para imágenes, el artículo DCGAN (Radford, Metz y Chintala, 2015) dio unas pautas que siguen siendo un buen punto de partida: convoluciones con paso en el discriminador y traspuestas en el generador, normalización por lotes en las dos redes, ReLU en el generador salvo en la salida (tangente hiperbólica), LeakyReLU con pendiente 0.2 en el discriminador, Adam con tasa 0.0002 y $\beta_1 = 0.5$, y datos escalados a $[-1, 1]$.</p>
+      </section>
+
+  <section class="etapa" id="python" data-corto="Python"><h2>Hazlo en Python</h2>
+    <p>El código completo de la clase está en <a href="../codigo/3-4-1.py" download>3-4-1.py</a>. Tarda alrededor de dos minutos en un ordenador normal sin GPU.</p>
+    <div class="bloque-py" data-bloque="1" data-titulo="Los datos reales: puntos sobre un anillo">
+      <p>Inventamos (con semilla) 2 000 puntos sobre un anillo de radio 2 con un poco de grosor. Son los «billetes auténticos» del juego en 2D.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import numpy as np
+import matplotlib.pyplot as plt
+
+rng = np.random.default_rng(0)
+angulo = rng.uniform(0, 2 * np.pi, 2000)              # forma: (2000,)
+radio = 2 + 0.1 * rng.normal(size=2000)               # radio 2, con un poco de grosor
+anillo = np.stack([radio * np.cos(angulo), radio * np.sin(angulo)], axis=1)   # forma: (2000, 2)
+print('forma de los datos:', anillo.shape)
+print('distancia media al centro: %.3f' % np.linalg.norm(anillo, axis=1).mean())
+
+plt.figure(figsize=(4, 4))
+plt.scatter(anillo[:, 0], anillo[:, 1], s=3)
+plt.axis('equal')
+plt.title('2000 puntos reales (inventados con semilla)')
+plt.show()</code></pre>
+<pre class="salida">forma de los datos: (2000, 2)
+distancia media al centro: 2.000</pre>
+<figure class="salida-fig"><img src="../img/3-4-1-b1-1.png" alt="Gráfica que produce el bloque 1: Los datos reales: puntos sobre un anillo" width="440" height="440" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> una matriz de 2 000 filas y 2 columnas, con distancia media al centro 2.000.</p>
+    </div>
+    <div class="bloque-py" data-bloque="2" data-titulo="El juego en números: la función de valor V">
+      <p>Calculamos $V$ para tres policías y el discriminador óptimo para tres pares de probabilidades. Deberían salir los números de las fichas.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def valor(d_reales, d_falsos):
+    # V = media de log D(x) sobre reales + media de log(1 - D(G(z))) sobre falsos
+    return np.mean(np.log(d_reales)) + np.mean(np.log(1 - d_falsos))
+
+print('policía que acierta  (0.9 a reales, 0.1 a falsos): V = %.3f' % valor(np.array([0.9]), np.array([0.1])))
+print('policía que duda     (0.5 a todo):                  V = %.3f' % valor(np.array([0.5]), np.array([0.5])))
+print('policía engañado     (0.1 a reales, 0.9 a falsos): V = %.3f' % valor(np.array([0.1]), np.array([0.9])))
+print('-log 4 = %.3f' % -np.log(4))
+
+# El mejor discriminador posible para un generador fijo: D* = p_datos / (p_datos + p_g)
+for p_datos, p_g in [(0.30, 0.10), (0.20, 0.20), (0.05, 0.25)]:
+    print(f'p_datos = {p_datos:.2f}, p_g = {p_g:.2f}  -&gt;  D* = {p_datos / (p_datos + p_g):.3f}')</code></pre>
+<pre class="salida">policía que acierta  (0.9 a reales, 0.1 a falsos): V = -0.211
+policía que duda     (0.5 a todo):                  V = -1.386
+policía engañado     (0.1 a reales, 0.9 a falsos): V = -4.605
+-log 4 = -1.386
+p_datos = 0.30, p_g = 0.10  -&gt;  D* = 0.750
+p_datos = 0.20, p_g = 0.20  -&gt;  D* = 0.500
+p_datos = 0.05, p_g = 0.25  -&gt;  D* = 0.167</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> $V = -0.211$, $-1.386$ ($= -\log 4$) y $-4.605$, y los tres $D^*$ de la ficha: 0.750, 0.500 y 0.167.</p>
+    </div>
+    <div class="bloque-py" data-bloque="3" data-titulo="Por qué el generador usa otra pérdida">
+      <p>Ponemos el logit que corresponde a cada valor de $D(G(z))$, calculamos las dos pérdidas del generador y le pedimos a <code>autograd</code> su derivada.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import torch
+
+for d in [0.5, 0.1, 0.01]:
+    logit = torch.tensor(np.log(d / (1 - d)), requires_grad=True)   # el número antes de la sigmoide
+    satura = torch.log(1 - torch.sigmoid(logit))                     # lo que G debería minimizar (original)
+    satura.backward()
+    g1 = logit.grad.item()
+    logit.grad = None
+    no_satura = -torch.log(torch.sigmoid(logit))                     # alternativa: minimizar -log D(G(z))
+    no_satura.backward()
+    g2 = logit.grad.item()
+    print(f'D(G(z)) = {d:&lt;5}  gradiente de log(1-D): {g1:+.3f}   gradiente de -log D: {g2:+.3f}')</code></pre>
+<pre class="salida">D(G(z)) = 0.5    gradiente de log(1-D): -0.500   gradiente de -log D: -0.500
+D(G(z)) = 0.1    gradiente de log(1-D): -0.100   gradiente de -log D: -0.900
+D(G(z)) = 0.01   gradiente de log(1-D): -0.010   gradiente de -log D: -0.990</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> con $D = 0.01$, $-0.010$ frente a $-0.990$: justo $-D$ y $-(1-D)$.</p>
+    </div>
+    <div class="bloque-py" data-bloque="4" data-titulo="Las dos redes">
+      <p>Dos perceptrones multicapa pequeños. El generador recibe 2 números de ruido y devuelve un punto. El discriminador recibe un punto y devuelve un logit (la sigmoide la aplicará la pérdida).</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>from torch import nn
+
+class Generador(nn.Module):
+    def __init__(self, dim_ruido=2):
+        super().__init__()
+        self.red = nn.Sequential(nn.Linear(dim_ruido, 64), nn.ReLU(),
+                                 nn.Linear(64, 64), nn.ReLU(),
+                                 nn.Linear(64, 2))               # sale un punto (x, y)
+    def forward(self, z):                                        # z: forma (lote, dim_ruido)
+        return self.red(z)                                       # forma: (lote, 2)
+
+class Discriminador(nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.red = nn.Sequential(nn.Linear(2, 64), nn.LeakyReLU(0.2),
+                                 nn.Linear(64, 64), nn.LeakyReLU(0.2),
+                                 nn.Linear(64, 1))               # un logit: «cuánto parece real»
+    def forward(self, x):                                        # x: forma (lote, 2)
+        return self.red(x)                                       # forma: (lote, 1)
+
+torch.manual_seed(0)
+G, D = Generador(), Discriminador()
+print('parámetros del generador:', sum(p.numel() for p in G.parameters()))
+print('parámetros del discriminador:', sum(p.numel() for p in D.parameters()))
+z = torch.randn(5, 2)                                            # cinco ruidos
+print('cinco puntos falsos antes de entrenar:\n', G(z).detach().numpy().round(2))
+print('probabilidad de «real» que les da D:', torch.sigmoid(D(G(z))).detach().view(-1).numpy().round(2))</code></pre>
+<pre class="salida">parámetros del generador: 4482
+parámetros del discriminador: 4417
+cinco puntos falsos antes de entrenar:
+ [[-0.01 -0.05]
+ [-0.15 -0.15]
+ [ 0.06 -0.19]
+ [-0.01 -0.08]
+ [ 0.05 -0.1 ]]
+probabilidad de «real» que les da D: [0.49 0.49 0.49 0.49 0.49]</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> unos 4 500 parámetros cada una. Antes de entrenar, los falsos se amontonan cerca del origen y $D$ responde 0.49 a todo.</p>
+    </div>
+    <div class="bloque-py" data-bloque="5" data-titulo="El entrenamiento por turnos">
+      <p><code>entrenar_gan</code> hace los dos turnos de 3.3 en cada paso. <code>nn.BCEWithLogitsLoss</code> junta la sigmoide y la entropía cruzada binaria en una pieza más estable numéricamente, según la documentación de PyTorch. El turno de G usa etiqueta 1 (la pérdida alternativa de 3.4).</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def entrenar_gan(datos, pasos, pasos_g=1, semilla=0, lote=128, dim_ruido=2, guardar=()):
+    torch.manual_seed(semilla)
+    G, D = Generador(dim_ruido), Discriminador()
+    opt_g = torch.optim.Adam(G.parameters(), lr=1e-3, betas=(0.5, 0.999))
+    opt_d = torch.optim.Adam(D.parameters(), lr=1e-3, betas=(0.5, 0.999))
+    bce = nn.BCEWithLogitsLoss()                                 # sigmoide + entropía cruzada binaria
+    reales_t = torch.tensor(datos, dtype=torch.float32)
+    unos, ceros = torch.ones(lote, 1), torch.zeros(lote, 1)
+    fotos, registro = {}, []
+    for paso in range(1, pasos + 1):
+        x = reales_t[torch.randint(len(reales_t), (lote,))]      # un lote de puntos reales
+        falsos = G(torch.randn(lote, dim_ruido)).detach()        # falsos, sin grafo hacia G
+        perdida_d = bce(D(x), unos) + bce(D(falsos), ceros)      # turno del policía
+        opt_d.zero_grad(); perdida_d.backward(); opt_d.step()
+        for _ in range(pasos_g):                                 # turno del falsificador
+            perdida_g = bce(D(G(torch.randn(lote, dim_ruido))), unos)   # quiere que D diga «real»
+            opt_g.zero_grad(); perdida_g.backward(); opt_g.step()
+        if paso in guardar:
+            fotos[paso] = G(torch.randn(1000, dim_ruido)).detach().numpy()
+        if paso % 400 == 0:
+            registro.append((paso, perdida_d.item(), perdida_g.item()))
+    return G, D, fotos, registro
+
+G, D, fotos, registro = entrenar_gan(anillo, 2000, guardar=(1, 300, 1000, 2000))
+for paso, pd_, pg_ in registro:
+    print(f'paso {paso:4d} · pérdida D {pd_:.2f} · pérdida G {pg_:.2f}')</code></pre>
+<pre class="salida">paso  400 · pérdida D 1.34 · pérdida G 0.68
+paso  800 · pérdida D 1.38 · pérdida G 0.70
+paso 1200 · pérdida D 1.37 · pérdida G 0.69
+paso 1600 · pérdida D 1.39 · pérdida G 0.70
+paso 2000 · pérdida D 1.39 · pérdida G 0.70</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> las pérdidas no bajan como en un clasificador: desde el paso 800 se quedan quietas entre 1.37 y 1.39 (discriminador) y entre 0.69 y 0.70 (generador). Son $\log 4$ y $\log 2$, los valores del equilibrio de 3.2.</p>
+    </div>
+    <div class="bloque-py" data-bloque="6" data-titulo="El progreso, en cuatro fotos">
+      <p>Dibujamos 1 000 puntos falsos (rojo) sobre los reales (gris) en cuatro momentos del entrenamiento y medimos su distancia al centro.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>fig, ejes = plt.subplots(1, 4, figsize=(12, 3.2))
+for eje, (paso, pts) in zip(ejes, fotos.items()):
+    eje.scatter(anillo[:, 0], anillo[:, 1], s=2, c='lightgray')
+    eje.scatter(pts[:, 0], pts[:, 1], s=2, c='tab:red')
+    eje.set_xlim(-3.5, 3.5); eje.set_ylim(-3.5, 3.5); eje.set_aspect('equal')
+    eje.set_title(f'paso {paso}')
+plt.show()
+final = fotos[2000]
+r = np.linalg.norm(final, axis=1)
+print('falsos finales · distancia media al centro: %.2f · desviación: %.2f' % (r.mean(), r.std()))
+print('reales         · distancia media al centro: %.2f · desviación: %.2f' % (np.linalg.norm(anillo, axis=1).mean(), np.linalg.norm(anillo, axis=1).std()))
+with torch.no_grad():
+    print('D media a reales: %.2f · a falsos: %.2f' % (torch.sigmoid(D(torch.tensor(anillo[:1000], dtype=torch.float32))).mean(),
+                                                     torch.sigmoid(D(torch.tensor(final, dtype=torch.float32))).mean()))</code></pre>
+<pre class="salida">falsos finales · distancia media al centro: 2.01 · desviación: 0.17
+reales         · distancia media al centro: 2.00 · desviación: 0.10
+D media a reales: 0.50 · a falsos: 0.50</pre>
+<figure class="salida-fig"><img src="../img/3-4-1-b6-1.png" alt="Gráfica que produce el bloque 6: El progreso, en cuatro fotos" width="1320" height="352" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> del centro (paso 1) a una nube sin orden (300) y a un anillo (1 000). En el paso 2 000, distancia media al centro 2.01 y desviación 0.17, frente a 2.00 y 0.10 de los reales: un anillo algo más grueso. $D$ responde 0.50 a reales y a falsos.</p>
+    </div>
+    <div class="bloque-py" data-bloque="7" data-titulo="Ocho grupos y el colapso de modos">
+      <p>Cambiamos los datos por ocho grupos pequeños en círculo y entrenamos dos veces: con un paso del generador por cada paso del discriminador y con diez. Contamos cuántos grupos reciben al menos el 2 % de los puntos generados.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>centros = np.array([[2 * np.cos(a), 2 * np.sin(a)] for a in np.arange(8) * np.pi / 4])   # forma: (8, 2)
+grupo = rng.integers(0, 8, 4000)
+ocho = centros[grupo] + 0.05 * rng.normal(size=(4000, 2))                                # forma: (4000, 2)
+
+def modos_cubiertos(pts):
+    dist = np.linalg.norm(pts[:, None, :] - centros[None, :, :], axis=2)   # forma: (n, 8)
+    cuenta = np.bincount(dist.argmin(axis=1), minlength=8)                 # a qué grupo cae más cerca cada punto
+    return (cuenta &gt;= 0.02 * len(pts)).sum(), (dist.min(axis=1) &lt; 0.3).mean()
+
+fig, ejes = plt.subplots(1, 2, figsize=(7, 3.4))
+for eje, pasos_g in zip(ejes, [1, 10]):
+    G8, _, fotos8, _ = entrenar_gan(ocho, 1500, pasos_g=pasos_g, semilla=3, guardar=(1500,))
+    m, c = modos_cubiertos(fotos8[1500])
+    print(f'{pasos_g:2d} paso(s) de G por cada paso de D: {m} de 8 grupos reciben puntos · {100 * c:.0f} % de puntos a menos de 0.3 de un centro')
+    eje.scatter(ocho[:, 0], ocho[:, 1], s=2, c='lightgray')
+    eje.scatter(fotos8[1500][:, 0], fotos8[1500][:, 1], s=2, c='tab:red')
+    eje.set_xlim(-3, 3); eje.set_ylim(-3, 3); eje.set_aspect('equal')
+    eje.set_title(f'{pasos_g} paso(s) de G por paso de D')
+plt.show()</code></pre>
+<pre class="salida"> 1 paso(s) de G por cada paso de D: 8 de 8 grupos reciben puntos · 59 % de puntos a menos de 0.3 de un centro
+10 paso(s) de G por cada paso de D: 1 de 8 grupos reciben puntos · 0 % de puntos a menos de 0.3 de un centro</pre>
+<figure class="salida-fig"><img src="../img/3-4-1-b7-1.png" alt="Gráfica que produce el bloque 7: Ocho grupos y el colapso de modos" width="770" height="374" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> con un paso de G por paso de D, los ocho grupos reciben puntos (el 59 % cae a menos de 0.3 de un centro; el resto rellena huecos). Con diez pasos de G, todo va a <strong>un solo</strong> sitio entre dos grupos (0 % cerca de un centro): el discriminador se queda atrás y el generador lleva todo el ruido al punto que lo engaña.</p>
+    </div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Convolución traspuesta</span></div>
+      <p><strong>Qué es:</strong> una capa que hace crecer un mapa de características, al revés que una convolución con paso, que lo encoge (ia-3.1.1). La documentación de PyTorch la llama también convolución de paso fraccionario y avisa de que no calcula la inversa exacta de la convolución. Con núcleo 4, paso 2 y relleno 1, el tamaño de salida es $(H_\text{ent} - 1)\cdot 2 - 2 + 4 = 2H_\text{ent}$. <strong>Ejemplo:</strong> un mapa de 2×2 pasa a 4×4, y uno de 4×4 a 8×8. <strong>Por qué importa aquí:</strong> el generador de imágenes empieza con un mapa pequeño y lo agranda hasta el tamaño del dígito.</p></div>
+    <div class="bloque-py" data-bloque="8" data-titulo="Una GAN convolucional para dígitos de 8×8">
+      <p>Datos: los 1 797 dígitos de <code>load_digits</code>, de 0..16 a $[-1, 1]$. Las dos redes siguen las pautas DCGAN de 3.5.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>from sklearn.datasets import load_digits
+
+dig = load_digits().images.astype(np.float32) / 16 * 2 - 1        # de 0..16 a -1..1, forma: (1797, 8, 8)
+x_dig = torch.from_numpy(dig).unsqueeze(1)                         # forma: (1797, 1, 8, 8)
+
+class GenConv(nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.lineal = nn.Linear(32, 128 * 2 * 2)                   # ruido de 32 números → mapa 128×2×2
+        self.red = nn.Sequential(nn.BatchNorm2d(128), nn.ReLU(),
+            nn.ConvTranspose2d(128, 64, 4, stride=2, padding=1),    # 2×2 → 4×4
+            nn.BatchNorm2d(64), nn.ReLU(),
+            nn.ConvTranspose2d(64, 1, 4, stride=2, padding=1),      # 4×4 → 8×8
+            nn.Tanh())                                              # píxeles entre -1 y 1
+    def forward(self, z):
+        return self.red(self.lineal(z).view(-1, 128, 2, 2))        # forma: (lote, 1, 8, 8)
+
+class DisConv(nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.red = nn.Sequential(
+            nn.Conv2d(1, 64, 4, stride=2, padding=1), nn.LeakyReLU(0.2),                       # 8×8 → 4×4
+            nn.Conv2d(64, 128, 4, stride=2, padding=1), nn.BatchNorm2d(128), nn.LeakyReLU(0.2), # 4×4 → 2×2
+            nn.Flatten(), nn.Linear(128 * 2 * 2, 1))
+    def forward(self, x):
+        return self.red(x)                                          # forma: (lote, 1)
+
+torch.manual_seed(0)
+Gc, Dc = GenConv(), DisConv()
+print('salida de G:', tuple(Gc(torch.randn(4, 32)).shape), '· salida de D:', tuple(Dc(x_dig[:4]).shape))
+print('parámetros · G:', sum(p.numel() for p in Gc.parameters()), '· D:', sum(p.numel() for p in Dc.parameters()))</code></pre>
+<pre class="salida">salida de G: (4, 1, 8, 8) · salida de D: (4, 1)
+parámetros · G: 149441 · D: 133057</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> el generador devuelve imágenes de forma (1, 8, 8) y el discriminador un logit por imagen. Unos 140 000 parámetros por red.</p>
+    </div>
+    <div class="bloque-py" data-bloque="9" data-titulo="Entrenar la GAN de dígitos">
+      <p>El mismo bucle de turnos, con Adam a 0.0002 y $\beta_1 = 0.5$ (los valores de DCGAN). Usamos un ruido fijo <code>z_fijo</code> para dibujar siempre los mismos 16 dígitos al final. Pasamos el generador a <code>eval()</code> para que la normalización por lotes use sus medias guardadas (ia-2.3.4).</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>opt_g = torch.optim.Adam(Gc.parameters(), lr=2e-4, betas=(0.5, 0.999))
+opt_d = torch.optim.Adam(Dc.parameters(), lr=2e-4, betas=(0.5, 0.999))
+bce = nn.BCEWithLogitsLoss()
+lote = 64
+unos, ceros = torch.ones(lote, 1), torch.zeros(lote, 1)
+z_fijo = torch.randn(16, 32)                                        # el mismo ruido para comparar fotos
+for paso in range(1, 3001):
+    x = x_dig[torch.randint(len(x_dig), (lote,))]
+    falsos = Gc(torch.randn(lote, 32))
+    perdida_d = bce(Dc(x), unos) + bce(Dc(falsos.detach()), ceros)
+    opt_d.zero_grad(); perdida_d.backward(); opt_d.step()
+    perdida_g = bce(Dc(falsos), unos)
+    opt_g.zero_grad(); perdida_g.backward(); opt_g.step()
+    if paso % 1000 == 0:
+        print(f'paso {paso} · pérdida D {perdida_d.item():.2f} · pérdida G {perdida_g.item():.2f}')
+
+Gc.eval()                                                           # BatchNorm con sus medias guardadas
+with torch.no_grad():
+    muestras = Gc(z_fijo).squeeze(1).numpy()                        # forma: (16, 8, 8)
+fig, ejes = plt.subplots(2, 16, figsize=(12, 1.8))
+for i in range(16):
+    ejes[0, i].imshow(dig[i], cmap='gray_r'); ejes[1, i].imshow(muestras[i], cmap='gray_r')
+    ejes[0, i].axis('off'); ejes[1, i].axis('off')
+ejes[0, 0].set_title('reales', fontsize=8, loc='left'); ejes[1, 0].set_title('generados', fontsize=8, loc='left')
+plt.show()</code></pre>
+<pre class="salida">paso 1000 · pérdida D 0.79 · pérdida G 1.41
+paso 2000 · pérdida D 0.65 · pérdida G 1.33
+paso 3000 · pérdida D 0.53 · pérdida G 2.51</pre>
+<figure class="salida-fig"><img src="../img/3-4-1-b9-1.png" alt="Gráfica que produce el bloque 9: Entrenar la GAN de dígitos" width="1320" height="198" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la pérdida de D baja (0.79, 0.65, 0.53) y la de G sube al final: el discriminador va ganando. Aun así, en la fila de abajo se leen varias cifras (un uno, doses, sietes, seises, un cinco); otras son borrones entre dos cifras. Son las muestras tal como salen tras 3 000 pasos en CPU.</p>
+    </div>
+    <div class="caja aplicacion"><div class="caja-titulo">Cambia esto y observa</div><ul>
+      <li>En el bloque 7, prueba <code>pasos_g=3</code> y <code>pasos_g=5</code>: ¿a partir de cuántos pasos colapsa? ¿Y con otra <code>semilla</code>?</li>
+      <li>En el bloque 8, quita las dos <code>nn.BatchNorm2d</code> del generador y repite el bloque 9: ¿siguen saliendo dígitos? Así compruebas una de las pautas DCGAN.</li>
+    </ul></div>
+  </section>
+
+  <section class="etapa" id="laboratorio" data-corto="Laboratorio"><h2>Laboratorio interactivo</h2>
+    <div class="lab" id="lab-optimo">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 1</span><span class="lab-titulo">El mejor discriminador para un generador fijo</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-optimo-lienzo"></div><div class="lab-panel" id="lab-optimo-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> los datos reales siguen una normal de media 2 y desviación 0.5 (azul). El generador produce una normal que tú mueves (naranja). La curva roja es $D^*(x)$; las lecturas integran $V(D^*, G)$.</p><ul>
+        <li>Lleva la media del generador a 2 y su desviación a 0.5: $D^*$ se vuelve una recta a 0.5 y $V$ llega a $-1.386 = -\log 4$.</li>
+        <li>Separa las dos campanas: $D^*$ salta de 0 a 1 y $V$ se acerca a 0.</li>      </ul></div>
+    </div>
+    <div class="lab" id="lab-satura">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 2</span><span class="lab-titulo">Las dos pérdidas del generador</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-satura-lienzo"></div><div class="lab-panel" id="lab-satura-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> el eje horizontal es $D(G(z))$, lo «real» que le parece un falso al discriminador. Las curvas son las dos pérdidas que podría minimizar el generador y las lecturas, sus derivadas respecto al logit.</p><ul>
+        <li>Lleva el deslizador a 0.01: la pérdida original apenas tiene pendiente (−0.01) y la alternativa tiene −0.99. Es el principio del entrenamiento.</li>
+      </ul></div>
+    </div>
+  </section>
+
+  <section class="etapa" id="ejemplos" data-corto="Ejemplos"><h2>Ejemplos resueltos</h2>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 1 <span class="nombre">Las dos pérdidas de un turno</span></span></div>
+      <div class="enunciado"><p>El discriminador da 0.9 y 0.6 a dos reales, y 0.2 y 0.5 a dos falsos. Calcula su pérdida (como en el bloque 5) y la del generador.</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> Reales: $-\log D$; falsos: $-\log(1 - D)$; medias por lote.</p></div>
+        <div class="paso"><p>Reales: $-(\log 0.9 + \log 0.6)/2 = (0.105 + 0.511)/2 = 0.308$. Falsos: $-(\log 0.8 + \log 0.5)/2 = (0.223 + 0.693)/2 = 0.458$.</p></div>
+        <div class="paso"><p>Discriminador: $0.308 + 0.458 = 0.766$. Generador: $-(\log 0.2 + \log 0.5)/2 = (1.609 + 0.693)/2 = 1.151$. <span class="resultado">$0.766$ y $1.151$</span></p></div>
+              </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 2 <span class="nombre">Leer las curvas del anillo</span></span></div>
+      <div class="enunciado"><p>En el bloque 5, la pérdida del discriminador se queda en 1.37–1.39 y la del generador en 0.69–0.70. Un compañero dice: «la pérdida no baja, la red no aprende». ¿Tiene razón?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> Comparar con los valores de equilibrio. Si $D$ responde 0.5 a todo, su pérdida es $-\log 0.5 - \log 0.5 = \log 4 = 1.386$ y la del generador $-\log 0.5 = \log 2 = 0.693$.</p></div>
+        <div class="paso"><p>Las pérdidas observadas son justo esas. El bloque 6 lo confirma por otro lado: los falsos están a 2.01 del centro, como los reales (2.00), y $D$ da 0.50 a ambos.</p></div>
+        <div class="paso"><p><span class="resultado">No: el juego está en equilibrio</span>. En una GAN la pérdida mide quién va ganando, no la calidad de las muestras.</p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 3 <span class="nombre">Diagnosticar un colapso</span></span></div>
+      <div class="enunciado"><p>Entrenas la GAN de ocho grupos con diez pasos del generador por cada paso del discriminador y obtienes la figura de la derecha del bloque 7: todos los puntos en una mancha diminuta. Explica qué ha pasado y propón dos arreglos.</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> Contar modos: solo 1 de 8 grupos recibe puntos. Es un colapso de modos.</p></div>
+        <div class="paso"><p>Causa: el generador da diez pasos contra un discriminador quieto, encuentra el punto que este considera más «real» y lleva allí todo el ruido.</p></div>
+        <div class="paso"><p>Arreglos: volver a un paso de G por paso de D (bloque 7, izquierda: 8 de 8 grupos), o dar al discriminador la capacidad de ver la variedad del lote (discriminación por minilotes), una de las soluciones que recoge Wikipedia. <span class="resultado">Colapso de modos por un discriminador rezagado</span></p></div>
+              </div>
+    </div>
+  </section>
+
+  <section class="etapa" id="errores" data-corto="Errores"><h2>Errores frecuentes y cómo depurarlos</h2>
+    <div class="bloque-py" data-bloque="10" data-titulo="Dos errores típicos">
+      <p>Etiquetas con otra forma que la salida, y un error silencioso: olvidar <code>.detach()</code>.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>try:
+    bce(Dc(x_dig[:8]), torch.ones(8))                               # etiquetas sin la dimensión final
+except ValueError as error:
+    print('ValueError:', error)
+
+Gc.train()
+falsos = Gc(torch.randn(8, 32))
+perdida_d = bce(Dc(falsos), torch.zeros(8, 1))                      # ¡sin .detach()!
+Gc.zero_grad(); perdida_d.backward()
+fuga = sum(p.grad.abs().sum().item() for p in Gc.parameters())
+print('sin detach, el paso de D deja gradientes en G: suman %.0f (deberían ser 0)' % fuga)</code></pre>
+<pre class="salida">ValueError: Target size (torch.Size([8])) must be the same as input size (torch.Size([8, 1]))
+sin detach, el paso de D deja gradientes en G: suman 1690 (deberían ser 0)</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> el primero sí avisa: la pérdida exige que etiquetas y logits tengan la misma forma, (8, 1). El segundo es más traicionero: el paso del discriminador deja gradientes en los pesos del generador. Si después se llamara a <code>opt_g.step()</code> sin <code>zero_grad()</code>, el generador aprendería a ayudar a la policía.</p>
+    </div>
+    <div class="tabla-scroll"><table class="tabla-datos tabla-errores"><thead><tr><th>Síntoma</th><th>Causa probable</th><th>Cómo comprobarlo</th><th>Arreglo</th></tr></thead><tbody>
+      <tr><td><code>ValueError: Target size (torch.Size([8])) must be the same as input size (torch.Size([8, 1]))</code></td><td>Etiquetas de forma <code>(lote,)</code> y logits <code>(lote, 1)</code></td><td><code>print(logits.shape, etiquetas.shape)</code></td><td>Crear las etiquetas con <code>torch.ones(lote, 1)</code></td></tr>
+      <tr><td>El generador empeora aunque la pérdida de D baje</td><td>Falta <code>.detach()</code> en los falsos del turno de D</td><td>Tras el turno de D, mirar <code>p.grad</code> de los parámetros de G</td><td><code>D(G(z).detach())</code> en el turno de D</td></tr>
+      <tr><td>Todas las muestras son casi iguales</td><td>Colapso de modos</td><td>Dibujar muchas muestras y contar grupos</td><td>Un paso de G por paso de D</td></tr>
+      <tr><td>La pérdida de D llega a casi 0 y G no mejora</td><td>D gana demasiado; la pérdida de G se satura</td><td>Media de $D(G(z))$ cerca de 0</td><td>Pérdida alternativa; bajar la tasa de D</td></tr>
+    </tbody></table></div>
+  </section>
+
+  <section class="etapa" id="ejercicios" data-corto="Ejercicios"><h2>Ejercicios</h2>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 1</span><span class="nivel nivel-1">básico</span></div>
+      <p>El discriminador da 0.8 a un dato real y 0.3 a uno falso. Calcula $V = \log D(x) + \log(1 - D(G(z)))$.</p>
+      <details class="pista"><summary>Pista</summary><div><p>$1 - 0.3 = 0.7$. Usa logaritmos naturales.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="-0.5798" data-tol="0.01" data-etiqueta="$V=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$\log 0.8 + \log 0.7 = -0.223 - 0.357 = -0.580$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 2</span><span class="nivel nivel-1">básico</span></div>
+      <p>En un punto $x$, la densidad de los datos reales es 0.12 y la del generador 0.04. ¿Qué responde el discriminador óptimo?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Real entre real más falso.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="0.75" data-tol="0.01" data-etiqueta="$D^*(x)=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$0.12/(0.12 + 0.04) = 0.75$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 3</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Si el discriminador da $D(G(z)) = 0.2$, ¿cuántas veces mayor es, en valor absoluto, el gradiente (respecto al logit) de la pérdida alternativa $-\log D$ que el de la original $\log(1-D)$?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Las derivadas son $-(1-D)$ y $-D$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="4" data-tol="0.01" data-etiqueta="cociente $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$0.8 / 0.2 = 4$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 4</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Predice la salida sin ejecutar: <code>nn.ConvTranspose2d(64, 1, 4, stride=2, padding=1)</code> recibe un tensor de forma <code>(5, 64, 8, 8)</code>. ¿Cuál es la altura de la salida? Usa la fórmula de la documentación: $H_\text{sal} = (H_\text{ent} - 1)\cdot\text{paso} - 2\cdot\text{relleno} + (\text{núcleo} - 1) + 1$.</p>
+      <details class="pista"><summary>Pista</summary><div><p>$(8 - 1)\cdot 2 = 14$; después resta 2 y suma 4.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="16" data-tol="0.001" data-etiqueta="$H_\text{sal}=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$14 - 2 + 3 + 1 = 16$. Con núcleo 4, paso 2 y relleno 1, la altura se duplica.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 5</span><span class="nivel nivel-3">avanzado</span></div>
+      <p>Completa la línea que falta en el turno del discriminador para que no lleguen gradientes al generador: <code>falsos = G(torch.randn(lote, 2))</code> ⟶ <code>perdida_d = bce(D(x), unos) + bce(D(____), ceros)</code>. Escribe lo que va en el hueco.</p>
+      <details class="pista"><summary>Pista</summary><div><p>Es un método del tensor que lo desconecta del grafo.</p></div></details>
+      <div class="comprobar" data-tipo="texto" data-respuesta="falsos.detach()" data-aceptar="falsos.detach()|falsos.detach( )" data-etiqueta="hueco:"></div>
+      <details class="solucion"><summary>Solución</summary><div><p><code>falsos.detach()</code>. Así el bloque 10 mostraría 0 en lugar de una suma de gradientes positiva.</p></div></details>
+    </div>
+  </section>
+
+  <section class="etapa" id="evaluacion" data-corto="Cuestionario"><h2>Cuestionario</h2>
+    <p>Con un 70 % la clase queda aprobada.</p>
+    <div class="quiz" data-quiz="ia-3.4.1"></div>
+  </section>
+
+  <section id="resumen"><h2>Resumen y siguiente paso</h2>
+    <ul>
+      <li>Una GAN son dos redes: el generador convierte ruido en datos y el discriminador estima si un dato es real.</li>
+      <li>Juegan un minimax: el discriminador maximiza $V$ y el generador lo minimiza; en el equilibrio $D = 0.5$ y $V = -\log 4$.</li>
+      <li>Se entrenan por turnos; el generador usa la pérdida alternativa $-\log D(G(z))$ porque la original se satura.</li>
+      <li>La pérdida no mide la calidad: hay que mirar las muestras.</li>
+      <li>Son inestables y pueden sufrir colapso de modos, sobre todo si el generador corre más que el discriminador.</li>
+    </ul>
+    <div class="caja definicion"><div class="caja-titulo">Chuleta</div>
+      <p>$\min_G \max_D\, \mathbb{E}[\log D(x)] + \mathbb{E}[\log(1 - D(G(z)))]$ · $D^* = \dfrac{p_\text{datos}}{p_\text{datos} + p_g}$ · equilibrio: pérdidas $\log 4$ (D) y $\log 2$ (G)</p>
+      <p>turno de D: <code>bce(D(x), unos) + bce(D(G(z).detach()), ceros)</code> · turno de G: <code>bce(D(G(z)), unos)</code></p>
+    </div>
+    <p><strong>Volvemos al problema inicial:</strong> la red que inventa dígitos ya existe (bloques 8 y 9). El juez es el discriminador. El precio: un entrenamiento delicado, con colapso de modos.</p>
+    <p><strong>Lo que viene:</strong> en <a href="3-4-2.html">ia-3.4.2</a> verás otra forma de generar, los modelos de difusión, que cambia el juego entre dos redes por una tarea de regresión estable: aprender a quitar ruido.</p>
+  </section>
+
+  <section id="fuentes"><h2>Fuentes</h2>
+    <ul class="referencias">
+      <li><a href="https://arxiv.org/abs/1406.2661" target="_blank" rel="noopener">Goodfellow et al. (2014), «Generative Adversarial Networks», arXiv</a> — autores, fecha, analogía, función de valor, discriminador óptimo y equilibrio, turnos con $k = 1$, saturación y pérdida alternativa, aviso sobre el colapso.</li>
+      <li><a href="https://arxiv.org/abs/1511.06434" target="_blank" rel="noopener">Radford, Metz y Chintala (2015), «Unsupervised Representation Learning with Deep Convolutional GANs», arXiv</a> — las pautas DCGAN y sus hiperparámetros.</li>
+      <li><a href="https://en.wikipedia.org/wiki/Mode_collapse" target="_blank" rel="noopener">Wikipedia: Mode collapse (en inglés)</a> — definición de colapso de modos y remedios conocidos.</li>
+      <li><a href="https://es.wikipedia.org/wiki/Red_generativa_adversativa" target="_blank" rel="noopener">Wikipedia: Red generativa adversativa</a> — definición general, generador y discriminador.</li>
+      <li><a href="https://en.wikipedia.org/wiki/Generative_adversarial_network" target="_blank" rel="noopener">Wikipedia: Generative adversarial network (en inglés)</a> — objetivo, discriminador óptimo y colapso de modos.</li>
+      <li><a href="https://es.wikipedia.org/wiki/Minimax" target="_blank" rel="noopener">Wikipedia: Minimax</a> — la regla minimax en teoría de juegos.</li>
+      <li><a href="https://docs.pytorch.org/docs/2.11/generated/torch.nn.BCEWithLogitsLoss.html" target="_blank" rel="noopener">Documentación de PyTorch: BCEWithLogitsLoss</a> — combina sigmoide y entropía cruzada binaria, más estable numéricamente.</li>
+      <li><a href="https://docs.pytorch.org/docs/2.11/generated/torch.nn.ConvTranspose2d.html" target="_blank" rel="noopener">Documentación de PyTorch: ConvTranspose2d</a> — qué hace la convolución traspuesta y la fórmula del tamaño de salida.</li>
+      <li><a href="https://scikit-learn.org/stable/modules/generated/sklearn.datasets.load_digits.html" target="_blank" rel="noopener">Documentación de scikit-learn: load_digits</a> — 1 797 dígitos de 8×8 (valores 0–16), copia de un conjunto de UCI.</li>
+    </ul>
+  </section>
+</article>
+</main>
+<script>
+Curso.alCargar(function () {
+  'use strict';
+  function normal(x, m, s) { return Math.exp(-0.5 * Math.pow((x - m) / s, 2)) / (s * Math.sqrt(2 * Math.PI)); }
+
+  (function () { // figura de la sección 2: el esquema de una GAN
+    const p = new Viz.Plot2D('#fig-esquema', { xmin: 0, xmax: 10, ymin: 0, ymax: 4, height: 220, axes: false });
+    p.draw = function (q) {
+      q.rect(0.2, 0.4, 1.6, 1.0, { color: 'gris', fill: 'gris', fillAlpha: 0.15 }); q.text('ruido z', 1.0, 0.9);
+      q.arrow(1.8, 0.9, 2.6, 0.9, { color: 'texto', width: 1.5 });
+      q.rect(2.6, 0.4, 1.9, 1.0, { color: 'naranja', fill: 'naranja', fillAlpha: 0.2 }); q.text('Generador G', 3.55, 0.9, { bold: true });
+      q.arrow(4.5, 0.9, 5.6, 1.6, { color: 'texto', width: 1.5 }); q.text('falso G(z)', 4.9, 0.6, { size: 12 });
+      q.rect(0.2, 2.6, 4.3, 1.0, { color: 'azul', fill: 'azul', fillAlpha: 0.15 }); q.text('datos reales x', 2.35, 3.1);
+      q.arrow(4.5, 3.1, 5.6, 2.4, { color: 'texto', width: 1.5 });
+      q.rect(5.6, 1.4, 2.0, 1.2, { color: 'violeta', fill: 'violeta', fillAlpha: 0.2 }); q.text('Discriminador D', 6.6, 2.0, { bold: true });
+      q.arrow(7.6, 2.0, 8.3, 2.0, { color: 'texto', width: 1.5 }); q.text('P(real)', 9.1, 2.0);
+      q.path([[6.6, 1.4], [6.6, 0.15], [3.55, 0.15]], { color: 'rojo', width: 1.5, dash: true });
+      q.arrow(3.55, 0.15, 3.55, 0.4, { color: 'rojo', width: 1.5 }); q.text('gradiente', 5.1, 0.32, { size: 12, color: 'rojo' });
+    };
+  })();
+
+  (function () { // Lab 1: discriminador óptimo con dos normales
+    const MD = 2, SD = 0.5;
+    let mg = 0, sg = 1;
+    const p = new Viz.Plot2D('#lab-optimo-lienzo', { xmin: -3, xmax: 5, ymin: 0, ymax: 1.6, height: 300, xlabel: 'x', ylabel: 'densidad / D*' });
+    const panel = Viz.panel('#lab-optimo-panel');
+    panel.slider({ label: 'media del generador', min: -2, max: 4, step: 0.1, value: mg, onInput: function (v) { mg = v; pintar(); } });
+    panel.slider({ label: 'desviación del generador', min: 0.1, max: 1.5, step: 0.05, value: sg, onInput: function (v) { sg = v; pintar(); } });
+    const lec = panel.readouts([['v', '$V(D^*, G)$'], ['j', 'distancia a $-\\log 4$'], ['d2', '$D^*(2)$']]);
+    function dopt(x) { const a = normal(x, MD, SD), b = normal(x, mg, sg); return a + b > 1e-300 ? a / (a + b) : 0.5; }
+    function valor() { // integral de p_d log D* + p_g log(1 - D*), por sumas en una rejilla fina
+      let s = 0; const a = -8, b = 10, n = 6000, h = (b - a) / n;
+      for (let i = 0; i <= n; i++) {
+        const x = a + i * h, pd = normal(x, MD, SD), pg = normal(x, mg, sg), d = pd / (pd + pg);
+        let f = 0; if (pd > 1e-300) f += pd * Math.log(Math.max(d, 1e-300)); if (pg > 1e-300) f += pg * Math.log(Math.max(1 - d, 1e-300));
+        s += (i === 0 || i === n ? 0.5 : 1) * f * h;
+      }
+      return s;
+    }
+    function pintar() {
+      const v = valor();
+      lec.set('v', v.toFixed(3)); lec.set('j', (v + Math.log(4)).toFixed(3)); lec.set('d2', dopt(2).toFixed(3));
+      p.redraw();
+    }
+    p.draw = function (q) {
+      q.fn(function (x) { return normal(x, MD, SD); }, { color: 'azul', width: 2 });
+      q.fn(function (x) { return normal(x, mg, sg); }, { color: 'naranja', width: 2 });
+      q.fn(dopt, { color: 'rojo', width: 2.5 });
+      q.hline(0.5, { color: 'gris' });
+    };
+    p.legend([{ label: 'datos reales', color: 'azul' }, { label: 'generador', color: 'naranja' }, { label: 'D*(x)', color: 'rojo' }]);
+    pintar();
+  })();
+
+  (function () { // Lab 2: pérdida original y alternativa del generador
+    let d = 0.1;
+    const p = new Viz.Plot2D('#lab-satura-lienzo', { xmin: 0, xmax: 1, ymin: -5, ymax: 5, height: 280, xlabel: 'D(G(z))', ylabel: 'pérdida de G' });
+    const panel = Viz.panel('#lab-satura-panel');
+    panel.slider({ label: '$D(G(z))$', min: 0.01, max: 0.99, step: 0.01, value: d, onInput: function (v) { d = v; pintar(); } });
+    const lec = panel.readouts([['g1', 'derivada de $\\log(1-D)$'], ['g2', 'derivada de $-\\log D$'], ['r', 'cociente']]);
+    function pintar() {
+      lec.set('g1', (-d).toFixed(3)); lec.set('g2', (-(1 - d)).toFixed(3)); lec.set('r', ((1 - d) / d).toFixed(2));
+      p.redraw();
+    }
+    p.draw = function (q) {
+      q.fn(function (x) { return Math.log(1 - x); }, { color: 'azul', width: 2, from: 0.001, to: 0.999 });
+      q.fn(function (x) { return -Math.log(x); }, { color: 'naranja', width: 2, from: 0.001, to: 0.999 });
+      q.point(d, Math.log(1 - d), { color: 'azul' });
+      q.point(d, -Math.log(d), { color: 'naranja' });
+      q.vline(d, { color: 'gris' });
+    };
+    p.legend([{ label: 'original: log(1 − D)', color: 'azul' }, { label: 'alternativa: −log D', color: 'naranja' }]);
+    pintar();
+  })();
+});
+</script>
+</body>
+</html>

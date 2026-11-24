@@ -1,0 +1,602 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ia-3.5.1 Redes neuronales de grafos · Redes neuronales e IA</title>
+<link rel="stylesheet" href="../../assets/css/curso.css">
+<script src="../../assets/js/cursos/ia-data.js"></script>
+<script src="../../assets/js/core.js"></script>
+<script src="../../assets/js/num.js"></script>
+<script src="../../assets/js/viz.js"></script>
+<script src="../../assets/js/quiz.js"></script>
+<script src="../../assets/quiz/ia/3-5-1.js"></script>
+</head>
+<body data-id="ia-3.5.1" data-root="../..">
+<main class="contenido">
+<article class="ancho leccion">
+  <header class="leccion-cabecera">
+    <h1>Redes neuronales de grafos</h1>
+    <p class="subtitulo">En una frase: aprender de datos que son conexiones (redes sociales, moléculas, mapas) haciendo que cada nodo escuche a sus vecinos.</p>
+    <div class="chips"><span class="chip">⏱ 3 h</span><span class="chip">Nivel: intermedio</span><span class="chip">Necesitas: <a href="../fase2/2-4-2.html">ia-2.4.2</a> (el bucle de entrenamiento en PyTorch) y <a href="../fase0/0-2-1.html">ia-0.2.1</a> (multiplicar matrices)</span></div>
+  </header>
+  <section class="objetivos"><h2>Al terminar sabrás</h2><ul>
+    <li>Representar un grafo con su lista de aristas y con su matriz de adyacencia, y leer en ella el grado de cada nodo.</li>
+    <li>Hacer a mano una ronda de paso de mensajes en un grafo de cuatro nodos.</li>
+    <li>Programar desde cero en PyTorch una capa de convolución de grafos con la adyacencia normalizada.</li>
+    <li>Clasificar a los 34 miembros del club de kárate de Zachary conociendo solo dos etiquetas, y dibujar los <em>embeddings</em> aprendidos.</li>
+    <li>Distinguir las tareas sobre nodos, sobre aristas y sobre grafos enteros.</li>
+  </ul></section>
+
+  <section class="etapa" id="para-que" data-corto="¿Para qué?"><h2>¿Para qué sirve?</h2>
+    <p>Entre 1970 y 1972, el antropólogo Wayne Zachary observó un club de kárate universitario. Anotó qué miembros se relacionaban fuera del club. Durante ese tiempo, el administrador («John A», un seudónimo) y el instructor («Mr. Hi») entraron en conflicto, y el club se partió en dos: una parte siguió al instructor y la otra se quedó con la administración. Zachary publicó el estudio en 1977.</p>
+    <p><strong>El problema de esta clase:</strong> imagina que solo sabes de qué lado está el instructor (el miembro 0 en networkx) y de qué lado está el presidente (el miembro 33). Del resto no sabes nada salvo con quién se trata. ¿Puedes adivinar a qué bando irá cada uno de los otros 32?</p>
+    <p>Las imágenes de <a href="3-1-1.html">ia-3.1.1</a> son rejillas y las frases de <a href="3-2-1.html">ia-3.2.1</a> son filas de palabras. Aquí los datos no tienen esa forma: son <strong>conexiones</strong>. Lo mismo pasa con las moléculas (átomos unidos por enlaces) y con los mapas (cruces unidos por calles). Las redes de esta clase están hechas para ese tipo de dato.</p>
+  </section>
+
+  <section class="etapa" id="idea" data-corto="La idea"><h2>La idea, sin fórmulas</h2>
+    <p>Piensa en un rumor en un pueblo. Cada mañana, cada vecino habla con sus amigos y ajusta su opinión según lo que oye. Al cabo de unos días, los grupos de amigos muy unidos acaban pensando parecido. Una red de grafos hace eso mismo con números: cada nodo tiene unos números, y en cada capa los <strong>mezcla con los de sus vecinos</strong>.</p>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Grafo</span></div>
+      <p><strong>Qué es:</strong> un conjunto de puntos, llamados <strong>nodos</strong> (o vértices), unidos por líneas, llamadas <strong>aristas</strong>. <strong>Ejemplo:</strong> cuatro amigos, Ana, Bea, Carlos y Dani; Ana conoce a Bea y a Carlos, Bea conoce a Carlos y Carlos conoce a Dani. Son 4 nodos y 4 aristas. <strong>Por qué importa aquí:</strong> el club de kárate es un grafo de 34 nodos.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Vecino y grado</span></div>
+      <p><strong>Qué es:</strong> dos nodos son <strong>vecinos</strong> si una arista los une. El <strong>grado</strong> de un nodo es cuántos vecinos tiene. <strong>Ejemplo:</strong> Carlos tiene grado 3 (Ana, Bea y Dani) y Dani, grado 1. <strong>Por qué importa aquí:</strong> los nodos con muchos vecinos reciben muchos mensajes, y habrá que compensarlo.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Paso de mensajes</span></div>
+      <p><strong>Qué es:</strong> una ronda en la que cada nodo recoge los números de sus vecinos (y los suyos), los mezcla y obtiene un número nuevo. <strong>Ejemplo:</strong> si Dani tiene un 4 y Carlos un 0, tras la ronda Carlos tendrá algo positivo, porque ha «oído» a Dani. <strong>Por qué importa aquí:</strong> cada capa de una red de grafos es una ronda de paso de mensajes con pesos que se aprenden.</p></div>
+    <figure class="figura"><div id="fig-mensajes"></div><figcaption>El grafo inventado de cuatro amigos. Las flechas son los mensajes que recibe Carlos (nodo 2) en una ronda: de sus tres vecinos y de sí mismo.</figcaption></figure>
+    <p><strong>Un ejemplo diminuto a mano.</strong> Da a cada amigo un número: Ana 1, Bea 0, Carlos 0, Dani 4. Usa la regla más sencilla: el número nuevo es la media del propio y el de los vecinos. Carlos promedia los suyos y los de Ana, Bea y Dani: $(0 + 1 + 0 + 4)/4 = 1.25$. Dani promedia el suyo y el de Carlos: $(4 + 0)/2 = 2$. Ana: $(1 + 0 + 0)/3 = 0.33$. Tras una ronda, Carlos ya sabe algo de Dani, y Ana nada todavía, porque Dani está a dos saltos. Con dos rondas, a Ana le llegaría el eco de Dani a través de Carlos. Las redes de grafos usan una media algo distinta (la verás en 3.3), pero la idea es esta.</p>
+    <p>Una red de grafos puede responder a tres tipos de preguntas:</p>
+    <ul>
+      <li><strong>Sobre nodos:</strong> ¿a qué bando irá cada miembro? (la tarea de esta clase).</li>
+      <li><strong>Sobre aristas:</strong> ¿se harán amigos estos dos miembros? Es la «predicción de enlaces», la que usan los recomendadores.</li>
+      <li><strong>Sobre grafos enteros:</strong> ¿es tóxica esta molécula? Se resumen todos los nodos en un solo vector y se clasifica ese vector.</li>
+    </ul>
+  </section>
+
+  <section class="etapa" id="paso-a-paso" data-corto="Paso a paso"><h2>Paso a paso</h2>
+    <h3 id="s31">3.1 Un grafo, en símbolos</h3>
+    <p>Para trabajar con grafos en código necesitamos nombrar sus partes. Numeramos los nodos desde 0, como hace Python.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Grafo</span></div>
+      <div class="ff-formula">$$G = (V, E), \qquad \operatorname{grado}(v) = \text{número de aristas que tocan a } v$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>La forma de escribir un grafo: la lista de sus nodos y la lista de sus aristas.</dd>
+        <dt>Cada símbolo</dt><dd>$G$ es el grafo; $V$ es el conjunto de nodos (vértices); $E$ es el conjunto de aristas, cada una un par de nodos $\{u, v\}$; $\operatorname{grado}(v)$ es cuántas aristas tienen a $v$ como extremo.</dd>
+        <dt>Cómo trabaja</dt><dd>En el grafo de los amigos, $V = \{0, 1, 2, 3\}$ y $E = \{\{0,1\}, \{0,2\}, \{1,2\}, \{2,3\}\}$. Los grados son 2, 2, 3 y 1. Su suma, $8$, es el doble del número de aristas ($4$), porque cada arista toca a dos nodos. Un nodo sin aristas tiene grado 0.</dd>
+        <dt>En Python</dt><dd><code>G = nx.Graph([(0, 1), (0, 2), (1, 2), (2, 3)])</code> y <code>G.degree(2)</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>El club de kárate es un grafo con $|V| = 34$ nodos; el grado nos dirá cuántos mensajes recibe cada miembro.</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Grafo" target="_blank" rel="noopener">Grafo en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <details class="pista"><summary>Comprueba que lo has entendido: un grafo tiene 5 aristas. ¿Cuánto suman los grados de sus nodos?</summary><div><p>Cada arista suma 1 al grado de sus dos extremos: $2 \times 5 = 10$.</p></div></details>
+
+    <h3 id="s32">3.2 La matriz de adyacencia</h3>
+    <p>Las redes trabajan con matrices, así que guardamos el grafo en una tabla de ceros y unos. Una <strong>matriz</strong> es una tabla de números con filas y columnas; la multiplicación de matrices la viste en <a href="../fase0/0-2-1.html">ia-0.2.1</a>.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Matriz de adyacencia</span></div>
+      <div class="ff-formula">$$A_{ij} = \begin{cases} 1 & \text{si hay arista entre } i \text{ y } j \\ 0 & \text{si no} \end{cases} \qquad \operatorname{grado}(i) = \sum_j A_{ij}$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>Una tabla cuadrada con una fila y una columna por nodo, que marca con un 1 cada pareja conectada.</dd>
+        <dt>Cada símbolo</dt><dd>$A$ es la matriz, de tamaño $n \times n$ si hay $n$ nodos; $A_{ij}$ es el número de la fila $i$ y la columna $j$; $\sum_j$ significa «suma a lo largo de la fila $i$».</dd>
+        <dt>Cómo trabaja</dt><dd>Para los cuatro amigos:
+          $$A = \begin{pmatrix} 0&1&1&0\\ 1&0&1&0\\ 1&1&0&1\\ 0&0&1&0 \end{pmatrix}$$
+          La fila 2 suma $1+1+0+1 = 3$: el grado de Carlos. Como las aristas no tienen dirección, $A_{ij} = A_{ji}$ y la matriz es simétrica. La diagonal es 0: nadie es vecino de sí mismo. Un dato curioso: en $A^2 = A \cdot A$, la casilla $(0, 3)$ vale 1, el número de caminos de dos pasos de Ana a Dani (por Carlos).</dd>
+        <dt>En Python</dt><dd><code>A = nx.to_numpy_array(G, weight=None)</code> y <code>A.sum(axis=1)</code> para los grados</dd>
+        <dt>Para qué la usamos aquí</dt><dd>Multiplicar $A$ por los números de los nodos suma, para cada nodo, los números de sus vecinos: es el paso de mensajes escrito como un producto de matrices.</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Matriz_de_adyacencia" target="_blank" rel="noopener">Matriz de adyacencia en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <p><strong>Cálculo a mano.</strong> Si los números de los nodos son $h = (1, 0, 0, 4)$, el producto $A h$ da, en la fila de Carlos, $1\cdot 1 + 1 \cdot 0 + 0 \cdot 0 + 1 \cdot 4 = 5$: la suma de lo que tienen sus vecinos. En la fila de Dani da $0$, porque su único vecino, Carlos, tiene un 0.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿qué da la fila de Ana en $A h$?</summary><div><p>Ana tiene de vecinos a Bea (0) y a Carlos (0): $0 + 0 = 0$.</p></div></details>
+
+    <h3 id="s33">3.3 Escucharse a uno mismo y no gritar más por tener muchos amigos</h3>
+    <p>El producto $A h$ tiene dos defectos. Primero, cada nodo <strong>olvida su propio número</strong>: Dani tenía un 4 y $A h$ le da un 0. Se arregla sumando la matriz identidad $I$ (unos en la diagonal): $\tilde A = A + I$ hace que cada nodo sea también vecino de sí mismo. Segundo, un nodo con 17 vecinos suma 17 números y uno con 1 vecino, solo 1, así que los números crecen sin control con el grado. Se arregla <strong>dividiendo</strong> por el grado. En 2016, Thomas Kipf y Max Welling propusieron dividir por la raíz del grado de los dos extremos de cada arista. Esa es la capa de convolución de grafos (GCN, del inglés <em>graph convolutional network</em>).</p>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Matriz diagonal de grados</span></div>
+      <p><strong>Qué es:</strong> una matriz $\tilde D$ con ceros fuera de la diagonal y, en la diagonal, el grado de cada nodo contando el bucle propio. <strong>Ejemplo:</strong> para los amigos, la diagonal es $(3, 3, 4, 2)$. $\tilde D^{-1/2}$ tiene en la diagonal $1/\sqrt{3}, 1/\sqrt{3}, 1/2, 1/\sqrt{2}$. <strong>Por qué importa aquí:</strong> multiplicar por ella a izquierda y derecha divide cada casilla $(i, j)$ por $\sqrt{\text{grado}_i \cdot \text{grado}_j}$.</p></div>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Capa de convolución de grafos (GCN)</span></div>
+      <div class="ff-formula">$$H' = \sigma\!\left(\hat A\, H\, W\right), \qquad \hat A = \tilde D^{-1/2}\, (A + I)\, \tilde D^{-1/2}$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>Una capa de red que, para cada nodo, mezcla sus números con los de sus vecinos (con pesos según el grado) y luego los transforma con una matriz que se aprende.</dd>
+        <dt>Cada símbolo</dt><dd>$H$ es la matriz de entrada, una fila por nodo y una columna por característica ($n \times f$); $W$ es la matriz de pesos que se entrena ($f \times f'$); $A + I$ es la adyacencia con bucles propios; $\tilde D$ es su matriz diagonal de grados; $\hat A$ es la adyacencia normalizada ($n \times n$); $\sigma$ es una función de activación, como ReLU o tanh (<a href="../fase2/2-1-3.html">ia-2.1.3</a>); $H'$ es la salida ($n \times f'$).</dd>
+        <dt>Cómo trabaja</dt><dd>En los cuatro amigos, la casilla $\hat A_{22}$ (Carlos consigo mismo) vale $1/\sqrt{4 \cdot 4} = 0.25$; $\hat A_{20}$ (Carlos y Ana) vale $1/\sqrt{4 \cdot 3} = 0.289$; $\hat A_{23}$ (Carlos y Dani) vale $1/\sqrt{4 \cdot 2} = 0.354$. Con $h = (1, 0, 0, 4)$ y sin $W$ ni $\sigma$, Carlos recibe $0.289 \cdot 1 + 0.289 \cdot 0 + 0.25 \cdot 0 + 0.354 \cdot 4 = 1.703$, y Dani, $0.354 \cdot 0 + 0.5 \cdot 4 = 2$. Si un nodo no tiene vecinos, $\hat A_{ii} = 1$ y la capa se reduce a un perceptrón aplicado a ese nodo solo.</dd>
+        <dt>En Python</dt><dd><code>A_norm @ (H @ W)</code>, con <code>A_norm = d_raiz[:, None] * (A + I) * d_raiz[None, :]</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Apilamos dos capas para clasificar a los miembros del club y una tercera transformación para dar la clase.</dd>
+        <dt>Saber más</dt><dd><a href="https://en.wikipedia.org/wiki/Graph_neural_network" target="_blank" rel="noopener">Red neuronal de grafos en Wikipedia (en inglés)</a></dd>
+      </dl>
+    </div>
+    <p>Fíjate en que $W$ es la misma para todos los nodos, igual que un filtro convolucional es el mismo en toda la imagen (<a href="3-1-1.html">ia-3.1.1</a>). Por eso la capa sirve para grafos de cualquier tamaño.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: dos nodos con grados (contando el bucle) 1 y 4 están unidos. ¿Cuánto vale su casilla en $\hat A$?</summary><div><p>$1/\sqrt{1 \cdot 4} = 1/2 = 0.5$.</p></div></details>
+
+    <h3 id="s34">3.4 Apilar capas: cuántos saltos llega la información</h3>
+    <p>Una capa mezcla vecinos a un salto. Dos capas seguidas hacen que la información de un nodo llegue a los vecinos de sus vecinos: dos saltos. Con $k$ capas, cada nodo «ve» todo lo que está a $k$ saltos o menos. En el ejemplo a mano de la sección 2, a Ana no le llegaba nada de Dani tras una ronda y sí tras dos.</p>
+    <p><strong>Cálculo a mano.</strong> En el grafo de los amigos, Ana y Dani están a 2 saltos (Ana–Carlos–Dani). Necesitas 2 capas para que el número de Dani influya en el de Ana.</p>
+    <p>Pero muchas capas no son mejores: tras muchas rondas, todos los nodos acaban con números casi iguales y la red ya no los distingue. Ese problema se llama <strong>sobresuavizado</strong> (<em>oversmoothing</em>). Lo verás en el laboratorio 1.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: en un grafo en fila 0–1–2–3–4, ¿cuántas capas hacen falta para que el nodo 4 influya en el 0?</summary><div><p>Están a 4 saltos: 4 capas.</p></div></details>
+
+    <h3 id="s35">3.5 Aprender con dos etiquetas</h3>
+    <p>En el club solo conocemos dos etiquetas. Calculamos la pérdida (la entropía cruzada de <a href="../fase1/1-2-3.html">ia-1.2.3</a>) <strong>solo en esos dos nodos</strong>, pero la red usa el grafo entero en cada pasada. Como los pesos $W$ son compartidos y los nodos se mezclan con sus vecinos, lo que la red aprende para el nodo 0 se contagia a quienes se parecen a él. A este planteamiento se le llama aprendizaje <strong>semisupervisado</strong>: pocas etiquetas y muchos datos sin etiquetar. Kipf y Welling lo probaron con este mismo club usando una etiqueta por grupo.</p>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre"><em>Embedding</em> de un nodo</span></div>
+      <p><strong>Qué es:</strong> el vector de números que la red asigna a cada nodo en una capa interna. <strong>Ejemplo:</strong> con una capa de salida de 2 números, cada miembro del club se convierte en un punto del plano. <strong>Por qué importa aquí:</strong> si la red ha aprendido algo, los miembros del mismo bando quedarán cerca.</p></div>
+    <p>Como los nodos del club no traen datos propios (ni edad ni cinturón), a cada nodo le damos como entrada una fila de la identidad, un vector con un 1 en su posición: un «carné» que solo dice quién es. Kipf y Welling usaron esa misma entrada en su experimento con este club.</p>
+  </section>
+
+  <section class="etapa" id="python" data-corto="Python"><h2>Hazlo en Python</h2>
+    <p>El código completo de la clase está en <a href="../codigo/3-5-1.py" download>3-5-1.py</a>. Usamos networkx solo para cargar el grafo y dibujarlo; la red la programamos con matrices en PyTorch.</p>
+    <div class="bloque-py" data-bloque="1" data-titulo="El club de kárate como matriz de adyacencia">
+      <p><code>nx.karate_club_graph()</code> devuelve el grafo de Zachary; cada nodo trae el atributo <code>club</code>, con el valor <code>'Mr. Hi'</code> u <code>'Officer'</code>. Con <code>weight=None</code> pedimos una matriz de ceros y unos.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import networkx as nx
+import numpy as np
+
+G = nx.karate_club_graph()                     # el grafo de Zachary, incluido en networkx
+n = G.number_of_nodes()
+print('nodos:', n, '· aristas:', G.number_of_edges())
+
+A = nx.to_numpy_array(G, weight=None)          # 1 si hay arista, 0 si no; forma: (34, 34)
+print('forma de A:', A.shape, '· simétrica:', np.array_equal(A, A.T))
+grado = A.sum(axis=1)                          # vecinos de cada nodo; forma: (34,)
+print('grado del nodo 0:', int(grado[0]), '· del nodo 33:', int(grado[33]))
+
+club = [G.nodes[i]['club'] for i in range(n)]  # el bando que eligió cada miembro
+y = np.array([0 if c == 'Mr. Hi' else 1 for c in club])   # forma: (34,)
+print('Mr. Hi:', int((y == 0).sum()), '· Officer:', int((y == 1).sum()))</code></pre>
+<pre class="salida">nodos: 34 · aristas: 78
+forma de A: (34, 34) · simétrica: True
+grado del nodo 0: 16 · del nodo 33: 17
+Mr. Hi: 17 · Officer: 17</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> 34 nodos y 78 aristas, una matriz de 34×34 simétrica. El instructor (nodo 0) tiene 16 vecinos y el presidente (nodo 33), 17: son los dos centros del club. Los bandos están equilibrados: 17 y 17.</p>
+    </div>
+    <div class="bloque-py" data-bloque="2" data-titulo="Dibujar el grafo">
+      <p><code>spring_layout</code> coloca los nodos como si las aristas fueran muelles; con semilla fija sale siempre igual. Coloreamos cada nodo por el bando que de verdad eligió.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import matplotlib.pyplot as plt
+
+pos = nx.spring_layout(G, seed=3)              # posiciones para dibujar (semilla fija)
+colores = ['tab:blue' if c == 0 else 'tab:orange' for c in y]
+plt.figure(figsize=(7, 5))
+nx.draw_networkx_edges(G, pos, alpha=0.3)
+nx.draw_networkx_nodes(G, pos, node_color=colores, node_size=260)
+nx.draw_networkx_labels(G, pos, font_size=8)
+plt.title('Club de kárate: azul = Mr. Hi, naranja = Officer')
+plt.axis('off')
+plt.show()</code></pre>
+<figure class="salida-fig"><img src="../img/3-5-1-b2-1.png" alt="Gráfica que produce el bloque 2: Dibujar el grafo" width="770" height="550" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> los dos bandos ocupan dos zonas del dibujo, cada una alrededor de su centro (0 y 33), y en medio quedan unos pocos miembros con amigos en los dos lados. Esa estructura es la que va a explotar la red.</p>
+    </div>
+    <div class="bloque-py" data-bloque="3" data-titulo="Una ronda de paso de mensajes a mano">
+      <p>Repetimos con NumPy el cálculo de la ficha GCN en el grafo de los amigos: grados con bucle, matriz normalizada y una ronda sin pesos.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code># Grafo diminuto: 0-1, 0-2, 1-2, 2-3 (inventado para el ejemplo)
+A4 = np.array([[0, 1, 1, 0],
+               [1, 0, 1, 0],
+               [1, 1, 0, 1],
+               [0, 0, 1, 0]], dtype=float)     # forma: (4, 4)
+H4 = np.array([[1.0], [0.0], [0.0], [4.0]])    # un número por nodo; forma: (4, 1)
+
+A4t = A4 + np.eye(4)                           # cada nodo también se escucha a sí mismo
+d = A4t.sum(axis=1)                            # grados con el bucle propio: [3, 3, 4, 2]
+D_inv_raiz = np.diag(1 / np.sqrt(d))           # forma: (4, 4)
+A4n = D_inv_raiz @ A4t @ D_inv_raiz            # adyacencia normalizada
+print('grados:', d)
+print('A normalizada:\n', A4n.round(3))
+print('mensajes recibidos:', (A4n @ H4).ravel().round(3))</code></pre>
+<pre class="salida">grados: [3. 3. 4. 2.]
+A normalizada:
+ [[0.333 0.333 0.289 0.   ]
+ [0.333 0.333 0.289 0.   ]
+ [0.289 0.289 0.25  0.354]
+ [0.    0.    0.354 0.5  ]]
+mensajes recibidos: [0.333 0.333 1.703 2.   ]</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> los grados son 3, 3, 4 y 2, y la matriz tiene los 0.289, 0.25 y 0.354 que calculamos a mano. Carlos recibe 1.703 y Dani 2, como en la ficha. Ana y Bea reciben 0.333 cada una: de momento solo saben de Ana.</p>
+    </div>
+    <div class="bloque-py" data-bloque="4" data-titulo="Una capa de convolución de grafos en PyTorch">
+      <p>Escribimos la capa como un <code>nn.Module</code> (<a href="../fase2/2-4-2.html">ia-2.4.2</a>). <code>nn.Linear(..., bias=False)</code> es la multiplicación por $W$; después mezclamos con <code>A_norm</code>. La normalización usa una multiplicación elemento a elemento por la raíz del grado de fila y de columna, que equivale a $\tilde D^{-1/2}(A+I)\tilde D^{-1/2}$.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import torch
+import torch.nn as nn
+
+def normalizar(A):
+    """Devuelve D^-1/2 (A + I) D^-1/2 como tensor."""
+    At = torch.tensor(A, dtype=torch.float32) + torch.eye(len(A))
+    d_raiz = At.sum(dim=1).pow(-0.5)           # 1/raíz del grado; forma: (n,)
+    return d_raiz[:, None] * At * d_raiz[None, :]
+
+class CapaGCN(nn.Module):
+    def __init__(self, entrada, salida):
+        super().__init__()
+        self.lineal = nn.Linear(entrada, salida, bias=False)   # la matriz W
+    def forward(self, A_norm, H):
+        return A_norm @ self.lineal(H)          # mezclar vecinos de H·W
+
+torch.manual_seed(0)
+A_norm = normalizar(A)                          # forma: (34, 34)
+X = torch.eye(n)                                # sin datos de los nodos: cada uno, su «carné»
+capa = CapaGCN(n, 4)
+print('salida de la capa:', capa(A_norm, X).shape)
+print('parámetros:', sum(p.numel() for p in capa.parameters()))</code></pre>
+<pre class="salida">salida de la capa: torch.Size([34, 4])
+parámetros: 136</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la capa convierte la entrada de 34×34 (un «carné» por nodo) en 34 filas de 4 números. Tiene 136 parámetros, $34 \times 4$: los de $W$. La matriz $\hat A$ no se aprende; es un dato fijo del grafo.</p>
+    </div>
+    <div class="bloque-py" data-bloque="5" data-titulo="Clasificar a los miembros con solo dos etiquetas">
+      <p>Dos capas GCN con <code>tanh</code>, la segunda de 2 números para poder dibujarla, y una capa lineal que da la clase. La pérdida se calcula solo en los nodos 0 y 33; el acierto, en los otros 32, que la red nunca ha visto etiquetados.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>class GCN(nn.Module):
+    def __init__(self, entrada, oculta, clases):
+        super().__init__()
+        self.c1 = CapaGCN(entrada, oculta)
+        self.c2 = CapaGCN(oculta, 2)            # 2 números por nodo: los podremos dibujar
+        self.salida = nn.Linear(2, clases)
+    def forward(self, A_norm, H):
+        H = torch.tanh(self.c1(A_norm, H))
+        Z = torch.tanh(self.c2(A_norm, H))      # el «embedding» de cada nodo; forma: (34, 2)
+        return self.salida(Z), Z
+
+etiq = torch.tensor(y)                          # forma: (34,)
+conocidos = torch.tensor([0, 33])               # solo sabemos el bando del instructor y del presidente
+resto = torch.tensor([i for i in range(n) if i not in (0, 33)])
+
+torch.manual_seed(0)
+modelo = GCN(n, 8, 2)
+opt = torch.optim.Adam(modelo.parameters(), lr=0.02)
+for epoca in range(201):
+    logits, Z = modelo(A_norm, X)
+    perdida = nn.functional.cross_entropy(logits[conocidos], etiq[conocidos])
+    opt.zero_grad(); perdida.backward(); opt.step()
+    if epoca % 50 == 0:
+        acierto = (logits[resto].argmax(1) == etiq[resto]).float().mean()
+        print(f'época {epoca:3d} · pérdida {perdida.item():.3f} · acierto en los otros 32: {acierto:.3f}')
+fallos = [i for i in range(n) if logits[i].argmax() != etiq[i]]
+print('nodos mal clasificados:', fallos)</code></pre>
+<pre class="salida">época   0 · pérdida 0.703 · acierto en los otros 32: 0.500
+época  50 · pérdida 0.026 · acierto en los otros 32: 0.938
+época 100 · pérdida 0.010 · acierto en los otros 32: 0.938
+época 150 · pérdida 0.006 · acierto en los otros 32: 0.938
+época 200 · pérdida 0.004 · acierto en los otros 32: 0.938
+nodos mal clasificados: [2, 8]</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> en la época 0 la red acierta la mitad (0.500), lo que daría una moneda. A las 50 épocas ya acierta 0.938, es decir, 30 de los 32, y ahí se queda. Los dos fallos son los nodos 2 y 8. El 8 es el miembro 9 del artículo de Zachary (él numeraba desde 1): el mismo que su propio método tampoco acertó, porque tenía más lazos con el bando contrario.</p>
+    </div>
+    <div class="bloque-py" data-bloque="6" data-titulo="La misma red sin mirar el grafo">
+      <p>Repetimos el entrenamiento con la identidad en lugar de $\hat A$: es como borrar todas las aristas. Cada nodo solo se ve a sí mismo.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>torch.manual_seed(0)
+sin_grafo = GCN(n, 8, 2)
+opt = torch.optim.Adam(sin_grafo.parameters(), lr=0.02)
+identidad = torch.eye(n)                        # «grafo» sin aristas: cada nodo solo se ve a sí mismo
+for epoca in range(201):
+    logits, _ = sin_grafo(identidad, X)
+    perdida = nn.functional.cross_entropy(logits[conocidos], etiq[conocidos])
+    opt.zero_grad(); perdida.backward(); opt.step()
+acierto = (logits[resto].argmax(1) == etiq[resto]).float().mean()
+print(f'sin grafo · pérdida {perdida.item():.3f} · acierto en los otros 32: {acierto:.3f}')</code></pre>
+<pre class="salida">sin grafo · pérdida 0.004 · acierto en los otros 32: 0.469</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la pérdida en los dos nodos conocidos baja igual que antes (0.004), pero en los otros 32 acierta 0.469, menos que una moneda. Sin aristas no hay nada que contagiar: la red memoriza a los dos conocidos y no tiene ninguna pista sobre el resto.</p>
+    </div>
+    <div class="bloque-py" data-bloque="7" data-titulo="Propagar las dos etiquetas sin entrenar nada">
+      <p>¿Cuánto del éxito es del entrenamiento y cuánto del grafo? Ponemos +1 en el nodo 0, −1 en el 33 y 0 en el resto, aplicamos $\hat A$ varias veces y asignamos cada nodo según el signo.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>h = np.zeros(n)                                 # forma: (34,)
+h[0], h[33] = 1.0, -1.0                         # +1 = Mr. Hi, -1 = Officer
+An = A_norm.numpy()
+for k in range(1, 6):
+    h = An @ h                                  # una ronda de paso de mensajes
+    sin_decidir = int((h[resto] == 0).sum())    # nodos a los que aún no llegó nada
+    pred = np.where(h &gt; 0, 0, 1)
+    bien = (pred == y) &amp; (h != 0)               # los «sin decidir» cuentan como fallo
+    acierto = bien[resto].mean()
+    print(f'rondas {k} · sin decidir {sin_decidir} · acierto en los otros 32: {acierto:.3f}')
+print('fallos con 5 rondas:', [int(i) for i in resto if not bien[i]])</code></pre>
+<pre class="salida">rondas 1 · sin decidir 3 · acierto en los otros 32: 0.875
+rondas 2 · sin decidir 0 · acierto en los otros 32: 0.938
+rondas 3 · sin decidir 0 · acierto en los otros 32: 0.969
+rondas 4 · sin decidir 0 · acierto en los otros 32: 0.969
+rondas 5 · sin decidir 0 · acierto en los otros 32: 0.969
+fallos con 5 rondas: [8]</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> con una ronda, a 3 nodos aún no ha llegado nada y se acierta 0.875. Con dos rondas, 0.938; con tres o más, 0.969 (31 de 32), y el único fallo es el nodo 8. En un grafo tan pequeño, el simple paso de mensajes ya hace casi todo el trabajo. La red entrenada aporta más cuando los nodos tienen datos propios que combinar con la estructura.</p>
+    </div>
+    <div class="bloque-py" data-bloque="8" data-titulo="Dibujar los embeddings aprendidos">
+      <p>Pasamos el grafo por la red entrenada y dibujamos la salida de la segunda capa: dos números por miembro. Rotulamos los dos nodos conocidos y los dos que la red falló.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>with torch.no_grad():
+    _, Z = modelo(A_norm, X)                    # forma: (34, 2)
+Z = Z.numpy()
+plt.figure(figsize=(6, 5))
+plt.scatter(Z[:, 0], Z[:, 1], c=colores, s=70, edgecolors='k')
+for i in (0, 33, 2, 8):                          # los conocidos y los dos fallos
+    plt.annotate(str(i), Z[i], fontsize=11, xytext=(6, 6), textcoords='offset points')
+plt.xlabel('componente 1 del embedding')
+plt.ylabel('componente 2 del embedding')
+plt.title('Cada punto es un miembro, coloreado por su bando real')
+plt.show()</code></pre>
+<figure class="salida-fig"><img src="../img/3-5-1-b8-1.png" alt="Gráfica que produce el bloque 8: Dibujar los embeddings aprendidos" width="660" height="550" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> casi todos los miembros se amontonan en dos esquinas, una junto al 0 y otra junto al 33. Se amontonan porque <code>tanh</code> no pasa de ±1 y el entrenamiento empuja a cada grupo hacia el extremo. Dos puntos azules se salen de su esquina: el 8, pegado a los naranjas, y el 2, a medio camino. Son los dos fallos del bloque 5. La red no sabía el bando de nadie más: la separación sale solo de las conexiones.</p>
+    </div>
+    <div class="caja aplicacion"><div class="caja-titulo">Cambia esto y observa</div><ul>
+      <li>En el bloque 7, cambia <code>range(1, 6)</code> por <code>range(1, 31)</code>: el acierto se mantiene, pero los valores de <code>h</code> se van pareciendo cada vez más entre sí (míralos con <code>print(h.round(3))</code>). Es el sobresuavizado.</li>
+      <li>En el bloque 5, conoce solo un nodo: <code>conocidos = torch.tensor([0])</code>. La pérdida solo ve una clase y la red tiende a dar esa clase a todos.</li>
+      <li>En el bloque 1, quita <code>weight=None</code>: la matriz pasa a tener valores de hasta 7, el número de contextos en que se trataban dos miembros.</li>
+    </ul></div>
+  </section>
+
+  <section class="etapa" id="laboratorio" data-corto="Laboratorio"><h2>Laboratorio interactivo</h2>
+    <div class="lab" id="lab-cuatro">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 1</span><span class="lab-titulo">Rondas de paso de mensajes en el grafo de los amigos</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-cuatro-lienzo"></div><div class="lab-panel" id="lab-cuatro-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong></p><ul>
+        <li>Con los valores iniciales (1, 0, 0, 4) y 1 ronda, Carlos tiene 1.703 y Dani 2: lo mismo que el bloque 3.</li>
+        <li>Sube las rondas a 30: los cuatro números se acercan y la diferencia entre el mayor y el menor (la lectura «dispersión») se encoge. Eso es el sobresuavizado.</li>
+        <li>Pon todo a 0 salvo Ana: ¿cuántas rondas tarda en llegar algo a Dani?</li>
+      </ul></div>
+    </div>
+    <div class="lab" id="lab-club">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 2</span><span class="lab-titulo">Propagar dos etiquetas por el club de kárate</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-club-lienzo"></div><div class="lab-panel" id="lab-club-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong></p><ul>
+        <li>El relleno de cada nodo es su predicción (azul, Mr. Hi; naranja, Officer; gris, sin decidir) y el borde grueso rojo marca un fallo. Los dos nodos grandes son los conocidos.</li>
+        <li>Con 1, 2 y 3 rondas, el acierto es 0.875, 0.938 y 0.969, como en el bloque 7. El dibujo no es el de Python: aquí los nodos se colocan con otro algoritmo.</li>
+        <li>Cambia el nodo conocido de Officer al 32: ¿mejora o empeora?</li>
+      </ul></div>
+    </div>
+  </section>
+
+  <section class="etapa" id="ejemplos" data-corto="Ejemplos"><h2>Ejemplos resueltos</h2>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 1 <span class="nombre">Directo: leer una matriz de adyacencia</span></span></div>
+      <div class="enunciado"><p>Un grafo de tres nodos tiene la matriz $A = \begin{pmatrix} 0&1&1\\1&0&0\\1&0&0\end{pmatrix}$. Dibuja el grafo y da los grados.</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> Cada 1 de la fila $i$ es un vecino de $i$.</p></div>
+        <div class="paso"><p>La fila 0 tiene unos en las columnas 1 y 2: el nodo 0 está unido a 1 y a 2. Las filas 1 y 2 solo tienen un 1, en la columna 0. Es una «V» con el nodo 0 en el vértice.</p></div>
+        <div class="paso"><p>Grados: sumas de las filas. <span class="resultado">grados $(2, 1, 1)$, 2 aristas</span></p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 2 <span class="nombre">Aplicado: una ronda GCN en la «V»</span></span></div>
+      <div class="enunciado"><p>En el grafo del ejemplo 1, los nodos tienen los números $h = (0, 3, 3)$. Calcula una ronda $\hat A h$.</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Grados con bucle.</strong> Sumamos 1 a cada grado: $(3, 2, 2)$.</p></div>
+        <div class="paso"><p><strong>Casillas de $\hat A$.</strong> $\hat A_{00} = 1/3 = 0.333$; $\hat A_{01} = \hat A_{02} = 1/\sqrt{3 \cdot 2} = 0.408$; $\hat A_{11} = \hat A_{22} = 1/2 = 0.5$; $\hat A_{12} = 0$, porque 1 y 2 no son vecinos.</p></div>
+        <div class="paso"><p><strong>Ronda.</strong> Nodo 0: $0.333 \cdot 0 + 0.408 \cdot 3 + 0.408 \cdot 3 = 2.449$. Nodo 1: $0.408 \cdot 0 + 0.5 \cdot 3 = 1.5$. Nodo 2, igual: $1.5$. <span class="resultado">$\hat A h = (2.449,\ 1.5,\ 1.5)$</span></p></div>
+        <div class="paso"><p>El nodo 0 tenía un 0 y ahora tiene el valor más alto: ha oído a sus dos vecinos.</p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 3 <span class="nombre">Al límite: dos nodos que la red no puede distinguir</span></span></div>
+      <div class="enunciado"><p>En el grafo de los amigos, Ana (0) y Bea (1) tienen los mismos vecinos: la una a la otra y Carlos. Si sus números iniciales son iguales, ¿puede una GCN darles clases distintas?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Mirar la matriz.</strong> En el bloque 3, las filas 0 y 1 de $\hat A$ son idénticas: $(0.333, 0.333, 0.289, 0)$.</p></div>
+        <div class="paso"><p><strong>Consecuencia.</strong> Si las filas 0 y 1 de $H$ también son iguales, las filas 0 y 1 de $\hat A H$ salen iguales, y después de multiplicar por la misma $W$ y aplicar la misma $\sigma$, siguen iguales. Capa tras capa, nunca se separan.</p></div>
+        <div class="paso"><p><span class="resultado">No: con la misma entrada y el mismo vecindario, la GCN da la misma salida</span>. Por eso en el club damos a cada nodo un «carné» distinto (la identidad) y, en problemas reales, características propias de cada nodo.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="etapa" id="errores" data-corto="Errores"><h2>Errores frecuentes y cómo depurarlos</h2>
+    <div class="bloque-py" data-bloque="9" data-titulo="Multiplicar en el orden equivocado">
+      <p>La adyacencia va a la izquierda: mezcla filas (nodos). Si la pones a la derecha, PyTorch no puede casar las formas.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>H = capa.lineal(X)                              # forma: (34, 4)
+print((H @ A_norm).shape)                       # debería ser A_norm @ H</code></pre>
+<pre class="salida error">Traceback (most recent call last):
+  File "3-5-1.py", line 142, in &lt;module&gt;
+    print((H @ A_norm).shape)                       # debería ser A_norm @ H
+           ~~^~~~~~~~
+RuntimeError: mat1 and mat2 shapes cannot be multiplied (34x4 and 34x34)</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> «mat1 and mat2 shapes cannot be multiplied (34x4 and 34x34)»: el producto necesita que las columnas de la primera (4) coincidan con las filas de la segunda (34). El arreglo es <code>A_norm @ H</code>.</p>
+    </div>
+    <div class="tabla-scroll"><table class="tabla-datos tabla-errores"><thead><tr><th>Síntoma</th><th>Causa probable</th><th>Cómo comprobarlo</th><th>Arreglo</th></tr></thead><tbody>
+      <tr><td><code>RuntimeError: mat1 and mat2 shapes cannot be multiplied</code></td><td>$\hat A$ multiplicada por la derecha</td><td><code>print(A_norm.shape, H.shape)</code></td><td><code>A_norm @ H</code>, con $H$ de forma (nodos, características)</td></tr>
+      <tr><td>Los números de los nodos con muchos vecinos crecen muchísimo capa a capa</td><td>Se usa $A$ sin normalizar</td><td>Imprime <code>A_norm.sum(1)</code>: sin normalizar, vale el grado</td><td>Usa $\tilde D^{-1/2}(A+I)\tilde D^{-1/2}$</td></tr>
+      <tr><td>Un nodo pierde su propia información tras la primera capa</td><td>Faltan los bucles propios ($+I$)</td><td>Mira la diagonal de <code>A_norm</code>: debe ser distinta de 0</td><td>Suma <code>torch.eye(n)</code> antes de normalizar</td></tr>
+      <tr><td>La matriz tiene valores como 4 o 7, no solo 0 y 1</td><td><code>to_numpy_array</code> usa por defecto el atributo <code>weight</code> de las aristas</td><td><code>A.max()</code></td><td>Pasa <code>weight=None</code> si quieres ceros y unos</td></tr>
+      <tr><td>Acierto de 1.000 sospechoso</td><td>Se mide en los mismos nodos con los que se calcula la pérdida</td><td>Revisa qué índices usas para el acierto</td><td>Mide solo en los nodos sin etiqueta (<code>resto</code>)</td></tr>
+      <tr><td>Con muchas capas el acierto baja</td><td>Sobresuavizado: todos los nodos acaban iguales</td><td>Mira cuánto se parecen las filas de la salida</td><td>Usa 2 o 3 capas</td></tr>
+    </tbody></table></div>
+  </section>
+
+  <section class="etapa" id="ejercicios" data-corto="Ejercicios"><h2>Ejercicios</h2>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 1</span><span class="nivel nivel-1">básico</span></div>
+      <p>Un grafo tiene las aristas 0–1, 1–2, 2–3, 3–0 y 0–2. ¿Cuál es el grado del nodo 0?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Cuenta las aristas donde aparece el 0.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="3" data-tol="0.001" data-etiqueta="grado $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>Aparece en 0–1, 3–0 y 0–2: grado 3.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 2</span><span class="nivel nivel-1">básico</span></div>
+      <p>Predice la salida: en el club de kárate, ¿qué imprime <code>print(A.sum())</code> con la <code>A</code> del bloque 1?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Cada arista pone dos unos en la matriz: uno en $(i, j)$ y otro en $(j, i)$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="156" data-tol="0.001" data-etiqueta="suma $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$2 \times 78 = 156$. Python escribe <code>156.0</code>, porque la matriz es de números decimales.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 3</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Dos nodos unidos tienen grados 2 y 5 (sin contar el bucle). ¿Cuánto vale su casilla en $\hat A$? Da tres decimales.</p>
+      <details class="pista"><summary>Pista</summary><div><p>Primero suma 1 a cada grado por el bucle propio.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="0.2357" data-tol="0.01" data-etiqueta="$\hat A_{ij}=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>Grados con bucle 3 y 6: $1/\sqrt{18} = 0.236$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 4</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Completa la línea: ¿cuántos parámetros tiene <code>CapaGCN(34, 8)</code>?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Solo tiene la matriz $W$, sin sesgo.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="272" data-tol="0.001" data-etiqueta="parámetros $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$W$ es de $34 \times 8 = 272$. $\hat A$ no cuenta: no se entrena.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 5</span><span class="nivel nivel-3">avanzado</span></div>
+      <p>En el grafo de los amigos, con $h = (0, 0, 0, 4)$, ¿cuánto recibe Ana tras <strong>dos</strong> rondas $\hat A(\hat A h)$? Da tres decimales.</p>
+      <details class="pista"><summary>Pista</summary><div><p>Tras la primera ronda, solo Carlos y Dani tienen algo: Carlos $0.354 \cdot 4$ y Dani $0.5 \cdot 4$. Ana recibe de Carlos con el peso $0.289$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="0.4082" data-tol="0.002" data-etiqueta="Ana $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>Primera ronda: Carlos $= 4/\sqrt{8} = 1.414$, Dani $= 2$, Ana y Bea $= 0$. Segunda: Ana $= 0.333 \cdot 0 + 0.333 \cdot 0 + 0.289 \cdot 1.414 = 0.408$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 6</span><span class="nivel nivel-3">avanzado</span></div>
+      <p>Quieres saber si una molécula es soluble en agua. ¿Qué tipo de tarea es (escribe <em>nodos</em>, <em>aristas</em> o <em>grafo</em>)?</p>
+      <details class="pista"><summary>Pista</summary><div><p>La respuesta es una sola por molécula entera.</p></div></details>
+      <div class="comprobar" data-tipo="texto" data-respuesta="grafo" data-aceptar="grafo|el grafo|grafos|grafo entero|el grafo entero" data-etiqueta="tarea sobre"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>Es una tarea sobre el <strong>grafo</strong> entero: se resumen todos los átomos en un vector y se clasifica.</p></div></details>
+    </div>
+  </section>
+
+  <section class="etapa" id="evaluacion" data-corto="Cuestionario"><h2>Cuestionario</h2>
+    <p>Con un 70 % la clase queda aprobada.</p>
+    <div class="quiz" data-quiz="ia-3.5.1"></div>
+  </section>
+
+  <section id="resumen"><h2>Resumen y siguiente paso</h2>
+    <ul>
+      <li>Un grafo son nodos y aristas; su matriz de adyacencia marca con 1 cada pareja conectada.</li>
+      <li>Una capa de grafos mezcla los números de cada nodo con los de sus vecinos y los transforma con unos pesos compartidos.</li>
+      <li>La GCN añade bucles propios y divide por la raíz de los grados: $\hat A = \tilde D^{-1/2}(A+I)\tilde D^{-1/2}$.</li>
+      <li>Con $k$ capas la información viaja $k$ saltos; demasiadas capas igualan a todos los nodos.</li>
+      <li>Las tareas pueden ser sobre nodos, sobre aristas o sobre el grafo entero.</li>
+    </ul>
+    <div class="caja definicion"><div class="caja-titulo">Chuleta</div>
+      <p>$H' = \sigma(\hat A H W)$ · <code>A = nx.to_numpy_array(G, weight=None)</code> · <code>At = A + I; d = At.sum(1)**-0.5; A_norm = d[:, None] * At * d[None, :]</code> · <code>A_norm @ lineal(H)</code> · pérdida solo en los nodos con etiqueta</p></div>
+    <p><strong>Volvemos al problema inicial:</strong> sabiendo solo el bando del instructor y del presidente, una GCN de dos capas acierta el bando de 30 de los otros 32 miembros, y la simple propagación por el grafo, el de 31. El miembro que se resiste, el nodo 8, es el mismo que el método de Zachary tampoco acertó.</p>
+    <p><strong>Qué viene después:</strong> en <a href="3-5-2.html">ia-3.5.2</a> verás redes más antiguas, como la de Hopfield, en las que también todas las neuronas se conectan entre sí, pero para guardar recuerdos.</p>
+  </section>
+
+  <section id="fuentes"><h2>Fuentes</h2>
+    <ul class="referencias">
+      <li><a href="https://en.wikipedia.org/wiki/Zachary%27s_karate_club" target="_blank" rel="noopener">Wikipedia: Zachary's karate club (en inglés)</a> — años del estudio, seudónimos, la escisión del club, 34 miembros y 78 aristas, y el miembro 9 que el método de Zachary no acertó.</li>
+      <li><a href="https://networkx.org/documentation/stable/reference/generated/networkx.generators.social.karate_club_graph.html" target="_blank" rel="noopener">Documentación de networkx: karate_club_graph</a> — atributo <code>club</code> con 'Mr. Hi' y 'Officer', numeración desde 0, pesos de las aristas y referencia al artículo: W. W. Zachary, «An Information Flow Model for Conflict and Fission in Small Groups», <em>Journal of Anthropological Research</em> 33, 452–473 (1977).</li>
+      <li><a href="https://networkx.org/documentation/stable/reference/generated/networkx.convert_matrix.to_numpy_array.html" target="_blank" rel="noopener">Documentación de networkx: to_numpy_array</a> — la matriz de adyacencia y el uso por defecto del atributo <code>weight</code>.</li>
+      <li><a href="https://arxiv.org/abs/1609.02907" target="_blank" rel="noopener">T. N. Kipf y M. Welling, «Semi-Supervised Classification with Graph Convolutional Networks», ICLR 2017 (arXiv:1609.02907)</a> — la regla de la capa GCN con $\tilde A = A + I$ y $\tilde D^{-1/2}$, y su experimento con el club de kárate (entrada identidad, una etiqueta por grupo).</li>
+      <li><a href="https://en.wikipedia.org/wiki/Graph_neural_network" target="_blank" rel="noopener">Wikipedia: Graph neural network (en inglés)</a> — paso de mensajes, tareas sobre nodos, aristas y grafos, aplicaciones en moléculas y recomendadores, y sobresuavizado.</li>
+      <li><a href="https://es.wikipedia.org/wiki/Grafo" target="_blank" rel="noopener">Wikipedia: Grafo</a> — definición $G = (V, E)$ y grado de un vértice.</li>
+      <li><a href="https://es.wikipedia.org/wiki/Matriz_de_adyacencia" target="_blank" rel="noopener">Wikipedia: Matriz de adyacencia</a> — definición, simetría en grafos no dirigidos y potencias que cuentan caminos.</li>
+    </ul>
+  </section>
+</article>
+</main>
+<script>
+Curso.alCargar(function () {
+  'use strict';
+  // Grafo inventado de los cuatro amigos
+  const P4 = [[1, 2.2], [1, 0.4], [3, 1.3], [5, 1.3]];
+  const E4 = [[0, 1], [0, 2], [1, 2], [2, 3]];
+  const NOMBRES = ['Ana (0)', 'Bea (1)', 'Carlos (2)', 'Dani (3)'];
+  function normalizada(n, aristas) {
+    const M = []; for (let i = 0; i < n; i++) { M.push([]); for (let j = 0; j < n; j++) M[i].push(i === j ? 1 : 0); }
+    aristas.forEach(function (e) { M[e[0]][e[1]] = 1; M[e[1]][e[0]] = 1; });
+    const d = M.map(function (f) { return f.reduce(function (a, b) { return a + b; }, 0); });
+    for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) M[i][j] /= Math.sqrt(d[i] * d[j]);
+    return M;
+  }
+  function ronda(M, h) { return M.map(function (f) { let s = 0; for (let j = 0; j < h.length; j++) s += f[j] * h[j]; return s; }); }
+  const M4 = normalizada(4, E4);
+
+  (function () { // figura de la sección 2
+    const p = new Viz.Plot2D('#fig-mensajes', { xmin: 0, xmax: 6, ymin: -0.3, ymax: 3, height: 230, axes: false, grid: false });
+    p.draw = function (q) {
+      E4.forEach(function (e) { q.line(P4[e[0]][0], P4[e[0]][1], P4[e[1]][0], P4[e[1]][1], { color: 'gris', width: 2 }); });
+      [0, 1, 3].forEach(function (i) {
+        const a = P4[i], b = P4[2], t1 = 0.25, t2 = 0.7;
+        q.arrow(a[0] + (b[0] - a[0]) * t1, a[1] + (b[1] - a[1]) * t1 + 0.12, a[0] + (b[0] - a[0]) * t2, a[1] + (b[1] - a[1]) * t2 + 0.12, { color: 'rojo', width: 2 });
+      });
+      q.circle(P4[2][0], P4[2][1] + 0.42, 0.22, { color: 'rojo', width: 2 });
+      P4.forEach(function (c, i) { q.point(c[0], c[1], { r: 13, color: i === 2 ? 'rojo' : 'azul' }); q.text(NOMBRES[i], c[0], c[1] - 0.38, { size: 12 }); });
+    };
+  })();
+
+  (function () { // Lab 1
+    let h0 = [1, 0, 0, 4], k = 1;
+    const p = new Viz.Plot2D('#lab-cuatro-lienzo', { xmin: 0, xmax: 6, ymin: -0.3, ymax: 3, height: 280, axes: false, grid: false });
+    const panel = Viz.panel('#lab-cuatro-panel');
+    [0, 1, 2, 3].forEach(function (i) {
+      panel.slider({ label: 'Inicial de ' + NOMBRES[i], min: 0, max: 5, step: 1, value: h0[i], onInput: function (v) { h0[i] = v; pintar(); } });
+    });
+    panel.slider({ label: 'Rondas', min: 0, max: 30, step: 1, value: k, onInput: function (v) { k = v; pintar(); } });
+    const lec = panel.readouts([['v', 'Valores'], ['d', 'Dispersión (máx − mín)']]);
+    let h = h0.slice();
+    function pintar() {
+      h = h0.slice(); for (let r = 0; r < k; r++) h = ronda(M4, h);
+      lec.set('v', h.map(function (x) { return x.toFixed(3); }).join(' · '));
+      lec.set('d', (Math.max.apply(null, h) - Math.min.apply(null, h)).toFixed(3));
+      p.redraw();
+    }
+    p.draw = function (q) {
+      E4.forEach(function (e) { q.line(P4[e[0]][0], P4[e[0]][1], P4[e[1]][0], P4[e[1]][1], { color: 'gris', width: 2 }); });
+      const mx = Math.max(1e-9, Math.max.apply(null, h.map(Math.abs)));
+      P4.forEach(function (c, i) {
+        q.point(c[0], c[1], { r: 8 + 14 * Math.abs(h[i]) / mx, color: 'azul' });
+        q.text(NOMBRES[i] + ': ' + h[i].toFixed(3), c[0], c[1] - 0.45, { size: 12 });
+      });
+    };
+    pintar();
+  })();
+
+  (function () { // Lab 2: el club de kárate
+    const N = 34;
+    const E = [[0,1],[0,2],[0,3],[0,4],[0,5],[0,6],[0,7],[0,8],[0,10],[0,11],[0,12],[0,13],[0,17],[0,19],[0,21],[0,31],[1,2],[1,3],[1,7],[1,13],[1,17],[1,19],[1,21],[1,30],[2,3],[2,7],[2,8],[2,9],[2,13],[2,27],[2,28],[2,32],[3,7],[3,12],[3,13],[4,6],[4,10],[5,6],[5,10],[5,16],[6,16],[8,30],[8,32],[8,33],[9,33],[13,33],[14,32],[14,33],[15,32],[15,33],[18,32],[18,33],[19,33],[20,32],[20,33],[22,32],[22,33],[23,25],[23,27],[23,29],[23,32],[23,33],[24,25],[24,27],[24,31],[25,31],[26,29],[26,33],[27,33],[28,31],[28,33],[29,32],[29,33],[30,32],[30,33],[31,32],[31,33],[32,33]];
+    const Y = [0,0,0,0,0,0,0,0,0,1,0,0,0,0,1,1,0,0,1,0,1,0,1,1,1,1,1,1,1,1,1,1,1,1];
+    const M = normalizada(N, E);
+    // Colocación por fuerzas (muelles y repulsión), con semilla fija
+    const r = Num.rng(3), pos = [];
+    for (let i = 0; i < N; i++) pos.push([r.uniform(-1, 1), r.uniform(-1, 1)]);
+    for (let it = 0; it < 300; it++) {
+      const f = pos.map(function () { return [0, 0]; }), paso = 0.02 * (1 - it / 300) + 0.002;
+      for (let i = 0; i < N; i++) for (let j = 0; j < N; j++) if (i !== j) {
+        const dx = pos[i][0] - pos[j][0], dy = pos[i][1] - pos[j][1], d2 = dx * dx + dy * dy + 1e-4;
+        f[i][0] += 0.01 * dx / d2; f[i][1] += 0.01 * dy / d2;
+      }
+      E.forEach(function (e) {
+        const a = e[0], b = e[1], dx = pos[b][0] - pos[a][0], dy = pos[b][1] - pos[a][1];
+        f[a][0] += dx; f[a][1] += dy; f[b][0] -= dx; f[b][1] -= dy;
+      });
+      for (let i = 0; i < N; i++) {
+        const L = Math.hypot(f[i][0], f[i][1]) || 1, s = Math.min(paso, L) / L;
+        pos[i][0] += f[i][0] * s; pos[i][1] += f[i][1] * s;
+      }
+    }
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    pos.forEach(function (c) { x0 = Math.min(x0, c[0]); x1 = Math.max(x1, c[0]); y0 = Math.min(y0, c[1]); y1 = Math.max(y1, c[1]); });
+    const mx = 0.12 * (x1 - x0), my = 0.12 * (y1 - y0);
+    let k = 3, otro = 33, h = [];
+    const p = new Viz.Plot2D('#lab-club-lienzo', { xmin: x0 - mx, xmax: x1 + mx, ymin: y0 - my, ymax: y1 + my, height: 360, axes: false, grid: false });
+    const panel = Viz.panel('#lab-club-panel');
+    panel.slider({ label: 'Rondas de paso de mensajes', min: 0, max: 10, step: 1, value: k, onInput: function (v) { k = v; pintar(); } });
+    panel.select({ label: 'Nodo conocido de Officer', options: [['33', 'nodo 33 (presidente)'], ['32', 'nodo 32']], value: '33', onChange: function (v) { otro = +v; pintar(); } });
+    const lec = panel.readouts([['a', 'Acierto en los otros 32'], ['s', 'Sin decidir'], ['f', 'Fallos']]);
+    function pintar() {
+      h = []; for (let i = 0; i < N; i++) h.push(0);
+      h[0] = 1; h[otro] = -1;
+      for (let t = 0; t < k; t++) h = ronda(M, h);
+      let bien = 0, sin = 0; const fallos = [];
+      for (let i = 0; i < N; i++) {
+        if (i === 0 || i === otro) continue;
+        if (h[i] === 0) { sin++; fallos.push(i); continue; }
+        if ((h[i] > 0 ? 0 : 1) === Y[i]) bien++; else fallos.push(i);
+      }
+      lec.set('a', (bien / 32).toFixed(3));
+      lec.set('s', String(sin));
+      lec.set('f', fallos.length ? fallos.join(', ') : 'ninguno');
+      p.redraw();
+    }
+    p.draw = function (q) {
+      E.forEach(function (e) { q.line(pos[e[0]][0], pos[e[0]][1], pos[e[1]][0], pos[e[1]][1], { color: 'tenue', width: 1 }); });
+      for (let i = 0; i < N; i++) {
+        const conocido = (i === 0 || i === otro);
+        const pr = h[i] === 0 ? -1 : (h[i] > 0 ? 0 : 1);
+        const fallo = !conocido && pr !== Y[i];
+        if (fallo) q.point(pos[i][0], pos[i][1], { r: conocido ? 14 : 11, color: 'rojo', borde: false });
+        q.point(pos[i][0], pos[i][1], { r: conocido ? 11 : 8, color: pr === -1 ? 'gris' : (pr === 0 ? 'azul' : 'naranja') });
+        q.text(String(i), pos[i][0], pos[i][1], { size: 9 });
+      }
+    };
+    pintar();
+  })();
+});
+</script>
+</body>
+</html>

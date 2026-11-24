@@ -1,0 +1,499 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ia-2.3.5 Diagnóstico: leer las curvas y ajustar hiperparámetros · Redes neuronales e IA</title>
+<link rel="stylesheet" href="../../assets/css/curso.css">
+<script src="../../assets/js/cursos/ia-data.js"></script>
+<script src="../../assets/js/core.js"></script>
+<script src="../../assets/js/num.js"></script>
+<script src="../../assets/js/viz.js"></script>
+<script src="../../assets/js/quiz.js"></script>
+<script src="../../assets/quiz/ia/2-3-5.js"></script>
+</head>
+<body data-id="ia-2.3.5" data-root="../..">
+<main class="contenido">
+<article class="ancho leccion">
+  <header class="leccion-cabecera">
+    <h1>Diagnóstico: leer las curvas y ajustar hiperparámetros</h1>
+    <p class="subtitulo">En una frase: qué hacer, con método, cuando la red no aprende.</p>
+    <div class="chips"><span class="chip">⏱ 3 h</span><span class="chip">Nivel: intermedio</span><span class="chip">Necesitas: <a href="2-3-1.html">ia-2.3.1</a> a <a href="2-3-4.html">ia-2.3.4</a></span></div>
+  </header>
+  <section class="objetivos"><h2>Al terminar sabrás</h2><ul>
+    <li>Seguir un método ordenado de depuración: modelo mínimo, memorizar un lote, mirar los datos, cambiar una cosa cada vez.</li>
+    <li>Saber qué pérdida esperar antes de entrenar.</li>
+    <li>Diagnosticar seis fallos típicos por la forma de sus curvas de pérdida.</li>
+    <li>Explicar por qué la búsqueda aleatoria de hiperparámetros suele ganar a la rejilla y programarla.</li>
+  </ul></section>
+
+  <section class="etapa" id="para-que" data-corto="¿Para qué?"><h2>¿Para qué sirve?</h2>
+    <p>Has escrito el código, lo ejecutas y la pérdida… no baja. O baja y luego rebota. O baja muy bien en entrenamiento y la de validación sube. Una red neuronal casi nunca da un mensaje de error cuando algo va mal: simplemente aprende peor, en silencio. Puedes pasar horas cambiando cosas al azar.</p>
+    <p>El problema de esta clase: <strong>seis entrenamientos «enfermos»</strong>, ejecutados de verdad con la misma red de dígitos. Cada uno tiene un fallo distinto. Al final sabrás reconocer cada uno por su curva, arreglarlo cambiando una sola cosa, y elegir los hiperparámetros con un método mejor que probar a ojo.</p>
+  </section>
+
+  <section class="etapa" id="idea" data-corto="La idea"><h2>La idea, sin fórmulas</h2>
+    <p>Piensa en un mecánico ante un coche que no arranca. No cambia a la vez la batería, las bujías y el motor: primero comprueba lo más simple (¿hay gasolina?), después aísla cada pieza y cambia una sola cosa cada vez, para saber cuál era la culpable. Con una red se hace lo mismo: empezar por lo mínimo, hacer comprobaciones baratas que descartan fallos enteros y, solo cuando todo eso funciona, afinar.</p>
+    <p>Andrej Karpathy lo resumió en una «receta» (2019): conocer bien los datos, montar primero un esqueleto sencillo de principio a fin, comprobar la pérdida al empezar, conseguir que la red memorice un solo lote, mirar los datos justo antes de que entren en la red y añadir complejidad paso a paso, comprobando cada vez la mejora esperada.</p>
+    <figure class="figura"><div id="fig-curvas"></div><figcaption>Tres curvas de pérdida de entrenamiento reales, copiadas de la salida del bloque 4: tasa demasiado alta (rojo, baja y rebota), tasa demasiado baja (naranja, baja muy despacio) y un error en el código (gris: clavada en 27.6, fuera de escala, se dibuja en el borde superior).</figcaption></figure>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Curva de pérdida</span></div>
+      <p><strong>Qué es:</strong> la gráfica de la pérdida frente a la época, de entrenamiento y de validación. <strong>Ejemplo:</strong> una pérdida que baja de 2.4 a 0.2 y se aplana. <strong>Por qué importa aquí:</strong> cada fallo deja una forma reconocible en esas dos curvas.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Búsqueda de hiperparámetros</span></div>
+      <p><strong>Qué es:</strong> entrenar varias veces con distintos valores de los hiperparámetros (tasa, tamaño de la red…) y quedarse con el que mejor resultado da en validación. <strong>Ejemplo:</strong> probar las tasas 0.001, 0.03 y 1. <strong>Por qué importa aquí:</strong> es la última etapa del método, cuando ya no hay fallos.</p></div>
+    <p><strong>Un ejemplo diminuto a mano.</strong> Antes de entrenar, una red de 10 clases bien iniciada no sabe nada y debería repartir la probabilidad casi por igual: 0.1 a cada dígito. Su entropía cruzada (<a href="../fase1/1-2-2.html">ia-1.2.2</a>) sería $-\ln 0.1 = \ln 10 = 2.303$. Si tu red empieza en 15, o en 0.01, algo está mal antes incluso de entrenar.</p>
+  </section>
+
+  <section class="etapa" id="paso-a-paso" data-corto="Paso a paso"><h2>Paso a paso</h2>
+    <h3 id="s31">3.1 Empezar por un modelo mínimo y comprobar la pérdida inicial</h3>
+    <p>Usa la red más simple que podría funcionar (aquí, 784-64-10) y fija la semilla para que cada ejecución sea repetible. Antes de dar un solo paso, calcula la pérdida: con $C$ clases equiprobables debe rondar $\ln C$. Con 10 clases, 2.303; con 2, $\ln 2 = 0.693$; con 100, $\ln 100 = 4.605$. Nuestra red empieza en 2.409: cerca, como debe ser.</p>
+
+    <h3 id="s32">3.2 Comprobar que puede memorizar un solo lote</h3>
+    <p>Coge 32 ejemplos y entrena solo con ellos muchas veces. Una red con miles de pesos <em>tiene</em> que poder aprendérselos de memoria: la pérdida debe acercarse a 0. Si no lo consigue, hay un fallo en el código (gradientes, etiquetas, pérdida) y no tiene sentido seguir. Es una comprobación barata: tarda segundos.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: si la red memoriza el lote, ¿significa que generaliza bien?</summary><div><p>No. Solo dice que el código es capaz de aprender. Memorizar un lote es lo mínimo; generalizar se mide después, con validación.</p></div></details>
+
+    <h3 id="s33">3.3 Mirar los datos tal como llegan a la red</h3>
+    <p>Imprime la forma, el mínimo, el máximo y la media del array <em>justo</em> antes de la red, y dibuja unos cuantos ejemplos con su etiqueta. Karpathy lo llama la única «fuente de verdad». Así se descubren de un vistazo fallos como píxeles de 0 a 255 en vez de 0 a 1, imágenes y etiquetas desalineadas o imágenes giradas.</p>
+
+    <h3 id="s34">3.4 Cambiar una sola cosa cada vez</h3>
+    <p>Si cambias a la vez la tasa, el tamaño de la red y la inicialización, y el resultado mejora, no sabrás cuál de las tres fue. Y si empeora, tampoco. Cambia una cosa, mide, apunta el resultado y decide. En el bloque 5 cada arreglo cambia una única línea respecto al caso enfermo.</p>
+
+    <h3 id="s35">3.5 Leer las curvas</h3>
+    <p>Con las comprobaciones hechas, las curvas de entrenamiento y de validación cuentan casi todo:</p>
+    <div class="tabla-scroll"><table class="tabla-datos"><thead><tr><th>Forma de la curva</th><th>Diagnóstico probable</th></tr></thead><tbody>
+      <tr><td>Baja y rebota a saltos, o acaba en <code>nan</code></td><td>Tasa demasiado alta</td></tr>
+      <tr><td>Baja en línea casi recta, muy despacio</td><td>Tasa demasiado baja</td></tr>
+      <tr><td>Clavada en $\ln C$ desde el principio</td><td>La red no recibe señal: datos mal escalados, neuronas muertas, inicialización (<a href="2-3-2.html">ia-2.3.2</a>)</td></tr>
+      <tr><td>Entrenamiento baja despacio y validación sube desde el principio</td><td>Etiquetas que no corresponden a los datos</td></tr>
+      <tr><td>Entrenamiento baja a casi 0 y validación se estanca o sube</td><td>Sobreajuste (<a href="2-3-3.html">ia-2.3.3</a>)</td></tr>
+      <tr><td>Valores absurdos (muy por encima de $\ln C$) que no se mueven</td><td>Error en el código</td></tr>
+    </tbody></table></div>
+    <p>Una curiosidad sobre las etiquetas desordenadas: Zhang y sus coautores (2016) mostraron que las grandes redes de imágenes pueden llegar a memorizar por completo un conjunto con etiquetas aleatorias. Por eso una pérdida de entrenamiento que baja no garantiza que la red esté aprendiendo algo útil: hay que mirar la validación.</p>
+
+    <h3 id="s36">3.6 Qué hiperparámetros importan más</h3>
+    <p>Yoshua Bengio, en sus recomendaciones prácticas (2012), escribe que la tasa de aprendizaje inicial es a menudo el hiperparámetro más importante y que siempre hay que asegurarse de haberla ajustado, al menos hasta un factor de 2. Le siguen, según el problema, el tamaño de la red, la regularización, el tamaño del lote o el número de épocas. Por eso conviene probar las tasas en <strong>escala logarítmica</strong> (0.001, 0.01, 0.1…) y no en escala lineal.</p>
+
+    <h3 id="s37">3.7 Rejilla frente a búsqueda aleatoria</h3>
+    <p>La <strong>búsqueda en rejilla</strong> prueba todas las combinaciones de unos pocos valores fijos por hiperparámetro. La <strong>búsqueda aleatoria</strong> sortea cada combinación. James Bergstra y Yoshua Bengio (2012) mostraron que la aleatoria es más eficiente: como de cada problema solo importan unos pocos hiperparámetros, una rejilla de $3 \times 3$ prueba solo 3 valores distintos de la tasa, mientras que 9 pruebas al azar prueban 9.</p>
+    <p><strong>Cálculo a mano.</strong> Una rejilla con 5 valores para 4 hiperparámetros exige $5^4 = 625$ entrenamientos. Con 25 pruebas aleatorias pruebas 25 valores distintos de cada hiperparámetro; con una rejilla de 25 (por ejemplo $5 \times 5$ sobre dos de ellos), solo 5 de cada uno.</p>
+    <details class="pista"><summary>Pregunta rápida: con 16 pruebas, ¿cuántas tasas distintas prueba una rejilla de 4 × 4 y cuántas la búsqueda aleatoria?</summary><div><p>La rejilla, 4; la aleatoria, 16 (salvo que dos coincidan, cosa casi imposible con valores continuos).</p></div></details>
+
+    <h3 id="s38">3.8 Llevar un registro y no engañarse</h3>
+    <p>Cada entrenamiento es un experimento. Apunta en una tabla, para cada uno, la configuración completa (tasa, tamaño, regularización, épocas, semilla), el resultado en validación y una frase sobre lo que esperabas. En el bloque 6 esa tabla es un <code>DataFrame</code> de pandas (<a href="../fase0/0-1-4.html">ia-0.1.4</a>), que se puede ordenar y filtrar. Sin registro, a la tercera prueba ya no recuerdas qué cambiaste.</p>
+    <p>Dos trampas habituales. La primera: elegir los hiperparámetros mirando el conjunto de <strong>prueba</strong>. Si lo haces, ese conjunto deja de medir cómo funcionará el modelo con datos nuevos, porque has elegido precisamente lo que mejor le va. Los hiperparámetros se eligen con validación, y la prueba se mira una sola vez, al final (<a href="../fase0/0-3-4.html">ia-0.3.4</a>). La segunda: comparar dos configuraciones con una sola ejecución cada una, cuando la diferencia es menor que lo que cambia el resultado de una semilla a otra. Si dos resultados se separan muy poco, repite con otras semillas antes de decidir.</p>
+    <p><strong>Cálculo a mano.</strong> Si con tres semillas una configuración da (cifras inventadas) 0.893, 0.897 y 0.901, su media es 0.897 y sus resultados se reparten en un margen de ±0.004. Otra que da 0.899 en una sola ejecución no es claramente mejor: cae dentro de ese margen.</p>
+  </section>
+
+  <section class="etapa" id="python" data-corto="Python"><h2>Hazlo en Python</h2>
+    <p>El código completo está en <a href="../codigo/2-3-5.py" download>2-3-5.py</a>. Usamos 2000 imágenes de entrenamiento y 1000 de validación de <code>mnist.npz</code>, un subconjunto equilibrado de MNIST preparado para el curso (el original tiene 60 000 y 10 000), y la red de <a href="2-2-4.html">ia-2.2.4</a> resumida: 784-64-10 con ReLU y minilotes de 64.</p>
+    <div class="bloque-py" data-bloque="1" data-titulo="Datos y una red mínima">
+      <p>Definimos la red y calculamos la pérdida antes de entrenar.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import numpy as np
+import matplotlib.pyplot as plt
+
+d = np.load('mnist.npz')
+Xe = d['x_entreno'][:2000].reshape(-1, 784) / 255   # forma: (2000, 784)
+ye = d['y_entreno'][:2000]
+Xv = d['x_prueba'][:1000].reshape(-1, 784) / 255    # forma: (1000, 784)
+yv = d['y_prueba'][:1000]
+
+def softmax(z, eje=1):
+    e = np.exp(z - z.max(axis=eje, keepdims=True))
+    return e / e.sum(axis=eje, keepdims=True)
+
+def perdida(W1, b1, W2, b2, X, y, eje=1):
+    p = softmax(np.maximum(0, X @ W1 + b1) @ W2 + b2, eje)
+    return -np.mean(np.log(p[np.arange(len(y)), y] + 1e-12)), np.mean(p.argmax(1) == y)
+
+def entrenar(X, y, lr=0.1, epocas=15, oculta=64, l2=0.0, eje=1, semilla=0):
+    r = np.random.default_rng(semilla)               # la red de ia-2.2.4, resumida
+    W1 = r.normal(0, np.sqrt(2 / 784), (784, oculta)); b1 = np.zeros(oculta)
+    W2 = r.normal(0, np.sqrt(2 / oculta), (oculta, 10)); b2 = np.zeros(10)
+    hist = {'ent': [], 'val': []}
+    for _ in range(epocas):
+        orden = r.permutation(len(X))
+        for k in range(0, len(X), 64):
+            i = orden[k:k + 64]
+            h = np.maximum(0, X[i] @ W1 + b1)
+            g = softmax(h @ W2 + b2, eje); g[np.arange(len(i)), y[i]] -= 1; g /= len(i)
+            gh = (g @ W2.T) * (h &gt; 0)
+            W2 -= lr * (h.T @ g + l2 * W2); b2 -= lr * g.sum(0)
+            W1 -= lr * (X[i].T @ gh + l2 * W1); b1 -= lr * gh.sum(0)
+        hist['ent'].append(perdida(W1, b1, W2, b2, X, y, eje)[0])
+        hist['val'].append(perdida(W1, b1, W2, b2, Xv if X.max() &lt;= 1 else Xv * 255, yv, eje)[0])
+    return hist, perdida(W1, b1, W2, b2, Xv if X.max() &lt;= 1 else Xv * 255, yv, eje)[1]
+
+r = np.random.default_rng(0)
+W1 = r.normal(0, np.sqrt(2 / 784), (784, 64)); W2 = r.normal(0, np.sqrt(2 / 64), (64, 10))
+p0, _ = perdida(W1, np.zeros(64), W2, np.zeros(10), Xe, ye)
+print(f'pérdida antes de entrenar: {p0:.3f}   ln(10) = {np.log(10):.3f}')</code></pre>
+<pre class="salida">pérdida antes de entrenar: 2.409   ln(10) = 2.303</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> 2.409 frente a $\ln 10 = 2.303$: la red empieza sin preferencias claras, como debe.</p>
+    </div>
+    <div class="bloque-py" data-bloque="2" data-titulo="Comprobación 1: ¿es capaz de memorizar un solo lote?">
+      <p>Entrenamos 200 épocas con solo 32 imágenes.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>lote_X, lote_y = Xe[:32], ye[:32]
+h_lote, _ = entrenar(lote_X, lote_y, lr=0.1, epocas=200)
+print('pérdida en el lote, épocas 1, 50, 100 y 200:', np.round([h_lote['ent'][i] for i in [0, 49, 99, 199]], 4))</code></pre>
+<pre class="salida">pérdida en el lote, épocas 1, 50, 100 y 200: [2.1888 0.0882 0.0301 0.0117]</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la pérdida baja de 2.19 a 0.0117: la red memoriza el lote, así que el cálculo de gradientes funciona.</p>
+    </div>
+    <div class="bloque-py" data-bloque="3" data-titulo="Comprobación 2: mirar los datos tal como llegan a la red">
+      <!-- py:inicio -->
+<pre class="codigo"><code>print('forma:', Xe.shape, ' mínimo:', Xe.min(), ' máximo:', Xe.max(), ' media:', round(Xe.mean(), 3))
+print('etiquetas de las 8 primeras:', ye[:8])
+fig, ejes = plt.subplots(1, 8, figsize=(9, 1.5))
+for ax, img, et in zip(ejes, Xe[:8], ye[:8]):
+    ax.imshow(img.reshape(28, 28), cmap='gray_r'); ax.set_title(str(et)); ax.axis('off')
+plt.show()</code></pre>
+<pre class="salida">forma: (2000, 784)  mínimo: 0.0  máximo: 1.0  media: 0.131
+etiquetas de las 8 primeras: [7 5 1 4 3 5 5 2]</pre>
+<figure class="salida-fig"><img src="../img/2-3-5-b3-1.png" alt="Gráfica que produce el bloque 3: Comprobación 2: mirar los datos tal como llegan a la red" width="990" height="165" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> valores entre 0 y 1 con media 0.131 (la mayoría de píxeles son fondo), y cada imagen coincide con su etiqueta.</p>
+    </div>
+    <div class="bloque-py" data-bloque="4" data-titulo="Seis entrenamientos «enfermos»">
+      <p>Seis entrenamientos de 15 épocas con la misma red, cada uno con un fallo: (A) tasa 1.0; (B) tasa 0.0005; (C) etiquetas barajadas; (D) píxeles de 0 a 255; (E) solo 200 imágenes, 512 neuronas ocultas y 150 épocas; (F) la softmax calculada por columnas (<code>eje=0</code>, a lo largo del lote) en vez de por filas. Al final imprimimos las curvas resumidas en 15 puntos para el laboratorio.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>desordenadas = np.random.default_rng(5).permutation(ye)        # etiquetas barajadas
+casos = {
+    'A · tasa demasiado alta':  dict(X=Xe, y=ye, lr=1.0),
+    'B · tasa demasiado baja':  dict(X=Xe, y=ye, lr=0.0005),
+    'C · etiquetas desordenadas': dict(X=Xe, y=desordenadas),
+    'D · datos sin normalizar': dict(X=Xe * 255, y=ye),
+    'E · sobreajuste':          dict(X=Xe[:200], y=ye[:200], epocas=150, oculta=512),
+    'F · error en el código':   dict(X=Xe, y=ye, eje=0),       # softmax por el eje equivocado
+}
+resultados = {}
+with np.errstate(all='ignore'):
+    for nombre, op in casos.items():
+        resultados[nombre] = entrenar(**op)
+fig, ejes = plt.subplots(2, 3, figsize=(11, 6))
+for ax, (nombre, (h, ac)) in zip(ejes.ravel(), resultados.items()):
+    ax.plot(h['ent'], label='entrenamiento'); ax.plot(h['val'], label='validación')
+    ax.set_title(nombre, fontsize=10); ax.set_ylim(0, 4)
+ejes[0, 0].legend(); plt.tight_layout(); plt.show()
+for nombre, (h, ac) in resultados.items():
+    print(f"{nombre:27s} ent. inicio {h['ent'][0]:7.3f} final {h['ent'][-1]:7.3f}  val. final {h['val'][-1]:7.3f}  acierto {ac:.3f}")
+for nombre, (h, ac) in resultados.items():          # las curvas, para el laboratorio
+    paso = len(h['ent']) // 15                       # 15 puntos por curva (E: una época de cada 10)
+    print(nombre[0], 'ent', np.round(h['ent'][::paso], 2).tolist())
+    print(nombre[0], 'val', np.round(h['val'][::paso], 2).tolist())</code></pre>
+<pre class="salida">A · tasa demasiado alta     ent. inicio   1.697 final   0.419  val. final   0.788  acierto 0.793
+B · tasa demasiado baja     ent. inicio   2.388 final   2.173  val. final   2.194  acierto 0.209
+C · etiquetas desordenadas  ent. inicio   2.286 final   1.996  val. final   2.437  acierto 0.125
+D · datos sin normalizar    ent. inicio   2.280 final   2.275  val. final   2.255  acierto 0.124
+E · sobreajuste             ent. inicio   1.943 final   0.010  val. final   0.560  acierto 0.812
+F · error en el código      ent. inicio  27.617 final  27.617  val. final  27.603  acierto 0.095
+A ent [1.7, 1.17, 1.3, 0.45, 1.48, 0.95, 0.66, 0.36, 0.43, 0.12, 1.37, 1.46, 1.32, 0.45, 0.42]
+A val [1.77, 1.18, 1.41, 0.52, 1.62, 1.08, 0.82, 0.56, 0.68, 0.44, 1.89, 1.68, 2.02, 0.9, 0.79]
+B ent [2.39, 2.37, 2.35, 2.33, 2.32, 2.3, 2.28, 2.27, 2.25, 2.24, 2.23, 2.21, 2.2, 2.19, 2.17]
+B val [2.41, 2.39, 2.37, 2.35, 2.34, 2.32, 2.3, 2.29, 2.27, 2.26, 2.25, 2.23, 2.22, 2.21, 2.19]
+C ent [2.29, 2.26, 2.24, 2.21, 2.2, 2.2, 2.15, 2.13, 2.11, 2.08, 2.06, 2.05, 2.07, 2.0, 2.0]
+C val [2.34, 2.34, 2.32, 2.32, 2.34, 2.36, 2.36, 2.36, 2.36, 2.36, 2.38, 2.36, 2.42, 2.42, 2.44]
+D ent [2.28, 2.28, 2.28, 2.28, 2.28, 2.28, 2.28, 2.27, 2.27, 2.27, 2.27, 2.27, 2.27, 2.27, 2.27]
+D val [2.25, 2.25, 2.25, 2.25, 2.25, 2.25, 2.25, 2.25, 2.25, 2.25, 2.25, 2.25, 2.25, 2.25, 2.25]
+E ent [1.94, 0.47, 0.17, 0.08, 0.05, 0.04, 0.03, 0.03, 0.02, 0.02, 0.02, 0.01, 0.01, 0.01, 0.01]
+E val [2.14, 0.97, 0.71, 0.58, 0.56, 0.55, 0.55, 0.57, 0.56, 0.55, 0.55, 0.56, 0.56, 0.56, 0.56]
+F ent [27.62, 27.62, 27.62, 27.62, 27.62, 27.62, 27.62, 27.62, 27.62, 27.62, 27.62, 27.62, 27.62, 27.62, 27.62]
+F val [27.59, 27.6, 27.6, 27.6, 27.6, 27.6, 27.6, 27.6, 27.6, 27.6, 27.6, 27.6, 27.6, 27.6, 27.6]</pre>
+<figure class="salida-fig"><img src="../img/2-3-5-b4-1.png" alt="Gráfica que produce el bloque 4: Seis entrenamientos «enfermos»" width="1210" height="660" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura, caso a caso:</strong></p>
+      <ul>
+        <li><strong>A:</strong> baja y rebota a saltos (1.70, 1.17, 1.30, 0.45, 1.48…): pasos tan grandes que se pasa del mínimo. Acierto 0.793.</li>
+        <li><strong>B:</strong> baja en línea casi recta, de 2.39 a 2.17 en 15 épocas: va bien, pero necesitaría cientos de épocas. Acierto 0.209.</li>
+        <li><strong>C:</strong> la de entrenamiento baja despacio (2.29 → 2.00) porque la red empieza a memorizar etiquetas sin sentido; la de validación sube (2.34 → 2.44). Acierto 0.125.</li>
+        <li><strong>D:</strong> clavada en 2.28 desde la primera época. Con píxeles hasta 255, los primeros pasos son enormes y dejan muertas casi todas las ReLU. La curva se parece a otras: solo mirar los datos (bloque 3) lo delata.</li>
+        <li><strong>E:</strong> la de entrenamiento llega a 0.010 y la de validación se estanca en 0.56: sobreajuste de libro. Acierto 0.812.</li>
+        <li><strong>F:</strong> 27.62, casi exactamente $-\ln(10^{-12}) = 27.63$: la probabilidad de la clase correcta ha caído a 0 y solo el <code>1e-12</code> que se suma dentro del logaritmo evita el infinito. Un valor tan por encima de $\ln 10$ grita «error en el código».</li>
+      </ul>
+    </div>
+    <div class="bloque-py" data-bloque="5" data-titulo="El arreglo de cada caso, cambiando una sola cosa">
+      <p>Cada arreglo cambia una única cosa respecto a su caso enfermo.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>arreglos = {
+    'A · tasa 1.0 -&gt; 0.1':          dict(X=Xe, y=ye, lr=0.1),
+    'B · tasa 0.0005 -&gt; 0.1':       dict(X=Xe, y=ye, lr=0.1),
+    'C · etiquetas correctas':      dict(X=Xe, y=ye),
+    'D · dividir entre 255':        dict(X=Xe, y=ye),
+    'E · 2000 imágenes en vez de 200': dict(X=Xe, y=ye, epocas=150, oculta=512),
+    'F · softmax por filas (eje=1)': dict(X=Xe, y=ye, eje=1),
+}
+for nombre, op in arreglos.items():
+    h, ac = entrenar(**op)
+    print(f"{nombre:33s} ent. final {h['ent'][-1]:.3f}  val. final {h['val'][-1]:.3f}  acierto {ac:.3f}")</code></pre>
+<pre class="salida">A · tasa 1.0 -&gt; 0.1               ent. final 0.177  val. final 0.326  acierto 0.897
+B · tasa 0.0005 -&gt; 0.1            ent. final 0.177  val. final 0.326  acierto 0.897
+C · etiquetas correctas           ent. final 0.177  val. final 0.326  acierto 0.897
+D · dividir entre 255             ent. final 0.177  val. final 0.326  acierto 0.897
+E · 2000 imágenes en vez de 200   ent. final 0.005  val. final 0.316  acierto 0.915
+F · softmax por filas (eje=1)     ent. final 0.177  val. final 0.326  acierto 0.897</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> A, B, C, D y F, una vez arreglados, son el mismo entrenamiento sano: pérdida de validación 0.326 y acierto 0.897. En E, con 2000 imágenes en lugar de 200, la validación baja de 0.560 a 0.316 y el acierto sube de 0.812 a 0.915: más datos es el mejor regularizador.</p>
+    </div>
+    <div class="bloque-py" data-bloque="6" data-titulo="Búsqueda en rejilla frente a búsqueda aleatoria">
+      <p>Nueve entrenamientos de 8 épocas con cada método. La rejilla, con <code>ParameterGrid</code> de scikit-learn, combina las tasas 0.001, 0.03 y 1 con 16, 64 y 256 neuronas ocultas. La aleatoria, con <code>ParameterSampler</code>, sortea la tasa en escala logarítmica entre 0.001 y 1 (una pequeña clase propia con el método <code>rvs</code>, que es lo que pide <code>ParameterSampler</code>) y las neuronas entre 16, 32, 64, 128 y 256. Guardamos los resultados en una tabla de pandas.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import pandas as pd
+from sklearn.model_selection import ParameterGrid, ParameterSampler
+
+class LogUniforme:                                   # tasas repartidas por igual en escala log
+    def __init__(self, a, b): self.a, self.b = np.log(a), np.log(b)
+    def rvs(self, random_state=None):                # el método que pide ParameterSampler
+        return float(np.exp(random_state.uniform(self.a, self.b)))
+
+rejilla = ParameterGrid({'lr': [0.001, 0.03, 1.0], 'oculta': [16, 64, 256]})
+azar = ParameterSampler({'lr': LogUniforme(1e-3, 1.0), 'oculta': [16, 32, 64, 128, 256]},
+                        n_iter=9, random_state=0)
+filas = []
+with np.errstate(all='ignore'):
+    for metodo, configs in [('rejilla', rejilla), ('aleatoria', azar)]:
+        for c in configs:
+            _, ac = entrenar(Xe, ye, lr=c['lr'], oculta=c['oculta'], epocas=8)
+            filas.append({'método': metodo, 'lr': round(c['lr'], 4), 'oculta': c['oculta'], 'acierto': ac})
+tabla = pd.DataFrame(filas)
+print(tabla.sort_values('acierto', ascending=False).head(6).to_string(index=False))
+print(tabla.groupby('método')['acierto'].max())
+print('valores distintos de lr probados:', tabla.groupby('método')['lr'].nunique().to_dict())</code></pre>
+<pre class="salida">   método     lr  oculta  acierto
+aleatoria 0.7780      64    0.895
+aleatoria 0.0866     256    0.891
+aleatoria 0.3481     128    0.889
+aleatoria 0.0643     128    0.876
+  rejilla 0.0300     256    0.866
+  rejilla 1.0000     256    0.866
+método
+aleatoria    0.895
+rejilla      0.866
+Name: acierto, dtype: float64
+valores distintos de lr probados: {'aleatoria': 9, 'rejilla': 3}</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> las cuatro mejores configuraciones son de la búsqueda aleatoria; la mejor (tasa 0.778, 64 neuronas) acierta 0.895 frente al 0.866 de la mejor de la rejilla. La razón: la aleatoria ha probado 9 tasas distintas y la rejilla solo 3, y la tasa es lo que más importa.</p>
+    </div>
+    <div class="bloque-py" data-bloque="7" data-titulo="Dónde ha mirado cada búsqueda">
+      <!-- py:inicio -->
+<pre class="codigo"><code>for metodo, marca in [('rejilla', 's'), ('aleatoria', 'o')]:
+    t = tabla[tabla['método'] == metodo]
+    plt.scatter(t['lr'], t['oculta'], c=t['acierto'], marker=marca, s=80, vmin=0, vmax=1, cmap='viridis', label=metodo)
+plt.xscale('log'); plt.yscale('log', base=2)
+plt.xlabel('tasa de aprendizaje'); plt.ylabel('neuronas ocultas'); plt.colorbar(label='acierto')
+plt.legend(); plt.show()</code></pre>
+<figure class="salida-fig"><img src="../img/2-3-5-b7-1.png" alt="Gráfica que produce el bloque 7: Dónde ha mirado cada búsqueda" width="704" height="528" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> los cuadrados de la rejilla se apilan en tres columnas; los círculos de la búsqueda aleatoria cubren muchas más tasas. Las mejores configuraciones tienen tasas entre 0.06 y 0.8.</p>
+    </div>
+    <div class="caja aplicacion"><div class="caja-titulo">Cambia esto y observa</div><ul>
+      <li>En el bloque 4, el caso A con tasa 0.7 en vez de 1.0 todavía rebota (1.48, 0.52, 0.66, 0.39, 1.13…) pero acaba en 0.903 de acierto; con 1.5, se queda en 0.192, y con 2.0, clavado en 2.31 con 0.103. Alrededor de la tasa buena hay un margen, pero no muy grande.</li>
+    </ul></div>
+  </section>
+
+  <section class="etapa" id="laboratorio" data-corto="Laboratorio"><h2>Laboratorio interactivo</h2>
+    <div class="lab" id="lab-diag">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 1</span><span class="lab-titulo">¿Qué le pasa a esta red?</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-diag-lienzo"></div><div class="lab-panel" id="lab-diag-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> las curvas son las reales del bloque 4 (15 puntos por curva, copiados de su salida; en el caso E, una época de cada 10). Elige un caso sin mirar la lectura del bloque, escoge un diagnóstico y comprueba.</p><ul>
+        <li>¿Qué casos tienen curvas casi iguales? ¿Qué comprobación los distingue?</li>
+        <li>En el caso C, ¿por qué la curva de entrenamiento baja aunque las etiquetas no tienen sentido?</li>
+      </ul></div>
+    </div>
+    <div class="lab" id="lab-busca">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 2</span><span class="lab-titulo">Rejilla contra azar</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-busca-lienzo"></div><div class="lab-panel" id="lab-busca-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> el fondo es una función <strong>inventada</strong> de «acierto» que depende mucho de la tasa (eje horizontal, escala log) y poco del otro hiperparámetro (eje vertical), como en el argumento de Bergstra y Bengio. Los cuadrados son la rejilla y los círculos, pruebas al azar (con <code>Num.rng</code>).</p><ul>
+        <li>Con 9 pruebas, compara el mejor resultado de cada método y cuántas tasas distintas ha probado cada uno.</li>
+        <li>Pulsa «Otro sorteo» varias veces: ¿gana casi siempre el azar? ¿Hay sorteos en que pierde?</li>
+        <li>Sube a 25 pruebas: ¿se reduce la ventaja?</li>
+      </ul></div>
+    </div>
+  </section>
+
+  <section class="etapa" id="ejemplos" data-corto="Ejemplos"><h2>Ejemplos resueltos</h2>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 1 <span class="nombre">Directo: la pérdida esperada al empezar</span></span></div>
+      <div class="enunciado"><p>Una red clasifica fotos en 4 clases. Antes de entrenar, su pérdida es 9.8. ¿Es razonable?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p>Lo esperable es $\ln 4 = 1.386$. 9.8 es siete veces más: la red está muy segura de respuestas al azar. Causas típicas: pesos de la última capa demasiado grandes o un error en la pérdida. <span class="resultado">No: debería rondar 1.39</span></p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 2 <span class="nombre">Aplicado: diagnosticar por las curvas</span></span></div>
+      <div class="enunciado"><p>Pérdidas (inventadas) de entrenamiento: 2.1, 1.2, 0.6, 0.3, 0.1, 0.05; de validación: 2.1, 1.3, 0.9, 0.9, 1.0, 1.2. ¿Qué pasa y qué harías?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p>El entrenamiento sigue bajando hacia 0; la validación toca fondo en la época 3–4 y sube: sobreajuste.</p></div>
+        <div class="paso"><p>Opciones, de una en una: parada temprana en la época 3–4, más datos o aumento de datos, dropout o decaimiento de pesos (<a href="2-3-3.html">ia-2.3.3</a>). <span class="resultado">Sobreajuste; regularizar</span></p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 3 <span class="nombre">Al límite: presupuesto para buscar</span></span></div>
+      <div class="enunciado"><p>Cada entrenamiento tarda 1 hora y tienes un día (24 h). Quieres ajustar 3 hiperparámetros. ¿Cuántos valores por hiperparámetro te permite una rejilla, y cuántos una búsqueda aleatoria?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p>Rejilla: $k^3 \le 24$, así que $k = 2$ ($2^3 = 8$; con $k = 3$ harían falta 27 horas). Solo dos valores de la tasa.</p></div>
+        <div class="paso"><p>Aleatoria: 24 pruebas, con 24 valores distintos de cada hiperparámetro. Si solo uno importa de verdad, has explorado 12 veces más. <span class="resultado">Rejilla: 2 valores; aleatoria: 24</span></p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="etapa" id="errores" data-corto="Errores"><h2>Errores frecuentes y cómo depurarlos</h2>
+    <div class="tabla-scroll"><table class="tabla-datos tabla-errores"><thead><tr><th>Síntoma</th><th>Causa probable</th><th>Cómo comprobarlo</th><th>Arreglo</th></tr></thead><tbody>
+      <tr><td>Pérdida inicial muy distinta de $\ln C$</td><td>Error en la pérdida, en la softmax o pesos de salida enormes</td><td>Calcula la pérdida antes del primer paso</td><td>Revisa la fórmula; inicia la última capa con pesos pequeños</td></tr>
+      <tr><td>No consigue memorizar un lote de 32</td><td>Error en la retropropagación o etiquetas mal emparejadas</td><td>Comprobación numérica de gradientes (<a href="2-2-2.html">ia-2.2.2</a>)</td><td>Arregla el código antes de seguir</td></tr>
+      <tr><td>Curva clavada en $\ln C$</td><td>Datos sin normalizar, neuronas muertas o señal apagada</td><td><code>X.min(), X.max()</code> y la desviación de cada capa</td><td>Normaliza las entradas; He; tasa menor</td></tr>
+      <tr><td>Validación sube desde el principio y entrenamiento baja despacio</td><td>Etiquetas que no corresponden a sus datos (por ejemplo, barajar <code>X</code> sin barajar <code>y</code>)</td><td>Dibuja ejemplos con su etiqueta</td><td>Baraja siempre con el mismo índice: <code>X[orden], y[orden]</code></td></tr>
+      <tr><td>Resultados distintos en cada ejecución, imposibles de comparar</td><td>Sin semilla fija</td><td>Ejecuta dos veces la misma configuración</td><td><code>np.random.default_rng(semilla)</code> en todo el azar</td></tr>
+    </tbody></table></div>
+  </section>
+
+  <section class="etapa" id="ejercicios" data-corto="Ejercicios"><h2>Ejercicios</h2>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 1</span><span class="nivel nivel-1">básico</span></div>
+      <p>¿Qué pérdida de entropía cruzada esperas antes de entrenar una red de 5 clases?</p>
+      <details class="pista"><summary>Pista</summary><div><p>$\ln C$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="ln(5)" data-tol="0.01" data-etiqueta="pérdida $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$\ln 5 = 1.609$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 2</span><span class="nivel nivel-1">básico</span></div>
+      <p>Una rejilla prueba 4 tasas, 3 tamaños de capa y 2 valores de decaimiento. ¿Cuántos entrenamientos son?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Todas las combinaciones.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="24" data-tol="0.0001" data-etiqueta="entrenamientos $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$4 \cdot 3 \cdot 2 = 24$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 3</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>En el caso F, la pérdida es 27.62. ¿Cuánto vale $-\ln(10^{-12})$, el valor que tomaría si la probabilidad de la clase correcta fuera 0 en todos los ejemplos?</p>
+      <details class="pista"><summary>Pista</summary><div><p>$-\ln(10^{-12}) = 12 \ln 10$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="12*ln(10)" data-tol="0.001" data-etiqueta="$-\ln(10^{-12})=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$12 \cdot 2.3026 = 27.63$. La pérdida del caso F está prácticamente en ese tope.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 4</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Quieres probar tasas en escala logarítmica entre 0.0001 y 1 con un valor por cada potencia de 10. ¿Cuántos valores son?</p>
+      <details class="pista"><summary>Pista</summary><div><p>0.0001, 0.001…</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="5" data-tol="0.0001" data-etiqueta="valores $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>0.0001, 0.001, 0.01, 0.1 y 1: cinco. En escala lineal, con el mismo número de valores, cuatro de ellos estarían entre 0.25 y 1 y nunca probarías tasas pequeñas.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 5</span><span class="nivel nivel-2">intermedio</span></div>
+      <p><strong>Predice la salida.</strong> ¿Qué imprime este código?</p>
+      <pre class="codigo" data-lenguaje="python"><code>from sklearn.model_selection import ParameterGrid
+print(len(ParameterGrid({'lr': [0.01, 0.1], 'oculta': [32, 64, 128]})))</code></pre>
+      <details class="pista"><summary>Pista</summary><div><p><code>ParameterGrid</code> genera todas las combinaciones.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="6" data-tol="0.0001" data-etiqueta="salida $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$2 \cdot 3 = 6$ combinaciones.</p></div></details>
+    </div>
+  </section>
+
+  <section class="etapa" id="evaluacion" data-corto="Cuestionario"><h2>Cuestionario</h2>
+    <p>Con un 70 % la clase queda aprobada.</p>
+    <div class="quiz" data-quiz="ia-2.3.5"></div>
+  </section>
+
+  <section id="resumen"><h2>Resumen y siguiente paso</h2>
+    <ul>
+      <li>Método: modelo mínimo, pérdida inicial $\approx \ln C$, memorizar un lote, mirar los datos, un solo cambio cada vez.</li>
+      <li>Rebota: tasa alta. Línea lenta: tasa baja. Clavada en $\ln C$: no llega señal. Validación sube desde el principio: etiquetas. Brecha creciente: sobreajuste. Valores absurdos: código.</li>
+      <li>La tasa de aprendizaje es, a menudo, el hiperparámetro más importante: pruébala en escala logarítmica.</li>
+      <li>La búsqueda aleatoria prueba muchos más valores de cada hiperparámetro que una rejilla con el mismo presupuesto.</li>
+      <li>Apunta cada experimento: configuración, semilla y resultado.</li>
+    </ul>
+    <div class="caja definicion"><div class="caja-titulo">Chuleta</div>
+      <p>Pérdida inicial: $\ln C$ (10 clases: 2.303) · Comprobar datos: <code>X.shape, X.min(), X.max(), X.mean()</code></p>
+      <p>Búsqueda: <code>ParameterGrid({...})</code>, <code>ParameterSampler({...}, n_iter=9, random_state=0)</code> · tabla: <code>pd.DataFrame(filas).sort_values('acierto')</code></p>
+    </div>
+    <p><strong>Volvemos al problema inicial:</strong> los seis entrenamientos enfermos se reconocen por su curva (o, en el caso D, mirando los datos) y se curan cambiando una sola cosa: cinco quedan en el mismo entrenamiento sano (acierto 0.897) y el sobreajustado pasa de 0.812 a 0.915 con más datos. Con el mismo presupuesto de 9 pruebas, la búsqueda aleatoria encontró 0.895 y la rejilla 0.866.</p>
+    <p><strong>Qué viene después:</strong> todo lo que has programado a mano en este módulo, PyTorch lo trae hecho. En <a href="2-4-1.html">ia-2.4.1</a> empiezas con la herramienta profesional.</p>
+  </section>
+
+  <section id="fuentes"><h2>Fuentes</h2>
+    <ul class="referencias">
+      <li><a href="https://karpathy.github.io/2019/04/25/recipe/" target="_blank" rel="noopener">Karpathy, «A Recipe for Training Neural Networks» (25 de abril de 2019)</a> — el método: conocer los datos, esqueleto sencillo, comprobar la pérdida inicial, memorizar un lote, mirar los datos antes de la red, cambiar una cosa cada vez, búsqueda aleatoria antes que rejilla.</li>
+      <li><a href="https://arxiv.org/abs/1206.5533" target="_blank" rel="noopener">Bengio, «Practical recommendations for gradient-based training of deep architectures», arXiv:1206.5533 (2012)</a> — la tasa de aprendizaje inicial como el hiperparámetro a menudo más importante, a ajustar hasta un factor de 2.</li>
+      <li><a href="https://jmlr.org/papers/v13/bergstra12a.html" target="_blank" rel="noopener">Bergstra y Bengio, «Random Search for Hyper-Parameter Optimization», JMLR 13 (2012)</a> — la búsqueda aleatoria es más eficiente que la rejilla porque pocos hiperparámetros importan.</li>
+      <li><a href="https://en.wikipedia.org/wiki/Hyperparameter_optimization" target="_blank" rel="noopener">Wikipedia (en inglés): Hyperparameter optimization</a> — búsqueda en rejilla y aleatoria.</li>
+      <li><a href="https://arxiv.org/abs/1611.03530" target="_blank" rel="noopener">Zhang, Bengio, Hardt, Recht y Vinyals, «Understanding deep learning requires rethinking generalization», arXiv:1611.03530 (2016)</a> — las redes pueden memorizar etiquetas aleatorias.</li>
+      <li><a href="https://scikit-learn.org/stable/modules/generated/sklearn.model_selection.ParameterGrid.html" target="_blank" rel="noopener">scikit-learn: ParameterGrid</a> y <a href="https://scikit-learn.org/stable/modules/generated/sklearn.model_selection.ParameterSampler.html" target="_blank" rel="noopener">ParameterSampler</a> — todas las combinaciones de una rejilla; muestreo con distribuciones que tienen el método <code>rvs</code> o con listas.</li>
+      <li><a href="https://en.wikipedia.org/wiki/MNIST_database" target="_blank" rel="noopener">Wikipedia (en inglés): MNIST database</a> y <a href="https://huggingface.co/datasets/ylecun/mnist" target="_blank" rel="noopener">ficha en Hugging Face</a> — MNIST, de LeCun, Cortes y Burges; licencia MIT según la ficha.</li>
+    </ul>
+  </section>
+</article>
+</main>
+<script>
+Curso.alCargar(function () {
+  'use strict';
+  // Curvas del bloque 4 (15 puntos por curva), copiadas de la salida de Python.
+  const C = {
+    A: { ent: [1.7, 1.17, 1.3, 0.45, 1.48, 0.95, 0.66, 0.36, 0.43, 0.12, 1.37, 1.46, 1.32, 0.45, 0.42], val: [1.77, 1.18, 1.41, 0.52, 1.62, 1.08, 0.82, 0.56, 0.68, 0.44, 1.89, 1.68, 2.02, 0.9, 0.79] },
+    B: { ent: [2.39, 2.37, 2.35, 2.33, 2.32, 2.3, 2.28, 2.27, 2.25, 2.24, 2.23, 2.21, 2.2, 2.19, 2.17], val: [2.41, 2.39, 2.37, 2.35, 2.34, 2.32, 2.3, 2.29, 2.27, 2.26, 2.25, 2.23, 2.22, 2.21, 2.19] },
+    C: { ent: [2.29, 2.26, 2.24, 2.21, 2.2, 2.2, 2.15, 2.13, 2.11, 2.08, 2.06, 2.05, 2.07, 2.0, 2.0], val: [2.34, 2.34, 2.32, 2.32, 2.34, 2.36, 2.36, 2.36, 2.36, 2.36, 2.38, 2.36, 2.42, 2.42, 2.44] },
+    D: { ent: [2.28, 2.28, 2.28, 2.28, 2.28, 2.28, 2.28, 2.27, 2.27, 2.27, 2.27, 2.27, 2.27, 2.27, 2.27], val: [2.25, 2.25, 2.25, 2.25, 2.25, 2.25, 2.25, 2.25, 2.25, 2.25, 2.25, 2.25, 2.25, 2.25, 2.25] },
+    E: { ent: [1.94, 0.47, 0.17, 0.08, 0.05, 0.04, 0.03, 0.03, 0.02, 0.02, 0.02, 0.01, 0.01, 0.01, 0.01], val: [2.14, 0.97, 0.71, 0.58, 0.56, 0.55, 0.55, 0.57, 0.56, 0.55, 0.55, 0.56, 0.56, 0.56, 0.56] },
+    F: { ent: [27.62, 27.62, 27.62, 27.62, 27.62, 27.62, 27.62, 27.62, 27.62, 27.62, 27.62, 27.62, 27.62, 27.62, 27.62], val: [27.59, 27.6, 27.6, 27.6, 27.6, 27.6, 27.6, 27.6, 27.6, 27.6, 27.6, 27.6, 27.6, 27.6, 27.6] }
+  };
+  const DIAG = { A: 'Tasa demasiado alta', B: 'Tasa demasiado baja', C: 'Etiquetas desordenadas', D: 'Datos sin normalizar', E: 'Sobreajuste', F: 'Error en el código' };
+  function puntos(v) { return v.map(function (y, i) { return [i + 1, Math.min(y, 3.9)]; }); }
+
+  (function () { // figura de la sección 2
+    const p = new Viz.Plot2D('#fig-curvas', { xmin: 1, xmax: 15, ymin: 0, ymax: 4, height: 230, xlabel: 'época', ylabel: 'pérdida de entrenamiento' });
+    p.draw = function (q) {
+      q.hline(Math.log(10), { color: 'tenue', dash: [4, 4] });
+      q.path(puntos(C.A.ent), { color: 'rojo', width: 2.5 });
+      q.path(puntos(C.B.ent), { color: 'naranja', width: 2.5 });
+      q.path(puntos(C.F.ent), { color: 'gris', width: 2.5 });
+    };
+    p.legend([{ label: 'A · tasa alta', color: 'rojo' }, { label: 'B · tasa baja', color: 'naranja' }, { label: 'F · error (27.6)', color: 'gris' }, { label: 'ln 10', color: 'tenue', dash: [4, 4] }]);
+  })();
+
+  (function () { // Lab 1
+    let caso = 'A', resp = 'A';
+    const p = new Viz.Plot2D('#lab-diag-lienzo', { xmin: 1, xmax: 15, ymin: 0, ymax: 4, height: 280, xlabel: 'punto de la curva (época; en E, época/10)', ylabel: 'pérdida' });
+    const panel = Viz.panel('#lab-diag-panel');
+    panel.select({ label: 'Caso', options: [['A', 'Caso A'], ['B', 'Caso B'], ['C', 'Caso C'], ['D', 'Caso D'], ['E', 'Caso E'], ['F', 'Caso F']], value: caso, onChange: function (v) { caso = v; pintar(); } });
+    panel.select({ label: 'Tu diagnóstico', options: Object.keys(DIAG).map(function (k) { return [k, DIAG[k]]; }), value: resp, onChange: function (v) { resp = v; pintar(); } });
+    const lec = panel.readouts([['r', 'Resultado'], ['f', 'Pérdidas finales (ent. / val.)']]);
+    function pintar() {
+      lec.set('r', resp === caso ? '¡Correcto!' : 'No: vuelve a mirar las dos curvas');
+      lec.set('f', C[caso].ent[14].toFixed(2) + ' / ' + C[caso].val[14].toFixed(2));
+      p.redraw();
+    }
+    p.draw = function (q) {
+      q.hline(Math.log(10), { color: 'tenue', dash: [4, 4] });
+      q.path(puntos(C[caso].ent), { color: 'azul', width: 2.5 });
+      q.path(puntos(C[caso].val), { color: 'naranja', width: 2.5 });
+    };
+    p.legend([{ label: 'entrenamiento', color: 'azul' }, { label: 'validación', color: 'naranja' }, { label: 'ln 10 (valores > 3.9 en el borde)', color: 'tenue', dash: [4, 4] }]);
+    pintar();
+  })();
+
+  (function () { // Lab 2: función inventada
+    function acierto(l, u) { return 0.92 * Math.exp(-Math.pow(l + 0.7, 2) / 0.35) + 0.04 * u; }   // l = log10(tasa) en [-3, 0], u en [0, 1]
+    let n = 9, sorteo = 1, rej = [], azar = [];
+    const p = new Viz.Plot2D('#lab-busca-lienzo', { xmin: -3, xmax: 0, ymin: 0, ymax: 1, height: 300, xlabel: 'log₁₀ de la tasa', ylabel: 'otro hiperparámetro (poco importante)' });
+    const panel = Viz.panel('#lab-busca-panel');
+    panel.select({ label: 'Número de pruebas', options: [['4', '4 (rejilla 2×2)'], ['9', '9 (rejilla 3×3)'], ['16', '16 (rejilla 4×4)'], ['25', '25 (rejilla 5×5)']], value: '9', onChange: function (v) { n = +v; pintar(); } });
+    panel.buttons([{ label: 'Otro sorteo', primary: true, onClick: function () { sorteo++; pintar(); } }]);
+    const lec = panel.readouts([['mr', 'Mejor de la rejilla'], ['ma', 'Mejor al azar'], ['tr', 'Tasas distintas: rejilla / azar']]);
+    function pintar() {
+      const k = Math.round(Math.sqrt(n)), r = Num.rng(sorteo);
+      rej = []; azar = [];
+      for (let i = 0; i < k; i++) for (let j = 0; j < k; j++) rej.push([-3 + 3 * (i + 0.5) / k, (j + 0.5) / k]);
+      for (let i = 0; i < n; i++) azar.push([-3 + 3 * r(), r()]);
+      const mr = Math.max.apply(null, rej.map(function (c) { return acierto(c[0], c[1]); }));
+      const ma = Math.max.apply(null, azar.map(function (c) { return acierto(c[0], c[1]); }));
+      lec.set('mr', mr.toFixed(3)); lec.set('ma', ma.toFixed(3)); lec.set('tr', k + ' / ' + n);
+      p.redraw();
+    }
+    p.draw = function (q) {
+      q.heatmap(function (x, y) { return acierto(x, y); }, { colormap: 'viridis', min: 0, max: 1 });
+      rej.forEach(function (c) { q.rect(c[0] - 0.05, c[1] - 0.03, 0.1, 0.06, { color: 'rojo', width: 2 }); });
+      azar.forEach(function (c) { q.point(c[0], c[1], { r: 5, color: 'naranja' }); });
+    };
+    pintar();
+  })();
+});
+</script>
+</body>
+</html>

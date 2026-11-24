@@ -1,0 +1,552 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ia-3.2.1 Secuencias y la red recurrente simple · Redes neuronales e IA</title>
+<link rel="stylesheet" href="../../assets/css/curso.css">
+<script src="../../assets/js/cursos/ia-data.js"></script>
+<script src="../../assets/js/core.js"></script>
+<script src="../../assets/js/num.js"></script>
+<script src="../../assets/js/viz.js"></script>
+<script src="../../assets/js/quiz.js"></script>
+<script src="../../assets/quiz/ia/3-2-1.js"></script>
+</head>
+<body data-id="ia-3.2.1" data-root="../..">
+<main class="contenido">
+<article class="ancho leccion">
+  <header class="leccion-cabecera">
+    <h1>Secuencias y la red recurrente simple</h1>
+    <p class="subtitulo">En una frase: una red con memoria, en la que lo que acaba de ver influye en lo que hace ahora.</p>
+    <div class="chips"><span class="chip">⏱ 3 h</span><span class="chip">Nivel: intermedio</span><span class="chip">Necesitas: <a href="../fase2/2-4-2.html">ia-2.4.2</a> (el bucle de entrenamiento en PyTorch) y <a href="../fase2/2-1-3.html">ia-2.1.3</a> (la tangente hiperbólica)</span></div>
+  </header>
+  <section class="objetivos"><h2>Al terminar sabrás</h2><ul>
+    <li>Reconocer datos en los que el orden importa y explicar por qué un perceptrón multicapa no los trata bien.</li>
+    <li>Calcular a mano el estado oculto de una celda recurrente durante varios pasos.</li>
+    <li>Dibujar la red «desenrollada» en el tiempo y distinguir los esquemas «una salida al final» y «una salida en cada paso».</li>
+    <li>Programar una celda recurrente con NumPy y comprobar que <code>nn.RNN</code> hace la misma cuenta.</li>
+    <li>Entrenar una red recurrente que predice el siguiente valor de una onda y compararla con una predicción ingenua.</li>
+  </ul></section>
+
+  <section class="etapa" id="para-que" data-corto="¿Para qué?"><h2>¿Para qué sirve?</h2>
+    <p>Tienes un sensor que mide algo cada segundo: la vibración de un motor, el nivel de un río, el consumo eléctrico de un edificio. Has guardado 1200 medidas seguidas y quieres <strong>predecir la siguiente</strong>. Un solo número suelto no dice nada; lo que importa es la forma de lo que ha pasado justo antes: si venía subiendo, si estaba en un pico, si hay un ritmo que se repite.</p>
+    <p>Las redes que has visto hasta ahora (el perceptrón multicapa de <a href="../fase2/2-1-4.html">la Fase 2</a>) reciben un vector de tamaño fijo y no saben que el valor 7 vino después del 6. <strong>El problema de esta clase:</strong> construir una red que lea la serie <em>en orden</em>, recuerde lo visto y prediga el valor siguiente mejor que la regla ingenua «el siguiente será igual que el último».</p>
+    <p>Usaremos una onda <strong>inventada</strong>: la suma de dos ondas de distinto ritmo más un ruido aleatorio con semilla fija. Así sabemos cuánto ruido hay y podemos juzgar si la red lo hace bien.</p>
+  </section>
+
+  <section class="etapa" id="idea" data-corto="La idea"><h2>La idea, sin fórmulas</h2>
+    <p>Piensa en cómo lees una novela. No guardas en la cabeza cada palabra; llevas un <strong>resumen</strong> de lo que ha pasado («el detective sospecha del jardinero»). Cada frase nueva cambia un poco ese resumen, y el resumen cambia cómo entiendes la frase siguiente. Lees siempre con el mismo cerebro, frase tras frase.</p>
+    <p>Una <strong>red recurrente</strong> hace lo mismo con una secuencia de números. Tiene una pequeña pieza, la <strong>celda</strong>, que en cada paso recibe dos cosas: el dato nuevo y el resumen anterior. Devuelve un resumen nuevo. Ese resumen se llama <strong>estado oculto</strong>.</p>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Secuencia</span></div>
+      <p><strong>Qué es:</strong> una lista de datos en la que el orden tiene significado. <strong>Ejemplo:</strong> las temperaturas de una semana, las letras de una palabra («roma» y «amor» tienen las mismas letras y no significan lo mismo), las muestras de un sonido. <strong>Por qué importa aquí:</strong> si barajas una secuencia, pierdes información; la red tiene que leerla en orden.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Paso de tiempo</span></div>
+      <p><strong>Qué es:</strong> cada posición de la secuencia: el primer dato es el paso 1, el segundo el paso 2… Se escribe $t$. <strong>Ejemplo:</strong> en la serie 1, 0.5, −1, el valor en el paso $t = 2$ es 0.5. <strong>Por qué importa aquí:</strong> la red trabaja un paso cada vez. «Tiempo» no tiene por qué ser segundos: en un texto, cada letra es un paso.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Estado oculto</span></div>
+      <p><strong>Qué es:</strong> un vector de números que la red lleva de un paso al siguiente y que resume lo visto hasta ahora. Se escribe $h_t$ (la <em>h</em> viene de <em>hidden</em>, «oculto» en inglés). <strong>Ejemplo:</strong> tras leer 1, 0.5, una celda diminuta puede tener $h_2 = 0.5509$. <strong>Por qué importa aquí:</strong> es la memoria de la red. Se llama «oculto» porque no es una salida que se vea; es interno, como las capas ocultas de <a href="../fase2/2-1-4.html">ia-2.1.4</a>.</p></div>
+    <p>La clave es que la celda es <strong>siempre la misma</strong>, con los mismos pesos, en todos los pasos. Si dibujas una copia de la celda por cada paso, la red parece una red muy profunda con una capa por paso. A ese dibujo se le llama la red <strong>desenrollada</strong> en el tiempo.</p>
+    <figure class="figura"><div id="fig-desenrollada"></div><figcaption>La red desenrollada para tres pasos. Abajo entran los datos $x_1, x_2, x_3$; la flecha horizontal lleva el estado oculto de una copia a la siguiente; arriba salen las predicciones. Las tres cajas son <strong>la misma celda</strong> con los mismos pesos.</figcaption></figure>
+    <h3>Un ejemplo diminuto, a mano</h3>
+    <p>Imagina la celda más pequeña posible: un único número de estado, un peso $w = 0.5$ para el dato y un peso $u = 0.8$ para el estado anterior. La regla es: «multiplica el dato por 0.5, suma 0.8 veces el estado anterior y aplica la tangente hiperbólica». La tangente hiperbólica ($\tanh$, de <a href="../fase2/2-1-3.html">ia-2.1.3</a>) aplasta cualquier número al intervalo entre −1 y 1. Leemos la secuencia 1, 0.5, −1, empezando con el estado en 0:</p>
+    <ul>
+      <li>Paso 1: $0.5 \cdot 1 + 0.8 \cdot 0 = 0.5$, y $\tanh(0.5) = 0.4621$.</li>
+      <li>Paso 2: $0.5 \cdot 0.5 + 0.8 \cdot 0.4621 = 0.6197$, y $\tanh(0.6197) = 0.5509$.</li>
+      <li>Paso 3: $0.5 \cdot (-1) + 0.8 \cdot 0.5509 = -0.0593$, y $\tanh(-0.0593) = -0.0592$.</li>
+    </ul>
+    <p>El −1 del final ha bajado el estado, pero no hasta un valor muy negativo: el 0.5509 que traía «amortigua» el golpe. Eso es memoria: el pasado influye en la respuesta al dato de ahora.</p>
+    <h3>Dos formas de usarla</h3>
+    <p>Con el mismo motor se montan dos esquemas, según lo que pidas:</p>
+    <ul>
+      <li><strong>Una salida al final</strong> (muchos a uno): la red lee toda la secuencia y solo al final se mira su estado para dar una respuesta. Sirve para clasificar una frase como positiva o negativa, o para predecir el valor siguiente de una serie. Es lo que haremos hoy.</li>
+      <li><strong>Una salida en cada paso</strong> (muchos a muchos): en cada paso se saca una predicción del estado. Sirve para etiquetar cada palabra de una frase o para predecir la siguiente letra en cada posición de un texto.</li>
+    </ul>
+    <p>En la figura, el primer esquema solo usaría la salida $y_3$; el segundo, las tres.</p>
+  </section>
+
+  <section class="etapa" id="paso-a-paso" data-corto="Paso a paso"><h2>Paso a paso</h2>
+    <h3 id="s31">3.1 Por qué no basta un perceptrón multicapa</h3>
+    <p>Podrías coger los 30 últimos valores de la serie, ponerlos en un vector y dárselos a un perceptrón multicapa. Funciona a veces, pero tiene dos pegas. La primera: el tamaño queda fijo; si mañana quieres mirar 50 valores, tienes que cambiar la red. La segunda: la red no sabe que el valor 12 y el valor 13 son vecinos. Cada posición tiene sus propios pesos, y lo que aprenda sobre «un pico seguido de una bajada» en las posiciones 3 y 4 no le sirve en las posiciones 20 y 21.</p>
+    <p>La red recurrente resuelve las dos cosas con un truco: usa <strong>los mismos pesos en cada paso</strong>. Lo que aprende sobre un patrón vale en cualquier punto de la secuencia, y la secuencia puede tener la longitud que quieras.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: si una red recurrente lee una secuencia de 1000 pasos, ¿cuántos juegos de pesos tiene su celda?</summary><div><p>Uno solo. La misma celda se aplica 1000 veces; la red desenrollada tiene 1000 copias, pero todas comparten los pesos.</p></div></details>
+
+    <h3 id="s32">3.2 La celda con vectores</h3>
+    <p>En el ejemplo a mano, el dato y el estado eran un solo número. En la práctica, el dato $x_t$ puede ser un vector (por ejemplo, temperatura y humedad) y el estado $h_t$ es un vector de varias decenas de números. Los pesos pasan a ser matrices: una que multiplica al dato y otra que multiplica al estado anterior. Es la misma operación que una capa de <a href="../fase2/2-1-4.html">ia-2.1.4</a>, con una entrada extra: el estado de antes.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Red neuronal recurrente (celda simple)</span></div>
+      <div class="ff-formula">$$h_t = \tanh\!\left(W_x\,x_t + W_h\,h_{t-1} + b\right), \qquad y_t = W_y\,h_t + c$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>La regla que aplica la red recurrente en cada paso: mezcla el dato nuevo con el resumen anterior y produce un resumen nuevo. De ese resumen se puede sacar una predicción.</dd>
+        <dt>Cada símbolo</dt><dd>$t$ es el paso de tiempo. $x_t$ es el dato del paso $t$ (vector de tamaño $n_x$). $h_{t-1}$ es el estado oculto anterior y $h_t$ el nuevo (vectores de tamaño $n_h$); se empieza con $h_0 = 0$. $W_x$ es una matriz $n_h \times n_x$ y $W_h$ una matriz $n_h \times n_h$. $b$ es el vector de sesgos de la celda. $\tanh$ se aplica a cada número por separado. $y_t$ es la salida, con su matriz $W_y$ y su sesgo $c$.</dd>
+        <dt>Cómo trabaja</dt><dd>Con un solo número, $W_x = 0.5$, $W_h = 0.8$, $b = 0$ y la secuencia 1, 0.5, −1: $h_1 = \tanh(0.5) = 0.4621$; $h_2 = \tanh(0.25 + 0.3697) = 0.5509$; $h_3 = \tanh(-0.5 + 0.4407) = -0.0592$. Casos extremos: si $W_h = 0$, la celda no tiene memoria y $h_t$ solo depende de $x_t$; si $W_x = 0$, la celda ignora los datos.</dd>
+        <dt>En Python</dt><dd><code>h = np.tanh(W_x @ x_t + W_h @ h + b)</code> dentro de un bucle sobre los pasos; en PyTorch, <code>nn.RNN(n_x, n_h)</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para leer la onda en orden y resumir sus 30 últimos valores en el estado $h_{30}$, del que sacamos la predicción del valor siguiente.</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Red_neuronal_recurrente" target="_blank" rel="noopener">Red neuronal recurrente en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <p>Esta forma de la celda se conoce como <strong>red de Elman</strong>: según Wikipedia, Jeffrey Elman la presentó en 1990, con unas «unidades de contexto» que guardan una copia del estado oculto anterior. La documentación de PyTorch escribe la misma fórmula para <code>nn.RNN</code>, con la tangente hiperbólica como activación por defecto y dos vectores de sesgo (uno junto a cada matriz) en lugar de uno.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: con $n_x = 1$ y $n_h = 3$, ¿qué forma tiene $W_h$?</summary><div><p>$3 \times 3$: transforma un estado de 3 números en otro de 3 números. $W_x$ es $3 \times 1$.</p></div></details>
+
+    <h3 id="s33">3.3 Desenrollar la red</h3>
+    <p>Si escribes la regla para tres pasos seguidos, sustituyendo cada estado por su fórmula, sale una expresión anidada:</p>
+    <p>$$h_3 = \tanh\big(W_x x_3 + W_h \tanh\big(W_x x_2 + W_h \tanh(W_x x_1 + b) + b\big) + b\big).$$</p>
+    <p>Es una red de tres capas en la que todas las capas comparten los mismos pesos. Esto tiene una consecuencia práctica muy buena: para entrenar la red, PyTorch puede usar la misma retropropagación de <a href="../fase2/2-2-2.html">ia-2.2.2</a> sobre esa red desenrollada, y sumar lo que cada copia aporta al gradiente de los pesos compartidos. Lo verás a fondo en <a href="3-2-2.html">ia-3.2.2</a>.</p>
+    <p>Con números: si los pesos son $W_x = 1$, $W_h = 0.5$ y la secuencia es 2, 0, 0, sale $h_1 = \tanh(2) = 0.964$, $h_2 = \tanh(0.482) = 0.4479$ y $h_3 = \tanh(0.224) = 0.2203$. El 2 del principio sigue «sonando» dos pasos después, cada vez más débil.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: en esa cuenta, ¿qué pasaría con $h_3$ si $W_h = 0$?</summary><div><p>Sería $\tanh(0) = 0$: sin el peso recurrente no queda ningún rastro del 2 inicial.</p></div></details>
+
+    <h3 id="s34">3.4 De una serie a ejemplos de entrenamiento</h3>
+    <p>Para aprender a predecir el siguiente valor de una serie larga, se corta en <strong>ventanas</strong>: trozos de 30 valores seguidos, cada uno con el valor que viene justo después como respuesta. Con 1200 valores y ventanas de 30 salen $1200 - 30 = 1170$ ejemplos. Cada ejemplo es una secuencia corta que la red lee entera, y solo se mira el estado del último paso (el esquema «una salida al final»).</p>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Ventana deslizante</span></div>
+      <p><strong>Qué es:</strong> un trozo de longitud fija que se va desplazando un paso cada vez a lo largo de la serie. <strong>Ejemplo:</strong> en la serie 4, 5, 7, 6, 8 con ventanas de 3 salen los ejemplos (4, 5, 7) → 6 y (5, 7, 6) → 8. <strong>Por qué importa aquí:</strong> convierte una sola serie larga en muchos ejemplos para entrenar.</p></div>
+    <p>Para examinar la red de forma honrada no se barajan las ventanas: las 900 primeras son el pasado con el que aprende y las 270 últimas son el futuro, que no ve durante el entrenamiento. Así se imita lo que pasaría de verdad: entrenas con lo ocurrido y predices lo que viene.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿cuántas ventanas de 50 valores salen de una serie de 1200?</summary><div><p>$1200 - 50 = 1150$.</p></div></details>
+  </section>
+
+  <section class="etapa" id="python" data-corto="Python"><h2>Hazlo en Python</h2>
+    <p>El código completo de la clase está en <a href="../codigo/3-2-1.py" download>3-2-1.py</a>. Primero la celda desde cero con NumPy; después la misma cuenta con <code>nn.RNN</code> de PyTorch y una red entrenada.</p>
+    <div class="bloque-py" data-bloque="1" data-titulo="Una celda de un solo peso, paso a paso">
+      <p>El ejemplo a mano, en un bucle. Deberíamos ver 0.4621, 0.5509 y −0.0592.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import numpy as np
+
+w, u = 0.5, 0.8                    # peso de la entrada y peso del estado anterior
+xs = [1.0, 0.5, -1.0]              # la secuencia de tres números
+h = 0.0                            # el estado empieza vacío
+for t, x in enumerate(xs, start=1):
+    h = np.tanh(w * x + u * h)     # la misma regla en cada paso
+    print(f'paso {t}: x = {x:5.2f}  -&gt;  h = {h:.4f}')</code></pre>
+<pre class="salida">paso 1: x =  1.00  -&gt;  h = 0.4621
+paso 2: x =  0.50  -&gt;  h = 0.5509
+paso 3: x = -1.00  -&gt;  h = -0.0592</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> las tres cifras coinciden con la cuenta a mano. Fíjate en que la línea de dentro del bucle es la misma en los tres pasos: eso es «la misma celda aplicada paso a paso».</p>
+    </div>
+    <div class="bloque-py" data-bloque="2" data-titulo="El orden importa">
+      <p>Tres secuencias con los mismos números en distinto orden. Si la celda solo sumara, darían lo mismo.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def ultimo_estado(secuencia, w=0.5, u=0.8):
+    h = 0.0
+    for x in secuencia:
+        h = np.tanh(w * x + u * h)
+    return h
+
+for s in ([1.0, 0.5, -1.0], [-1.0, 0.5, 1.0], [0.5, 1.0, -1.0]):
+    print(s, '-&gt; estado final', round(float(ultimo_estado(s)), 4))
+print('suma de cada secuencia:', sum([1.0, 0.5, -1.0]))</code></pre>
+<pre class="salida">[1.0, 0.5, -1.0] -&gt; estado final -0.0592
+[-1.0, 0.5, 1.0] -&gt; estado final 0.384
+[0.5, 1.0, -1.0] -&gt; estado final -0.0186
+suma de cada secuencia: 0.5</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> las tres suman 0.5, pero terminan en −0.0592, 0.384 y −0.0186. El último dato pesa más que los primeros, porque los antiguos se han ido amortiguando al multiplicarse por 0.8 en cada paso.</p>
+    </div>
+    <div class="bloque-py" data-bloque="3" data-titulo="La celda con vectores, desde cero">
+      <p>Ahora el estado tiene 3 números y los pesos son matrices con valores al azar (semilla fija). La función devuelve el estado de cada paso.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>rng = np.random.default_rng(0)
+n_x, n_h = 1, 3                               # 1 número de entrada, estado de 3 números
+W_x = rng.normal(0, 0.5, (n_h, n_x))          # forma: (3, 1)
+W_h = rng.normal(0, 0.5, (n_h, n_h))          # forma: (3, 3)
+b = np.zeros(n_h)                             # forma: (3,)
+
+def rnn_numpy(X, W_x, W_h, b):
+    """X: forma (T, n_x). Devuelve todos los estados, forma (T, n_h)."""
+    h = np.zeros(W_h.shape[0])
+    estados = []
+    for x_t in X:                              # recorremos el tiempo
+        h = np.tanh(W_x @ x_t + W_h @ h + b)   # la misma celda, los mismos pesos
+        estados.append(h)
+    return np.array(estados)
+
+X = np.array([[1.0], [0.5], [-1.0]])          # forma: (3, 1)
+H = rnn_numpy(X, W_x, W_h, b)                 # forma: (3, 3)
+print('forma de los estados:', H.shape)
+print(np.round(H, 4))</code></pre>
+<pre class="salida">forma de los estados: (3, 3)
+[[ 0.0628 -0.066   0.3097]
+ [ 0.108  -0.1315  0.1463]
+ [ 0.0045  0.0227 -0.3315]]</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> una fila por paso y una columna por número del estado. Guardamos estos números: en el bloque 5 los comparamos con PyTorch.</p>
+    </div>
+    <div class="bloque-py" data-bloque="4" data-titulo="Los datos: una onda con ruido">
+      <p>Fabricamos 1200 valores de una onda (dos senos de periodos 50 y 23 más ruido normal de desviación 0.1) y los cortamos en ventanas de 30.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import matplotlib.pyplot as plt
+
+rng = np.random.default_rng(1)
+t = np.arange(1200)
+onda = np.sin(2 * np.pi * t / 50) + 0.5 * np.sin(2 * np.pi * t / 23) + rng.normal(0, 0.1, t.size)
+L = 30                                         # ventana: los 30 valores anteriores
+ventanas = np.stack([onda[i:i + L] for i in range(len(onda) - L)])   # forma: (1170, 30)
+siguiente = onda[L:]                                                 # forma: (1170,)
+print('ventanas:', ventanas.shape, '· objetivos:', siguiente.shape)
+print('primera ventana termina en', np.round(ventanas[0, -3:], 3), '-&gt; objetivo', round(siguiente[0], 3))
+
+plt.figure(figsize=(8, 2.8))
+plt.plot(t[:300], onda[:300], lw=1)
+plt.xlabel('paso de tiempo')
+plt.ylabel('valor')
+plt.title('Los 300 primeros valores de la onda (datos inventados)')
+plt.show()</code></pre>
+<pre class="salida">ventanas: (1170, 30) · objetivos: (1170,)
+primera ventana termina en [0.153 0.143 0.039] -&gt; objetivo 0.095</pre>
+<figure class="salida-fig"><img src="../img/3-2-1-b4-1.png" alt="Gráfica que produce el bloque 4: Los datos: una onda con ruido" width="880" height="308" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> 1170 ventanas de 30 valores, cada una con su objetivo. En la gráfica se ve un ritmo que se repite pero no es una onda perfecta: los dos senos se mezclan y el ruido la hace temblar.</p>
+    </div>
+    <div class="bloque-py" data-bloque="5" data-titulo="nn.RNN hace la misma cuenta">
+      <p><code>nn.RNN</code> es la celda de la ficha ya programada. Le copiamos nuestras matrices, ponemos los sesgos a cero y le damos la misma secuencia. Con <code>batch_first=True</code> la entrada tiene la forma (lote, pasos, características); aquí (1, 3, 1).</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import torch
+from torch import nn
+
+torch.manual_seed(0)
+capa = nn.RNN(input_size=1, hidden_size=3, batch_first=True)
+for nombre, p in capa.named_parameters():
+    print(f'{nombre:12s} {tuple(p.shape)}')
+with torch.no_grad():                         # le ponemos nuestros pesos
+    capa.weight_ih_l0.copy_(torch.tensor(W_x, dtype=torch.float32))
+    capa.weight_hh_l0.copy_(torch.tensor(W_h, dtype=torch.float32))
+    capa.bias_ih_l0.zero_()
+    capa.bias_hh_l0.zero_()
+    salida, h_n = capa(torch.tensor(X, dtype=torch.float32).unsqueeze(0))   # entrada (1, 3, 1)
+print('salida:', tuple(salida.shape), '· h_n:', tuple(h_n.shape))
+print(np.round(salida[0].numpy(), 4))
+print('¿igual que NumPy?', np.allclose(salida[0].numpy(), H, atol=1e-6))</code></pre>
+<pre class="salida">weight_ih_l0 (3, 1)
+weight_hh_l0 (3, 3)
+bias_ih_l0   (3,)
+bias_hh_l0   (3,)
+salida: (1, 3, 3) · h_n: (1, 1, 3)
+[[ 0.0628 -0.066   0.3097]
+ [ 0.108  -0.1315  0.1463]
+ [ 0.0045  0.0227 -0.3315]]
+¿igual que NumPy? True</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> los pesos tienen las formas de la ficha: (3, 1) para $W_x$ y (3, 3) para $W_h$, con dos sesgos de 3. Devuelve dos cosas: <code>salida</code>, con el estado de <em>cada</em> paso, forma (1, 3, 3), y <code>h_n</code>, solo el último, forma (1, 1, 3). Los números coinciden con NumPy: <code>nn.RNN</code> no hace nada misterioso.</p>
+    </div>
+    <div class="bloque-py" data-bloque="6" data-titulo="Una red que predice el siguiente valor">
+      <p>La red: una <code>nn.RNN</code> con estado de 32 números y una capa lineal que convierte el último estado en un número. Entrenamos 400 pasos con Adam (<a href="../fase2/2-3-1.html">ia-2.3.1</a>) sobre las 900 primeras ventanas, con el error cuadrático medio (<a href="../fase1/1-1-1.html">ia-1.1.1</a>) como pérdida.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>class Predictor(nn.Module):
+    def __init__(self, n_h=32):
+        super().__init__()
+        self.rnn = nn.RNN(1, n_h, batch_first=True)
+        self.salida = nn.Linear(n_h, 1)
+    def forward(self, x):                     # x: forma (lote, T, 1)
+        estados, _ = self.rnn(x)              # forma: (lote, T, n_h)
+        return self.salida(estados[:, -1])    # solo el último paso: forma (lote, 1)
+
+x_t = torch.tensor(ventanas, dtype=torch.float32).unsqueeze(-1)   # forma: (1170, 30, 1)
+y_t = torch.tensor(siguiente, dtype=torch.float32).unsqueeze(-1)  # forma: (1170, 1)
+x_ent, y_ent = x_t[:900], y_t[:900]           # el pasado para aprender
+x_pru, y_pru = x_t[900:], y_t[900:]           # el futuro para examinar
+
+torch.manual_seed(0)
+modelo = Predictor()
+opt = torch.optim.Adam(modelo.parameters(), lr=0.005)
+ecm = nn.MSELoss()
+for paso in range(1, 401):
+    opt.zero_grad()
+    perdida = ecm(modelo(x_ent), y_ent)
+    perdida.backward()
+    opt.step()
+    if paso % 80 == 0:
+        print(f'paso {paso:3d} · ECM de entrenamiento {perdida.item():.4f}')</code></pre>
+<pre class="salida">paso  80 · ECM de entrenamiento 0.0237
+paso 160 · ECM de entrenamiento 0.0218
+paso 240 · ECM de entrenamiento 0.0210
+paso 320 · ECM de entrenamiento 0.0252
+paso 400 · ECM de entrenamiento 0.0211</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> el error baja hasta 0.02 y luego se mueve un poco arriba y abajo (en el paso 320 sube a 0.0252 y vuelve a bajar): un paso de Adam algo grande lo saca momentáneamente del fondo. Con ruido de desviación 0.1, el mejor error posible ronda $0.1^2 = 0.01$.</p>
+    </div>
+    <div class="bloque-py" data-bloque="7" data-titulo="El examen: el futuro que no ha visto">
+      <p>Medimos el error en las 270 ventanas del final y lo comparamos con la regla «el siguiente es igual que el último».</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>with torch.no_grad():
+    pred = modelo(x_pru)
+ecm_red = ecm(pred, y_pru).item()
+ecm_copia = ecm(x_pru[:, -1], y_pru).item()   # «mañana igual que hoy»
+print(f'ECM en prueba · red recurrente: {ecm_red:.4f} · repetir el último valor: {ecm_copia:.4f}')
+print(f'varianza del ruido que añadimos: {0.1 ** 2:.4f}')
+
+plt.figure(figsize=(8, 2.8))
+plt.plot(y_pru[:150, 0], lw=1.5, label='valor real')
+plt.plot(pred[:150, 0], '--', lw=1.5, label='predicción de la red')
+plt.xlabel('paso (dentro del tramo de prueba)')
+plt.legend()
+plt.show()</code></pre>
+<pre class="salida">ECM en prueba · red recurrente: 0.0224 · repetir el último valor: 0.0399
+varianza del ruido que añadimos: 0.0100</pre>
+<figure class="salida-fig"><img src="../img/3-2-1-b7-1.png" alt="Gráfica que produce el bloque 7: El examen: el futuro que no ha visto" width="880" height="308" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la red recurrente tiene un error de 0.0224 en datos que no ha visto, frente a 0.0399 de la copia ingenua: casi la mitad. Todavía está por encima del 0.0100 del ruido, que nadie puede predecir. En la gráfica, la predicción sigue la forma de la onda y no el temblor.</p>
+    </div>
+    <div class="bloque-py" data-bloque="8" data-titulo="Predecir muchos pasos: la red se alimenta de sí misma">
+      <p>Para predecir 100 pasos, se añade cada predicción al final de la ventana y se quita el valor más antiguo. Desde el segundo paso, la red lee sus propias predicciones.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>with torch.no_grad():
+    ventana = x_pru[0:1].clone()              # forma: (1, 30, 1)
+    futuro = []
+    for _ in range(100):
+        v = modelo(ventana)                   # forma: (1, 1)
+        futuro.append(v.item())
+        ventana = torch.cat([ventana[:, 1:], v.unsqueeze(1)], dim=1)   # se desliza la ventana
+futuro = np.array(futuro)
+real = y_pru[:100, 0].numpy()
+print('error medio absoluto en los pasos 1-10:', round(float(np.abs(futuro[:10] - real[:10]).mean()), 3))
+print('error medio absoluto en los pasos 91-100:', round(float(np.abs(futuro[90:] - real[90:]).mean()), 3))
+
+plt.figure(figsize=(8, 2.8))
+plt.plot(real, lw=1.5, label='valor real')
+plt.plot(futuro, '--', lw=1.5, label='la red, encadenando sus predicciones')
+plt.xlabel('pasos hacia el futuro')
+plt.legend()
+plt.show()</code></pre>
+<pre class="salida">error medio absoluto en los pasos 1-10: 0.212
+error medio absoluto en los pasos 91-100: 0.554</pre>
+<figure class="salida-fig"><img src="../img/3-2-1-b8-1.png" alt="Gráfica que produce el bloque 8: Predecir muchos pasos: la red se alimenta de sí misma" width="880" height="308" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> el error medio es 0.212 en los diez primeros pasos y 0.554 en los pasos 91 a 100. Los errores se acumulan: cada predicción un poco equivocada entra en la ventana y empuja la siguiente. En la gráfica, la red acompaña a la onda real unos 30 pasos; después su oscilación se va apagando hacia 0, como si «no se atreviera» a predecir picos que no ve.</p>
+    </div>
+    <div class="caja aplicacion"><div class="caja-titulo">Cambia esto y observa</div><ul>
+      <li>En el bloque 2, cambia <code>u=0.8</code> por <code>u=0.0</code> en la definición de la función: las tres secuencias terminan en $\tanh(-0.5) = -0.4621$, $\tanh(0.5) = 0.4621$ y $-0.4621$; solo cuenta el último dato.</li>
+      <li>En el bloque 4, cambia el ruido de <code>0.1</code> a <code>0.3</code>: el error de prueba sube a 0.1255 para la red y a 0.2155 para la copia ingenua, porque hay más parte imposible de predecir (el ruido solo ya aporta $0.3^2 = 0.09$).</li>
+      <li>En el bloque 6, cambia <code>Predictor()</code> por <code>Predictor(n_h=4)</code>: con un estado de 4 números la red tiene muchos menos pesos que ajustar.</li>
+    </ul></div>
+  </section>
+
+  <section class="etapa" id="laboratorio" data-corto="Laboratorio"><h2>Laboratorio interactivo</h2>
+    <div class="lab" id="lab-celda">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 1</span><span class="lab-titulo">La celda de un solo peso</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-celda-lienzo"></div><div class="lab-panel" id="lab-celda-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong></p><ul>
+        <li>Con los valores iniciales ($w = 0.5$, $u = 0.8$, secuencia 1, 0.5, −1) verás 0.4621, 0.5509 y −0.0592, como en el bloque 1.</li>
+        <li>Pon $u = 0$: cada estado solo depende de su dato. Sube $u$ hasta 1.5: el estado se pega a ±1 y deja de reaccionar a los datos nuevos.</li>
+        <li>Pulsa «Invertir el orden»: con los mismos tres números, el estado final cambia.</li>
+      </ul></div>
+    </div>
+    <div class="lab" id="lab-eco">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 2</span><span class="lab-titulo">El eco de un solo dato</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-eco-lienzo"></div><div class="lab-panel" id="lab-eco-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong></p><ul>
+        <li>Entra un 1 en el paso 1 y después solo ceros. La curva muestra cuánto queda de ese 1 en el estado en cada paso, con $w = 1$.</li>
+        <li>Con $u = 0.8$, en el paso 10 quedan 0.0787. Con $u = 0.5$ el eco desaparece casi enseguida. ¿Qué valor de $u$ hace falta para que aún quede algo en el paso 30?</li>
+        <li>Esta caída rápida es el tema de la clase siguiente: la red simple olvida pronto.</li>
+      </ul></div>
+    </div>
+  </section>
+
+  <section class="etapa" id="ejemplos" data-corto="Ejemplos"><h2>Ejemplos resueltos</h2>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 1 <span class="nombre">Directo: tres pasos a mano</span></span></div>
+      <div class="enunciado"><p>Una celda de un número tiene $w = 1$, $u = 0.5$ y sesgo 0. Lee la secuencia 2, 0, 0 empezando con $h_0 = 0$. Calcula los tres estados.</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Paso 1.</strong> $1 \cdot 2 + 0.5 \cdot 0 = 2$; $\tanh(2) = 0.964$.</p></div>
+        <div class="paso"><p><strong>Paso 2.</strong> $1 \cdot 0 + 0.5 \cdot 0.964 = 0.482$; $\tanh(0.482) = 0.4479$.</p></div>
+        <div class="paso"><p><strong>Paso 3.</strong> $0.5 \cdot 0.4479 = 0.224$; $\tanh(0.224) = 0.2203$. <span class="resultado">$h = 0.964,\ 0.4479,\ 0.2203$</span></p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 2 <span class="nombre">Aplicado: cuántos pesos tiene el predictor</span></span></div>
+      <div class="enunciado"><p>El predictor del bloque 6 es <code>nn.RNN(1, 32)</code> seguido de <code>nn.Linear(32, 1)</code>. ¿Cuántos parámetros tiene en total?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>La celda.</strong> $W_x$: $32 \times 1 = 32$. $W_h$: $32 \times 32 = 1024$. Dos sesgos de 32: 64. Suman $1120$.</p></div>
+        <div class="paso"><p><strong>La capa lineal.</strong> 32 pesos y 1 sesgo: 33.</p></div>
+        <div class="paso"><p>$1120 + 33 = 1153$. No depende de la longitud de la ventana: con 30 o con 300 pasos, los pesos son los mismos. <span class="resultado">1153 parámetros</span></p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 3 <span class="nombre">Al límite: ¿cuánto dura la memoria?</span></span></div>
+      <div class="enunciado"><p>Una celda con $w = 1$ y $u = 0.8$ recibe un 1 en el paso 1 y luego solo ceros. ¿Cuánto vale el estado en el paso 10? ¿Y si el estado no pasara por la tangente hiperbólica después del primer paso?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Paso 1.</strong> $h_1 = \tanh(1) = 0.7616$.</p></div>
+        <div class="paso"><p><strong>Pasos siguientes.</strong> Cada paso hace $h_t = \tanh(0.8\,h_{t-1})$. Repitiéndolo (como en el Lab 2): 0.5436, 0.4094, 0.3163… y en el paso 10, $h_{10} = 0.0787$.</p></div>
+        <div class="paso"><p><strong>Sin la tangente.</strong> Sería $0.7616 \cdot 0.8^9 = 0.1022$. La tangente encoge aún más el eco. En ambos casos el recuerdo cae como una potencia de 0.8: tras unas decenas de pasos no queda casi nada. <span class="resultado">$h_{10} = 0.0787$</span></p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="etapa" id="errores" data-corto="Errores"><h2>Errores frecuentes y cómo depurarlos</h2>
+    <div class="bloque-py" data-bloque="9" data-titulo="Un error frecuente: la última dimensión">
+      <p><code>nn.RNN</code> espera tres ejes: lote, pasos y características por paso. Una serie de forma (4, 30) no tiene el tercero.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>torch.manual_seed(0)
+capa = nn.RNN(input_size=1, hidden_size=8, batch_first=True)
+serie = torch.randn(4, 30)                    # forma: (4, 30): falta el eje de las características
+try:
+    capa(serie)
+except RuntimeError as error:
+    print('RuntimeError:', error)
+print('con unsqueeze(-1):', tuple(capa(serie.unsqueeze(-1))[0].shape))</code></pre>
+<pre class="salida">RuntimeError: input.size(-1) must be equal to input_size. Expected 1, got 30
+con unsqueeze(-1): (4, 30, 8)</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> PyTorch interpreta los 30 valores de cada fila como 30 características de un único paso y protesta porque esperaba 1. Con <code>unsqueeze(-1)</code> añadimos el eje que falta y la salida es (4, 30, 8).</p>
+    </div>
+    <div class="tabla-scroll"><table class="tabla-datos tabla-errores"><thead><tr><th>Síntoma</th><th>Causa probable</th><th>Cómo comprobarlo</th><th>Arreglo</th></tr></thead><tbody>
+      <tr><td><code>input.size(-1) must be equal to input_size</code></td><td>Falta el eje de las características o sobra uno</td><td><code>print(x.shape)</code>: debe ser (lote, pasos, n_x)</td><td><code>x.unsqueeze(-1)</code> o corregir <code>input_size</code></td></tr>
+      <tr><td>La red aprende, pero las predicciones no tienen sentido</td><td>Se olvidó <code>batch_first=True</code> y PyTorch lee los ejes como (pasos, lote, características)</td><td>Mira si <code>salida.shape</code> tiene los ejes en el orden que esperas</td><td>Pasar <code>batch_first=True</code> al crear la capa</td></tr>
+      <tr><td>Error de prueba muy bajo, pero falla con datos nuevos de verdad</td><td>Se barajaron las ventanas antes de separar: hay trozos del «futuro» en el entrenamiento</td><td>Comprueba que todos los índices de prueba son posteriores a los de entrenamiento</td><td>Separar por tiempo: el pasado para aprender, el futuro para examinar</td></tr>
+      <tr><td>La capa lineal recibe una forma rara</td><td>Se usó toda la <code>salida</code> (todos los pasos) en lugar del último estado</td><td><code>print(estados.shape)</code> y <code>print(estados[:, -1].shape)</code></td><td>Para «una salida al final», usar <code>estados[:, -1]</code> o <code>h_n[-1]</code></td></tr>
+      <tr><td>Predecir muchos pasos se desvía cada vez más</td><td>Cada predicción errónea entra en la ventana siguiente</td><td>Mide el error por separado en los primeros y en los últimos pasos (bloque 8)</td><td>Predecir menos pasos hacia delante o entrenar la red para varios pasos a la vez</td></tr>
+    </tbody></table></div>
+  </section>
+
+  <section class="etapa" id="ejercicios" data-corto="Ejercicios"><h2>Ejercicios</h2>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 1</span><span class="nivel nivel-1">básico</span></div>
+      <p>Una celda de un número con $w = 1$, $u = 1$ y sesgo 0 lee la secuencia 0.5, 0.5 desde $h_0 = 0$. ¿Cuánto vale $h_2$? (Usa la calculadora para la tangente hiperbólica.)</p>
+      <details class="pista"><summary>Pista</summary><div><p>$h_1 = \tanh(0.5)$. Después, $h_2 = \tanh(0.5 + h_1)$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="0.7452" data-tol="0.002" data-etiqueta="$h_2 =$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$h_1 = \tanh(0.5) = 0.4621$; $h_2 = \tanh(0.9621) = 0.7452$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 2</span><span class="nivel nivel-1">básico</span></div>
+      <p>¿Cuántos parámetros tiene <code>nn.RNN(input_size=3, hidden_size=10)</code>?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Una matriz $10 \times 3$, otra $10 \times 10$ y dos vectores de sesgo de 10.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="150" data-tol="0" data-etiqueta="parámetros $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$30 + 100 + 10 + 10 = 150$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 3</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Una serie tiene 500 valores. La cortas en ventanas de 40 valores, cada una con el valor siguiente como objetivo. ¿Cuántos ejemplos obtienes?</p>
+      <details class="pista"><summary>Pista</summary><div><p>La última ventana tiene que dejar un valor detrás para el objetivo.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="460" data-tol="0" data-etiqueta="ejemplos $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$500 - 40 = 460$: la ventana puede empezar en las posiciones 0 a 459.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 4</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Predice la salida. ¿Qué forma tiene <code>h_n</code>?</p>
+<pre class="codigo" data-lenguaje="python"><code>capa = nn.RNN(input_size=2, hidden_size=16, batch_first=True)
+salida, h_n = capa(torch.randn(8, 50, 2))
+print(tuple(h_n.shape))</code></pre>
+      <details class="pista"><summary>Pista</summary><div><p>Según la documentación, <code>h_n</code> tiene forma (capas × direcciones, lote, n_h), y no cambia con <code>batch_first</code>.</p></div></details>
+      <div class="comprobar" data-tipo="texto" data-respuesta="(1, 8, 16)" data-aceptar="(1, 8, 16)|(1,8,16)|1, 8, 16|1 8 16|[1, 8, 16]" data-etiqueta="Salida:"></div>
+      <details class="solucion"><summary>Solución</summary><div><p><code>(1, 8, 16)</code>: una capa, 8 secuencias en el lote y 16 números de estado. <code>salida</code> sería (8, 50, 16).</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 5</span><span class="nivel nivel-3">avanzado</span></div>
+      <p>Completa la línea que falta del bucle de la celda en NumPy, con los nombres del bloque 3 (<code>W_x</code>, <code>W_h</code>, <code>b</code>, <code>x_t</code>, <code>h</code>).</p>
+<pre class="codigo" data-lenguaje="python"><code>for x_t in X:
+    h = ________
+    estados.append(h)</code></pre>
+      <details class="pista"><summary>Pista</summary><div><p>Es la fórmula de la ficha, con <code>@</code> para multiplicar matriz por vector.</p></div></details>
+      <div class="comprobar" data-tipo="texto" data-respuesta="np.tanh(W_x @ x_t + W_h @ h + b)" data-aceptar="np.tanh(W_x @ x_t + W_h @ h + b)|np.tanh(W_x@x_t+W_h@h+b)|np.tanh(W_h @ h + W_x @ x_t + b)|np.tanh(W_x @ x_t + W_h @ h + b )|np.tanh(b + W_x @ x_t + W_h @ h)" data-etiqueta="h ="></div>
+      <details class="solucion"><summary>Solución</summary><div><p><code>np.tanh(W_x @ x_t + W_h @ h + b)</code>. El orden de los sumandos da igual.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 6</span><span class="nivel nivel-3">avanzado</span></div>
+      <p>En el ejemplo 3 (con $w = 1$, $u = 0.8$), ¿cuánto vale el estado en el paso 3? Calcula $\tanh(0.8 \cdot 0.5436)$.</p>
+      <details class="pista"><summary>Pista</summary><div><p>$0.8 \cdot 0.5436 = 0.4349$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="0.4094" data-tol="0.002" data-etiqueta="$h_3 =$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$\tanh(0.4349) = 0.4094$, la misma cifra que aparece en el ejemplo.</p></div></details>
+    </div>
+  </section>
+
+  <section class="etapa" id="evaluacion" data-corto="Cuestionario"><h2>Cuestionario</h2>
+    <p>Con un 70 % la clase queda aprobada.</p>
+    <div class="quiz" data-quiz="ia-3.2.1"></div>
+  </section>
+
+  <section id="resumen"><h2>Resumen y siguiente paso</h2>
+    <ul>
+      <li>En una secuencia el orden importa; la red recurrente la lee paso a paso.</li>
+      <li>El estado oculto $h_t$ resume lo visto hasta el paso $t$ y pasa al paso siguiente.</li>
+      <li>La celda es siempre la misma: desenrollada, es una red profunda con pesos compartidos.</li>
+      <li>«Una salida al final» clasifica o predice tras leerlo todo; «una salida en cada paso» etiqueta cada posición.</li>
+      <li><code>nn.RNN</code> hace exactamente la cuenta de la ficha y devuelve los estados de todos los pasos y el último.</li>
+    </ul>
+    <div class="caja definicion"><div class="caja-titulo">Chuleta</div>
+      <p>$h_t = \tanh(W_x x_t + W_h h_{t-1} + b)$ · <code>nn.RNN(n_x, n_h, batch_first=True)</code> · entrada (lote, pasos, n_x) · <code>salida, h_n = capa(x)</code> · último estado: <code>salida[:, -1]</code></p></div>
+    <p><strong>Volvemos al problema inicial:</strong> la red recurrente leyó la onda en ventanas de 30 valores y, con datos del futuro que no había visto, bajó el error cuadrático medio a 0.0224 frente a 0.0399 de la regla «igual que el último». Para predecir muchos pasos encadenados, el error crece.</p>
+    <p><strong>Lo que viene:</strong> en el Lab 2 has visto que el eco de un dato se apaga pronto. En <a href="3-2-2.html">ia-3.2.2</a> verás por qué ocurre lo mismo con el gradiente al entrenar, y cómo eso impide a la red simple recordar cosas lejanas.</p>
+  </section>
+
+  <section id="fuentes"><h2>Fuentes</h2>
+    <ul class="referencias">
+      <li><a href="https://es.wikipedia.org/wiki/Red_neuronal_recurrente" target="_blank" rel="noopener">Wikipedia: Red neuronal recurrente</a> — definición, estado oculto, desenrollado con pesos compartidos y aplicaciones (series temporales, habla, traducción).</li>
+      <li><a href="https://en.wikipedia.org/wiki/Recurrent_neural_network" target="_blank" rel="noopener">Wikipedia (en inglés): Recurrent neural network</a> — la red de Elman (Jeffrey Elman, 1990), sus unidades de contexto y sus ecuaciones; la vista «desenrollada».</li>
+      <li><a href="https://docs.pytorch.org/docs/2.11/generated/torch.nn.RNN.html" target="_blank" rel="noopener">Documentación de PyTorch: torch.nn.RNN</a> — fórmula de la celda, tangente hiperbólica por defecto, <code>batch_first</code>, formas de entrada, salida, <code>h_n</code> y pesos.</li>
+      <li><a href="https://docs.pytorch.org/docs/2.11/generated/torch.nn.LSTM.html" target="_blank" rel="noopener">Documentación de PyTorch: torch.nn.LSTM</a> — el mismo convenio de formas (lote, pasos, características) con <code>batch_first=True</code>, que usaremos en <a href="3-2-3.html">ia-3.2.3</a>.</li>
+      <li><a href="https://en.wikipedia.org/wiki/Backpropagation_through_time" target="_blank" rel="noopener">Wikipedia (en inglés): Backpropagation through time</a> — que la red desenrollada tiene una copia por paso con parámetros compartidos y que se entrena sumando lo que aporta cada copia.</li>
+    </ul>
+  </section>
+</article>
+</main>
+<script>
+Curso.alCargar(function () {
+  'use strict';
+  function tanh(z) { return Math.tanh(z); }
+
+  (function () { // figura de la sección 2: la red desenrollada
+    const p = new Viz.Plot2D('#fig-desenrollada', { xmin: -0.4, xmax: 9.4, ymin: -0.3, ymax: 3.3, height: 240, axes: false, grid: false });
+    p.draw = function (q) {
+      [2, 5, 8].forEach(function (cx, k) {
+        const t = k + 1;
+        q.rect(cx - 0.8, 1.15, 1.6, 0.8, { color: 'azul', fill: 'azul', fillAlpha: 0.12, width: 1.5 });
+        q.text('celda', cx, 1.55, { size: 12, bold: true, align: 'center' });
+        q.arrow(cx, 0.35, cx, 1.1, { color: 'gris', width: 1.5 });
+        q.text('x' + t, cx, 0.15, { size: 12, align: 'center' });
+        q.arrow(cx, 2.0, cx, 2.75, { color: 'verde', width: 1.5 });
+        q.text('y' + t, cx, 3.0, { size: 12, align: 'center' });
+        q.arrow(cx - 2.2, 1.55, cx - 0.85, 1.55, { color: 'rojo', width: 2 });
+        q.text('h' + (t - 1), cx - 1.55, 1.8, { size: 11, align: 'center', color: 'rojo' });
+      });
+      q.arrow(8.85, 1.55, 9.3, 1.55, { color: 'rojo', width: 2 });
+      q.text('h3', 9.1, 1.8, { size: 11, align: 'center', color: 'rojo' });
+      q.text('mismos pesos', 5, 0.75, { size: 10, align: 'center', color: 'gris' });
+    };
+  })();
+
+  (function () { // Lab 1: la celda de un solo peso
+    const v = { w: 0.5, u: 0.8, x: [1, 0.5, -1] };
+    const p = new Viz.Plot2D('#lab-celda-lienzo', { xmin: 0.3, xmax: 3.7, ymin: -1.1, ymax: 1.1, height: 280, xlabel: 'paso', ylabel: 'valor', xticks: 1 });
+    const panel = Viz.panel('#lab-celda-panel');
+    const lec = panel.readouts([['h1', '$h_1$'], ['h2', '$h_2$'], ['h3', '$h_3$']]);
+    const sw = panel.slider({ label: '$w$ (peso del dato)', min: -2, max: 2, step: 0.1, value: v.w, onInput: function (a) { v.w = a; pintar(); } });
+    const su = panel.slider({ label: '$u$ (peso del estado)', min: -1.5, max: 1.5, step: 0.1, value: v.u, onInput: function (a) { v.u = a; pintar(); } });
+    const sx = [0, 1, 2].map(function (i) {
+      return panel.slider({ label: '$x_' + (i + 1) + '$', min: -2, max: 2, step: 0.1, value: v.x[i], onInput: function (a) { v.x[i] = a; pintar(); } });
+    });
+    panel.buttons([{ label: 'Invertir el orden', onClick: function () { v.x.reverse(); sx.forEach(function (s, i) { s.set(v.x[i], true); }); pintar(); } }]);
+    let H = [];
+    function pintar() {
+      H = []; let h = 0;
+      v.x.forEach(function (x) { h = tanh(v.w * x + v.u * h); H.push(h); });
+      lec.set('h1', Curso.fmt(H[0], 4)); lec.set('h2', Curso.fmt(H[1], 4)); lec.set('h3', Curso.fmt(H[2], 4));
+      p.redraw();
+    }
+    p.draw = function (q) {
+      q.bars([0.85, 1.85, 2.85], v.x.map(function (x) { return x / 2; }), 0.25, { color: 'gris' });
+      q.bars([1.15, 2.15, 3.15], H, 0.25, { color: 0 });
+      q.hline(0, { color: 'tenue', dash: false });
+    };
+    p.legend([{ label: 'dato $x_t$ (a media escala)', color: 'gris' }, { label: 'estado $h_t$', color: 0 }]);
+    pintar(); void sw; void su;
+  })();
+
+  (function () { // Lab 2: el eco de un solo dato
+    let u = 0.8;
+    const N = 30;
+    const p = new Viz.Plot2D('#lab-eco-lienzo', { xmin: 0, xmax: N + 1, ymin: -0.05, ymax: 1, height: 260, xlabel: 'paso', ylabel: 'estado h', xticks: 5 });
+    const panel = Viz.panel('#lab-eco-panel');
+    const lec = panel.readouts([['h10', '$h_{10}$'], ['h30', '$h_{30}$']]);
+    panel.slider({ label: '$u$', min: 0, max: 1.2, step: 0.01, value: u, onInput: function (a) { u = a; pintar(); } });
+    let H = [];
+    function pintar() {
+      H = []; let h = 0;
+      for (let t = 1; t <= N; t++) { h = tanh((t === 1 ? 1 : 0) + u * h); H.push(h); }
+      lec.set('h10', Curso.fmt(H[9], 4)); lec.set('h30', Curso.fmt(H[29], 4));
+      p.redraw();
+    }
+    p.draw = function (q) {
+      q.path(H.map(function (h, i) { return [i + 1, h]; }), { color: 0, width: 2 });
+      H.forEach(function (h, i) { q.point(i + 1, h, { r: 3, color: 0 }); });
+    };
+    pintar();
+  })();
+});
+</script>
+</body>
+</html>

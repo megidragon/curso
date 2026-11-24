@@ -1,0 +1,482 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ia-2.2.1 El grafo de cálculo y la regla de la cadena · Redes neuronales e IA</title>
+<link rel="stylesheet" href="../../assets/css/curso.css">
+<script src="../../assets/js/cursos/ia-data.js"></script>
+<script src="../../assets/js/core.js"></script>
+<script src="../../assets/js/num.js"></script>
+<script src="../../assets/js/viz.js"></script>
+<script src="../../assets/js/quiz.js"></script>
+<script src="../../assets/quiz/ia/2-2-1.js"></script>
+</head>
+<body data-id="ia-2.2.1" data-root="../..">
+<main class="contenido">
+<article class="ancho leccion">
+  <header class="leccion-cabecera">
+    <h1>El grafo de cálculo y la regla de la cadena</h1>
+    <p class="subtitulo">En una frase: cualquier cálculo, por largo que sea, se puede partir en operaciones pequeñas y derivar pieza a pieza, recorriendo esas piezas de la salida hacia las entradas.</p>
+    <div class="chips"><span class="chip">⏱ 2–3 h</span><span class="chip">Nivel: medio</span><span class="chip">Necesitas: <a href="../fase0/0-2-3.html">ia-0.2.3</a> (derivada y diferencias finitas), <a href="../fase0/0-2-4.html">ia-0.2.4</a> (derivada parcial y regla de la cadena), <a href="2-1-4.html">ia-2.1.4</a> (propagación hacia delante)</span></div>
+  </header>
+  <section class="objetivos"><h2>Al terminar sabrás</h2><ul>
+    <li>Descomponer una expresión como $(a\cdot b + c)^2$ en un grafo de operaciones simples.</li>
+    <li>Escribir la derivada local de una suma, un producto y una potencia.</li>
+    <li>Recorrer el grafo hacia atrás multiplicando derivadas locales para obtener la derivada de la salida respecto a cada entrada.</li>
+    <li>Explicar por qué, cuando un valor se usa en dos sitios, sus contribuciones se suman.</li>
+    <li>Comprobar en Python cualquier derivada moviendo un poco cada entrada.</li>
+  </ul></section>
+
+  <section class="etapa" id="para-que" data-corto="¿Para qué?"><h2>¿Para qué sirve?</h2>
+    <p>En <a href="2-1-4.html">ia-2.1.4</a> viste que una red neuronal es una cadena de multiplicaciones de matrices y activaciones. Una red pequeña para dígitos, como la que entrenarás en <a href="2-2-4.html">ia-2.2.4</a>, tiene más de cien mil pesos. Para entrenarla con descenso de gradiente (<a href="../fase1/1-1-2.html">ia-1.1.2</a>) necesitas saber, <strong>para cada uno de esos pesos</strong>, en qué dirección mover el peso para que la pérdida baje. Es decir, necesitas la derivada de la pérdida respecto a cada peso.</p>
+    <p>Escribir a mano una fórmula para cada derivada sería imposible. Calcularlas moviendo cada peso un poquito y mirando cuánto cambia la pérdida exigiría repetir el cálculo completo de la red cien mil veces por cada paso de entrenamiento. Hace falta un método mejor. Empezamos con un problema diminuto que contiene toda la idea:</p>
+    <p><strong>Tienes $f = (a\cdot b + c)^2$ con $a = 2$, $b = -3$ y $c = 10$. ¿Cuánto cambia $f$ si mueves un poco $a$? ¿Y si mueves $b$ o $c$?</strong> Al final de la clase lo resolverás sin escribir ninguna fórmula de derivada completa, solo con tres reglas muy cortas, y verás que el mismo método sirve para la red de cien mil pesos.</p>
+  </section>
+
+  <section class="etapa" id="idea" data-corto="La idea"><h2>La idea, sin fórmulas</h2>
+    <p>Piensa en una cadena de engranajes. El primero mueve al segundo y el segundo al tercero. Si el segundo gira 3 veces por cada vuelta del primero, y el tercero gira 2 veces por cada vuelta del segundo, entonces el tercero gira $3 \times 2 = 6$ veces por cada vuelta del primero. No necesitas desmontar la máquina entera: te basta con saber cuánto multiplica <em>cada pareja</em> de engranajes y multiplicar esos números.</p>
+    <p>Un cálculo funciona igual. La expresión $(a\cdot b + c)^2$ se hace en tres pasos: primero se multiplica $a$ por $b$, luego se suma $c$ y por último se eleva al cuadrado. Cada paso es un engranaje. Si sabes cuánto cambia la salida de cada paso cuando cambia su entrada, multiplicando esos números a lo largo del camino sabes cuánto cambia el resultado final cuando cambia $a$.</p>
+
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Grafo de cálculo</span></div>
+      <p><strong>Qué es:</strong> un dibujo de un cálculo en el que cada operación es un <em>nodo</em> (un círculo) y las flechas dicen qué valores entran en cada operación. <strong>Ejemplo:</strong> para $(a\cdot b + c)^2$, las entradas $a$ y $b$ entran en un nodo «×»; su resultado y $c$ entran en un nodo «+»; y ese resultado entra en un nodo «²». <strong>Por qué importa aquí:</strong> una red neuronal entera es un grafo de cálculo, solo que con muchos más nodos.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Derivada local</span></div>
+      <p><strong>Qué es:</strong> cuánto cambia la salida de <em>un solo nodo</em> cuando cambia una de sus entradas, sin mirar el resto del grafo. <strong>Ejemplo:</strong> en el nodo $d = p + c$, si $c$ sube 1, $d$ sube 1: la derivada local es 1. <strong>Por qué importa aquí:</strong> las derivadas locales son las «relaciones entre engranajes»; son fáciles porque cada nodo es una operación sencilla.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Pasada hacia atrás</span></div>
+      <p><strong>Qué es:</strong> recorrer el grafo desde la salida hasta las entradas, calculando en cada nodo la derivada de la salida final respecto a ese nodo. <strong>Ejemplo:</strong> primero $\partial f/\partial d$, después $\partial f/\partial c$ y $\partial f/\partial p$, y por último $\partial f/\partial a$ y $\partial f/\partial b$. <strong>Por qué importa aquí:</strong> una sola pasada hacia atrás da la derivada respecto a <em>todas</em> las entradas a la vez. Es el corazón de la retropropagación.</p></div>
+
+    <figure class="figura"><div id="fig-grafo"></div><figcaption>El grafo de $f = (a\cdot b + c)^2$. Encima de cada flecha, el valor que pasa hacia delante; debajo, en rojo, la derivada de $f$ respecto a ese valor, que se calcula de derecha a izquierda.</figcaption></figure>
+
+    <p><strong>Un ejemplo diminuto hecho a mano.</strong> Hacia delante, con $a = 2$, $b = -3$, $c = 10$: el nodo «×» da $p = 2 \cdot (-3) = -6$; el nodo «+» da $d = -6 + 10 = 4$; el nodo «²» da $f = 4^2 = 16$. Ahora hacia atrás. Si $d$ sube un poquito, $f = d^2$ sube unas $2d = 8$ veces ese poquito: $\partial f/\partial d = 8$. Como $d = p + c$, cualquier subida de $c$ pasa entera a $d$, así que $\partial f/\partial c = 8 \cdot 1 = 8$, y lo mismo para $p$: $\partial f/\partial p = 8$. Por último, $p = a\cdot b$: si $a$ sube un poquito, $p$ cambia $b = -3$ veces ese poquito, así que $\partial f/\partial a = 8 \cdot (-3) = -24$; y $\partial f/\partial b = 8 \cdot a = 8 \cdot 2 = 16$. Tres reglas cortas y ninguna fórmula larga.</p>
+  </section>
+
+  <section class="etapa" id="paso-a-paso" data-corto="Paso a paso"><h2>Paso a paso</h2>
+    <h3 id="s31">3.1 Partir una expresión en nodos</h3>
+    <p><strong>La pregunta:</strong> ¿cómo convierto una expresión en un grafo? Se sigue el orden en que la calcularías a mano, dando un nombre a cada resultado intermedio. Para $f = (a\cdot b + c)^2$:</p>
+    <p>$$p = a\cdot b, \qquad d = p + c, \qquad f = d^2.$$</p>
+    <p>Cada línea es un nodo con una sola operación. Las entradas $a$, $b$, $c$ son las <em>hojas</em> del grafo: no salen de ninguna operación. La salida $f$ es la <em>raíz</em>. El cálculo de izquierda a derecha, de las hojas a la raíz, se llama <strong>pasada hacia delante</strong>; es lo mismo que la propagación hacia delante de una red (<a href="2-1-4.html">ia-2.1.4</a>).</p>
+    <p><strong>Cálculo a mano.</strong> Con $a = 1$, $b = 4$, $c = -2$: $p = 4$, $d = 2$, $f = 4$.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿qué nodos tiene $g = a\cdot b + a$?</summary><div><p>Dos: un producto $p = a\cdot b$ y una suma $g = p + a$. La hoja $a$ tiene dos flechas de salida: entra en el producto y en la suma.</p></div></details>
+
+    <h3 id="s32">3.2 La derivada local de cada operación</h3>
+    <p><strong>La pregunta:</strong> ¿cuánto cambia la salida de un nodo cuando cambia una de sus entradas? Son las reglas de derivación de <a href="../fase0/0-2-3.html">ia-0.2.3</a>, aplicadas a operaciones de una o dos entradas. Basta con tres:</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Derivadas locales de la suma, el producto y la potencia</span></div>
+      <div class="ff-formula">$$d = p + c:\ \ \frac{\partial d}{\partial p} = 1,\ \frac{\partial d}{\partial c} = 1 \qquad p = a\cdot b:\ \ \frac{\partial p}{\partial a} = b,\ \frac{\partial p}{\partial b} = a \qquad f = d^{\,n}:\ \ \frac{\partial f}{\partial d} = n\,d^{\,n-1}$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>Las tres derivadas locales que más se usan: cuánto cambia la salida de un nodo por cada unidad que cambia una de sus entradas, con las demás quietas.</dd>
+        <dt>Cada símbolo</dt><dd>$p$, $c$, $a$, $b$, $d$ son las entradas o salidas del nodo (números reales). $n$ es un exponente fijo (por ejemplo 2). $\partial$ («de parcial») indica una derivada parcial, la de una variable dejando las demás fijas (<a href="../fase0/0-2-4.html">ia-0.2.4</a>).</dd>
+        <dt>Cómo trabaja</dt><dd>Suma: si $c$ sube 0.1, $d$ sube 0.1; la derivada local es 1 sea cual sea el valor. Producto: con $a = 2$ y $b = -3$, subir $a$ en 0.1 cambia $p$ en $-3 \cdot 0.1 = -0.3$; la derivada local respecto a $a$ es el <em>valor de la otra entrada</em>. Potencia: con $d = 4$ y $n = 2$, $\partial f/\partial d = 2 \cdot 4 = 8$. Caso extremo: si una entrada del producto vale 0, la derivada respecto a la otra es 0, y ese camino deja de transmitir cambios.</dd>
+        <dt>En Python</dt><dd><code>1.0</code> para la suma; <code>b</code> y <code>a</code> para el producto; <code>n * d ** (n - 1)</code> para la potencia</dd>
+        <dt>Para qué la usamos aquí</dt><dd>Son las piezas con las que recorremos el grafo hacia atrás.</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Regla_de_la_cadena" target="_blank" rel="noopener">Regla de la cadena en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <p><strong>Cálculo a mano.</strong> En $p = a\cdot b$ con $a = 1$, $b = 4$: $\partial p/\partial a = 4$ y $\partial p/\partial b = 1$. En $f = d^2$ con $d = 2$: $\partial f/\partial d = 4$.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: en $f = d^3$ con $d = 2$, ¿cuánto vale la derivada local?</summary><div><p>$3 \cdot 2^{2} = 12$.</p></div></details>
+
+    <h3 id="s33">3.3 Recorrer el grafo hacia atrás</h3>
+    <p><strong>La pregunta:</strong> ¿cómo combino las derivadas locales para obtener $\partial f/\partial a$? Con la regla de la cadena, que ya conoces de <a href="../fase0/0-2-4.html">ia-0.2.4</a>: si $f$ depende de $d$, $d$ de $p$ y $p$ de $a$, las derivadas se multiplican a lo largo del camino.</p>
+    <p>$$\frac{\partial f}{\partial a} = \frac{\partial f}{\partial d}\cdot\frac{\partial d}{\partial p}\cdot\frac{\partial p}{\partial a}.$$</p>
+    <p>Lo práctico es hacerlo en orden, de la salida hacia las entradas, guardando cada resultado. A la derivada de $f$ respecto a un nodo la llamaremos el <strong>gradiente</strong> de ese nodo (es una componente del gradiente de <a href="../fase0/0-2-4.html">ia-0.2.4</a>). La receta en cada nodo es siempre la misma:</p>
+    <div class="caja definicion"><div class="caja-titulo">Receta de un nodo en la pasada hacia atrás</div>
+      <p><strong>gradiente de una entrada = gradiente de la salida del nodo × derivada local respecto a esa entrada.</strong> Se empieza con el gradiente de la raíz, $\partial f/\partial f = 1$.</p></div>
+    <p><strong>Cálculo a mano</strong> con $a = 2$, $b = -3$, $c = 10$ (valores de la sección 2: $p = -6$, $d = 4$):</p>
+    <div class="tabla-scroll"><table class="tabla-datos"><thead><tr><th>Nodo</th><th>Gradiente que llega</th><th>Derivada local</th><th>Gradiente que sale</th></tr></thead><tbody>
+      <tr><td>$f = d^2$</td><td>$1$</td><td>$2d = 8$</td><td>$\partial f/\partial d = 8$</td></tr>
+      <tr><td>$d = p + c$</td><td>$8$</td><td>$1$ y $1$</td><td>$\partial f/\partial p = 8$, $\partial f/\partial c = 8$</td></tr>
+      <tr><td>$p = a\cdot b$</td><td>$8$</td><td>$b = -3$ y $a = 2$</td><td>$\partial f/\partial a = -24$, $\partial f/\partial b = 16$</td></tr>
+    </tbody></table></div>
+    <p>Fíjate en dos patrones, que se repiten en cualquier red: la suma <strong>reparte</strong> el gradiente que le llega, igual, a todas sus entradas; el producto lo <strong>cruza</strong>: cada entrada recibe el gradiente multiplicado por el valor de la otra.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: con $a = 1$, $b = 4$, $c = -2$, ¿cuánto vale $\partial f/\partial a$?</summary><div><p>$d = 2$, así que $\partial f/\partial d = 4$; la suma lo pasa igual: $\partial f/\partial p = 4$; el producto lo multiplica por $b$: $\partial f/\partial a = 4 \cdot 4 = 16$.</p></div></details>
+
+    <h3 id="s34">3.4 Cuando un valor se usa en dos sitios</h3>
+    <p><strong>La pregunta:</strong> ¿qué pasa si una entrada aparece dos veces? En $g = (a\cdot b + a)^2$, la $a$ entra en el producto <em>y</em> en la suma. Si $a$ sube un poquito, $g$ cambia por los dos caminos a la vez, así que los dos efectos se suman. Esta es la versión de la regla de la cadena para varias variables: la derivada total es la suma de las contribuciones de cada camino.</p>
+    <p><strong>Cálculo a mano</strong> con $a = 2$, $b = -3$: $p = -6$, $q = p + a = -4$, $g = 16$. Hacia atrás: $\partial g/\partial q = 2q = -8$. Por el camino del producto, $a$ recibe $-8 \cdot 1 \cdot b = -8 \cdot (-3) = 24$. Por el camino directo de la suma, recibe $-8 \cdot 1 = -8$. Total: $\partial g/\partial a = 24 + (-8) = 16$. Si olvidas sumar y te quedas con el último valor calculado, obtienes 24 o −8, ambos mal.</p>
+
+    <h3 id="s35">3.5 Todo junto: diferenciación automática</h3>
+    <p><strong>La pregunta:</strong> ¿cómo se llama este método y por qué es tan eficaz? Descomponer un programa en operaciones elementales, derivar cada una y combinar las derivadas con la regla de la cadena se llama <strong>diferenciación automática</strong>. Recorriendo el grafo desde la salida hacia las entradas (el <em>modo inverso</em>), una sola pasada da la derivada de una salida respecto a todas las entradas. Por eso es la herramienta perfecta para entrenar redes: una pérdida (un número) y muchísimos pesos.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Grafo de cálculo y diferenciación automática (modo inverso)</span></div>
+      <div class="ff-formula">$$\frac{\partial f}{\partial v} \;=\; \sum_{u \,\in\, \text{usos}(v)} \frac{\partial f}{\partial u}\cdot\frac{\partial u}{\partial v}, \qquad \frac{\partial f}{\partial f} = 1$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>La regla que aplica la pasada hacia atrás en cada nodo: el gradiente de un valor es la suma, sobre todos los nodos que lo usan, del gradiente de ese nodo por su derivada local.</dd>
+        <dt>Cada símbolo</dt><dd>$f$ es la salida final del grafo. $v$ es un nodo cualquiera (una entrada o un resultado intermedio). $\text{usos}(v)$ son los nodos que reciben $v$ como entrada. $u$ es uno de esos nodos. $\partial f/\partial u$ es el gradiente de $u$, ya calculado porque $u$ está más cerca de la salida. $\partial u/\partial v$ es la derivada local del nodo $u$ respecto a su entrada $v$. $\sum$ significa «suma de todos los términos».</dd>
+        <dt>Cómo trabaja</dt><dd>En $g = (a\cdot b + a)^2$ la $a$ tiene dos usos, el producto $p$ y la suma $q$: $\partial g/\partial a = \partial g/\partial p \cdot b + \partial g/\partial q \cdot 1 = (-8)(-3) + (-8)(1) = 16$. Si $v$ tiene un solo uso, la suma tiene un solo término y queda la regla de la cadena de siempre. La raíz empieza con gradiente 1.</dd>
+        <dt>En Python</dt><dd><code>grad_a = grad_p * b + grad_q * 1.0</code>; en un motor general, <code>v.grad += u.grad * derivada_local</code> (el <code>+=</code> hace la suma)</dd>
+        <dt>Para qué la usamos aquí</dt><dd>Es el algoritmo completo de esta clase; en <a href="2-2-2.html">ia-2.2.2</a> lo aplicamos a una red y en <a href="2-2-3.html">ia-2.2.3</a> lo programamos como un motor general.</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Diferenciación_automática" target="_blank" rel="noopener">Diferenciación automática en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <p>La diferenciación automática no es la derivación simbólica que harías con lápiz (escribir una fórmula completa para la derivada) ni la derivación numérica (mover un poco la entrada y dividir). Es exacta, como la simbólica, pero trabaja con números concretos en cada nodo, como la numérica. La numérica, eso sí, nos servirá de red de seguridad: en la sección 4 la usamos para comprobar resultados.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: en $h = a \cdot a$ con $a = 3$, ¿cuál es $\partial h/\partial a$ según la regla de los usos?</summary><div><p>El nodo producto usa $a$ dos veces. Cada uso aporta «el valor de la otra entrada», 3, por el gradiente de $h$, 1: $3 + 3 = 6$. Coincide con la derivada de $a^2$, que es $2a = 6$.</p></div></details>
+  </section>
+
+  <section class="etapa" id="python" data-corto="Python"><h2>Hazlo en Python</h2>
+    <p>El código completo de la clase está en <a href="../codigo/2-2-1.py" download>2-2-1.py</a>. Usamos solo Python y NumPy. Las bibliotecas que hacen esto solas llegan después: en <a href="2-2-3.html">ia-2.2.3</a> escribirás tu propio motor y lo compararás con PyTorch.</p>
+    <div class="bloque-py" data-bloque="1" data-titulo="Hacia delante, paso a paso">
+      <p>Calculamos $f$ guardando cada resultado intermedio en una variable, un nodo por línea. Deberíamos ver $p = -6$, $d = 4$ y $f = 16$.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>a, b, c = 2.0, -3.0, 10.0      # las tres entradas
+p = a * b                      # nodo producto
+d = p + c                      # nodo suma
+f = d ** 2                     # nodo potencia: la salida
+print('p =', p, '  d =', d, '  f =', f)</code></pre>
+<pre class="salida">p = -6.0   d = 4.0   f = 16.0</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> los tres valores coinciden con el cálculo a mano. Guardarlos es importante: la pasada hacia atrás los necesita (la derivada local del producto usa $a$ y $b$, la de la potencia usa $d$).</p>
+    </div>
+    <div class="bloque-py" data-bloque="2" data-titulo="Hacia atrás, nodo a nodo">
+      <p>Ahora recorremos los nodos en orden inverso, aplicando la receta: gradiente que llega por derivada local. Esperamos $-24$, $16$ y $8$.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>df_df = 1.0                    # la salida respecto de sí misma
+df_dd = df_df * (2 * d)        # potencia: derivada local 2·d
+df_dp = df_dd * 1.0            # suma: derivada local 1
+df_dc = df_dd * 1.0            # suma: derivada local 1
+df_da = df_dp * b              # producto: derivada local, la otra entrada
+df_db = df_dp * a              # producto: derivada local, la otra entrada
+print('df/dd =', df_dd, '  df/dp =', df_dp)
+print('df/da =', df_da, '  df/db =', df_db, '  df/dc =', df_dc)</code></pre>
+<pre class="salida">df/dd = 8.0   df/dp = 8.0
+df/da = -24.0   df/db = 16.0   df/dc = 8.0</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> $\partial f/\partial a = -24$, $\partial f/\partial b = 16$ y $\partial f/\partial c = 8$, igual que en la tabla de 3.3. Seis líneas de multiplicaciones han bastado: no hemos escrito ninguna derivada de la expresión completa.</p>
+    </div>
+    <div class="bloque-py" data-bloque="3" data-titulo="Comprobación moviendo un poco cada entrada">
+      <p>Las diferencias finitas de <a href="../fase0/0-2-3.html">ia-0.2.3</a>, en su versión centrada: movemos una entrada $h = 10^{-5}$ hacia arriba y hacia abajo y dividimos el cambio de $f$ entre $2h$. Es lento (dos cálculos completos por entrada), pero no puede equivocarse en la regla de la cadena.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def f_de(a, b, c):
+    return (a * b + c) ** 2
+
+h = 1e-5                       # el «poco» que movemos
+num_a = (f_de(a + h, b, c) - f_de(a - h, b, c)) / (2 * h)
+num_b = (f_de(a, b + h, c) - f_de(a, b - h, c)) / (2 * h)
+num_c = (f_de(a, b, c + h) - f_de(a, b, c - h)) / (2 * h)
+print(f'numérica:  {num_a:.6f}  {num_b:.6f}  {num_c:.6f}')
+print(f'grafo:     {df_da:.6f}  {df_db:.6f}  {df_dc:.6f}')</code></pre>
+<pre class="salida">numérica:  -24.000000  16.000000  8.000000
+grafo:     -24.000000  16.000000  8.000000</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> con seis decimales, las dos filas son idénticas. Las derivadas del grafo son correctas. Esta comprobación es la que usaremos en todo el módulo para atrapar errores.</p>
+    </div>
+    <div class="bloque-py" data-bloque="4" data-titulo="Un valor que se usa en dos sitios">
+      <p>La expresión $g = (a\cdot b + a)^2$ de 3.4. Sumamos las contribuciones de los dos caminos y lo comparamos con la derivada numérica. La última línea muestra qué saldría si nos quedáramos solo con el camino del producto.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code># g = (a·b + a)²: la entrada a entra en el producto y en la suma
+p = a * b                      # -6
+q = p + a                      # -4
+g = q ** 2                     # 16
+dg_dq = 2 * q                  # -8
+dg_dp = dg_dq * 1.0
+dg_da = dg_dp * b + dg_dq * 1.0   # camino por el producto + camino directo
+dg_db = dg_dp * a
+num = (((a + h) * b + (a + h)) ** 2 - ((a - h) * b + (a - h)) ** 2) / (2 * h)
+print('g =', g, '  dg/da (grafo) =', dg_da, '  dg/db =', dg_db)
+print(f'dg/da (numérica) = {num:.6f}')
+print('si olvidamos sumar:', dg_dp * b)</code></pre>
+<pre class="salida">g = 16.0   dg/da (grafo) = 16.0   dg/db = -16.0
+dg/da (numérica) = 16.000000
+si olvidamos sumar: 24.0</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> el grafo da $\partial g/\partial a = 16$ y la comprobación numérica también. Sin la suma saldría 24, un error que ningún mensaje de Python avisaría: por eso conviene comprobar siempre.</p>
+    </div>
+    <div class="bloque-py" data-bloque="5" data-titulo="Una neurona como grafo">
+      <p>Una neurona (<a href="2-1-1.html">ia-2.1.1</a>) también es un grafo: dos productos, sumas y una sigmoide (<a href="../fase1/1-2-1.html">ia-1.2.1</a>). La derivada local de la sigmoide es $y(1-y)$, que se dedujo en <a href="../fase1/1-2-2.html">ia-1.2.2</a>. Con $x_1 = 1$, $x_2 = -2$, $w_1 = 0.5$, $w_2 = 0.25$ y sesgo $s = 0.1$, la suma es $z = 0.5 - 0.5 + 0.1 = 0.1$.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import numpy as np
+
+x1, x2 = 1.0, -2.0             # entradas de la neurona
+w1, w2, s = 0.5, 0.25, 0.1     # pesos y sesgo
+z = w1 * x1 + w2 * x2 + s      # suma ponderada
+y = 1 / (1 + np.exp(-z))       # sigmoide
+dy_dz = y * (1 - y)            # derivada local de la sigmoide
+dy_dw1 = dy_dz * x1
+dy_dw2 = dy_dz * x2
+dy_ds = dy_dz * 1.0
+print(f'z = {z:.4f}   y = {y:.4f}   dy/dz = {dy_dz:.4f}')
+print(f'dy/dw1 = {dy_dw1:.4f}   dy/dw2 = {dy_dw2:.4f}   dy/ds = {dy_ds:.4f}')</code></pre>
+<pre class="salida">z = 0.1000   y = 0.5250   dy/dz = 0.2494
+dy/dw1 = 0.2494   dy/dw2 = -0.4988   dy/ds = 0.2494</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> $y \approx 0.525$ y la derivada local de la sigmoide es 0.2494. El gradiente de cada peso es ese número por la entrada que multiplica el peso: $0.2494 \cdot 1$ para $w_1$ y $0.2494 \cdot (-2) = -0.4988$ para $w_2$. Esta regla, «gradiente del nodo por entrada», es la que verás en toda la retropropagación.</p>
+    </div>
+    <div class="bloque-py" data-bloque="6" data-titulo="Comprobar todas las entradas a la vez con NumPy">
+      <p>Una función general que estima numéricamente la derivada respecto a cada componente de un array. La aplicamos a la neurona, metiendo las cinco cantidades $x_1, x_2, w_1, w_2, s$ en un solo vector, y la comparamos con la pasada hacia atrás.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def neurona(v):                # v = [x1, x2, w1, w2, s], forma: (5,)
+    return 1 / (1 + np.exp(-(v[2] * v[0] + v[3] * v[1] + v[4])))
+
+def gradiente_numerico(fun, v, h=1e-5):
+    g = np.zeros_like(v)       # forma: igual que v
+    for i in range(len(v)):
+        e = np.zeros_like(v)
+        e[i] = h               # mueve solo la entrada i
+        g[i] = (fun(v + e) - fun(v - e)) / (2 * h)
+    return g
+
+v = np.array([x1, x2, w1, w2, s])
+print(np.round(gradiente_numerico(neurona, v), 6))
+print(np.round([dy_dz * w1, dy_dz * w2, dy_dw1, dy_dw2, dy_ds], 6))</code></pre>
+<pre class="salida">[ 0.124688  0.062344  0.249376 -0.498752  0.249376]
+[ 0.124688  0.062344  0.249376 -0.498752  0.249376]</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> las dos filas coinciden en todas las posiciones. Las dos primeras son las derivadas respecto a las entradas $x_1$ y $x_2$ (que se obtienen cruzando el producto: gradiente por el peso); las tres últimas, respecto a los pesos y al sesgo. La función <code>gradiente_numerico</code> te servirá para cualquier cálculo.</p>
+    </div>
+    <div class="bloque-py" data-bloque="7" data-titulo="La pendiente, dibujada">
+      <p>Dibujamos $f$ como función de $a$ (con $b$ y $c$ fijos) y la recta que pasa por $a = 2$ con pendiente $-24$, la derivada que hemos calculado.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import matplotlib.pyplot as plt
+
+aa = np.linspace(-1, 5, 200)                    # valores de a, forma: (200,)
+plt.plot(aa, f_de(aa, b, c), label='f(a) con b = -3, c = 10')
+plt.plot(aa, 16 + df_da * (aa - 2), '--', label='recta con pendiente df/da = -24')
+plt.scatter([2], [16], color='red', zorder=3)
+plt.ylim(-20, 120)
+plt.xlabel('a')
+plt.ylabel('f')
+plt.legend()
+plt.show()</code></pre>
+<figure class="salida-fig"><img src="../img/2-2-1-b7-1.png" alt="Gráfica que produce el bloque 7: La pendiente, dibujada" width="704" height="528" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la recta discontinua toca la curva en $a = 2$ y tiene allí su misma inclinación: es la recta tangente de <a href="../fase0/0-2-3.html">ia-0.2.3</a>. La pendiente negativa dice que, si subes un poco $a$, $f$ baja; para reducir $f$ con descenso de gradiente habría que subir $a$.</p>
+    </div>
+    <div class="caja aplicacion"><div class="caja-titulo">Cambia esto y observa</div><ul>
+      <li>En el bloque 1 pon <code>c = 6.0</code>. Entonces $d = 0$ y todos los gradientes de los bloques 2 y 3 valen 0: en el fondo de la parábola, mover cualquier entrada un poco no cambia $f$.</li>
+      <li>En el bloque 3 pon <code>h = 1e-12</code>. La comprobación empeora en lugar de mejorar: la primera derivada sale $-24.002134$ en lugar de $-24.000000$, porque al restar dos números casi iguales se pierden cifras: un $h$ demasiado pequeño es tan malo como uno grande.</li>
+      <li>En el bloque 4 cambia la expresión por $g = (a\cdot b + a + a)^2$: ahora hay tres caminos y tres términos que sumar.</li>
+    </ul></div>
+  </section>
+
+  <section class="etapa" id="laboratorio" data-corto="Laboratorio"><h2>Laboratorio interactivo</h2>
+    <div class="lab" id="lab-grafo">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 1</span><span class="lab-titulo">El grafo de $(a\cdot b + c)^2$, hacia delante y hacia atrás</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-grafo-lienzo"></div><div class="lab-panel" id="lab-grafo-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> cada flecha muestra el valor que pasa hacia delante (arriba) y el gradiente que vuelve (abajo, en rojo). Las lecturas comparan el gradiente del grafo con la derivada numérica.</p><ul>
+        <li>Con los valores iniciales ($2$, $-3$, $10$) comprueba los números de la tabla de 3.3.</li>
+        <li>Pon $b = 0$: ¿por qué $\partial f/\partial a$ se hace 0 aunque $f$ no lo sea?</li>
+        <li>Busca valores con $a\cdot b + c = 0$: todos los gradientes se anulan a la vez.</li>
+        <li>Duplica $c$ y mira $\partial f/\partial c$: es siempre $2d$, el doble de lo que vale el nodo suma.</li>
+      </ul></div>
+    </div>
+    <div class="lab" id="lab-dos">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 2</span><span class="lab-titulo">Dos caminos: $g = (a\cdot b + a)^2$</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-dos-lienzo"></div><div class="lab-panel" id="lab-dos-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> la curva es $g$ en función de $a$ (con $b$ fijo); la recta usa como pendiente el gradiente calculado. Si la recta no es tangente a la curva, el gradiente está mal.</p><ul>
+        <li>Desmarca «sumar los dos caminos»: la recta deja de ser tangente. Es el error de olvidar la suma.</li>
+        <li>Con $b = -1$ el camino del producto y el directo se compensan: ¿qué vale $g$ y su gradiente?</li>
+        <li>Lee las dos contribuciones por separado y comprueba que su suma es la derivada numérica.</li>
+      </ul></div>
+    </div>
+  </section>
+
+  <section class="etapa" id="ejemplos" data-corto="Ejemplos"><h2>Ejemplos resueltos</h2>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 1 <span class="nombre">Directo: otros números</span></span></div>
+      <div class="enunciado"><p>Con $f = (a\cdot b + c)^2$, $a = 3$, $b = 1$, $c = -1$, calcula los tres gradientes.</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> Hacia delante y después hacia atrás, nodo a nodo.</p></div>
+        <div class="paso"><p>Hacia delante: $p = 3$, $d = 2$, $f = 4$.</p></div>
+        <div class="paso"><p>Hacia atrás: $\partial f/\partial d = 2 \cdot 2 = 4$; la suma lo reparte: $\partial f/\partial c = 4$ y $\partial f/\partial p = 4$; el producto lo cruza: $\partial f/\partial a = 4 \cdot b = 4$ y $\partial f/\partial b = 4 \cdot a = 12$. <span class="resultado">$(\partial_a f, \partial_b f, \partial_c f) = (4, 12, 4)$</span></p></div>
+        <div class="paso"><p><strong>Comentario.</strong> $b$ tiene el gradiente más grande porque multiplica al valor más grande, $a = 3$: en un producto, cada entrada «hereda» el tamaño de la otra.</p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 2 <span class="nombre">Aplicado: el error de una predicción</span></span></div>
+      <div class="enunciado"><p>Un modelo lineal predice $\hat y = w\cdot x + s$ y se le castiga con el error al cuadrado $L = (\hat y - y)^2$ (<a href="../fase1/1-1-1.html">ia-1.1.1</a>). Con $x = 2$, $w = 1.5$, $s = 0.5$ y valor verdadero $y = 5$, calcula $\partial L/\partial w$ y $\partial L/\partial s$ con el grafo.</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> Nodos: $p = w\cdot x$, $\hat y = p + s$, $e = \hat y - y$, $L = e^2$. Es el mismo grafo que $f$, con una resta de más (la resta es una suma con un número negativo: su derivada local respecto a $\hat y$ es 1).</p></div>
+        <div class="paso"><p>Hacia delante: $p = 3$, $\hat y = 3.5$, $e = -1.5$, $L = 2.25$.</p></div>
+        <div class="paso"><p>Hacia atrás: $\partial L/\partial e = 2e = -3$; $\partial L/\partial \hat y = -3$; la suma reparte: $\partial L/\partial s = -3$ y $\partial L/\partial p = -3$; el producto cruza: $\partial L/\partial w = -3 \cdot x = -6$. <span class="resultado">$\partial L/\partial w = -6$, $\partial L/\partial s = -3$</span></p></div>
+        <div class="paso"><p><strong>Comentario.</strong> Es la fórmula del gradiente del error cuadrático de <a href="../fase1/1-1-2.html">ia-1.1.2</a>, $2(\hat y - y)\,x$, pero obtenida sin conocerla: el grafo la reconstruye solo. Los dos gradientes son negativos, así que el descenso de gradiente subirá $w$ y $s$, y la predicción 3.5 se acercará a 5.</p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 3 <span class="nombre">Al límite: un valor que se usa muchas veces</span></span></div>
+      <div class="enunciado"><p>Considera $h = x \cdot x \cdot x$, calculado como $m = x\cdot x$ y $h = m \cdot x$. Con $x = 2$, ¿qué gradiente da el grafo? ¿Y si te olvidas de sumar los usos?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> $x$ aparece tres veces: dos en $m$ y una en $h$. Hay que sumar tres contribuciones.</p></div>
+        <div class="paso"><p>Hacia delante: $m = 4$, $h = 8$. Hacia atrás: $\partial h/\partial m = x = 2$. Uso directo de $x$ en $h$: aporta $m = 4$. Los dos usos en $m$: cada uno aporta $\partial h/\partial m \cdot x = 2 \cdot 2 = 4$. Total: $4 + 4 + 4 = 12$. <span class="resultado">$\partial h/\partial x = 12 = 3x^2$</span></p></div>
+        <div class="paso"><p><strong>Comentario.</strong> Coincide con la regla de la potencia, $3x^2 = 12$. Si guardas solo la última contribución, saldría 4, un tercio del valor correcto. En una red, la entrada de una capa la usan <em>todas</em> las neuronas de la capa siguiente, así que la suma de usos no es un caso raro: es lo normal.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="etapa" id="errores" data-corto="Errores"><h2>Errores frecuentes y cómo depurarlos</h2>
+    <p>Los errores de derivadas casi nunca producen un mensaje de Python: el programa corre y da un número equivocado. Por eso la herramienta principal es la comprobación numérica del bloque 3.</p>
+    <div class="tabla-scroll"><table class="tabla-datos tabla-errores"><thead><tr><th>Síntoma</th><th>Causa probable</th><th>Cómo comprobarlo</th><th>Arreglo</th></tr></thead><tbody>
+      <tr><td>El gradiente de una entrada que se usa dos veces sale mal; el resto, bien</td><td>Se asignó (<code>=</code>) en lugar de sumar (<code>+=</code>) las contribuciones</td><td>Compara con <code>gradiente_numerico</code> del bloque 6</td><td>Suma un término por cada uso de la variable</td></tr>
+      <tr><td>Los gradientes de un producto salen intercambiados</td><td>Se usó el valor de la propia entrada en vez el de la otra</td><td>Prueba con $a \ne b$, por ejemplo $a = 2$, $b = -3$: deben salir $-24$ y $16$, no al revés</td><td>$\partial(ab)/\partial a = b$ y $\partial(ab)/\partial b = a$</td></tr>
+      <tr><td>Todos los gradientes salen multiplicados por un mismo factor</td><td>No se empezó con $\partial f/\partial f = 1$, o se olvidó un factor como el 2 de $d^2$</td><td>Divide el gradiente del grafo entre el numérico: si el cociente es constante, falta un factor</td><td>Revisa el primer nodo de la pasada hacia atrás</td></tr>
+      <tr><td>La derivada numérica no coincide con nada, ni siquiera en casos sencillos</td><td>$h$ demasiado grande (la curva no parece recta) o demasiado pequeño (errores de redondeo)</td><td>Prueba con $h = 10^{-4}$, $10^{-5}$ y $10^{-6}$: un valor correcto apenas cambia</td><td>Usa la diferencia centrada con $h \approx 10^{-5}$ y números <code>float64</code></td></tr>
+      <tr><td>Un gradiente vale 0 y no se entiende por qué</td><td>Un factor del camino vale 0 (una entrada de un producto, o $d = 0$ en $d^2$)</td><td>Imprime los valores de la pasada hacia delante</td><td>No es un fallo: ese camino no transmite cambios en ese punto</td></tr>
+    </tbody></table></div>
+  </section>
+
+  <section class="etapa" id="ejercicios" data-corto="Ejercicios"><h2>Ejercicios</h2>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 1</span><span class="nivel nivel-1">básico</span></div>
+      <p>Con $f = (a\cdot b + c)^2$, $a = 1$, $b = 4$ y $c = -2$, calcula $\partial f/\partial b$.</p>
+      <details class="pista"><summary>Pista 1</summary><div><p>Hacia delante: $d = 2$. Hacia atrás, $\partial f/\partial d = 2d$.</p></div></details>
+      <details class="pista"><summary>Pista 2</summary><div><p>El producto cruza: $\partial f/\partial b = \partial f/\partial p \cdot a$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="4" data-tol="0.001" data-etiqueta="$\partial f/\partial b=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$\partial f/\partial d = 4$, $\partial f/\partial p = 4$, $\partial f/\partial b = 4 \cdot a = 4$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 2</span><span class="nivel nivel-1">básico</span></div>
+      <p>Una neurona con sigmoide tiene suma $z = 0$ (entonces $y = 0.5$). La entrada del primer peso vale $x_1 = 2$. ¿Cuánto vale $\partial y/\partial w_1$?</p>
+      <details class="pista"><summary>Pista</summary><div><p>La derivada local de la sigmoide es $y(1-y)$; después, «gradiente del nodo por la entrada».</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="0.5" data-tol="0.001" data-etiqueta="$\partial y/\partial w_1=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$y(1-y) = 0.25$ y $0.25 \cdot 2 = 0.5$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 3</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Con $g = (a\cdot b + a)^2$, $a = 1$ y $b = 2$, calcula $\partial g/\partial a$ sumando los dos caminos.</p>
+      <details class="pista"><summary>Pista 1</summary><div><p>$q = a\cdot b + a = 3$ y $\partial g/\partial q = 6$.</p></div></details>
+      <details class="pista"><summary>Pista 2</summary><div><p>Camino del producto: $6 \cdot b$. Camino directo: $6 \cdot 1$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="18" data-tol="0.001" data-etiqueta="$\partial g/\partial a=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$6 \cdot 2 + 6 \cdot 1 = 18$. Comprobación con la fórmula: $g = a^2(b+1)^2$, así que $\partial g/\partial a = 2a(b+1)^2 = 2 \cdot 9 = 18$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 4</span><span class="nivel nivel-2">intermedio</span></div>
+      <p><strong>Predice la salida.</strong> Si en el bloque 1 cambias <code>c = 10.0</code> por <code>c = 11.0</code> y vuelves a ejecutar los bloques 1 y 2, ¿qué número imprimirá el bloque 2 para <code>df/dd</code>?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Calcula el nuevo $d$ y aplica la derivada local de la potencia.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="10" data-tol="0.001" data-etiqueta="df/dd $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$d = -6 + 11 = 5$, y <code>df_dd = 1.0 * (2 * d)</code> da <code>10.0</code>.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 5</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Aproxima $\partial f/\partial a$ en $a = 2$ ($b = -3$, $c = 10$) con una diferencia hacia delante <em>grande</em>, $h = 0.1$: $\bigl(f(2.1) - f(2)\bigr)/0.1$. ¿Qué número sale? Compáralo con el exacto, $-24$.</p>
+      <details class="pista"><summary>Pista</summary><div><p>$f(2.1) = (2.1 \cdot (-3) + 10)^2 = 3.7^2$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="-23.1" data-tol="0.001" data-etiqueta="aproximación $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$f(2.1) = 13.69$ y $(13.69 - 16)/0.1 = -23.1$. Con un paso tan grande la curva ya no parece una recta y la estimación se desvía 0.9. La diferencia centrada con $h = 10^{-5}$ del bloque 3 da $-24.000000$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 6</span><span class="nivel nivel-3">avanzado</span></div>
+      <p>Para $k = (a + b)\cdot(a - b)$ con $a = 3$ y $b = 1$, dibuja el grafo (dos nodos intermedios, $s = a + b$ y $r = a - b$) y calcula $\partial k/\partial a$.</p>
+      <details class="pista"><summary>Pista 1</summary><div><p>$s = 4$, $r = 2$. El producto cruza: $\partial k/\partial s = r$ y $\partial k/\partial r = s$.</p></div></details>
+      <details class="pista"><summary>Pista 2</summary><div><p>$a$ se usa en $s$ y en $r$, con derivada local 1 en ambos.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="6" data-tol="0.001" data-etiqueta="$\partial k/\partial a=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$\partial k/\partial a = r \cdot 1 + s \cdot 1 = 2 + 4 = 6$. Comprobación: $k = a^2 - b^2$, cuya derivada respecto a $a$ es $2a = 6$.</p></div></details>
+    </div>
+  </section>
+
+  <section class="etapa" id="evaluacion" data-corto="Cuestionario"><h2>Cuestionario</h2>
+    <p>Con un 70 % la clase queda aprobada.</p>
+    <div class="quiz" data-quiz="ia-2.2.1"></div>
+  </section>
+
+  <section id="resumen"><h2>Resumen y siguiente paso</h2>
+    <ul>
+      <li>Un cálculo se parte en un grafo de operaciones simples; la pasada hacia delante calcula y guarda cada valor.</li>
+      <li>Cada operación tiene una derivada local sencilla: la suma da 1, el producto da la otra entrada, la potencia da $n\,d^{n-1}$.</li>
+      <li>La pasada hacia atrás multiplica, nodo a nodo, el gradiente que llega por la derivada local, empezando con 1 en la salida.</li>
+      <li>Si un valor se usa en varios sitios, sus contribuciones se suman.</li>
+      <li>La derivada numérica centrada comprueba cualquier resultado; es lenta, pero fiable.</li>
+    </ul>
+    <div class="caja definicion"><div class="caja-titulo">Chuleta</div>
+      <p>gradiente de una entrada $=$ gradiente de la salida del nodo $\times$ derivada local · $\dfrac{\partial f}{\partial v} = \sum_{u\in\text{usos}(v)} \dfrac{\partial f}{\partial u}\dfrac{\partial u}{\partial v}$ · numérica: $\dfrac{f(x+h)-f(x-h)}{2h}$, $h\approx 10^{-5}$</p>
+      <p><code>df_dd = 2 * d</code> · <code>df_da = df_dp * b</code> · <code>grad_a = camino1 + camino2</code> · <code>(f(x + h) - f(x - h)) / (2 * h)</code></p></div>
+    <p><strong>Volvemos al problema inicial:</strong> con $a = 2$, $b = -3$, $c = 10$, la salida $f = 16$ cambia unas $-24$ veces lo que muevas $a$, $16$ veces lo que muevas $b$ y $8$ veces lo que muevas $c$. Lo hemos obtenido con una pasada hacia atrás de tres nodos, y Python lo ha confirmado moviendo cada entrada. Una red con cien mil pesos es el mismo grafo con más nodos: una sola pasada hacia atrás da los cien mil gradientes.</p>
+    <p><strong>Lo que viene:</strong> en <a href="2-2-2.html">ia-2.2.2</a> aplicamos esta receta a una red neuronal de verdad, pequeña (2-2-1), con todos los números a la vista: eso es la retropropagación.</p>
+  </section>
+
+  <section id="fuentes"><h2>Fuentes</h2>
+    <ul class="referencias">
+      <li><a href="https://es.wikipedia.org/wiki/Regla_de_la_cadena" target="_blank" rel="noopener">Wikipedia: Regla de la cadena</a> — la regla $\frac{dz}{dx} = \frac{dz}{dy}\frac{dy}{dx}$ y su versión para varias variables, en la que la derivada es una suma de contribuciones a través de cada variable intermedia.</li>
+      <li><a href="https://es.wikipedia.org/wiki/Diferenciación_automática" target="_blank" rel="noopener">Wikipedia: Diferenciación automática</a> — descomponer un programa en operaciones elementales y combinar sus derivadas con la regla de la cadena; evita el coste de la derivación simbólica y los errores de redondeo de la numérica.</li>
+      <li><a href="https://en.wikipedia.org/wiki/Automatic_differentiation" target="_blank" rel="noopener">Wikipedia (en inglés): Automatic differentiation</a> — modos hacia delante e inverso; el modo inverso da en una pasada las derivadas de una salida respecto a todas las entradas; la retropropagación es un caso particular del modo inverso.</li>
+      <li><a href="https://cs231n.github.io/optimization-2/" target="_blank" rel="noopener">CS231n (Universidad de Stanford): Backpropagation, Intuitions</a> — grafos de cálculo, derivadas locales, la suma que reparte el gradiente y el producto que lo cruza, y la suma de gradientes cuando una variable se usa en varios sitios.</li>
+      <li><a href="https://cs231n.github.io/neural-networks-3/" target="_blank" rel="noopener">CS231n: Neural Networks Part 3 (Gradient checks)</a> — la diferencia centrada es más precisa que la de un solo lado; valores de $h$ en torno a $10^{-5}$ y problemas de un $h$ demasiado pequeño.</li>
+    </ul>
+  </section>
+</article>
+</main>
+<script>
+Curso.alCargar(function () {
+  'use strict';
+  // Dibuja el grafo de (a·b + c)² sobre un Plot2D (coordenadas 0..10 × 0..6).
+  function dibujarGrafo(q, v) {
+    const nodos = { a: [1, 4.6], b: [1, 2.6], c: [1, 0.8], mul: [4, 3.6], sum: [6.4, 2.3], pot: [8.6, 2.3] };
+    function flecha(de, a, arriba, abajo) {
+      const p = nodos[de], r = nodos[a];
+      q.arrow(p[0] + 0.45, p[1], r[0] - 0.45, r[1], { color: 'eje', width: 1.5 });
+      const mx = (p[0] + r[0]) / 2, my = (p[1] + r[1]) / 2;
+      q.text(arriba, mx, my, { dy: -10, size: 12, color: 'texto' });
+      q.text(abajo, mx, my, { dy: 12, size: 12, color: 'rojo', bold: true });
+    }
+    flecha('a', 'mul', 'a = ' + Curso.fmt(v.a, 3), Curso.fmt(v.ga, 4));
+    flecha('b', 'mul', 'b = ' + Curso.fmt(v.b, 3), Curso.fmt(v.gb, 4));
+    flecha('mul', 'sum', 'p = ' + Curso.fmt(v.p, 4), Curso.fmt(v.gp, 4));
+    flecha('c', 'sum', 'c = ' + Curso.fmt(v.c, 3), Curso.fmt(v.gc, 4));
+    flecha('sum', 'pot', 'd = ' + Curso.fmt(v.d, 4), Curso.fmt(v.gd, 4));
+    q.arrow(9.05, 2.3, 9.9, 2.3, { color: 'eje', width: 1.5 });
+    q.text('f = ' + Curso.fmt(v.f, 4), 9.45, 2.3, { dy: -10, size: 12, color: 'texto' });
+    q.text('1', 9.45, 2.3, { dy: 12, size: 12, color: 'rojo', bold: true });
+    [['a', 'a'], ['b', 'b'], ['c', 'c'], ['mul', '×'], ['sum', '+'], ['pot', '²']].forEach(function (n) {
+      const p = nodos[n[0]];
+      q.circle(p[0], p[1], 0.42, { color: n[0].length === 1 ? 'gris' : 'azul', fill: n[0].length === 1 ? 'gris' : 'azul', fillAlpha: 0.15, width: 2 });
+      q.text(n[1], p[0], p[1], { size: 16, bold: true, color: 'texto' });
+    });
+  }
+  function calcular(a, b, c) {
+    const p = a * b, d = p + c, f = d * d, gd = 2 * d;
+    return { a: a, b: b, c: c, p: p, d: d, f: f, gd: gd, gp: gd, gc: gd, ga: gd * b, gb: gd * a };
+  }
+  function F(a, b, c) { return Math.pow(a * b + c, 2); }
+
+  (function () { // figura de la sección 2
+    const p = new Viz.Plot2D('#fig-grafo', { xmin: 0, xmax: 10.2, ymin: 0, ymax: 5.4, height: 260, axes: false, grid: false, equal: true });
+    p.draw = function (q) { dibujarGrafo(q, calcular(2, -3, 10)); };
+  })();
+
+  (function () { // Lab 1
+    let a = 2, b = -3, c = 10;
+    const p = new Viz.Plot2D('#lab-grafo-lienzo', { xmin: 0, xmax: 10.2, ymin: 0, ymax: 5.4, height: 300, axes: false, grid: false, equal: true });
+    const panel = Viz.panel('#lab-grafo-panel');
+    panel.slider({ label: '$a$', min: -4, max: 4, step: 0.5, value: a, onInput: function (x) { a = x; pintar(); } });
+    panel.slider({ label: '$b$', min: -4, max: 4, step: 0.5, value: b, onInput: function (x) { b = x; pintar(); } });
+    panel.slider({ label: '$c$', min: -12, max: 12, step: 0.5, value: c, onInput: function (x) { c = x; pintar(); } });
+    const lec = panel.readouts([['f', '$f$'], ['ga', '$\\partial f/\\partial a$ (grafo · numérica)'], ['gb', '$\\partial f/\\partial b$ (grafo · numérica)'], ['gc', '$\\partial f/\\partial c$ (grafo · numérica)']]);
+    function pintar() {
+      const v = calcular(a, b, c), h = 1e-5;
+      lec.set('f', Curso.fmt(v.f, 5));
+      lec.set('ga', Curso.fmt(v.ga, 5) + ' · ' + Curso.fmt((F(a + h, b, c) - F(a - h, b, c)) / (2 * h), 5));
+      lec.set('gb', Curso.fmt(v.gb, 5) + ' · ' + Curso.fmt((F(a, b + h, c) - F(a, b - h, c)) / (2 * h), 5));
+      lec.set('gc', Curso.fmt(v.gc, 5) + ' · ' + Curso.fmt((F(a, b, c + h) - F(a, b, c - h)) / (2 * h), 5));
+      p.draw = function (q) { dibujarGrafo(q, v); };
+    }
+    pintar();
+  })();
+
+  (function () { // Lab 2
+    let a = 2, b = -3, sumar = true;
+    function G(a, b) { return Math.pow(a * b + a, 2); }
+    const p = new Viz.Plot2D('#lab-dos-lienzo', { xmin: -3, xmax: 3, ymin: -5, ymax: 40, height: 300, xlabel: 'a', ylabel: 'g' });
+    const panel = Viz.panel('#lab-dos-panel');
+    panel.slider({ label: '$a$', min: -2.5, max: 2.5, step: 0.1, value: a, onInput: function (x) { a = x; pintar(); } });
+    panel.slider({ label: '$b$', min: -3, max: 2, step: 0.1, value: b, onInput: function (x) { b = x; pintar(); } });
+    panel.checkbox({ label: 'sumar los dos caminos', value: true, onChange: function (x) { sumar = x; pintar(); } });
+    const lec = panel.readouts([['g', '$g$'], ['c1', 'camino del producto'], ['c2', 'camino directo'], ['gr', 'gradiente usado'], ['nu', 'derivada numérica']]);
+    let pend = 0;
+    function pintar() {
+      const q = a * b + a, gq = 2 * q, c1 = gq * b, c2 = gq;
+      pend = sumar ? c1 + c2 : c1;
+      const h = 1e-5;
+      lec.set('g', Curso.fmt(G(a, b), 4));
+      lec.set('c1', Curso.fmt(c1, 4));
+      lec.set('c2', Curso.fmt(c2, 4));
+      lec.set('gr', Curso.fmt(pend, 4));
+      lec.set('nu', Curso.fmt((G(a + h, b) - G(a - h, b)) / (2 * h), 4));
+      p.redraw();
+    }
+    p.draw = function (q) {
+      q.fn(function (x) { return G(x, b); }, { color: 'azul', width: 2.5 });
+      q.fn(function (x) { return G(a, b) + pend * (x - a); }, { color: sumar ? 'verde' : 'rojo', width: 2, dash: [6, 4] });
+      q.point(a, G(a, b), { r: 5, color: 'rojo' });
+    };
+    pintar();
+  })();
+});
+</script>
+</body>
+</html>

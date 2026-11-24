@@ -1,0 +1,577 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ia-3.3.2 Quitar ruido, detectar anomalías y pasear por el espacio latente · Redes neuronales e IA</title>
+<link rel="stylesheet" href="../../assets/css/curso.css">
+<script src="../../assets/js/cursos/ia-data.js"></script>
+<script src="../../assets/js/core.js"></script>
+<script src="../../assets/js/num.js"></script>
+<script src="../../assets/js/viz.js"></script>
+<script src="../../assets/js/quiz.js"></script>
+<script src="../../assets/quiz/ia/3-3-2.js"></script>
+</head>
+<body data-id="ia-3.3.2" data-root="../..">
+<main class="contenido">
+<article class="ancho leccion">
+  <header class="leccion-cabecera">
+    <h1>Quitar ruido, detectar anomalías y pasear por el espacio latente</h1>
+    <p class="subtitulo">En una frase: tres usos prácticos de un autocodificador, y el defecto que lo empuja hacia el autocodificador variacional.</p>
+    <div class="chips"><span class="chip">⏱ 3 h</span><span class="chip">Nivel: intermedio</span><span class="chip">Necesitas: <a href="3-3-1.html">ia-3.3.1</a> (autocodificadores)</span></div>
+  </header>
+  <section class="objetivos"><h2>Al terminar sabrás</h2><ul>
+    <li>Entrenar un autocodificador que limpia imágenes, dándole entradas con ruido y comparando con las limpias.</li>
+    <li>Detectar datos raros por su error de reconstrucción y elegir un umbral con un percentil.</li>
+    <li>Leer un histograma de errores y contar falsas alarmas y anomalías detectadas.</li>
+    <li>Interpolar entre dos códigos del espacio latente y comparar con mezclar píxeles.</li>
+    <li>Explicar por qué el espacio latente de un autocodificador normal tiene huecos.</li>
+  </ul></section>
+
+  <section class="etapa" id="para-que" data-corto="¿Para qué?"><h2>¿Para qué sirve?</h2>
+    <p>Trabajas en una fábrica que escanea formularios rellenados a mano. Tienes tres problemas. Algunos escaneos salen con <strong>ruido</strong> (manchas, grano) y quieres limpiarlos antes de leerlos. En una casilla solo debería haber un 1, y quieres que un programa <strong>avise cuando aparezca algo distinto</strong>, aunque nunca le hayas enseñado ejemplos de errores. Y el equipo de diseño te pide <strong>transformar poco a poco un dígito en otro</strong> para una animación.</p>
+    <p>Los tres problemas se resuelven con el autocodificador de <a href="3-3-1.html">ia-3.3.1</a> y una idea distinta cada vez. <strong>El problema de esta clase:</strong> limpiar dígitos con ruido, detectar como anomalías todos los dígitos que no sean 1 entrenando solo con unos, y transformar un 3 en un 8. Al final verás un defecto de estos autocodificadores que motiva la clase siguiente.</p>
+    <p>Usamos el mismo subconjunto de MNIST que en <a href="3-3-1.html">ia-3.3.1</a>: 10 000 imágenes de entrenamiento y 2 000 de prueba, de 28×28 píxeles en escala de grises.</p>
+  </section>
+
+  <section class="etapa" id="idea" data-corto="La idea"><h2>La idea, sin fórmulas</h2>
+    <p>Piensa en un restaurador de cuadros que ha visto miles de retratos. Le traes uno con manchas de humedad. Como sabe cómo suelen ser las caras, «ve» a través de las manchas y repinta lo que falta. Si le traes, en cambio, un dibujo de un coche, lo restaurará mal: intentará convertirlo en algo que se parezca a una cara. Y si le pides un cuadro «a medio camino» entre dos retratos, pintará una cara intermedia razonable… siempre que no le pidas algo muy alejado de todo lo que ha visto.</p>
+    <p>Esas tres situaciones son los tres usos de esta clase:</p>
+    <ul>
+      <li><strong>Quitar ruido.</strong> Entrenamos el autocodificador dándole imágenes ensuciadas y pidiéndole que devuelva las limpias. Como el cuello solo deja pasar lo esencial, el ruido, que no sigue ningún patrón, se queda por el camino.</li>
+      <li><strong>Detectar anomalías.</strong> Un autocodificador entrenado solo con unos reconstruye bien los unos y mal todo lo demás. Un error de reconstrucción alto es una señal de «esto no se parece a lo que conozco».</li>
+      <li><strong>Pasear por el espacio latente.</strong> Si codificamos un 3 y un 8, podemos tomar códigos intermedios y decodificarlos: veremos dígitos que cambian poco a poco de uno a otro.</li>
+    </ul>
+    <figure class="figura"><div id="fig-usos"></div><figcaption>Los tres usos con el mismo reloj de arena. Arriba, el limpiador: entra la imagen con ruido y se compara la salida con la limpia. En medio, el detector: se mide el error entre entrada y salida. Abajo, el paseo: se mezclan dos códigos y se decodifica la mezcla.</figcaption></figure>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Ruido</span></div>
+      <p><strong>Qué es:</strong> cambios al azar que se suman a un dato y no tienen nada que ver con lo que representa. <strong>Ejemplo:</strong> a cada píxel le sumamos un número sacado de una distribución normal (con ficha en <a href="../fase0/0-2-5.html">ia-0.2.5</a>) de media 0 y desviación típica 0.5; un píxel blanco (0) puede pasar a 0.3, y uno negro (1) a 0.8. <strong>Por qué importa aquí:</strong> el limpiador aprende a quitarlo.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Anomalía</span></div>
+      <p><strong>Qué es:</strong> un dato que se aparta mucho de la mayoría. Wikipedia lo resume como patrones que no se ajustan a una noción bien definida de comportamiento normal. <strong>Ejemplo:</strong> un 7 en una pila de unos; un pago de madrugada desde otro país en una tarjeta que solo compra en su barrio. <strong>Por qué importa aquí:</strong> se usa para detectar fraudes, fallos o intrusiones, casos en los que casi nunca hay ejemplos etiquetados de lo raro.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Umbral</span></div>
+      <p><strong>Qué es:</strong> un valor de corte: por encima, se da la alarma; por debajo, no. <strong>Ejemplo:</strong> «si el error de reconstrucción pasa de 0.03, es una anomalía». <strong>Por qué importa aquí:</strong> elegirlo es un compromiso entre dar falsas alarmas y dejar pasar anomalías.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Interpolar</span></div>
+      <p><strong>Qué es:</strong> calcular valores intermedios entre dos conocidos. <strong>Ejemplo:</strong> a mitad de camino entre 2 y 6 está 4. <strong>Por qué importa aquí:</strong> interpolaremos entre el código de un 3 y el de un 8.</p></div>
+    <p><strong>Un ejemplo diminuto a mano.</strong> Imagina un autocodificador que solo ha visto «imágenes» de 2 píxeles en las que los dos son iguales: (0.2, 0.2), (0.7, 0.7)… Ha aprendido a guardar un número (la media de los dos) y a devolverlo repetido. Llega (0.6, 0.4), una imagen con ruido: la media es 0.5 y la salida (0.5, 0.5), que está limpia. Llega (0.9, 0.1), algo que nunca ha visto: la salida es otra vez (0.5, 0.5), y el error, $((0.9-0.5)^2 + (0.1-0.5)^2)/2 = 0.16$, es enorme comparado con el de cualquier imagen normal, que es 0. Limpiar y detectar son dos caras de la misma moneda: la red solo sabe producir lo que ha visto.</p>
+  </section>
+
+  <section class="etapa" id="paso-a-paso" data-corto="Paso a paso"><h2>Paso a paso</h2>
+    <h3 id="s31">3.1 El autocodificador que limpia</h3>
+    <p>El cambio respecto a <a href="3-3-1.html">ia-3.3.1</a> está en una sola línea del bucle: antes de pasar el lote por la red, le sumamos ruido nuevo, pero en la pérdida seguimos comparando con el lote limpio. En símbolos, si $\tilde{\vb{x}}$ («x tilde») es la imagen ensuciada, la pérdida es la media de $(x_i - \hat{x}_i)^2$ con $\hat{\vb{x}} = g(f(\tilde{\vb{x}}))$. Wikipedia lo llama autocodificador de eliminación de ruido: se entrena con entradas corrompidas y debe recuperar la original.</p>
+    <p>Dos detalles. El ruido se genera <em>dentro</em> del bucle, distinto en cada lote, para que la red no pueda memorizar unas manchas concretas. Y después de sumarlo recortamos los valores a $[0, 1]$ con <code>clamp(0, 1)</code>, porque un píxel no puede ser más blanco que el blanco.</p>
+    <p><strong>Cálculo a mano.</strong> Un píxel de fondo vale 0. Si el ruido le suma $-0.3$, el resultado $-0.3$ se recorta a $0$; si le suma $0.4$, queda $0.4$. Un píxel de trazo vale 1; con $+0.2$ se recorta a $1$; con $-0.6$ queda $0.4$.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿con qué se compara la salida del limpiador en la pérdida, con la imagen ruidosa o con la limpia?</summary><div><p>Con la limpia. Si se comparara con la ruidosa, aprendería a reproducir el ruido.</p></div></details>
+
+    <h3 id="s32">3.2 Detectar lo raro por su error</h3>
+    <p>Entrenamos un autocodificador solo con imágenes de un tipo (lo «normal»; aquí, los unos). Después calculamos el error de reconstrucción <em>de cada imagen por separado</em>: la media de los 784 cuadrados de esa imagen, no la de todo el lote. Las imágenes parecidas a las de entrenamiento tendrán un error pequeño; las distintas, uno grande.</p>
+    <p>Falta decidir dónde cortar. Un método sencillo es mirar los errores de las propias imágenes de entrenamiento y tomar un <strong>percentil</strong> alto: el valor por debajo del cual queda, por ejemplo, el 99 % de ellas. Así, por construcción, solo el 1 % de las imágenes normales de entrenamiento darían una falsa alarma.</p>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Percentil</span></div>
+      <p><strong>Qué es:</strong> el percentil 99 de una lista es el valor que deja por debajo el 99 % de los datos. <strong>Ejemplo:</strong> en una lista de 100 errores ordenados, es un valor entre el 99.º y el 100.º. <strong>Por qué importa aquí:</strong> fija el umbral con los datos normales, sin necesitar ni un solo ejemplo de anomalía. En NumPy, <code>np.percentile(errores, 99)</code>.</p></div>
+    <p><strong>Cálculo a mano.</strong> Errores de cinco imágenes normales: 0.010, 0.012, 0.015, 0.020 y 0.090. Ordenados, el percentil 80 que da NumPy (que interpola entre valores) es 0.034. Una imagen nueva con error 0.05 superaría ese umbral y daría la alarma.</p>
+    <p>Este enfoque es <em>semisupervisado</em> en el sentido que describe Wikipedia: se modela solo el comportamiento normal y se evalúa si un dato nuevo encaja en ese modelo. La misma página cita los autocodificadores entre las técnicas de detección de anomalías basadas en redes neuronales.</p>
+
+    <h3 id="s33">3.3 Pasear por el espacio latente</h3>
+    <p>Si el código de un 3 es $\vb{z}_A$ y el de un 8 es $\vb{z}_B$, podemos recorrer el segmento que los une y decodificar cada punto. Para eso usamos la interpolación lineal.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Interpolación lineal entre dos códigos</span></div>
+      <div class="ff-formula">$$\vb{z}(t) = (1 - t)\,\vb{z}_A + t\,\vb{z}_B, \qquad 0 \le t \le 1$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>La receta para obtener puntos intermedios en la recta que une dos puntos: un promedio ponderado de los dos.</dd>
+        <dt>Cada símbolo</dt><dd>$\vb{z}_A$ y $\vb{z}_B$ son los dos códigos de partida (aquí, listas de 32 números); $t$ es cuánto has avanzado, de 0 (en $A$) a 1 (en $B$); $\vb{z}(t)$ es el código intermedio, que después pasa por el decodificador.</dd>
+        <dt>Cómo trabaja</dt><dd>Con $\vb{z}_A = (2, 0)$, $\vb{z}_B = (0, 4)$ y $t = 0.25$: $0.75 \cdot (2, 0) + 0.25 \cdot (0, 4) = (1.5, 0) + (0, 1) = (1.5, 1)$. Con $t = 0$ sale $\vb{z}_A$ y con $t = 1$, $\vb{z}_B$. Es la misma fórmula que da Wikipedia, $y = y_1 + \frac{x - x_1}{x_2 - x_1}(y_2 - y_1)$, llamando $t$ a la fracción $\frac{x - x_1}{x_2 - x_1}$.</dd>
+        <dt>En Python</dt><dd><code>z = (1 - t) * z_a + t * z_b</code>; después <code>modelo.decodificador(z)</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para transformar poco a poco un 3 en un 8, y para comparar con lo que pasa si mezclamos directamente los píxeles.</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Interpolación_lineal" target="_blank" rel="noopener">Interpolación lineal en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <p>¿Por qué no mezclar directamente las imágenes? Porque la mezcla de píxeles de un 3 y un 8 es un 3 y un 8 superpuestos, cada uno medio transparente: no es un dígito. En el espacio latente, en cambio, cada punto decodificado pasa por el decodificador, que solo sabe dibujar cosas parecidas a dígitos.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿qué código sale con $t = 0.5$ entre $(4, 2)$ y $(0, 6)$?</summary><div><p>$0.5 \cdot (4, 2) + 0.5 \cdot (0, 6) = (2, 4)$, el punto medio.</p></div></details>
+
+    <h3 id="s34">3.4 Los huecos</h3>
+    <p>Hay una trampa. El autocodificador solo se entrenó para que <em>los códigos de imágenes reales</em> se decodificaran bien. Nada en la pérdida le pide que los demás puntos del espacio latente tengan sentido. Los códigos de entrenamiento pueden quedar repartidos en regiones con forma de brazos o islas, con zonas vacías en medio; si elegimos un punto en una de esas zonas y lo decodificamos, nada garantiza lo que sale: puede ser una mancha, una mezcla rara o una versión exagerada de algún dígito. Es lo que llamamos los <strong>huecos</strong> del espacio latente.</p>
+    <p>Esto impide usar el decodificador como <em>generador</em>: no sabemos de qué región sacar códigos para que salgan dígitos nuevos. El autocodificador variacional de <a href="3-3-3.html">ia-3.3.3</a> nace para tapar esos huecos. En el bloque 8 lo medimos: sorteamos puntos al azar dentro del rectángulo que ocupan los códigos y calculamos la distancia de cada uno al código real más cercano.</p>
+  </section>
+
+  <section class="etapa" id="python" data-corto="Python"><h2>Hazlo en Python</h2>
+    <p>El código completo de la clase está en <a href="../codigo/3-3-2.py" download>3-3-2.py</a>. Entrena cuatro autocodificadores pequeños y tarda menos de un minuto en un ordenador normal. Es independiente de la clase anterior: define y entrena su propio modelo.</p>
+    <div class="bloque-py" data-bloque="1" data-titulo="Datos y un autocodificador propio">
+      <p>Cargamos los datos, definimos el mismo reloj de arena de <a href="3-3-1.html">ia-3.3.1</a> (784 → 256 → 32 → 256 → 784) y una función <code>entrenar</code> que acepta una entrada, un objetivo y, opcionalmente, un nivel de ruido. Primero entrenamos un autocodificador normal.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import numpy as np
+import torch
+from torch import nn
+from torch.utils.data import DataLoader, TensorDataset
+
+datos = np.load('mnist.npz')
+x_ent = torch.from_numpy(datos['x_entreno'][:10000].reshape(-1, 784).astype(np.float32) / 255)  # forma: (10000, 784)
+y_ent = datos['y_entreno'][:10000]                                                              # forma: (10000,)
+x_pru = torch.from_numpy(datos['x_prueba'][:2000].reshape(-1, 784).astype(np.float32) / 255)   # forma: (2000, 784)
+y_pru = datos['y_prueba'][:2000]                                                                # forma: (2000,)
+
+class Autocodificador(nn.Module):                       # el mismo reloj de arena de ia-3.3.1
+    def __init__(self, d_latente=32):
+        super().__init__()
+        self.codificador = nn.Sequential(nn.Linear(784, 256), nn.ReLU(), nn.Linear(256, d_latente))
+        self.decodificador = nn.Sequential(nn.Linear(d_latente, 256), nn.ReLU(), nn.Linear(256, 784), nn.Sigmoid())
+    def forward(self, x):
+        return self.decodificador(self.codificador(x))
+
+def entrenar(modelo, entrada, objetivo, epocas=15, ruido=0.0):
+    torch.manual_seed(0)
+    cargador = DataLoader(TensorDataset(entrada, objetivo), batch_size=128, shuffle=True)
+    opt = torch.optim.Adam(modelo.parameters(), lr=1e-3)
+    for epoca in range(epocas):
+        for xb, yb in cargador:
+            if ruido &gt; 0:                               # ruido nuevo en cada lote
+                xb = (xb + ruido * torch.randn_like(xb)).clamp(0, 1)
+            opt.zero_grad()
+            perdida = nn.functional.mse_loss(modelo(xb), yb)
+            perdida.backward()
+            opt.step()
+    modelo.eval()
+    return perdida.item()                               # pérdida del último lote
+
+torch.manual_seed(0)
+normal = Autocodificador()
+print('pérdida del último lote (autocodificador normal):', round(entrenar(normal, x_ent, x_ent), 4))</code></pre>
+<pre class="salida">pérdida del último lote (autocodificador normal): 0.0113</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la pérdida del último lote, 0.0113, está en la misma zona que la de la clase anterior. Este modelo, <code>normal</code>, nos servirá de referencia y para el paseo latente.</p>
+    </div>
+    <div class="bloque-py" data-bloque="2" data-titulo="Ensuciar las imágenes">
+      <p>Sumamos a cada píxel de prueba un número de una normal de media 0 y desviación 0.5 (<code>torch.randn_like</code> devuelve números de una normal de media 0 y varianza 1 con la forma del tensor que le das, según su documentación) y recortamos a $[0, 1]$.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import matplotlib.pyplot as plt
+
+torch.manual_seed(1)
+ruidosas = (x_pru + 0.5 * torch.randn_like(x_pru)).clamp(0, 1)   # forma: (2000, 784)
+def ecm(a, b):
+    return ((a - b) ** 2).mean().item()
+print(f'error de la imagen ruidosa frente a la limpia: {ecm(ruidosas, x_pru):.4f}')
+
+fig, ejes = plt.subplots(2, 8, figsize=(8, 2.3))
+for j in range(8):
+    ejes[0, j].imshow(x_pru[j].reshape(28, 28), cmap='gray_r', vmin=0, vmax=1)
+    ejes[1, j].imshow(ruidosas[j].reshape(28, 28), cmap='gray_r', vmin=0, vmax=1)
+    ejes[0, j].axis('off'); ejes[1, j].axis('off')
+plt.suptitle('Arriba, limpias; abajo, con ruido normal de desviación 0.5')
+plt.show()</code></pre>
+<pre class="salida">error de la imagen ruidosa frente a la limpia: 0.1156</pre>
+<figure class="salida-fig"><img src="../img/3-3-2-b2-1.png" alt="Gráfica que produce el bloque 2: Ensuciar las imágenes" width="880" height="253" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> el ruido es fuerte: el error medio entre la imagen ruidosa y la limpia es 0.1156, diez veces el error de reconstrucción del autocodificador. En la fila de abajo el fondo se llena de grano gris, aunque todavía se adivina cada dígito.</p>
+    </div>
+    <div class="bloque-py" data-bloque="3" data-titulo="El autocodificador que limpia">
+      <p>Entrenamos un segundo autocodificador, <code>limpiador</code>, con <code>ruido=0.5</code>: en cada lote, entrada ensuciada, objetivo limpio. Lo comparamos con el autocodificador <code>normal</code>, que nunca vio ruido, ante las mismas imágenes ruidosas.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>torch.manual_seed(0)
+limpiador = Autocodificador()
+entrenar(limpiador, x_ent, x_ent, ruido=0.5)            # entra ruidosa, se compara con la limpia
+with torch.no_grad():
+    sal_limpiador = limpiador(ruidosas)                 # forma: (2000, 784)
+    sal_normal = normal(ruidosas)
+print(f'error frente a la limpia · sin tocar {ecm(ruidosas, x_pru):.4f} · autocodificador normal {ecm(sal_normal, x_pru):.4f} · limpiador {ecm(sal_limpiador, x_pru):.4f}')
+
+fig, ejes = plt.subplots(4, 8, figsize=(8, 4.4))
+filas = [(x_pru, 'limpia'), (ruidosas, 'con ruido'), (sal_normal, 'normal'), (sal_limpiador, 'limpiador')]
+for i, (img, nombre) in enumerate(filas):
+    for j in range(8):
+        ejes[i, j].imshow(img[j].reshape(28, 28), cmap='gray_r', vmin=0, vmax=1)
+        ejes[i, j].axis('off')
+    ejes[i, 0].text(-4, 14, nombre, ha='right', va='center', fontsize=9)
+plt.show()</code></pre>
+<pre class="salida">error frente a la limpia · sin tocar 0.1156 · autocodificador normal 0.0690 · limpiador 0.0215</pre>
+<figure class="salida-fig"><img src="../img/3-3-2-b3-1.png" alt="Gráfica que produce el bloque 3: El autocodificador que limpia" width="880" height="484" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> frente a la imagen limpia, la ruidosa tiene un error de 0.1156; el autocodificador normal lo baja a 0.0690, porque su cuello ya descarta parte del ruido aunque no se entrenó para eso; el limpiador lo baja a 0.0215, más de cinco veces menos que la imagen ruidosa. En la figura, la fila «normal» todavía deja manchas y trazos falsos; la fila «limpiador» devuelve dígitos limpios, algo borrosos.</p>
+    </div>
+    <div class="bloque-py" data-bloque="4" data-titulo="Un autocodificador que solo conoce los unos">
+      <p>Entrenamos un tercer autocodificador, <code>experto</code>, solo con los 1 015 unos de entrenamiento (con 40 épocas, porque son pocos datos). Calculamos el error de cada imagen, fijamos el umbral en el percentil 99 de los errores de entrenamiento y contamos qué fracción de cada dígito de prueba lo supera.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>solo_unos = x_ent[y_ent == 1]                           # forma: (1015, 784)
+torch.manual_seed(0)
+experto = Autocodificador()
+entrenar(experto, solo_unos, solo_unos, epocas=40)
+with torch.no_grad():
+    err_ent = ((experto(solo_unos) - solo_unos) ** 2).mean(dim=1).numpy()   # un error por imagen
+    err_pru = ((experto(x_pru) - x_pru) ** 2).mean(dim=1).numpy()           # forma: (2000,)
+umbral = np.percentile(err_ent, 99)                     # el 99 % de los unos de entrenamiento queda por debajo
+print(f'imágenes de entrenamiento: {len(solo_unos)} unos · umbral de anomalía: {umbral:.4f}')
+for d in range(10):
+    marcadas = (err_pru[y_pru == d] &gt; umbral).mean()
+    print(f'dígito {d}: error mediano {np.median(err_pru[y_pru == d]):.4f} · marcados como anomalía {marcadas:.1%}')</code></pre>
+<pre class="salida">imágenes de entrenamiento: 1015 unos · umbral de anomalía: 0.0301
+dígito 0: error mediano 0.1149 · marcados como anomalía 100.0%
+dígito 1: error mediano 0.0046 · marcados como anomalía 0.5%
+dígito 2: error mediano 0.0781 · marcados como anomalía 100.0%
+dígito 3: error mediano 0.0846 · marcados como anomalía 100.0%
+dígito 4: error mediano 0.0892 · marcados como anomalía 100.0%
+dígito 5: error mediano 0.0887 · marcados como anomalía 100.0%
+dígito 6: error mediano 0.0846 · marcados como anomalía 99.5%
+dígito 7: error mediano 0.0788 · marcados como anomalía 97.1%
+dígito 8: error mediano 0.0842 · marcados como anomalía 100.0%
+dígito 9: error mediano 0.0870 · marcados como anomalía 98.9%</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> el umbral queda en 0.0301. Solo el 0.5 % de los unos de prueba lo superan (falsas alarmas), mientras que el resto de dígitos se marca como anomalía entre el 97.1 % (el 7, que es el que más se parece a un 1) y el 100 %. Los errores medianos lo explican: 0.0046 para los unos y entre 0.0781 y 0.1149 para los demás, unas veinte veces más.</p>
+    </div>
+    <div class="bloque-py" data-bloque="5" data-titulo="El histograma de errores y el umbral">
+      <p>Un histograma cuenta cuántas imágenes caen en cada franja de error. Dibujamos el de los unos y el de los demás dígitos, con el umbral como línea roja.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>plt.figure(figsize=(7, 3.6))
+bordes = np.linspace(0, 0.12, 61)
+plt.hist(err_pru[y_pru == 1], bins=bordes, alpha=0.7, label='unos (lo normal)')
+plt.hist(err_pru[y_pru != 1], bins=bordes, alpha=0.6, label='los demás dígitos')
+plt.axvline(umbral, color='red', linestyle='--', label=f'umbral {umbral:.4f}')
+plt.xlabel('error de reconstrucción de cada imagen de prueba')
+plt.ylabel('número de imágenes')
+plt.legend()
+plt.show()</code></pre>
+<figure class="salida-fig"><img src="../img/3-3-2-b5-1.png" alt="Gráfica que produce el bloque 5: El histograma de errores y el umbral" width="770" height="396" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> los unos forman un pico estrecho pegado a la izquierda; el resto de dígitos, una montaña ancha a la derecha. Casi no se solapan, y por eso el umbral las separa tan bien. Con un problema más difícil las dos montañas se solaparían, y mover el umbral cambiaría falsas alarmas por anomalías no detectadas (lo explorarás en el laboratorio).</p>
+    </div>
+    <div class="bloque-py" data-bloque="6" data-titulo="Lo que más le extraña">
+      <p>Ordenamos las imágenes de prueba por error y mostramos las 8 más «raras» para el experto, con lo que intenta reconstruir.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>orden = np.argsort(err_pru)[::-1]                       # de mayor a menor error
+fig, ejes = plt.subplots(2, 8, figsize=(8, 2.6))
+with torch.no_grad():
+    rec = experto(x_pru)
+for j, i in enumerate(orden[:8]):
+    ejes[0, j].imshow(x_pru[i].reshape(28, 28), cmap='gray_r', vmin=0, vmax=1)
+    ejes[1, j].imshow(rec[i].reshape(28, 28), cmap='gray_r', vmin=0, vmax=1)
+    ejes[0, j].set_title(f'{y_pru[i]} · {err_pru[i]:.3f}', fontsize=8)
+    ejes[0, j].axis('off'); ejes[1, j].axis('off')
+plt.suptitle('Las 8 imágenes con más error: arriba la original, abajo lo que reconstruye el experto en unos')
+plt.show()</code></pre>
+<figure class="salida-fig"><img src="../img/3-3-2-b6-1.png" alt="Gráfica que produce el bloque 6: Lo que más le extraña" width="880" height="286" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> el título de cada imagen dice el dígito y su error. Las más extrañas son dígitos gruesos con mucha tinta: seis ceros, un 9 y un 8. Lo que el experto devuelve debajo es casi la misma mancha para todas, hecha de trazos de unos superpuestos: no sabe dibujar otra cosa. Es el restaurador que convierte el coche en una cara.</p>
+    </div>
+    <div class="bloque-py" data-bloque="7" data-titulo="Paseo por el espacio latente: de un 3 a un 8">
+      <p>Codificamos el primer 3 y el primer 8 de prueba con el autocodificador <code>normal</code>, interpolamos 8 códigos con $t$ de 0 a 1 y los decodificamos. Arriba, para comparar, la mezcla directa de píxeles.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>i3 = np.where(y_pru == 3)[0][0]
+i8 = np.where(y_pru == 8)[0][0]
+with torch.no_grad():
+    z3 = normal.codificador(x_pru[i3])                  # forma: (32,)
+    z8 = normal.codificador(x_pru[i8])
+    pasos = torch.linspace(0, 1, 8)
+    latente = torch.stack([(1 - t) * z3 + t * z8 for t in pasos])          # forma: (8, 32)
+    camino_latente = normal.decodificador(latente)                          # forma: (8, 784)
+    camino_pixeles = torch.stack([(1 - t) * x_pru[i3] + t * x_pru[i8] for t in pasos])
+fig, ejes = plt.subplots(2, 8, figsize=(8, 2.4))
+for j in range(8):
+    ejes[0, j].imshow(camino_pixeles[j].reshape(28, 28), cmap='gray_r', vmin=0, vmax=1)
+    ejes[1, j].imshow(camino_latente[j].reshape(28, 28), cmap='gray_r', vmin=0, vmax=1)
+    ejes[0, j].axis('off'); ejes[1, j].axis('off')
+    ejes[0, j].set_title(f't = {pasos[j]:.2f}', fontsize=8)
+ejes[0, 0].text(-4, 14, 'píxeles', ha='right', va='center', fontsize=9)
+ejes[1, 0].text(-4, 14, 'latente', ha='right', va='center', fontsize=9)
+plt.show()</code></pre>
+<figure class="salida-fig"><img src="../img/3-3-2-b7-1.png" alt="Gráfica que produce el bloque 7: Paseo por el espacio latente: de un 3 a un 8" width="880" height="264" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la fila de píxeles es un fundido: el 3 se desvanece mientras el 8 aparece encima, y a mitad de camino se ven los dos superpuestos. La fila latente cambia la forma: los extremos del 3 se van cerrando hasta formar los dos bucles del 8. Los dígitos intermedios no siempre son perfectos, pero cada uno parece un único trazo.</p>
+    </div>
+    <div class="bloque-py" data-bloque="8" data-titulo="Los huecos del espacio latente">
+      <p>Entrenamos un cuarto autocodificador con cuello de 2, sorteamos 8 puntos al azar en el rectángulo que ocupan sus códigos y los decodificamos. A la izquierda, los códigos de las 10 000 imágenes de entrenamiento (coloreados por dígito) y las 8 cruces; a la derecha, lo que sale de cada cruz.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>torch.manual_seed(0)
+plano = Autocodificador(2)                              # cuello de 2 para poder dibujarlo
+entrenar(plano, x_ent, x_ent)
+with torch.no_grad():
+    z = plano.codificador(x_ent).numpy()                # forma: (10000, 2)
+    rng = np.random.default_rng(0)
+    al_azar = rng.uniform(z.min(axis=0), z.max(axis=0), size=(8, 2)).astype(np.float32)   # 8 puntos del rectángulo
+    dibujos = plano.decodificador(torch.from_numpy(al_azar)).numpy()
+distancia = np.sqrt(((al_azar[:, None, :] - z[None, :, :]) ** 2).sum(axis=2)).min(axis=1)
+print('distancia de cada punto al azar al código real más cercano:', distancia.round(2))
+fig = plt.figure(figsize=(9, 3.6))
+eje = fig.add_axes([0.05, 0.12, 0.42, 0.8])
+eje.scatter(z[:, 0], z[:, 1], c=y_ent, cmap='tab10', s=2)
+eje.scatter(al_azar[:, 0], al_azar[:, 1], marker='x', s=60, color='black')
+for k, (a, b) in enumerate(al_azar):
+    eje.text(a, b, f' {k + 1}', fontsize=10, weight='bold')
+eje.set_xlabel('$z_1$'); eje.set_ylabel('$z_2$')
+for k in range(8):
+    ax = fig.add_axes([0.52 + 0.115 * (k % 4), 0.52 - 0.42 * (k // 4), 0.1, 0.38])
+    ax.imshow(dibujos[k].reshape(28, 28), cmap='gray_r', vmin=0, vmax=1)
+    ax.set_title(f'punto {k + 1}', fontsize=8); ax.axis('off')
+plt.show()</code></pre>
+<pre class="salida">distancia de cada punto al azar al código real más cercano: [0.13 1.97 0.17 0.08 0.33 2.69 3.01 0.45]</pre>
+<figure class="salida-fig"><img src="../img/3-3-2-b8-1.png" alt="Gráfica que produce el bloque 8: Los huecos del espacio latente" width="990" height="396" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> los códigos reales no llenan el rectángulo: forman una nube irregular, densa en unas zonas (los unos, en naranja, se apiñan en una franja estrecha) y vacía en las esquinas. Cinco cruces caen dentro o al borde de la nube (distancias de 0.08 a 0.45) y dan dígitos reconocibles. Las cruces 2, 6 y 7 caen a 1.97, 2.69 y 3.01 del código real más cercano, en esquinas vacías: el decodificador extrapola y dibuja un 0 y dos 8 de trazo exageradamente grueso, que no se parecen a ninguna imagen real. Aquí han salido formas de dígito, pero nada en el entrenamiento lo garantizaba. Un generador necesita saber de antemano de qué región sacar puntos, y que esa región no tenga zonas vacías.</p>
+    </div>
+    <div class="caja aplicacion"><div class="caja-titulo">Cambia esto y observa</div><ul>
+      <li>En el bloque 4, cambia el percentil 99 por 95: el umbral baja de 0.0301 a 0.0152 y las falsas alarmas entre los unos de prueba suben del 0.5 % al 4 %.</li>
+      <li>En el bloque 3, entrena el limpiador con <code>ruido=0.2</code> y pruébalo con las imágenes de ruido 0.5: su error frente a la limpia es 0.0784, casi cuatro veces el 0.0215 del limpiador entrenado con ruido 0.5. Un limpiador entrenado con menos ruido del que encuentra después limpia peor.</li>
+      <li>En el bloque 7, cambia <code>y_pru == 8</code> por <code>y_pru == 1</code> para ir de un 3 a un 1.</li>
+      <li>En el bloque 4, entrena el experto con los sietes (<code>y_ent == 7</code>) en lugar de con los unos y mira qué dígitos se le escapan.</li>
+    </ul></div>
+  </section>
+
+  <section class="etapa" id="laboratorio" data-corto="Laboratorio"><h2>Laboratorio interactivo</h2>
+    <p>Los dos laboratorios usan datos inventados en el navegador con <code>Num.rng</code>: reproducen las ideas de la clase, pero sus cifras no son las de Python.</p>
+    <div class="lab" id="lab-umbral">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 1</span><span class="lab-titulo">Mueve el umbral de anomalía</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-umbral-lienzo"></div><div class="lab-panel" id="lab-umbral-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> 1 000 errores de imágenes normales (azul) y 50 de anomalías (rojo), inventados. Todo lo que queda a la derecha del umbral da la alarma.</p><ul>
+        <li>Con separación alta, hay un rango amplio de umbrales con casi 0 falsas alarmas y casi todas las anomalías detectadas: es el caso de los unos del bloque 4.</li>
+        <li>Baja la separación: ya no existe un umbral perfecto. Si bajas el umbral detectas más anomalías, pero las falsas alarmas suben.</li>
+        <li>Pulsa «Percentil 99 de lo normal»: el 1 % de las imágenes normales queda por encima, sea cual sea la separación.</li>
+        <li>Mira la «precisión de las alarmas»: con muchas más imágenes normales que anomalías, unas pocas falsas alarmas bastan para que muchas alarmas sean falsas.</li>
+      </ul></div>
+    </div>
+    <div class="lab" id="lab-paseo">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 2</span><span class="lab-titulo">Un paseo en línea recta por un espacio latente con huecos</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-paseo-lienzo"></div><div class="lab-panel" id="lab-paseo-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> los puntos grises son códigos de entrenamiento inventados, repartidos en tres «brazos» como los de un autocodificador real. Arrastra los extremos A y B, y mueve $t$.</p><ul>
+        <li>La lectura «distancia al código más cercano» dice si el punto $\vb{z}(t)$ está en terreno conocido (cerca de 0) o en un hueco.</li>
+        <li>Pon A y B en el mismo brazo: todo el camino pasa cerca de datos. Ponlos en brazos distintos: a mitad de camino la distancia crece.</li>
+        <li>La gráfica de abajo muestra esa distancia para todo el recorrido: los picos son los tramos en los que el decodificador improvisaría.</li>
+      </ul></div>
+    </div>
+  </section>
+
+  <section class="etapa" id="ejemplos" data-corto="Ejemplos"><h2>Ejemplos resueltos</h2>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 1 <span class="nombre">Directo: un paso intermedio</span></span></div>
+      <div class="enunciado"><p>El código de un 3 es $(1, -2, 4)$ y el de un 8 es $(3, 2, 0)$. ¿Qué código se decodifica en el paso $t = 0.25$?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> $\vb{z}(0.25) = 0.75\,\vb{z}_A + 0.25\,\vb{z}_B$, componente a componente.</p></div>
+        <div class="paso"><p>$0.75 \cdot 1 + 0.25 \cdot 3 = 1.5$; $0.75 \cdot (-2) + 0.25 \cdot 2 = -1$; $0.75 \cdot 4 + 0.25 \cdot 0 = 3$. <span class="resultado">$\vb{z}(0.25) = (1.5, -1, 3)$</span></p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 2 <span class="nombre">Aplicado: contar alarmas</span></span></div>
+      <div class="enunciado"><p>Un detector analiza 1 000 piezas buenas y 20 defectuosas. Con su umbral marca 10 piezas buenas y 18 defectuosas. ¿Qué fracción de las alarmas son correctas y qué fracción de los defectos se detecta?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Alarmas.</strong> $10 + 18 = 28$, de las que $18$ son defectos reales: $18/28 \approx 0.643$. Es la precisión (con ficha en <a href="../fase0/0-3-4.html">ia-0.3.4</a>).</p></div>
+        <div class="paso"><p><strong>Detección.</strong> $18$ de $20$ defectos: $0.9$. Es la exhaustividad.</p></div>
+        <div class="paso"><p>Aunque solo el 1 % de las piezas buenas da falsa alarma, más de un tercio de las alarmas son falsas, porque las piezas buenas son muchas más. <span class="resultado">Precisión $\approx 0.643$ · detección $= 0.9$</span></p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 3 <span class="nombre">Al límite: un limpiador demasiado bueno</span></span></div>
+      <div class="enunciado"><p>Entrenas el limpiador con dígitos y le das una foto con ruido de una letra «A». ¿Qué esperas que devuelva? ¿Y qué error de reconstrucción tendrá?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> El decodificador solo ha aprendido a producir cosas parecidas a dígitos.</p></div>
+        <div class="paso"><p>Devolverá el dígito que más se parezca a la «A» (algo como un 4 o un 8), no la letra: el limpiador «alucina» lo que conoce, igual que el experto en unos del bloque 6 dibujaba un 1 debajo de cada cero.</p></div>
+        <div class="paso"><p>El error entre la salida y la «A» será alto. Es la misma señal que usa el detector de anomalías: un limpiador también avisa de lo que no conoce, si miras su error. <span class="resultado">Un dígito parecido, con un error alto</span></p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="etapa" id="errores" data-corto="Errores"><h2>Errores frecuentes y cómo depurarlos</h2>
+    <div class="bloque-py" data-bloque="9" data-titulo="Errores típicos">
+      <p>Dos tropiezos: pasar al modelo un array de NumPy en lugar de un tensor, y olvidar recortar el ruido.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>try:
+    normal(datos['x_prueba'][:4].reshape(-1, 784) / 255)            # un array de NumPy, no un tensor
+except TypeError as error:
+    print('TypeError:', error)
+fuera = (x_pru[:4] + 0.5 * torch.randn_like(x_pru[:4]))             # ruido sin recortar
+print('rango de una imagen ruidosa sin clamp:', round(fuera.min().item(), 2), 'a', round(fuera.max().item(), 2))</code></pre>
+<pre class="salida">TypeError: linear(): argument 'input' (position 1) must be Tensor, not numpy.ndarray
+rango de una imagen ruidosa sin clamp: -1.54 a 2.86</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> el primer mensaje dice que la capa lineal necesita un <code>Tensor</code> y ha recibido un <code>numpy.ndarray</code>: hay que convertirlo con <code>torch.from_numpy</code> (y a <code>float32</code>). El segundo no es un error de Python, sino de datos: sin <code>clamp</code>, la imagen ruidosa tiene valores de −1.54 a 2.86, fuera del intervalo que la sigmoide del decodificador puede producir.</p>
+    </div>
+    <div class="tabla-scroll"><table class="tabla-datos tabla-errores"><thead><tr><th>Síntoma</th><th>Causa probable</th><th>Cómo comprobarlo</th><th>Arreglo</th></tr></thead><tbody>
+      <tr><td>El limpiador devuelve las imágenes con el mismo ruido</td><td>La pérdida compara la salida con la entrada ruidosa</td><td>Mira qué tensor va como objetivo en la pérdida</td><td>Objetivo: la imagen limpia</td></tr>
+      <tr><td>Muchas falsas alarmas en datos normales nuevos</td><td>Umbral demasiado bajo, o datos de prueba algo distintos de los de entrenamiento</td><td>Calcula qué fracción de datos normales de prueba supera el umbral</td><td>Sube el percentil o fija el umbral con datos de validación</td></tr>
+      <tr><td>El detector no distingue lo raro: todo tiene error bajo</td><td>El autocodificador es tan capaz (cuello ancho) que reconstruye bien cualquier cosa</td><td>Compara los errores medianos de lo normal y lo raro</td><td>Estrecha el cuello o entrena menos con datos variados</td></tr>
+      <tr><td><code>TypeError: linear(): argument 'input' ... must be Tensor, not numpy.ndarray</code></td><td>Entrada de NumPy</td><td><code>type(x)</code></td><td><code>torch.from_numpy(x.astype(np.float32))</code></td></tr>
+      <tr><td>La interpolación entre dos dígitos da manchas a mitad de camino</td><td>El segmento cruza un hueco del espacio latente</td><td>Mide la distancia de cada punto intermedio al código real más cercano</td><td>Es una limitación del autocodificador normal; el VAE (<a href="3-3-3.html">ia-3.3.3</a>) la reduce</td></tr>
+    </tbody></table></div>
+  </section>
+
+  <section class="etapa" id="ejercicios" data-corto="Ejercicios"><h2>Ejercicios</h2>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 1</span><span class="nivel nivel-1">básico</span></div>
+      <p>Un píxel vale 0.9 y el ruido le suma 0.35. ¿Cuánto vale después de <code>clamp(0, 1)</code>?</p>
+      <details class="pista"><summary>Pista</summary><div><p>$0.9 + 0.35 = 1.25$, que se sale del intervalo.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="1" data-tol="0.001" data-etiqueta="píxel $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$1.25$ se recorta a $1$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 2</span><span class="nivel nivel-1">básico</span></div>
+      <p>Interpola entre $\vb{z}_A = (0, 10)$ y $\vb{z}_B = (8, 2)$ con $t = 0.75$. ¿Cuánto vale la primera componente?</p>
+      <details class="pista"><summary>Pista</summary><div><p>$0.25 \cdot 0 + 0.75 \cdot 8$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="6" data-tol="0.001" data-etiqueta="$z_1=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$6$. La segunda sería $0.25 \cdot 10 + 0.75 \cdot 2 = 4$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 3</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Una imagen de 2 píxeles $(0.9, 0.1)$ se reconstruye como $(0.5, 0.5)$. ¿Cuál es su error de reconstrucción (media de los cuadrados)?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Diferencias $0.4$ y $-0.4$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="0.16" data-tol="0.001" data-etiqueta="error $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$(0.16 + 0.16)/2 = 0.16$, el del ejemplo diminuto de la sección 2.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 4</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Un detector marca 5 de 500 datos normales y 40 de 50 anomalías. ¿Qué fracción de las alarmas es correcta (precisión)?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Alarmas totales: $5 + 40$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="40/45" data-tol="0.002" data-etiqueta="precisión $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$40/45 \approx 0.889$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 5</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Completa la línea del bucle de entrenamiento del limpiador que ensucia el lote <code>xb</code> con ruido de desviación 0.5 y lo recorta: <code>xb_ruidoso = (xb + 0.5 * torch.randn_like(xb)).___(0, 1)</code>. Escribe el nombre del método.</p>
+      <details class="pista"><summary>Pista</summary><div><p>Es el que usamos en el bloque 2.</p></div></details>
+      <div class="comprobar" data-tipo="texto" data-respuesta="clamp" data-aceptar="clamp|clip" data-etiqueta="método:"></div>
+      <details class="solucion"><summary>Solución</summary><div><p><code>clamp</code> (PyTorch también acepta su alias <code>clip</code>).</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 6</span><span class="nivel nivel-3">avanzado</span></div>
+      <p>Tienes los errores de 10 imágenes normales: 0.01, 0.02, 0.02, 0.03, 0.03, 0.03, 0.04, 0.05, 0.06 y 0.20. Si fijas el umbral en 0.055, ¿qué fracción de estas imágenes normales da falsa alarma?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Cuenta los errores mayores que 0.055.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="0.2" data-tol="0.001" data-etiqueta="fracción $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>0.06 y 0.20: 2 de 10, es decir, 0.2. El 0.20 es tan alto que quizá sea una anomalía escondida en los datos «normales», algo frecuente en la práctica.</p></div></details>
+    </div>
+  </section>
+
+  <section class="etapa" id="evaluacion" data-corto="Cuestionario"><h2>Cuestionario</h2>
+    <p>Con un 70 % la clase queda aprobada.</p>
+    <div class="quiz" data-quiz="ia-3.3.2"></div>
+  </section>
+
+  <section id="resumen"><h2>Resumen y siguiente paso</h2>
+    <ul>
+      <li>Un autocodificador de eliminación de ruido recibe entradas ensuciadas y se compara con las limpias.</li>
+      <li>Entrenado solo con datos normales, su error de reconstrucción alto delata lo raro.</li>
+      <li>El umbral se elige con un percentil de los errores normales; es un compromiso entre falsas alarmas y anomalías perdidas.</li>
+      <li>Interpolar en el espacio latente transforma un dígito en otro; mezclar píxeles solo los superpone.</li>
+      <li>El espacio latente de un autocodificador normal tiene huecos: de ahí no salen dígitos fiables.</li>
+    </ul>
+    <div class="caja definicion"><div class="caja-titulo">Chuleta</div>
+      <p>$\vb{z}(t) = (1 - t)\,\vb{z}_A + t\,\vb{z}_B$</p>
+      <p><code>xb_ruidoso = (xb + 0.5 * torch.randn_like(xb)).clamp(0, 1)</code> · <code>perdida = mse_loss(modelo(xb_ruidoso), xb)</code><br>
+      <code>errores = ((modelo(x) - x) ** 2).mean(dim=1)</code> · <code>umbral = np.percentile(errores_normales, 99)</code><br>
+      <code>modelo.decodificador((1 - t) * z_a + t * z_b)</code></p></div>
+    <p><strong>Volvemos al problema inicial:</strong> los escaneos con ruido se limpian con un autocodificador entrenado con ruido (error de 0.1156 a 0.0215). La casilla de unos se vigila con un autocodificador entrenado solo con unos: con el umbral del percentil 99 dio la alarma en el 0.5 % de los unos y en entre el 97.1 % y el 100 % de los demás dígitos. Y la animación del 3 al 8 sale de interpolar en el espacio latente, aunque con cuidado de no cruzar un hueco.</p>
+    <p><strong>Qué viene después:</strong> en <a href="3-3-3.html">ia-3.3.3</a>, el autocodificador variacional codifica cada imagen como una pequeña nube en lugar de un punto y ordena el espacio latente para que no tenga huecos. Con él podrás generar dígitos que no existen.</p>
+  </section>
+
+  <section id="fuentes"><h2>Fuentes</h2>
+    <ul class="referencias">
+      <li><a href="https://es.wikipedia.org/wiki/Autocodificador" target="_blank" rel="noopener">Wikipedia: Autocodificador</a> — el autocodificador de eliminación de ruido (entradas corrompidas, recuperar la original) y su uso en detección de anomalías.</li>
+      <li><a href="https://es.wikipedia.org/wiki/Detección_de_anomalías" target="_blank" rel="noopener">Wikipedia: Detección de anomalías</a> — definición, aplicaciones (fraude, intrusiones, fallos), enfoque semisupervisado y autocodificadores entre las técnicas.</li>
+      <li><a href="https://es.wikipedia.org/wiki/Interpolación_lineal" target="_blank" rel="noopener">Wikipedia: Interpolación lineal</a> — la fórmula de la interpolación entre dos puntos.</li>
+      <li><a href="https://docs.pytorch.org/docs/2.15/generated/torch.randn_like.html" target="_blank" rel="noopener">Documentación de PyTorch: torch.randn_like</a> — números de una normal de media 0 y varianza 1 con la forma de otro tensor.</li>
+      <li><a href="https://es.wikipedia.org/wiki/Base_de_datos_MNIST" target="_blank" rel="noopener">Wikipedia: Base de datos MNIST</a> — origen y características de los dígitos.</li>
+    </ul>
+  </section>
+</article>
+</main>
+<script>
+Curso.alCargar(function () {
+  'use strict';
+
+  (function () { // figura: tres usos
+    const p = new Viz.Plot2D('#fig-usos', { xmin: 0, xmax: 10, ymin: 0, ymax: 6.3, height: 280, axes: false, grid: false });
+    function reloj(q, x, y, col) {
+      q.polygon([[x, y + 0.5], [x + 0.9, y + 0.12], [x + 0.9, y - 0.12], [x, y - 0.5]], { color: col, fill: col, fillAlpha: 0.15, width: 1 });
+      q.polygon([[x + 0.9, y + 0.12], [x + 1.8, y + 0.5], [x + 1.8, y - 0.5], [x + 0.9, y - 0.12]], { color: col, fill: col, fillAlpha: 0.15, width: 1 });
+    }
+    p.draw = function (q) {
+      // limpiador
+      q.text('imagen + ruido', 1.2, 5.3, { size: 11, align: 'center' });
+      q.arrow(2.3, 5.3, 3.4, 5.3, { color: 'gris' }); reloj(q, 3.5, 5.3, 'azul');
+      q.arrow(5.4, 5.3, 6.4, 5.3, { color: 'gris' }); q.text('salida', 7, 5.3, { size: 11, align: 'center' });
+      q.text('≈ imagen limpia', 8.7, 5.3, { size: 11, align: 'center', color: 'verde' });
+      // detector
+      q.text('imagen nueva', 1.2, 3.2, { size: 11, align: 'center' });
+      q.arrow(2.3, 3.2, 3.4, 3.2, { color: 'gris' }); reloj(q, 3.5, 3.2, 'naranja');
+      q.arrow(5.4, 3.2, 6.4, 3.2, { color: 'gris' }); q.text('salida', 7, 3.2, { size: 11, align: 'center' });
+      q.text('error alto → ¡raro!', 8.7, 3.2, { size: 11, align: 'center', color: 'rojo' });
+      // paseo
+      q.text('códigos A y B', 1.2, 1.1, { size: 11, align: 'center' });
+      q.arrow(2.3, 1.1, 4.2, 1.1, { color: 'gris' });
+      q.text('(1−t)·A + t·B', 4.4, 1.45, { size: 11, align: 'center', color: 'violeta' });
+      q.polygon([[4.4, 1.22], [5.3, 1.6], [5.3, 0.6], [4.4, 0.98]], { color: 'violeta', fill: 'violeta', fillAlpha: 0.15, width: 1 });
+      q.arrow(5.4, 1.1, 6.4, 1.1, { color: 'gris' }); q.text('dígito intermedio', 7.6, 1.1, { size: 11, align: 'center' });
+      q.text('solo decodificador', 4.85, 0.35, { size: 10, align: 'center', color: 'gris' });
+    };
+  })();
+
+  (function () { // Lab 1: umbral
+    let sep = 2.5, umbral = 0.03;
+    let normales = [], raras = [];
+    function generar() {
+      const r = Num.rng(11); normales = []; raras = [];
+      for (let i = 0; i < 1000; i++) normales.push(Math.exp(Math.log(0.006) + 0.5 * r.gauss()));
+      for (let i = 0; i < 50; i++) raras.push(Math.exp(Math.log(0.006) + sep + 0.5 * r.gauss()));
+    }
+    const p = new Viz.Plot2D('#lab-umbral-lienzo', { xmin: -7, xmax: -1, ymin: 0, ymax: 1.05, height: 300, xlabel: 'log₁₀ del error de reconstrucción', ylabel: 'fracción (máx. = 1)' });
+    const panel = Viz.panel('#lab-umbral-panel');
+    panel.slider({ label: 'separación entre normales y raras', min: 0, max: 5, step: 0.1, value: sep, onInput: function (v) { sep = v; generar(); pintar(); } });
+    const sU = panel.slider({ label: 'log₁₀ del umbral', min: -4, max: -0.5, step: 0.01, value: Math.log10(umbral), onInput: function (v) { umbral = Math.pow(10, v); pintar(); } });
+    panel.buttons([{ label: 'Percentil 99 de lo normal', primary: true, onClick: function () {
+      const o = normales.slice().sort(function (a, b) { return a - b; });
+      umbral = o[Math.floor(0.99 * (o.length - 1))]; sU.set(Math.round(Math.log10(umbral) * 100) / 100); pintar(); } }]);
+    const lec = panel.readouts([['u', 'Umbral'], ['f', 'Falsas alarmas (normales marcadas)'], ['d', 'Anomalías detectadas'], ['p', 'Precisión de las alarmas']]);
+    function hist(v) {
+      const h = new Array(60).fill(0);
+      v.forEach(function (e) { const k = Math.floor((Math.log10(e) + 7) / 0.1); if (k >= 0 && k < 60) h[k]++; });
+      const m = Math.max.apply(null, h) || 1; return h.map(function (c) { return c / m; });
+    }
+    function pintar() {
+      const fa = normales.filter(function (e) { return e > umbral; }).length;
+      const de = raras.filter(function (e) { return e > umbral; }).length;
+      lec.set('u', Curso.fmt(umbral, 3));
+      lec.set('f', fa + ' de 1000 (' + Curso.fmt(fa / 10, 3) + ' %)');
+      lec.set('d', de + ' de 50 (' + Curso.fmt(de * 2, 3) + ' %)');
+      lec.set('p', (fa + de) ? Curso.fmt(de / (fa + de), 3) : '—');
+      p.redraw();
+    }
+    p.draw = function (q) {
+      const xs = []; for (let k = 0; k < 60; k++) xs.push(-7 + 0.1 * k + 0.05);
+      q.bars(xs, hist(normales), 0.09, { color: 'azul' });
+      q.bars(xs, hist(raras), 0.09, { color: 'rojo' });
+      q.vline(Math.log10(umbral), { color: 'texto', width: 2, dash: [6, 4] });
+      q.legend([{ label: 'normales', color: 'azul' }, { label: 'anomalías', color: 'rojo' }, { label: 'umbral', color: 'texto', dash: [6, 4] }]);
+    };
+    generar(); pintar();
+  })();
+
+  (function () { // Lab 2: paseo latente con huecos
+    const r = Num.rng(5), datos = [];
+    [[0.3, 1], [2.4, 1], [4.5, 1]].forEach(function (b) {
+      for (let i = 0; i < 70; i++) { const s = 0.3 + 3.2 * r(); datos.push([s * Math.cos(b[0]) + 0.18 * r.gauss(), s * Math.sin(b[0]) + 0.18 * r.gauss()]); }
+    });
+    let t = 0.5;
+    function z(tt) { return [(1 - tt) * hA.x + tt * hB.x, (1 - tt) * hA.y + tt * hB.y]; }
+    function dmin(pt) { let m = Infinity; datos.forEach(function (d) { m = Math.min(m, Math.hypot(d[0] - pt[0], d[1] - pt[1])); }); return m; }
+    const cont = document.getElementById('lab-paseo-lienzo');
+    const a = document.createElement('div'), b = document.createElement('div'); cont.appendChild(a); cont.appendChild(b);
+    const p = new Viz.Plot2D(a, { xmin: -4.5, xmax: 4.5, ymin: -4, ymax: 4, height: 300, equal: true, xlabel: 'z₁', ylabel: 'z₂' });
+    const g = new Viz.Plot2D(b, { xmin: 0, xmax: 1, ymin: 0, ymax: 3, height: 140, xlabel: 't', ylabel: 'distancia' });
+    const hA = p.handle({ x: 3, y: 1, color: 'azul', label: 'A', onDrag: function () { pintar(); } });
+    const hB = p.handle({ x: -2.5, y: 2.2, color: 'naranja', label: 'B', onDrag: function () { pintar(); } });
+    const panel = Viz.panel('#lab-paseo-panel');
+    panel.slider({ label: '$t$', min: 0, max: 1, step: 0.01, value: t, onInput: function (v) { t = v; pintar(); } });
+    const lec = panel.readouts([['z', '$\\vb{z}(t)$'], ['d', 'Distancia al código más cercano'], ['m', 'Distancia máxima en el camino']]);
+    function pintar() {
+      const q = z(t); let mx = 0;
+      for (let k = 0; k <= 100; k++) mx = Math.max(mx, dmin(z(k / 100)));
+      lec.set('z', '(' + Curso.fmt(q[0], 3) + ', ' + Curso.fmt(q[1], 3) + ')');
+      lec.set('d', Curso.fmt(dmin(q), 3));
+      lec.set('m', Curso.fmt(mx, 3));
+      p.redraw(); g.redraw();
+    }
+    p.draw = function (q) {
+      datos.forEach(function (d) { q.point(d[0], d[1], { r: 2.5, color: 'gris' }); });
+      q.line(hA.x, hA.y, hB.x, hB.y, { color: 'violeta', width: 2, dash: [5, 4] });
+      const c = z(t); q.point(c[0], c[1], { r: 6, color: dmin(c) > 0.6 ? 'rojo' : 'verde' });
+    };
+    g.draw = function (q) {
+      q.fn(function (tt) { return dmin(z(tt)); }, { color: 'violeta', width: 2, samples: 101 });
+      q.vline(t, { color: 'texto', dash: [4, 3] });
+    };
+    pintar();
+  })();
+});
+</script>
+</body>
+</html>

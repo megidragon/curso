@@ -1,0 +1,555 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ia-2.3.4 Normalización y calendario de la tasa de aprendizaje · Redes neuronales e IA</title>
+<link rel="stylesheet" href="../../assets/css/curso.css">
+<script src="../../assets/js/cursos/ia-data.js"></script>
+<script src="../../assets/js/core.js"></script>
+<script src="../../assets/js/num.js"></script>
+<script src="../../assets/js/viz.js"></script>
+<script src="../../assets/js/quiz.js"></script>
+<script src="../../assets/quiz/ia/2-3-4.js"></script>
+</head>
+<body data-id="ia-2.3.4" data-root="../..">
+<main class="contenido">
+<article class="ancho leccion">
+  <header class="leccion-cabecera">
+    <h1>Normalización y calendario de la tasa de aprendizaje</h1>
+    <p class="subtitulo">En una frase: dos ayudas que hacen el entrenamiento más rápido y más estable: mantener a raya la escala de las activaciones y cambiar la tasa de aprendizaje a lo largo del tiempo.</p>
+    <div class="chips"><span class="chip">⏱ 3 h</span><span class="chip">Nivel: intermedio</span><span class="chip">Necesitas: <a href="2-3-2.html">ia-2.3.2</a> (la escala de la señal) y <a href="2-3-1.html">ia-2.3.1</a> (media móvil exponencial)</span></div>
+  </header>
+  <section class="objetivos"><h2>Al terminar sabrás</h2><ul>
+    <li>Normalizar a mano un lote de activaciones y explicar para qué sirven $\gamma$ y $\beta$.</li>
+    <li>Programar la normalización por lotes con sus modos de entrenamiento y de evaluación, y distinguirla de la normalización por capas.</li>
+    <li>Construir un calendario de tasa con calentamiento y decaimiento en coseno.</li>
+    <li>Buscar una buena tasa inicial con un barrido de tasas.</li>
+  </ul></section>
+
+  <section class="etapa" id="para-que" data-corto="¿Para qué?"><h2>¿Para qué sirve?</h2>
+    <p>Elegir la tasa de aprendizaje es la decisión más delicada al entrenar. En una red de dígitos con tres capas ocultas y descenso de gradiente simple, la tasa 0.05 funciona, la 0.5 da resultados peores y la 2 hace que la pérdida acabe en <code>nan</code>. Y, aun con una tasa buena, al principio conviene ir con cuidado y al final conviene afinar con pasos pequeños.</p>
+    <p>El problema de esta clase: <strong>conseguir que la misma red entrene bien con tasas altas</strong>, que son las que avanzan rápido. Verás dos soluciones complementarias y medirás cuánto ganan.</p>
+  </section>
+
+  <section class="etapa" id="idea" data-corto="La idea"><h2>La idea, sin fórmulas</h2>
+    <p>Imagina una cadena de cocineros: cada uno recibe el plato del anterior, añade algo y lo pasa. Si el primero cambia cada día cuánta sal pone, el segundo tiene que reajustar su receta sin parar, y el tercero aún más. Sería mucho más fácil si, antes de pasar el plato, cada cocinero lo dejara siempre con «la misma cantidad de sal de referencia». Eso hace la <strong>normalización</strong>: antes de cada capa, lleva las activaciones a media 0 y desviación 1, y luego deja que la red elija, con dos parámetros aprendidos, la escala que de verdad le conviene.</p>
+    <p>La segunda idea es como aparcar un coche: arrancas despacio, vas más rápido por la calle y frenas al llegar. Un <strong>calendario de la tasa</strong> hace eso con los pasos de entrenamiento: subida suave al principio (calentamiento), tasa alta en medio y bajada al final (decaimiento) para asentarse en el mínimo.</p>
+    <figure class="figura"><div id="fig-cal"></div><figcaption>Tres calendarios para 316 pasos (4 épocas de 79 minilotes): tasa fija de 0.1 (gris), mitad en cada época (naranja) y 30 pasos de calentamiento seguidos de un decaimiento en coseno (azul). Son los mismos del bloque 6.</figcaption></figure>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Normalización por lotes</span></div>
+      <p><strong>Qué es:</strong> restar a cada neurona la media de su lote y dividir entre su desviación, y luego aplicar una escala y un desplazamiento que se aprenden. <strong>Ejemplo:</strong> los valores 2, 4, 6, 8 de una neurona en un lote de cuatro pasan a −1.34, −0.45, 0.45, 1.34. <strong>Por qué importa aquí:</strong> según su artículo original, permite tasas mucho más altas y depende menos de la inicialización.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Calendario de la tasa</span></div>
+      <p><strong>Qué es:</strong> una regla que da la tasa de aprendizaje en función del número de paso. <strong>Ejemplo:</strong> «0.1 durante la primera época y la mitad en cada época siguiente». <strong>Por qué importa aquí:</strong> los pasos grandes avanzan rápido y los pequeños afinan; un calendario usa cada uno cuando toca.</p></div>
+    <p><strong>Un ejemplo diminuto a mano.</strong> Cuatro activaciones de una neurona: 2, 4, 6, 8. Su media es 5. Las diferencias con la media, −3, −1, 1, 3, tienen cuadrados 9, 1, 1, 9, cuya media (la varianza) es 5. Dividir las diferencias entre $\sqrt{5} = 2.236$ da −1.34, −0.45, 0.45, 1.34: media 0 y desviación 1.</p>
+  </section>
+
+  <section class="etapa" id="paso-a-paso" data-corto="Paso a paso"><h2>Paso a paso</h2>
+    <h3 id="s31">3.1 Por qué conviene una escala controlada</h3>
+    <p>En <a href="2-3-2.html">ia-2.3.2</a> viste que la buena inicialización mantiene la señal estable <em>al empezar</em>. Pero al entrenar los pesos cambian, y con ellos la escala de las activaciones de cada capa: cada capa tiene que adaptarse a una entrada que se mueve. Sergey Ioffe y Christian Szegedy (2015) llamaron a esto «desplazamiento interno de la covariable» y propusieron normalizar dentro de la propia red. Su artículo dice que así se pueden usar tasas mucho más altas, importa menos la inicialización y, a veces, el dropout deja de ser necesario. El efecto práctico lo verás en el bloque 5.</p>
+
+    <h3 id="s32">3.2 La normalización por lotes</h3>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Normalización por lotes</span></div>
+      <div class="ff-formula">$$\mu_B = \frac{1}{m}\sum_{i=1}^m x_i, \quad \sigma_B^2 = \frac{1}{m}\sum_{i=1}^m (x_i - \mu_B)^2, \quad \hat x_i = \frac{x_i - \mu_B}{\sqrt{\sigma_B^2 + \varepsilon}}, \quad y_i = \gamma\,\hat x_i + \beta$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>La transformación que, para cada neurona, lleva sus valores en el lote a media 0 y varianza 1, y después les da la escala $\gamma$ y el desplazamiento $\beta$ que la red aprende.</dd>
+        <dt>Cada símbolo</dt><dd>$x_i$: valor de la neurona para el ejemplo $i$ del lote; $m$: tamaño del lote; $\mu_B$, $\sigma_B^2$: media y varianza del lote; $\varepsilon$: número pequeño ($10^{-5}$ en el código) para no dividir entre cero; $\hat x_i$: valor normalizado; $\gamma$ (gamma), $\beta$ (beta): parámetros aprendidos, uno de cada por neurona.</dd>
+        <dt>Cómo trabaja</dt><dd>Con 2, 4, 6, 8: $\mu_B = 5$, $\sigma_B^2 = 5$, $\hat x = (-1.342, -0.447, 0.447, 1.342)$. Con $\gamma = 2$ y $\beta = 1$: $y = (-1.683, 0.106, 1.894, 3.683)$. Si la red aprende $\gamma = \sqrt{\sigma_B^2 + \varepsilon}$ y $\beta = \mu_B$, recupera los valores originales: la normalización no le quita capacidad. Caso extremo: si todos los valores del lote son iguales, $\hat x = 0$ para todos.</dd>
+        <dt>En Python</dt><dd><code>(x - x.mean(axis=0)) / np.sqrt(x.var(axis=0) + eps) * gamma + beta</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Entre la suma ponderada y la ReLU de cada capa oculta.</dd>
+        <dt>Saber más</dt><dd><a href="https://en.wikipedia.org/wiki/Batch_normalization" target="_blank" rel="noopener">Batch normalization en Wikipedia (en inglés)</a></dd>
+      </dl>
+    </div>
+    <p><strong>Entrenamiento frente a evaluación.</strong> Al evaluar no hay lote (quizá llega una sola imagen) y queremos que la salida dependa solo de esa entrada. El artículo usa entonces la media y la varianza de la población, estimadas con los lotes de entrenamiento; en la práctica se guardan como <strong>medias móviles exponenciales</strong> (<a href="2-3-1.html">ia-2.3.1</a>) durante el entrenamiento. Con <code>momento=0.1</code>: $\mu_{\text{run}} \leftarrow 0.9\,\mu_{\text{run}} + 0.1\,\mu_B$.</p>
+    <p><strong>Cálculo a mano.</strong> Si la media guardada empieza en 0 y dos lotes seguidos tienen media 10, queda $0.9 \cdot 0 + 0.1 \cdot 10 = 1$ y luego $0.9 \cdot 1 + 1 = 1.9$. Hacen falta decenas de lotes para acercarse a 10: por eso hay que entrenar un rato antes de que el modo de evaluación sea fiable.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿qué devuelve la normalización por lotes, en modo entrenamiento, si el lote tiene un único ejemplo?</summary><div><p>Ceros: la media del lote es el propio valor, así que $x - \mu_B = 0$. Por eso, con lotes de tamaño 1 hay que evaluar en modo evaluación o usar otra normalización. El bloque 2 lo comprueba.</p></div></details>
+
+    <h3 id="s33">3.3 La normalización por capas</h3>
+    <p>Jimmy Ba, Jamie Kiros y Geoffrey Hinton (2016) propusieron calcular la media y la varianza <strong>de todas las neuronas de una capa para un solo ejemplo</strong>, en lugar de una neurona a lo largo del lote. Así no depende del tamaño del lote y hace exactamente la misma cuenta al entrenar y al evaluar.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Normalización por capas</span></div>
+      <div class="ff-formula">$$\mu = \frac{1}{D}\sum_{j=1}^{D} x_j, \quad \sigma^2 = \frac{1}{D}\sum_{j=1}^{D} (x_j - \mu)^2, \quad y_j = \gamma_j\,\frac{x_j - \mu}{\sqrt{\sigma^2 + \varepsilon}} + \beta_j$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>La misma operación que la normalización por lotes, pero sobre las $D$ neuronas de un ejemplo: en la tabla «ejemplos × neuronas», por filas en lugar de por columnas.</dd>
+        <dt>Cada símbolo</dt><dd>$x_j$: valor de la neurona $j$ para un ejemplo; $D$: número de neuronas de la capa; $\mu$, $\sigma^2$: media y varianza de esas $D$ neuronas; $\gamma_j$, $\beta_j$: escala y desplazamiento aprendidos; $\varepsilon$: evita dividir entre cero.</dd>
+        <dt>Cómo trabaja</dt><dd>Para el ejemplo $(1, 2, 3)$: $\mu = 2$, $\sigma^2 = 2/3$, $\sigma = 0.816$; sale $(-1.225, 0, 1.225)$. El ejemplo $(10, 20, 30)$ da exactamente lo mismo: la normalización por capas olvida la escala de cada ejemplo. Con un solo ejemplo funciona igual que con mil.</dd>
+        <dt>En Python</dt><dd><code>(x - x.mean(axis=1, keepdims=True)) / np.sqrt(x.var(axis=1, keepdims=True) + eps)</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para compararla con la normalización por lotes en el bloque 4.</dd>
+        <dt>Saber más</dt><dd><a href="https://en.wikipedia.org/wiki/Normalization_(machine_learning)#Layer_normalization" target="_blank" rel="noopener">Layer normalization en Wikipedia (en inglés)</a></dd>
+      </dl>
+    </div>
+    <p><strong>¿Cuál uso?</strong> La normalización por lotes es la clásica en redes de imágenes con lotes grandes. La normalización por capas no depende del lote; Wikipedia señala que es una pieza clave de los transformers y que en redes recurrentes se aplica en cada paso de tiempo. La volverás a ver cuando el curso llegue a los transformers.</p>
+
+    <h3 id="s34">3.4 Calentamiento y decaimiento en coseno</h3>
+    <p>Al principio, los pesos son aleatorios y los gradientes pueden ser grandes y erráticos: un paso grande puede estropearlo todo. Priya Goyal y sus coautores (2017) propusieron un <strong>calentamiento gradual</strong>: empezar con una tasa pequeña y subirla en línea recta durante unas épocas. Al final, la tasa debe bajar para que el optimizador deje de rebotar alrededor del mínimo, como viste con RMSProp y Adam en <a href="2-3-1.html">ia-2.3.1</a>. Ilya Loshchilov y Frank Hutter (2016) usaron una bajada con forma de medio coseno.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Calentamiento lineal y decaimiento en coseno</span></div>
+      <div class="ff-formula">$$\eta(s) = \begin{cases} \eta_{\max}\,\dfrac{s+1}{S_c} & s \lt S_c \\[2mm] \eta_{\min} + \tfrac{1}{2}(\eta_{\max} - \eta_{\min})\left(1 + \cos(\pi\, t)\right), \quad t = \dfrac{s - S_c}{S - S_c} & s \ge S_c \end{cases}$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>Un calendario que sube la tasa en línea recta durante $S_c$ pasos y luego la baja suavemente, siguiendo medio coseno, hasta $\eta_{\min}$.</dd>
+        <dt>Cada símbolo</dt><dd>$s$: número de paso, desde 0; $S$: pasos totales; $S_c$: pasos de calentamiento; $\eta_{\max}$, $\eta_{\min}$: tasas máxima y final; $t$: fracción recorrida de la bajada, de 0 a 1.</dd>
+        <dt>Cómo trabaja</dt><dd>Con $S = 316$, $S_c = 30$, $\eta_{\max} = 0.1$, $\eta_{\min} = 0$: en el paso 0, $0.1 \cdot 1/30 = 0.0033$; en el 29, $0.1$; en el 30 empieza la bajada con $t = 0$ y $\cos 0 = 1$: $0.1$. En el paso 173, $t = 143/286 = 0.5$ y $\cos(\pi/2) = 0$: $0.05$. En el último, $t \approx 1$ y $\cos \pi = -1$: casi 0.</dd>
+        <dt>En Python</dt><dd>La función <code>coseno_con_calentamiento(paso, total, calent, tasa_max)</code> del bloque 6</dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para entrenar con una tasa máxima alta sin que el principio se descontrole y afinar al final.</dd>
+        <dt>Saber más</dt><dd><a href="https://en.wikipedia.org/wiki/Learning_rate#Learning_rate_schedule" target="_blank" rel="noopener">Learning rate schedule en Wikipedia (en inglés)</a></dd>
+      </dl>
+    </div>
+
+    <h3 id="s35">3.5 Encontrar una buena tasa inicial</h3>
+    <p>Leslie Smith (2015) propuso un método sencillo, el «test del rango de tasas»: entrenar un rato aumentando la tasa en cada paso, desde un valor diminuto hasta uno enorme, y mirar la pérdida. Al principio apenas baja (tasa demasiado pequeña), luego baja con fuerza y por último se dispara (tasa demasiado grande). Las tasas buenas están en el tramo de bajada, antes del mínimo de la curva. En el bloque 8 la tasa crece de forma geométrica, multiplicándose por el mismo factor en cada paso, para recorrer de 0.0001 a 10 en 150 pasos.</p>
+    <details class="pista"><summary>Pregunta rápida: si la pérdida del barrido es mínima con tasa 0.7 y se dispara a partir de 1.3, ¿elegirías 1.0?</summary><div><p>No: está demasiado cerca de la zona en que se dispara. Lo prudente es quedarse claramente por debajo del mínimo, por ejemplo en 0.1–0.3, o usar el tramo de bajada como rango de un calendario.</p></div></details>
+  </section>
+
+  <section class="etapa" id="python" data-corto="Python"><h2>Hazlo en Python</h2>
+    <p>El código completo está en <a href="../codigo/2-3-4.py" download>2-3-4.py</a>. Los bloques 5 y 7 usan 5000 imágenes del subconjunto <code>mnist.npz</code> preparado para el curso (MNIST original: 60 000 de entrenamiento y 10 000 de prueba) y validan con 2000.</p>
+    <div class="bloque-py" data-bloque="1" data-titulo="Normalizar a mano un lote de cuatro activaciones">
+      <p>El cálculo de la ficha 3.2. <code>x.var()</code> divide entre $m$, como en la fórmula.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import numpy as np
+import matplotlib.pyplot as plt
+
+x = np.array([2.0, 4.0, 6.0, 8.0])        # una neurona, cuatro ejemplos del lote
+mu = x.mean()
+var = x.var()                              # varianza dividiendo entre m (no m - 1)
+x_hat = (x - mu) / np.sqrt(var + 1e-5)
+gamma, beta = 2.0, 1.0                     # escala y desplazamiento que aprende la red
+print('media:', mu, ' varianza:', var)
+print('normalizadas:', np.round(x_hat, 4))
+print('salida gamma*x_hat + beta:', np.round(gamma * x_hat + beta, 4))</code></pre>
+<pre class="salida">media: 5.0  varianza: 5.0
+normalizadas: [-1.3416 -0.4472  0.4472  1.3416]
+salida gamma*x_hat + beta: [-1.6833  0.1056  1.8944  3.6833]</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> media 5, varianza 5, normalizadas ±1.3416 y ±0.4472, y tras $\gamma = 2$, $\beta = 1$: −1.6833, 0.1056, 1.8944, 3.6833.</p>
+    </div>
+    <div class="bloque-py" data-bloque="2" data-titulo="Normalización por lotes desde cero: entrenamiento y evaluación">
+      <p>Una clase con los dos modos. La entrenamos con 200 lotes inventados de tres neuronas con escalas muy distintas (medias 5, −2 y 100) y luego le pasamos un único ejemplo en cada modo.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>class NormLotes:
+    def __init__(self, n, momento=0.1):
+        self.gamma, self.beta = np.ones(n), np.zeros(n)
+        self.media_run, self.var_run = np.zeros(n), np.ones(n)   # medias móviles
+        self.momento = momento
+    def adelante(self, x, entrenando):     # x, forma: (lote, n)
+        if entrenando:
+            mu, var = x.mean(axis=0), x.var(axis=0)              # por columna (neurona)
+            self.media_run = (1 - self.momento) * self.media_run + self.momento * mu
+            self.var_run = (1 - self.momento) * self.var_run + self.momento * var
+        else:
+            mu, var = self.media_run, self.var_run               # estadísticas guardadas
+        self.x_hat = (x - mu) / np.sqrt(var + 1e-5)
+        self.inv = 1 / np.sqrt(var + 1e-5)
+        return self.gamma * self.x_hat + self.beta
+    def atras(self, g):                    # g: gradiente respecto a la salida
+        self.g_gamma = (g * self.x_hat).sum(axis=0)
+        self.g_beta = g.sum(axis=0)
+        gx = g * self.gamma
+        m = len(g)
+        return self.inv / m * (m * gx - gx.sum(axis=0) - self.x_hat * (gx * self.x_hat).sum(axis=0))
+
+r = np.random.default_rng(0)
+bn = NormLotes(3)
+for _ in range(200):                        # 200 lotes de entrenamiento
+    lote = r.normal([5, -2, 100], [2, 0.5, 30], (32, 3))       # forma: (32, 3)
+    y_ = bn.adelante(lote, entrenando=True)
+print('salida de un lote: media', np.round(y_.mean(axis=0), 3), ' desviación', np.round(y_.std(axis=0), 3))
+print('medias guardadas:', np.round(bn.media_run, 2), ' desviaciones:', np.round(np.sqrt(bn.var_run), 2))
+uno = np.array([[5.0, -2.0, 100.0]])        # un solo ejemplo
+print('un ejemplo, modo evaluación:', np.round(bn.adelante(uno, entrenando=False), 3))
+print('un ejemplo, modo entrenamiento:', bn.adelante(uno, entrenando=True))</code></pre>
+<pre class="salida">salida de un lote: media [-0. -0.  0.]  desviación [1. 1. 1.]
+medias guardadas: [  5.08  -2.02 101.96]  desviaciones: [ 1.93  0.47 29.39]
+un ejemplo, modo evaluación: [[-0.04   0.042 -0.067]]
+un ejemplo, modo entrenamiento: [[0. 0. 0.]]</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> en entrenamiento, cada neurona sale con media 0 y desviación 1. Las medias guardadas (5.08, −2.02, 101.96) y desviaciones (1.93, 0.47, 29.39) se parecen a las de los datos. Un ejemplo en modo evaluación da valores cercanos a 0, como corresponde a un ejemplo típico; en modo entrenamiento da ceros, porque es su propio lote.</p>
+    </div>
+    <div class="bloque-py" data-bloque="3" data-titulo="Comprobar el gradiente de la normalización por lotes">
+      <p>La función <code>atras</code> usa la fórmula del gradiente de la normalización por lotes, que tiene en cuenta que $\mu_B$ y $\sigma_B$ dependen de todos los ejemplos del lote. La comprobamos con derivadas numéricas, como en <a href="2-2-2.html">ia-2.2.2</a>.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>xg = r.normal(0, 1, (5, 3)); G = r.normal(0, 1, (5, 3))       # pérdida inventada: sum(G * salida)
+bn2 = NormLotes(3); bn2.gamma = np.array([1.5, 0.5, 2.0])
+bn2.adelante(xg, True); analitico = bn2.atras(G)
+numerico = np.zeros_like(xg); h = 1e-5
+for i in range(5):
+    for j in range(3):
+        xp, xm = xg.copy(), xg.copy(); xp[i, j] += h; xm[i, j] -= h
+        numerico[i, j] = (np.sum(G * bn2.adelante(xp, True)) - np.sum(G * bn2.adelante(xm, True))) / (2 * h)
+print('diferencia máxima:', f'{np.abs(analitico - numerico).max():.1e}')</code></pre>
+<pre class="salida">diferencia máxima: 7.5e-11</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la diferencia máxima entre los dos gradientes es del orden de $10^{-10}$: la fórmula es correcta.</p>
+    </div>
+    <div class="bloque-py" data-bloque="4" data-titulo="Normalización por capas: por fila en lugar de por columna">
+      <p>La misma tabla de 4 ejemplos y 3 neuronas, normalizada por columnas (por lotes) y por filas (por capas).</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>A = np.array([[1.0, 2.0, 3.0],
+              [10.0, 20.0, 30.0],
+              [0.0, 5.0, 10.0],
+              [4.0, 4.0, 7.0]])              # 4 ejemplos, 3 neuronas
+por_lotes = (A - A.mean(axis=0)) / np.sqrt(A.var(axis=0) + 1e-5)
+por_capas = (A - A.mean(axis=1, keepdims=True)) / np.sqrt(A.var(axis=1, keepdims=True) + 1e-5)
+print('por lotes (cada columna con media 0):\n', np.round(por_lotes, 3))
+print('por capas (cada fila con media 0):\n', np.round(por_capas, 3))</code></pre>
+<pre class="salida">por lotes (cada columna con media 0):
+ [[-0.706 -0.804 -0.913]
+ [ 1.604  1.712  1.682]
+ [-0.962 -0.384 -0.24 ]
+ [ 0.064 -0.524 -0.529]]
+por capas (cada fila con media 0):
+ [[-1.225  0.     1.225]
+ [-1.225  0.     1.225]
+ [-1.225  0.     1.225]
+ [-0.707 -0.707  1.414]]</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> por capas, las filas $(1, 2, 3)$, $(10, 20, 30)$ y $(0, 5, 10)$ quedan idénticas: $(-1.225, 0, 1.225)$. Por lotes, en cambio, el segundo ejemplo destaca en todas las columnas (1.6 a 1.7) porque es mucho mayor que los demás.</p>
+    </div>
+    <div class="bloque-py" data-bloque="5" data-titulo="Una red con y sin normalización por lotes">
+      <p>Una red 784-128-128-128-10 con ReLU, inicialización de He y descenso de gradiente simple, 4 épocas. La entrenamos con tres tasas, sin y con normalización por lotes antes de cada ReLU.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>d = np.load('mnist.npz')
+Xe = d['x_entreno'][:5000].reshape(-1, 784) / 255; ye = d['y_entreno'][:5000]
+Xv = d['x_prueba'][:2000].reshape(-1, 784) / 255;  yv = d['y_prueba'][:2000]
+
+def red(usar_bn, tasa, epocas=4, semilla=0):
+    rr = np.random.default_rng(semilla)
+    tam = [784, 128, 128, 128, 10]
+    W = [rr.normal(0, np.sqrt(2 / tam[i]), (tam[i], tam[i + 1])) for i in range(4)]
+    b = [np.zeros(t) for t in tam[1:]]
+    bns = [NormLotes(128) for _ in range(3)]
+    def adelante(x, ent):
+        acts, zs = [x], []
+        for i in range(3):
+            z = acts[-1] @ W[i] + b[i]
+            if usar_bn: z = bns[i].adelante(z, ent)
+            zs.append(z); acts.append(np.maximum(0, z))
+        o = acts[-1] @ W[3] + b[3]
+        e = np.exp(o - o.max(axis=1, keepdims=True))
+        return acts, zs, e / e.sum(axis=1, keepdims=True)
+    pasos = 0
+    for ep in range(epocas):
+        orden = rr.permutation(5000)
+        for k in range(0, 5000, 64):
+            idx = orden[k:k + 64]
+            lr = tasa(pasos) if callable(tasa) else tasa      # tasa fija o calendario
+            acts, zs, p = adelante(Xe[idx], True)
+            g = p.copy(); g[np.arange(len(idx)), ye[idx]] -= 1; g /= len(idx)
+            for i in range(3, -1, -1):
+                gW, gb = acts[i].T @ g, g.sum(axis=0)
+                if i &gt; 0:
+                    g = (g @ W[i].T) * (zs[i - 1] &gt; 0)
+                    if usar_bn:
+                        g = bns[i - 1].atras(g)
+                        bns[i - 1].gamma -= lr * bns[i - 1].g_gamma; bns[i - 1].beta -= lr * bns[i - 1].g_beta
+                W[i] -= lr * gW; b[i] -= lr * gb
+            pasos += 1
+    _, _, pv = adelante(Xv, False)
+    perdida = -np.mean(np.log(pv[np.arange(2000), yv] + 1e-12))
+    return np.mean(pv.argmax(1) == yv), perdida
+
+with np.errstate(all='ignore'):                # sin BN, la tasa alta produce desbordes
+    for tasa in [0.05, 0.5, 2.0]:
+        a0, l0 = red(False, tasa); a1, l1 = red(True, tasa)
+        print(f'tasa {tasa:4}: sin BN acierto {a0:.3f} (pérdida {l0:.3f})   con BN acierto {a1:.3f} (pérdida {l1:.3f})')</code></pre>
+<pre class="salida">tasa 0.05: sin BN acierto 0.888 (pérdida 0.367)   con BN acierto 0.927 (pérdida 0.248)
+tasa  0.5: sin BN acierto 0.787 (pérdida 1.097)   con BN acierto 0.925 (pérdida 0.260)
+tasa  2.0: sin BN acierto 0.098 (pérdida nan)   con BN acierto 0.892 (pérdida 0.434)</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> con tasa 0.05, la normalización ya ayuda (0.927 frente a 0.888). Con 0.5, sin ella el acierto cae a 0.787 y con ella se mantiene en 0.925. Con 2.0, sin normalizar la pérdida acaba en <code>nan</code> (acierto 0.098, como adivinar); con normalización aún acierta 0.892.</p>
+    </div>
+    <div class="bloque-py" data-bloque="6" data-titulo="Calendarios de la tasa de aprendizaje">
+      <p>Los tres calendarios de la figura de la sección 2, y el valor del coseno en los pasos de la ficha 3.4.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def coseno_con_calentamiento(paso, total, calent, tasa_max, tasa_min=0.0):
+    if paso &lt; calent:
+        return tasa_max * (paso + 1) / calent                   # rampa lineal
+    t = (paso - calent) / (total - calent)                     # de 0 a 1
+    return tasa_min + 0.5 * (tasa_max - tasa_min) * (1 + np.cos(np.pi * t))
+
+total = 316                                                    # 4 épocas de 79 pasos
+pasos = np.arange(total)
+fija = np.full(total, 0.1)
+escalones = 0.1 * 0.5 ** (pasos // 79)                         # mitad en cada época
+coseno = np.array([coseno_con_calentamiento(s, total, 30, 0.1) for s in pasos])
+for curva, nombre in [(fija, 'fija'), (escalones, 'escalones'), (coseno, 'calentamiento + coseno')]:
+    plt.plot(pasos, curva, label=nombre)
+plt.xlabel('paso'); plt.ylabel('tasa de aprendizaje'); plt.legend()
+plt.show()
+print('coseno en los pasos 0, 29, 30, 173 y 315:', np.round(coseno[[0, 29, 30, 173, 315]], 4))</code></pre>
+<pre class="salida">coseno en los pasos 0, 29, 30, 173 y 315: [0.0033 0.1    0.1    0.05   0.    ]</pre>
+<figure class="salida-fig"><img src="../img/2-3-4-b6-1.png" alt="Gráfica que produce el bloque 6: Calendarios de la tasa de aprendizaje" width="704" height="528" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> 0.0033, 0.1, 0.1, 0.05 y 0: los mismos que el cálculo a mano.</p>
+    </div>
+    <div class="bloque-py" data-bloque="7" data-titulo="Tasa fija frente a calentamiento + coseno">
+      <p>La red sin normalizar del bloque 5, con tasa fija 0.1, fija 0.5 y con calentamiento de 30 pasos y coseno con máximo 0.5.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>for nombre, tasa in [('fija 0.1', 0.1), ('fija 0.5', 0.5),
+                     ('calentamiento + coseno, máx 0.5', lambda s: coseno_con_calentamiento(s, total, 30, 0.5))]:
+    a, l = red(False, tasa)
+    print(f'{nombre:32s} acierto {a:.3f}  pérdida {l:.3f}')</code></pre>
+<pre class="salida">fija 0.1                         acierto 0.903  pérdida 0.303
+fija 0.5                         acierto 0.787  pérdida 1.097
+calentamiento + coseno, máx 0.5  acierto 0.932  pérdida 0.233</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la tasa fija 0.5 da 0.787 y la 0.1 da 0.903. Con el calendario, que llega a 0.5 pero sube con calma y baja al final, se obtiene 0.932: mejor que cualquiera de las dos tasas fijas, sin normalización.</p>
+    </div>
+    <div class="bloque-py" data-bloque="8" data-titulo="Barrido de tasas: el test del rango">
+      <p>Una red 784-128-10 recién iniciada da 150 pasos, cada uno con una tasa mayor (de 0.0001 a 10, en escala logarítmica). Suavizamos la pérdida con una media de 5 pasos y la dibujamos frente a la tasa.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>rr = np.random.default_rng(1)
+W1 = rr.normal(0, np.sqrt(2 / 784), (784, 128)); W2 = rr.normal(0, np.sqrt(2 / 128), (128, 10))
+tasas = np.logspace(-4, 1, 150)                                # de 0.0001 a 10, cada vez mayor
+perdidas = []
+for lr in tasas:
+    idx = rr.integers(0, 5000, 64)
+    h = np.maximum(0, Xe[idx] @ W1)
+    o = h @ W2; e = np.exp(o - o.max(axis=1, keepdims=True)); p = e / e.sum(axis=1, keepdims=True)
+    perdidas.append(-np.mean(np.log(p[np.arange(64), ye[idx]] + 1e-12)))
+    g = p.copy(); g[np.arange(64), ye[idx]] -= 1; g /= 64
+    gh = (g @ W2.T) * (h &gt; 0)
+    W2 -= lr * h.T @ g; W1 -= lr * Xe[idx].T @ gh
+suave = np.convolve(perdidas, np.ones(5) / 5, mode='valid')    # media de 5 en 5
+plt.semilogx(tasas[2:-2], suave)
+plt.xlabel('tasa de aprendizaje (escala log)'); plt.ylabel('pérdida del minilote (suavizada)')
+plt.ylim(0, 4); plt.show()
+print(f'pérdida mínima con la tasa {tasas[2:-2][np.argmin(suave)]:.3f}')
+print(f'primera tasa en que la pérdida supera 3: {tasas[2:-2][np.argmax(suave &gt; 3)]:.3f}')</code></pre>
+<pre class="salida">pérdida mínima con la tasa 0.723
+primera tasa en que la pérdida supera 3: 1.341</pre>
+<figure class="salida-fig"><img src="../img/2-3-4-b8-1.png" alt="Gráfica que produce el bloque 8: Barrido de tasas: el test del rango" width="704" height="528" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la pérdida apenas baja hasta tasas de 0.01, cae entre 0.01 y 0.7 (mínimo en 0.723) y se dispara por encima de 3 a partir de 1.341. Las tasas buenas para esta red están en el tramo de bajada, por debajo de 0.7.</p>
+    </div>
+    <div class="bloque-py" data-bloque="9" data-titulo="Lo mismo con scikit-learn: calendarios de MLPClassifier">
+      <p>Con <code>solver='sgd'</code>, el parámetro <code>learning_rate</code> de <code>MLPClassifier</code> elige el calendario: <code>'constant'</code> (fija), <code>'invscaling'</code> (la tasa inicial dividida entre $t^{0.5}$) o <code>'adaptive'</code> (divide la tasa entre 5 cuando la pérdida deja de bajar dos épocas seguidas).</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>from sklearn.neural_network import MLPClassifier
+import warnings
+warnings.filterwarnings('ignore')
+for cal in ['constant', 'invscaling', 'adaptive']:
+    m_ = MLPClassifier(hidden_layer_sizes=(128,), solver='sgd', learning_rate=cal, learning_rate_init=0.1,
+                       max_iter=10, random_state=0).fit(Xe, ye)
+    print(f'{cal:10s} acierto validación {m_.score(Xv, yv):.3f}')</code></pre>
+<pre class="salida">constant   acierto validación 0.929
+invscaling acierto validación 0.894
+adaptive   acierto validación 0.929</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> en 10 épocas, la tasa constante y la adaptativa dan 0.929; <code>invscaling</code> baja la tasa demasiado deprisa y se queda en 0.894. Un calendario no es mejor por ser más complicado: hay que medir.</p>
+    </div>
+    <div class="caja aplicacion"><div class="caja-titulo">Cambia esto y observa</div><ul>
+      <li>En el bloque 2, crea la normalización con <code>NormLotes(3, momento=0.01)</code> y entrena solo 20 lotes: las medias guardadas se quedan en 0.87, −0.36 y 18.06, lejos de 5, −2 y 100, y el ejemplo típico sale en modo evaluación como (3.347, −1.772, 6.363) en lugar de valores cercanos a 0.</li>
+      <li>En el bloque 7, quita el calentamiento (<code>calent=0</code>, máximo 0.5): el acierto baja de 0.932 a 0.9085. Con calentamiento pero máximo 1.0, baja a 0.7615: el calendario ayuda, pero no hace milagros con una tasa excesiva.</li>
+    </ul></div>
+  </section>
+
+  <section class="etapa" id="laboratorio" data-corto="Laboratorio"><h2>Laboratorio interactivo</h2>
+    <div class="lab" id="lab-bn">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 1</span><span class="lab-titulo">Normaliza un lote de cuatro</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-bn-lienzo"></div><div class="lab-panel" id="lab-bn-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> los valores iniciales son los del bloque 1 (2, 4, 6, 8 con $\gamma = 2$, $\beta = 1$) y las lecturas coinciden con Python.</p><ul>
+        <li>Suma 100 a los cuatro valores: ¿cambian los normalizados?</li>
+        <li>Multiplica los cuatro por 10 (20, 40, 60, 80): ¿y ahora?</li>
+        <li>Pon los cuatro iguales: ¿qué sale? Compara con la pregunta rápida de 3.2.</li>
+        <li>Busca $\gamma$ y $\beta$ que devuelvan los valores originales.</li>
+      </ul></div>
+    </div>
+    <div class="lab" id="lab-cal">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 2</span><span class="lab-titulo">Diseña un calendario</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-cal-lienzo"></div><div class="lab-panel" id="lab-cal-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> con los valores iniciales (316 pasos, 30 de calentamiento, máximo 0.1), la tasa en el paso 173 es 0.05, como en el bloque 6.</p><ul>
+        <li>Pon el calentamiento a 0: la curva arranca directamente en el máximo.</li>
+        <li>Sube la tasa final: ¿qué pasa con la forma del coseno?</li>
+        <li>Compara el área bajo la curva (la «distancia total» recorrida) de los tres calendarios con la lectura de la suma de tasas.</li>
+      </ul></div>
+    </div>
+  </section>
+
+  <section class="etapa" id="ejemplos" data-corto="Ejemplos"><h2>Ejemplos resueltos</h2>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 1 <span class="nombre">Directo: normalizar dos valores</span></span></div>
+      <div class="enunciado"><p>Un lote de dos ejemplos da a una neurona los valores 1 y 5. Normalízalos (ignora $\varepsilon$) y aplica $\gamma = 3$, $\beta = 0.5$.</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p>$\mu = 3$; diferencias $-2$ y $2$; varianza $(4 + 4)/2 = 4$, desviación 2. Normalizados: $-1$ y $1$.</p></div>
+        <div class="paso"><p>$y = 3 \cdot (-1) + 0.5 = -2.5$ y $3 \cdot 1 + 0.5 = 3.5$. <span class="resultado">$-2.5$ y $3.5$</span></p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 2 <span class="nombre">Aplicado: un calendario completo</span></span></div>
+      <div class="enunciado"><p>Entrenas 10 épocas de 100 pasos, con 100 pasos de calentamiento, $\eta_{\max} = 0.4$ y $\eta_{\min} = 0$. ¿Qué tasa hay en el paso 49, en el 100 y en el 550?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p>Paso 49: calentamiento, $0.4 \cdot 50/100 = 0.2$.</p></div>
+        <div class="paso"><p>Paso 100: empieza la bajada, $t = 0$: $0.4$. Paso 550: $t = 450/900 = 0.5$, $\cos(\pi/2) = 0$: $0.2$. <span class="resultado">$0.2$, $0.4$ y $0.2$</span></p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 3 <span class="nombre">Al límite: normalización por lotes con lotes diminutos</span></span></div>
+      <div class="enunciado"><p>Por falta de memoria entrenas con lotes de 2 imágenes. ¿Qué problema tiene la normalización por lotes y qué alternativa hay?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p>Con dos valores, $\hat x$ siempre sale $-1$ y $1$ (salvo que sean iguales, que dan 0): la media y la varianza de un lote tan pequeño son muy ruidosas y la red recibe casi la misma información en cada neurona, solo el orden.</p></div>
+        <div class="paso"><p>La normalización por capas no depende del lote: funciona igual con 1, 2 o 1000 ejemplos. <span class="resultado">Normalización por capas</span></p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="etapa" id="errores" data-corto="Errores"><h2>Errores frecuentes y cómo depurarlos</h2>
+    <div class="tabla-scroll"><table class="tabla-datos tabla-errores"><thead><tr><th>Síntoma</th><th>Causa probable</th><th>Cómo comprobarlo</th><th>Arreglo</th></tr></thead><tbody>
+      <tr><td>Al predecir una sola imagen, todas las salidas de la capa normalizada valen 0</td><td>Normalización por lotes en modo entrenamiento con lote de tamaño 1</td><td>Imprime la salida de la capa: todo ceros</td><td>Evaluar con <code>entrenando=False</code></td></tr>
+      <tr><td>En evaluación el acierto es mucho peor que en entrenamiento desde el primer momento</td><td>Medias guardadas sin actualizar (o con un <code>momento</code> tan pequeño que siguen cerca del valor inicial)</td><td>Compara <code>media_run</code> con la media real de las activaciones</td><td>Entrenar más lotes o subir el momento a 0.1</td></tr>
+      <tr><td>La pérdida explota justo al principio aunque la tasa funciona más adelante</td><td>Tasa máxima aplicada desde el paso 0</td><td>Imprime la pérdida de los primeros 20 pasos</td><td>Añade calentamiento</td></tr>
+      <tr><td>El calendario no parece tener efecto</td><td>Se calcula la tasa pero el bucle sigue usando la constante</td><td>Imprime <code>lr</code> dentro del bucle cada 50 pasos</td><td>Usa la variable que devuelve el calendario en la actualización</td></tr>
+    </tbody></table></div>
+  </section>
+
+  <section class="etapa" id="ejercicios" data-corto="Ejercicios"><h2>Ejercicios</h2>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 1</span><span class="nivel nivel-1">básico</span></div>
+      <p>Normaliza el lote 3, 7 de una neurona (ignora $\varepsilon$). ¿Cuánto vale el primer valor normalizado?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Media 5, desviación 2.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="-1" data-tol="0.01" data-etiqueta="$\hat x_1=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$(3 - 5)/2 = -1$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 2</span><span class="nivel nivel-1">básico</span></div>
+      <p>La media guardada vale 0 y el momento es 0.1. Tras dos lotes con media 10, ¿cuánto vale?</p>
+      <details class="pista"><summary>Pista</summary><div><p>$\mu_{\text{run}} \leftarrow 0.9\,\mu_{\text{run}} + 0.1 \cdot 10$, dos veces.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="1.9" data-tol="0.001" data-etiqueta="$\mu_{\text{run}}=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$1$ tras el primero y $0.9 + 1 = 1.9$ tras el segundo.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 3</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Coseno sin calentamiento, $\eta_{\max} = 0.2$, $\eta_{\min} = 0$. ¿Qué tasa hay cuando se ha recorrido un cuarto de la bajada ($t = 0.25$)?</p>
+      <details class="pista"><summary>Pista</summary><div><p>$\cos(\pi/4) = 0.7071$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="0.1*(1+cos(pi/4))" data-tol="0.01" data-etiqueta="$\eta=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$\tfrac{1}{2} \cdot 0.2 \cdot (1 + 0.7071) = 0.1707$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 4</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Calentamiento de 50 pasos hasta $\eta_{\max} = 0.5$. ¿Qué tasa hay en el paso 9 (contando desde 0)?</p>
+      <details class="pista"><summary>Pista</summary><div><p>$\eta_{\max}\,(s+1)/S_c$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="0.1" data-tol="0.001" data-etiqueta="$\eta=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$0.5 \cdot 10/50 = 0.1$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 5</span><span class="nivel nivel-2">intermedio</span></div>
+      <p><strong>Predice la salida.</strong> ¿Qué valor tienen los tres números que imprime este código?</p>
+      <pre class="codigo" data-lenguaje="python"><code>x = np.array([3.0, 3.0, 3.0])
+print((x - x.mean()) / np.sqrt(x.var() + 1e-5))</code></pre>
+      <details class="pista"><summary>Pista</summary><div><p>¿Cuánto vale $x$ menos su media?</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="0" data-tol-abs="0.001" data-etiqueta="cada valor $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>La media es 3, así que el numerador es 0 y sale <code>[0. 0. 0.]</code>. El $\varepsilon$ evita la división $0/0$.</p></div></details>
+    </div>
+  </section>
+
+  <section class="etapa" id="evaluacion" data-corto="Cuestionario"><h2>Cuestionario</h2>
+    <p>Con un 70 % la clase queda aprobada.</p>
+    <div class="quiz" data-quiz="ia-2.3.4"></div>
+  </section>
+
+  <section id="resumen"><h2>Resumen y siguiente paso</h2>
+    <ul>
+      <li>La normalización por lotes lleva cada neurona a media 0 y varianza 1 dentro del lote y luego aplica $\gamma$ y $\beta$ aprendidos.</li>
+      <li>Al evaluar usa medias móviles guardadas al entrenar; con un solo ejemplo en modo entrenamiento da ceros.</li>
+      <li>La normalización por capas normaliza cada ejemplo sobre sus neuronas: no depende del lote.</li>
+      <li>Calentamiento al principio y decaimiento (coseno) al final permiten usar tasas máximas altas.</li>
+      <li>Un barrido de tasas en una sola pasada indica dónde buscar la tasa inicial.</li>
+    </ul>
+    <div class="caja definicion"><div class="caja-titulo">Chuleta</div>
+      <p>Por lotes: <code>(x - x.mean(axis=0)) / np.sqrt(x.var(axis=0) + eps) * gamma + beta</code> · por capas: lo mismo con <code>axis=1, keepdims=True</code></p>
+      <p>Coseno: $\eta_{\min} + \tfrac{1}{2}(\eta_{\max} - \eta_{\min})(1 + \cos \pi t)$ · calentamiento: $\eta_{\max}(s+1)/S_c$ · barrido: <code>np.logspace(-4, 1, 150)</code></p>
+    </div>
+    <p><strong>Volvemos al problema inicial:</strong> con tasa 0.5, la red sin ayuda acierta 0.787. Con normalización por lotes, 0.925, y aguanta incluso la tasa 2.0 (0.892), que sin ella termina en <code>nan</code>. Sin normalización, el calendario de calentamiento y coseno con máximo 0.5 llega a 0.932.</p>
+    <p><strong>Qué viene después:</strong> ya tienes todas las herramientas. En <a href="2-3-5.html">ia-2.3.5</a> aprenderás a diagnosticar qué falla cuando una red no aprende y a ajustar los hiperparámetros con método.</p>
+  </section>
+
+  <section id="fuentes"><h2>Fuentes</h2>
+    <ul class="referencias">
+      <li><a href="https://arxiv.org/abs/1502.03167" target="_blank" rel="noopener">Ioffe y Szegedy, «Batch Normalization: Accelerating Deep Network Training by Reducing Internal Covariate Shift», arXiv:1502.03167 (2015)</a> — algoritmo 1, estadísticas de población en la inferencia, tasas más altas y menor dependencia de la inicialización.</li>
+      <li><a href="https://arxiv.org/abs/1607.06450" target="_blank" rel="noopener">Ba, Kiros y Hinton, «Layer Normalization», arXiv:1607.06450 (2016)</a> — estadísticas sobre las neuronas de un ejemplo, independencia del tamaño del lote y misma cuenta al entrenar y evaluar.</li>
+      <li><a href="https://arxiv.org/abs/1608.03983" target="_blank" rel="noopener">Loshchilov y Hutter, «SGDR: Stochastic Gradient Descent with Warm Restarts», arXiv:1608.03983 (2016)</a> — la fórmula del decaimiento en coseno (ecuación 5).</li>
+      <li><a href="https://arxiv.org/abs/1706.02677" target="_blank" rel="noopener">Goyal y otros, «Accurate, Large Minibatch SGD: Training ImageNet in 1 Hour», arXiv:1706.02677 (2017)</a> — el calentamiento gradual de la tasa.</li>
+      <li><a href="https://arxiv.org/abs/1506.01186" target="_blank" rel="noopener">Smith, «Cyclical Learning Rates for Training Neural Networks», arXiv:1506.01186 (2015)</a> — el test del rango de tasas.</li>
+      <li><a href="https://en.wikipedia.org/wiki/Batch_normalization" target="_blank" rel="noopener">Wikipedia (en inglés): Batch normalization</a> y <a href="https://en.wikipedia.org/wiki/Normalization_(machine_learning)" target="_blank" rel="noopener">Normalization (machine learning)</a> — fórmulas; la normalización por capas en transformers y redes recurrentes.</li>
+      <li><a href="https://scikit-learn.org/stable/modules/generated/sklearn.neural_network.MLPClassifier.html" target="_blank" rel="noopener">Documentación de scikit-learn: MLPClassifier</a> — opciones <code>'constant'</code>, <code>'invscaling'</code> y <code>'adaptive'</code> de <code>learning_rate</code>.</li>
+      <li><a href="https://en.wikipedia.org/wiki/MNIST_database" target="_blank" rel="noopener">Wikipedia (en inglés): MNIST database</a> y <a href="https://huggingface.co/datasets/ylecun/mnist" target="_blank" rel="noopener">ficha en Hugging Face</a> — MNIST, de LeCun, Cortes y Burges; licencia MIT según la ficha.</li>
+    </ul>
+  </section>
+</article>
+</main>
+<script>
+Curso.alCargar(function () {
+  'use strict';
+  const S = 316;
+  function coseno(s, total, cal, max, min) {
+    if (s < cal) return max * (s + 1) / cal;
+    const t = (s - cal) / (total - cal);
+    return min + 0.5 * (max - min) * (1 + Math.cos(Math.PI * t));
+  }
+  function escalones(s, max) { return max * Math.pow(0.5, Math.floor(s / 79)); }
+
+  (function () { // figura de la sección 2
+    const p = new Viz.Plot2D('#fig-cal', { xmin: 0, xmax: S, ymin: 0, ymax: 0.11, height: 220, xlabel: 'paso', ylabel: 'tasa' });
+    p.draw = function (q) {
+      q.hline(0.1, { color: 'gris', width: 2 });
+      q.fn(function (s) { return escalones(Math.floor(s), 0.1); }, { color: 'naranja', width: 2, samples: 400 });
+      q.fn(function (s) { return coseno(Math.floor(s), S, 30, 0.1, 0); }, { color: 'azul', width: 2.5, samples: 400 });
+    };
+    p.legend([{ label: 'fija', color: 'gris' }, { label: 'escalones', color: 'naranja' }, { label: 'calentamiento + coseno', color: 'azul' }]);
+  })();
+
+  (function () { // Lab 1
+    const x = [2, 4, 6, 8];
+    let g = 2, b = 1, xh = [], y = [];
+    const p = new Viz.Plot2D('#lab-bn-lienzo', { xmin: 0.3, xmax: 4.7, ymin: -4, ymax: 12, height: 280, xlabel: 'ejemplo del lote', ylabel: 'valor', xticks: 1 });
+    const panel = Viz.panel('#lab-bn-panel');
+    x.forEach(function (v, i) { panel.slider({ label: '$x_' + (i + 1) + '$', min: -10, max: 100, step: 0.5, value: v, onInput: function (w) { x[i] = w; pintar(); } }); });
+    panel.slider({ label: '$\\gamma$', min: -3, max: 30, step: 0.1, value: g, onInput: function (w) { g = w; pintar(); } });
+    panel.slider({ label: '$\\beta$', min: -5, max: 60, step: 0.1, value: b, onInput: function (w) { b = w; pintar(); } });
+    const lec = panel.readouts([['mv', 'Media y varianza del lote'], ['xh', '$\\hat x$'], ['y', '$y = \\gamma \\hat x + \\beta$']]);
+    function pintar() {
+      const mu = x.reduce(function (a, c) { return a + c; }, 0) / 4;
+      const va = x.reduce(function (a, c) { return a + (c - mu) * (c - mu); }, 0) / 4;
+      xh = x.map(function (c) { return (c - mu) / Math.sqrt(va + 1e-5); });
+      y = xh.map(function (c) { return g * c + b; });
+      lec.set('mv', mu.toFixed(3) + ' y ' + va.toFixed(3));
+      lec.set('xh', xh.map(function (c) { return c.toFixed(4); }).join(', '));
+      lec.set('y', y.map(function (c) { return c.toFixed(4); }).join(', '));
+      const lo = Math.min(-4, Math.min.apply(null, x.concat(y)) - 1), hi = Math.max(12, Math.max.apply(null, x.concat(y)) + 1);
+      p.setView(0.3, 4.7, lo, hi);
+      p.redraw();
+    }
+    p.draw = function (q) {
+      q.hline(0, { color: 'tenue' });
+      q.bars([0.8, 1.8, 2.8, 3.8], x, 0.25, { color: 'gris' });
+      q.bars([1.2, 2.2, 3.2, 4.2], y, 0.25, { color: 'azul' });
+    };
+    p.legend([{ label: 'entrada x', color: 'gris' }, { label: 'salida y', color: 'azul' }]);
+    pintar();
+  })();
+
+  (function () { // Lab 2
+    let tipo = 'cos', max = 0.1, min = 0, cal = 30, paso = 173;
+    const p = new Viz.Plot2D('#lab-cal-lienzo', { xmin: 0, xmax: S, ymin: 0, ymax: 0.55, height: 280, xlabel: 'paso', ylabel: 'tasa' });
+    const panel = Viz.panel('#lab-cal-panel');
+    panel.select({ label: 'Calendario', options: [['fija', 'Fija'], ['esc', 'Escalones (mitad por época)'], ['cos', 'Calentamiento + coseno']], value: tipo, onChange: function (v) { tipo = v; pintar(); } });
+    panel.slider({ label: 'tasa máxima', min: 0.01, max: 0.5, step: 0.01, value: max, onInput: function (v) { max = v; pintar(); } });
+    panel.slider({ label: 'tasa final (coseno)', min: 0, max: 0.2, step: 0.005, value: min, onInput: function (v) { min = v; pintar(); } });
+    panel.slider({ label: 'pasos de calentamiento', min: 0, max: 150, step: 1, value: cal, onInput: function (v) { cal = v; pintar(); } });
+    panel.slider({ label: 'paso consultado', min: 0, max: S - 1, step: 1, value: paso, onInput: function (v) { paso = v; pintar(); } });
+    const lec = panel.readouts([['t', 'Tasa en el paso consultado'], ['s', 'Suma de las tasas (316 pasos)']]);
+    function tasa(s) { return tipo === 'fija' ? max : tipo === 'esc' ? escalones(s, max) : (cal > 0 ? coseno(s, S, cal, max, min) : coseno(s, S, 0, max, min)); }
+    function pintar() {
+      let suma = 0; for (let s = 0; s < S; s++) suma += tasa(s);
+      lec.set('t', tasa(paso).toFixed(4)); lec.set('s', suma.toFixed(2));
+      p.redraw();
+    }
+    p.draw = function (q) {
+      q.fn(function (s) { return tasa(Math.min(S - 1, Math.floor(s))); }, { color: 'azul', width: 2.5, samples: 400 });
+      q.point(paso, tasa(paso), { r: 5, color: 'rojo' });
+    };
+    pintar();
+  })();
+});
+</script>
+</body>
+</html>

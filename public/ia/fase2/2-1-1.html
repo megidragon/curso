@@ -1,0 +1,569 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ia-2.1.1 La neurona artificial y el perceptrón · Redes neuronales e IA</title>
+<link rel="stylesheet" href="../../assets/css/curso.css">
+<script src="../../assets/js/cursos/ia-data.js"></script>
+<script src="../../assets/js/core.js"></script>
+<script src="../../assets/js/num.js"></script>
+<script src="../../assets/js/viz.js"></script>
+<script src="../../assets/js/quiz.js"></script>
+<script src="../../assets/quiz/ia/2-1-1.js"></script>
+</head>
+<body data-id="ia-2.1.1" data-root="../..">
+<main class="contenido">
+<article class="ancho leccion">
+  <header class="leccion-cabecera">
+    <h1>La neurona artificial y el perceptrón</h1>
+    <p class="subtitulo">En una frase: la pieza más pequeña de una red neuronal suma sus entradas con pesos, compara el resultado con un umbral y decide; el perceptrón es la regla que ajusta esos pesos corrigiéndolos solo cuando se equivoca.</p>
+    <div class="chips"><span class="chip">⏱ 2–3 h</span><span class="chip">Nivel: inicial</span><span class="chip">Necesitas: <a href="../fase1/1-2-1.html">ia-1.2.1</a> (regresión logística y frontera recta), <a href="../fase1/1-1-2.html">ia-1.1.2</a> (tasa de aprendizaje y épocas)</span></div>
+  </header>
+  <section class="objetivos"><h2>Al terminar sabrás</h2><ul>
+    <li>Nombrar las partes de una neurona artificial (entradas, pesos, sesgo, suma ponderada y decisión) y explicar qué representa cada peso.</li>
+    <li>Calcular a mano la salida de una neurona para unas entradas y unos pesos dados.</li>
+    <li>Aplicar a mano la regla de aprendizaje del perceptrón y explicar por qué solo corrige cuando falla.</li>
+    <li>Programar un perceptrón en unas veinte líneas de NumPy, entrenarlo con las puertas lógicas Y y O y dibujar cómo se mueve su recta de decisión.</li>
+    <li>Explicar en qué se parece y en qué se diferencia el perceptrón de la regresión logística de la Fase 1.</li>
+  </ul></section>
+
+  <section class="etapa" id="para-que" data-corto="¿Para qué?"><h2>¿Para qué sirve?</h2>
+    <p>Cada tarde decides si sales a pasear. Sin darte cuenta, miras tres cosas: si hace buen tiempo, si alguien te acompaña y si estás cansado. Unas te empujan a salir y otra te frena, y no todas pesan lo mismo: el buen tiempo quizá cuenta el doble que la compañía. Al final, juntas todo y decides «sí» o «no».</p>
+    <p>Queremos dos cosas. Primero, <strong>escribir esa decisión como una cuenta</strong> que un ordenador pueda hacer. Segundo, y más interesante, que el ordenador <strong>aprenda solo</strong> cuánto pesa cada cosa mirando ejemplos de decisiones ya tomadas, sin que nadie le diga los números. Como banco de pruebas usaremos dos reglas muy sencillas que conocerás de la lógica: la puerta <strong>Y</strong> («salgo si hace bueno <em>y</em> tengo compañía») y la puerta <strong>O</strong> («salgo si hace bueno <em>o</em> tengo compañía»).</p>
+    <p>La pieza que hace esa cuenta es la <strong>neurona artificial</strong>, y la regla que la enseña es el <strong>perceptrón</strong>. Todas las redes de este curso están hechas de piezas muy parecidas. Al final de la clase volveremos al paseo con unos pesos aprendidos.</p>
+  </section>
+
+  <section class="etapa" id="idea" data-corto="La idea"><h2>La idea, sin fórmulas</h2>
+    <p>Piensa en una <strong>balanza de votos</strong>. Cada motivo pone un peso en un platillo: el buen tiempo pone dos kilos a favor de salir, la compañía uno a favor y el cansancio kilo y medio en contra. Además, la balanza no empieza equilibrada: tú, de partida, eres un poco casero, y eso añade un kilo en contra antes de mirar nada. Si al final la balanza se inclina hacia «salir», sales. Eso es todo lo que hace una neurona artificial.</p>
+    <p>La idea está inspirada en las neuronas del cerebro, pero <strong>no es una copia</strong>. Una neurona biológica recibe señales de muchas otras por sus <em>dendritas</em>, las combina en el cuerpo celular y, si la combinación supera un umbral, envía un impulso por su <em>axón</em>. La neurona artificial se queda solo con esa caricatura: recibir números, combinarlos y disparar o no. La propia literatura la llama un modelo «caricatura», que recoge algunas observaciones de la fisiología sin intentar ser realista. El primer modelo de este tipo lo propusieron Warren McCulloch y Walter Pitts en 1943.</p>
+
+    <figure class="figura">
+      <svg viewBox="0 0 720 230" role="img" aria-label="Esquema de una neurona artificial: tres entradas con sus pesos entran en un círculo que suma, se añade el sesgo, pasa por un escalón y sale una decisión 0 o 1">
+        <g style="stroke: var(--text-2); stroke-width: 2.5; fill: none">
+          <path d="M130 45 L330 105"></path><path d="M130 115 H330"></path><path d="M130 185 L330 125"></path>
+          <path d="M410 115 H480"></path><path d="M600 115 H660"></path><path d="M652 107 L662 115 L652 123"></path>
+          <path d="M370 30 V70"></path><path d="M362 62 L370 72 L378 62"></path>
+        </g>
+        <g style="fill: var(--bg-elev); stroke: var(--border-strong); stroke-width: 2">
+          <rect x="10" y="25" width="120" height="40" rx="8"></rect>
+          <rect x="10" y="95" width="120" height="40" rx="8"></rect>
+          <rect x="10" y="165" width="120" height="40" rx="8"></rect>
+          <circle cx="370" cy="115" r="40" style="fill: var(--primary-bg); stroke: var(--primary)"></circle>
+          <rect x="480" y="85" width="120" height="60" rx="8"></rect>
+        </g>
+        <g style="stroke: var(--primary); stroke-width: 2.5; fill: none"><path d="M500 132 H540 V98 H580"></path></g>
+        <g style="fill: var(--text); font-family: var(--font); font-size: 15px" text-anchor="middle">
+          <text x="70" y="50">buen tiempo</text><text x="70" y="120">compañía</text><text x="70" y="190">cansancio</text>
+          <text x="230" y="62">peso 2</text><text x="230" y="108">peso 1</text><text x="230" y="175">peso −1.5</text>
+          <text x="370" y="122" style="font-size: 24px">Σ</text>
+          <text x="370" y="22">sesgo −1</text>
+          <text x="540" y="168">escalón</text>
+          <text x="690" y="108">0 / 1</text>
+          <text x="370" y="185">suma ponderada</text>
+        </g>
+      </svg>
+      <figcaption>Una neurona artificial: cada entrada se multiplica por su peso, se suma todo junto con el sesgo y un escalón convierte la suma en una decisión (1 = salgo, 0 = me quedo).</figcaption>
+    </figure>
+
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Entrada</span></div>
+      <p><strong>Qué es:</strong> cada uno de los números que recibe la neurona. <strong>Ejemplo:</strong> «buen tiempo» vale 1 si hace bueno y 0 si no. <strong>Por qué importa aquí:</strong> la neurona solo entiende números; cualquier dato hay que traducirlo antes a números.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Peso</span></div>
+      <p><strong>Qué es:</strong> un número que dice cuánto influye una entrada en la decisión y en qué sentido. <strong>Ejemplo:</strong> peso 2 para el buen tiempo (empuja mucho a salir), peso −1.5 para el cansancio (frena). Un peso 0 significa que esa entrada no importa. <strong>Por qué importa aquí:</strong> aprender, para una neurona, es encontrar buenos pesos.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Sesgo</span></div>
+      <p><strong>Qué es:</strong> un número que se suma siempre, haya lo que haya en las entradas; marca la inclinación de partida. <strong>Ejemplo:</strong> sesgo −1: si todas las entradas son 0, la suma es −1 y la neurona dice «no». <strong>Por qué importa aquí:</strong> sin sesgo, la frontera de decisión estaría obligada a pasar por el origen. Ya lo usaste en la regresión logística de <a href="../fase1/1-2-1.html">ia-1.2.1</a>.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Función escalón</span></div>
+      <p><strong>Qué es:</strong> la regla que convierte la suma en una decisión: 1 si la suma es mayor o igual que 0, y 0 si es negativa. <strong>Ejemplo:</strong> escalón(2) = 1, escalón(−0.5) = 0, escalón(0) = 1. <strong>Por qué importa aquí:</strong> es la «función de activación» más antigua; en <a href="2-1-3.html">ia-2.1.3</a> veremos otras más suaves.</p></div>
+
+    <h3>Un ejemplo diminuto, a mano</h3>
+    <p>Con los pesos del dibujo (2, 1 y −1.5) y el sesgo −1, prueba dos tardes:</p>
+    <ul>
+      <li><strong>Hace bueno, vas solo y estás cansado</strong> (entradas 1, 0, 1): $2\cdot 1 + 1\cdot 0 + (-1.5)\cdot 1 - 1 = -0.5$. La suma es negativa: te quedas en casa.</li>
+      <li><strong>Hace bueno, vas acompañado y estás descansado</strong> (1, 1, 0): $2 + 1 + 0 - 1 = 2$. Positiva: sales.</li>
+    </ul>
+    <p>El cansancio, con su peso negativo, ha cambiado la decisión de la primera tarde. Acompañado y cansado (1, 1, 1), la suma sería $0.5$: la compañía compensa el cansancio.</p>
+  </section>
+
+  <section class="etapa" id="paso-a-paso" data-corto="Paso a paso"><h2>Paso a paso</h2>
+    <h3 id="s31">3.1 La neurona: suma ponderada, sesgo y escalón</h3>
+    <p>Escribamos la balanza con símbolos. Llamamos $x_1, x_2, \dots, x_n$ a las entradas y $w_1, w_2, \dots, w_n$ a sus pesos (la $w$ viene del inglés <em>weight</em>). La neurona multiplica cada entrada por su peso, lo suma todo, añade el sesgo $b$ y pasa el resultado por el escalón.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Neurona artificial (de umbral)</span></div>
+      <div class="ff-formula">$$z = w_1 x_1 + w_2 x_2 + \dots + w_n x_n + b = \vb{w}\cdot\vb{x} + b, \qquad \hat{y} = \begin{cases} 1 & \text{si } z \ge 0 \\ 0 & \text{si } z \lt 0 \end{cases}$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>La cuenta que hace una sola neurona: una suma con pesos y una decisión «sí o no» según el signo de esa suma.</dd>
+        <dt>Cada símbolo</dt><dd>$x_i$: la entrada número $i$. $w_i$: su peso. $n$: cuántas entradas hay. $b$: el sesgo. $\vb{w}\cdot\vb{x}$: el producto escalar de los vectores de pesos y de entradas, que es justo la suma $w_1x_1 + \dots + w_nx_n$. $z$: la suma ponderada más el sesgo, también llamada <em>puntuación</em>. $\hat{y}$ («y gorro»): la decisión de la neurona, 0 o 1.</dd>
+        <dt>Cómo trabaja</dt><dd>Con $\vb{w} = (2, 1, -1.5)$, $b = -1$ y $\vb{x} = (1, 0, 1)$: $z = 2 + 0 - 1.5 - 1 = -0.5 \lt 0$, así que $\hat{y} = 0$. Con $\vb{x} = (0, 1, 0)$: $z = 0 + 1 + 0 - 1 = 0$, que cuenta como $\ge 0$: $\hat{y} = 1$. Casos extremos: si todos los pesos son 0, la decisión solo depende del signo de $b$; si un peso es enorme, esa entrada decide casi sola.</dd>
+        <dt>En Python</dt><dd><code>z = np.dot(w, x) + b</code> y <code>y_hat = 1 if z &gt;= 0 else 0</code>; para muchos casos a la vez, <code>(X @ w + b &gt;= 0).astype(int)</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para decidir si salimos a pasear y para imitar las puertas lógicas Y y O.</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Neurona_de_McCulloch-Pitts" target="_blank" rel="noopener">Neurona de McCulloch-Pitts en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <p>El caso $z = 0$ es una frontera: con nuestro convenio cuenta como «sí». Otros textos lo deciden al revés; lo importante es mantener uno.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: con los mismos pesos, ¿sales si hace mal tiempo, vas acompañado y no estás cansado, (0, 1, 0)? ¿Y con (0, 0, 0)?</summary><div><p>Con (0, 1, 0), $z = 1 - 1 = 0$, que cuenta como $\ge 0$: sales (por los pelos). Con (0, 0, 0), $z = -1$: te quedas. El sesgo decide cuando no hay ningún motivo.</p></div></details>
+
+    <h3 id="s32">3.2 Qué representa cada peso</h3>
+    <p>Un peso dice dos cosas a la vez. Su <strong>signo</strong> dice el sentido: positivo empuja hacia el «sí», negativo hacia el «no». Su <strong>tamaño</strong> dice la fuerza: subir el buen tiempo de 0 a 1 aumenta la suma en 2, mientras que tener compañía la aumenta solo en 1. Y el sesgo es la decisión que tomarías sin mirar nada.</p>
+    <p>Con dos entradas podemos dibujar la decisión. Cada caso es un punto del plano $(x_1, x_2)$. Los puntos donde $z = 0$, es decir, $w_1 x_1 + w_2 x_2 + b = 0$, forman una <strong>recta</strong>: la <em>frontera de decisión</em>. A un lado la neurona dice 1 y al otro dice 0. Es la misma frontera recta de la regresión logística de <a href="../fase1/1-2-1.html">ia-1.2.1</a>. Si despejas $x_2$ queda $x_2 = -(w_1 x_1 + b)/w_2$: los pesos fijan la inclinación de la recta y el sesgo la desplaza.</p>
+    <p>Con las puertas lógicas, las dos entradas solo valen 0 o 1, así que hay cuatro casos. La puerta Y da 1 solo en el caso (1, 1); la puerta O da 1 en todos menos en (0, 0). Comprobemos a mano que $w = (1, 1)$ con $b = -1.5$ hace de puerta Y y que $w = (1, 1)$ con $b = -0.5$ hace de puerta O:</p>
+    <div class="tabla-scroll"><table class="tabla-datos"><thead><tr><th>$x_1$</th><th>$x_2$</th><th>Y: $z = x_1 + x_2 - 1.5$</th><th>Y: $\hat y$</th><th>O: $z = x_1 + x_2 - 0.5$</th><th>O: $\hat y$</th></tr></thead><tbody>
+      <tr><td>0</td><td>0</td><td>−1.5</td><td>0</td><td>−0.5</td><td>0</td></tr>
+      <tr><td>0</td><td>1</td><td>−0.5</td><td>0</td><td>0.5</td><td>1</td></tr>
+      <tr><td>1</td><td>0</td><td>−0.5</td><td>0</td><td>0.5</td><td>1</td></tr>
+      <tr><td>1</td><td>1</td><td>0.5</td><td>1</td><td>1.5</td><td>1</td></tr>
+    </tbody></table></div>
+    <p>Las dos columnas de $\hat y$ son exactamente las tablas de Y y de O. Con los mismos pesos, solo cambiando el sesgo, la recta se desplaza y la neurona pasa de exigir las dos condiciones a conformarse con una.</p>
+    <figure class="figura"><div id="fig-puertas"></div><figcaption>Los cuatro casos de las puertas lógicas. En rojo, los que dan 1 en la puerta Y. La recta continua es la frontera de la Y ($x_1 + x_2 = 1.5$); la discontinua, la de la O ($x_1 + x_2 = 0.5$).</figcaption></figure>
+
+    <h3 id="s33">3.3 Aprender: la regla del perceptrón</h3>
+    <p>Hasta aquí los pesos los hemos puesto nosotros. El <strong>perceptrón</strong>, que Frank Rosenblatt describió en 1958, es un procedimiento para que la neurona los encuentre sola a partir de ejemplos. La idea es la de un alumno que corrige sus apuntes solo cuando falla una pregunta:</p>
+    <ol>
+      <li>Empieza con todos los pesos y el sesgo a 0.</li>
+      <li>Toma un ejemplo, calcula la decisión $\hat y$ y compárala con la respuesta correcta $y$.</li>
+      <li>Si acierta, no toques nada. Si falla, empuja los pesos hacia la respuesta correcta.</li>
+      <li>Repite con todos los ejemplos, una pasada tras otra (cada pasada completa es una <em>época</em>, como en <a href="../fase1/1-1-2.html">ia-1.1.2</a>), hasta que una época entera salga sin fallos.</li>
+    </ol>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Regla de aprendizaje del perceptrón</span></div>
+      <div class="ff-formula">$$w_i \leftarrow w_i + \eta\,(y - \hat{y})\,x_i, \qquad b \leftarrow b + \eta\,(y - \hat{y})$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>La corrección que se aplica a los pesos tras ver un ejemplo. Si la neurona acierta, $y - \hat y = 0$ y nada cambia.</dd>
+        <dt>Cada símbolo</dt><dd>$w_i$: el peso de la entrada $i$; la flecha $\leftarrow$ significa «se sustituye por». $b$: el sesgo. $x_i$: la entrada $i$ del ejemplo. $y$: la respuesta correcta (0 o 1). $\hat y$: la decisión de la neurona. $\eta$ (eta): la tasa de aprendizaje, el tamaño de cada corrección (en esta clase, 1). $y - \hat y$ solo puede valer 0 (acierto), +1 (dijo 0 y era 1) o −1 (dijo 1 y era 0).</dd>
+        <dt>Cómo trabaja</dt><dd>Puerta Y, pesos a cero. Primer ejemplo, (0, 0) con $y = 0$: $z = 0$, así que $\hat y = 1$: error, $y - \hat y = -1$. Los pesos no cambian (las entradas son 0) y el sesgo pasa a $0 + 1\cdot(-1) = -1$. Los ejemplos (0, 1) y (1, 0) dan ahora $z = -1$, $\hat y = 0$: aciertos. El cuarto, (1, 1) con $y = 1$: $z = -1$, $\hat y = 0$: error, $y - \hat y = +1$, así que $w_1 = 0 + 1 = 1$, $w_2 = 0 + 1 = 1$ y $b = -1 + 1 = 0$. Fíjate: un peso solo cambia si su entrada no es 0, porque esa entrada no ha tenido culpa del error.</dd>
+        <dt>En Python</dt><dd><code>w = w + eta * (yi - pred) * xi</code> y <code>b = b + eta * (yi - pred)</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para que la neurona aprenda sola las puertas Y y O a partir de sus cuatro casos.</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Perceptrón" target="_blank" rel="noopener">Perceptrón en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <p>¿Por qué la corrección va en esa dirección? Si la neurona dijo 0 y era 1, la suma $z$ se quedó corta. Sumar $x_i$ a cada peso aumenta $z$ en $x_1^2 + x_2^2 + \dots$ (y el sesgo la sube 1 más), así que la próxima vez, con ese mismo ejemplo, la suma será mayor. Si dijo 1 y era 0, la corrección resta y la suma baja. Cada error empuja la recta hacia el lado bueno de ese ejemplo, aunque a veces estropea otro: por eso hacen falta varias épocas.</p>
+    <div class="caja teorema"><div class="caja-titulo">Teorema <span class="nombre">Convergencia del perceptrón</span></div>
+      <p>Si existe una recta (o, con más entradas, un plano) que separa perfectamente los ejemplos de las dos clases, la regla del perceptrón la encuentra tras un número finito de correcciones. Lo demostró Albert Novikoff a principios de los años sesenta. Si no existe tal recta, no hay garantía: el perceptrón puede corregir para siempre. Las puertas Y y O sí son separables; en <a href="2-1-2.html">ia-2.1.2</a> veremos una que no lo es.</p></div>
+    <details class="pista"><summary>Comprueba que lo has entendido: con $w = (1, 1)$ y $b = 0$, ¿qué corrección hace el perceptrón al ver el ejemplo (0, 1) de la puerta Y?</summary><div><p>$z = 0 + 1 + 0 = 1 \ge 0$, así que $\hat y = 1$, pero $y = 0$: error con $y - \hat y = -1$. Queda $w_1 = 1 - 0 = 1$ (su entrada era 0), $w_2 = 1 - 1 = 0$ y $b = 0 - 1 = -1$.</p></div></details>
+
+    <h3 id="s34">3.4 Perceptrón y regresión logística: primos hermanos</h3>
+    <p>En <a href="../fase1/1-2-1.html">ia-1.2.1</a> la regresión logística calculaba la misma puntuación $z = \vb{w}\cdot\vb{x} + b$, pero en lugar de un escalón usaba la <strong>sigmoide</strong>, que la aplasta suavemente entre 0 y 1 y se lee como una probabilidad. Las dos tienen una frontera recta, en $z = 0$. Las diferencias están en la salida y en cómo aprenden:</p>
+    <div class="tabla-scroll"><table class="tabla-datos"><thead><tr><th></th><th>Perceptrón</th><th>Regresión logística</th></tr></thead><tbody>
+      <tr><td>Salida</td><td>0 o 1, sin matices</td><td>Una probabilidad entre 0 y 1</td></tr>
+      <tr><td>Función final</td><td>Escalón</td><td>Sigmoide</td></tr>
+      <tr><td>Cuándo corrige</td><td>Solo cuando se equivoca</td><td>Siempre, más cuanto peor es la probabilidad (descenso de gradiente sobre la entropía cruzada, <a href="../fase1/1-2-2.html">ia-1.2.2</a>)</td></tr>
+      <tr><td>Si los datos no son separables</td><td>No se detiene por sí solo</td><td>Converge a la mejor recta posible</td></tr>
+    </tbody></table></div>
+    <p>Una consecuencia práctica: cuando el perceptrón deja de equivocarse, se para, aunque la recta quede rozando un punto. No busca la recta «más segura», solo una que no falle. Lo verás en el bloque 7.</p>
+  </section>
+
+  <section class="etapa" id="python" data-corto="Python"><h2>Hazlo en Python</h2>
+    <p>El código completo de la clase está en <a href="../codigo/2-1-1.py" download>2-1-1.py</a>. Los bloques comparten variables: ejecútalos en orden.</p>
+    <div class="bloque-py" data-bloque="1" data-titulo="Una neurona que decide si salir a pasear">
+      <p>La neurona del dibujo, con los pesos 2, 1 y −1.5 y el sesgo −1. <code>np.dot(w, x)</code> calcula el producto escalar. Esperamos $z = -0.5$ y la decisión 0, como en el cálculo a mano.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import numpy as np
+
+w = np.array([2.0, 1.0, -1.5])     # forma: (3,)  pesos: buen tiempo, compañía, cansancio
+b = -1.0                           # sesgo: las ganas de salir «de partida»
+x = np.array([1.0, 0.0, 1.0])      # forma: (3,)  hace buen tiempo, sin compañía, cansado
+z = np.dot(w, x) + b               # suma ponderada más sesgo
+salgo = 1 if z &gt;= 0 else 0         # decisión: escalón en 0
+print('suma z =', z, '-&gt; salgo =', salgo)</code></pre>
+<pre class="salida">suma z = -0.5 -&gt; salgo = 0</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la suma es −0.5 y la neurona dice 0: con buen tiempo pero sola y cansada, se queda en casa.</p>
+    </div>
+    <div class="bloque-py" data-bloque="2" data-titulo="Muchos casos a la vez con NumPy">
+      <p>Ponemos cuatro tardes como filas de una matriz. El producto <code>casos @ w</code> hace las cuatro sumas ponderadas de una vez, y comparar con <code>&gt;= 0</code> da un array de verdadero/falso que <code>astype(int)</code> convierte en 1 y 0.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>casos = np.array([[1, 1, 0],       # buen tiempo, con compañía, descansado
+                  [1, 0, 1],       # buen tiempo, solo, cansado
+                  [0, 1, 0],       # mal tiempo, con compañía, descansado
+                  [0, 1, 1]])      # forma: (4, 3)  mal tiempo, con compañía, cansado
+z = casos @ w + b                  # forma: (4,)  una suma por caso
+decision = (z &gt;= 0).astype(int)    # True/False -&gt; 1/0
+print('sumas:    ', z)
+print('decisiones:', decision)</code></pre>
+<pre class="salida">sumas:     [ 2.  -0.5  0.  -1.5]
+decisiones: [1 0 1 0]</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> las sumas son 2, −0.5, 0 y −1.5, y las decisiones 1, 0, 1, 0. La tercera tarde (mal tiempo, acompañado, descansado) da justo 0 y, con nuestro convenio, sale.</p>
+    </div>
+    <div class="bloque-py" data-bloque="3" data-titulo="El perceptrón completo">
+      <p>Aquí está el perceptrón entero: la función <code>escalon</code> y la función <code>entrenar_perceptron</code>, que recorre los ejemplos en orden, corrige solo cuando falla y se para tras una época sin errores. Guarda en <code>historial</code> los pesos tras cada corrección para poder dibujarlos después. La entrenamos con la puerta Y.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def escalon(z):
+    return (np.asarray(z) &gt;= 0).astype(int)      # 1 si z &gt;= 0, 0 si no
+
+def entrenar_perceptron(X, y, eta=1.0, epocas=20):
+    w = np.zeros(X.shape[1])                     # forma: (n_entradas,)  pesos a cero
+    b = 0.0
+    historial = [(w.copy(), b)]                  # pesos tras cada corrección
+    for epoca in range(epocas):
+        errores = 0
+        for xi, yi in zip(X, y):                 # un ejemplo cada vez, siempre en el mismo orden
+            pred = escalon(xi @ w + b)
+            if pred != yi:                       # solo corrige cuando se equivoca
+                w = w + eta * (yi - pred) * xi
+                b = b + eta * (yi - pred)
+                errores += 1
+                historial.append((w.copy(), b))
+        if errores == 0:                         # una época entera sin fallos: hemos terminado
+            return w, b, epoca + 1, historial
+    return w, b, epocas, historial
+
+X = np.array([[0, 0], [0, 1], [1, 0], [1, 1]])   # forma: (4, 2)  los cuatro casos
+y_Y = np.array([0, 0, 0, 1])                     # puerta Y (AND)
+w_Y, b_Y, ep_Y, hist_Y = entrenar_perceptron(X, y_Y)
+print('Y: pesos', w_Y, 'sesgo', b_Y, '| épocas:', ep_Y, '| correcciones:', len(hist_Y) - 1)
+print('predicciones:', escalon(X @ w_Y + b_Y), ' objetivo:', y_Y)</code></pre>
+<pre class="salida">Y: pesos [2. 1.] sesgo -3.0 | épocas: 6 | correcciones: 11
+predicciones: [0 0 0 1]  objetivo: [0 0 0 1]</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> el perceptrón aprende la puerta Y en 6 épocas, con 11 correcciones, y termina con pesos $(2, 1)$ y sesgo $-3$. No son los pesos $(1, 1)$ y $-1.5$ que pusimos a mano, pero también aciertan los cuatro casos: hay muchas rectas que separan, y el perceptrón se queda con la primera que encuentra.</p>
+    </div>
+    <div class="bloque-py" data-bloque="4" data-titulo="La puerta O con el mismo código">
+      <p>El mismo código, sin cambiar una línea, con las respuestas de la puerta O. Imprimimos además el historial completo de correcciones.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>y_O = np.array([0, 1, 1, 1])                     # puerta O (OR)
+w_O, b_O, ep_O, hist_O = entrenar_perceptron(X, y_O)
+print('O: pesos', w_O, 'sesgo', b_O, '| épocas:', ep_O, '| correcciones:', len(hist_O) - 1)
+print('predicciones:', escalon(X @ w_O + b_O), ' objetivo:', y_O)
+for i, (wi, bi) in enumerate(hist_O):
+    print('corrección', i, '-&gt; w =', wi, ' b =', bi)</code></pre>
+<pre class="salida">O: pesos [1. 1.] sesgo -1.0 | épocas: 4 | correcciones: 5
+predicciones: [0 1 1 1]  objetivo: [0 1 1 1]
+corrección 0 -&gt; w = [0. 0.]  b = 0.0
+corrección 1 -&gt; w = [0. 0.]  b = -1.0
+corrección 2 -&gt; w = [0. 1.]  b = 0.0
+corrección 3 -&gt; w = [0. 1.]  b = -1.0
+corrección 4 -&gt; w = [1. 1.]  b = 0.0
+corrección 5 -&gt; w = [1. 1.]  b = -1.0</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la O es más fácil: 5 correcciones en 4 épocas, y acaba en $w = (1, 1)$, $b = -1$. El historial muestra la danza: el sesgo baja cuando la neurona dice 1 en el caso (0, 0), y los pesos suben cuando dice 0 en un caso que debía ser 1.</p>
+    </div>
+    <div class="bloque-py" data-bloque="5" data-titulo="Las rectas de decisión, corrección a corrección">
+      <p>Dibujamos cada recta del historial en azul, más tenue cuanto más antigua, y la recta final en naranja y más gruesa, junto con los cuatro casos: rojo para 1 y azul para 0. <code>dict(...)</code> agrupa las opciones de estilo y <code>**estilo</code> se las pasa a <code>plot</code>. Cuando $w_2 = 0$ la recta es vertical y la dibujamos con <code>axvline</code>; cuando los dos pesos son 0 no hay recta.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import matplotlib.pyplot as plt
+
+fig, ejes = plt.subplots(1, 2, figsize=(9, 4))
+for eje, hist, yy, nombre in [(ejes[0], hist_Y, y_Y, 'Y'), (ejes[1], hist_O, y_O, 'O')]:
+    xs = np.linspace(-0.5, 1.5, 2)              # dos puntos bastan para una recta
+    pasos = hist[1:]                              # la primera (todo ceros) no es una recta
+    for k, (wk, bk) in enumerate(pasos):
+        final = (k == len(pasos) - 1)              # la última recta, gruesa y naranja
+        estilo = dict(color='darkorange', lw=3) if final else dict(color='blue', alpha=0.15 + 0.5 * k / len(pasos))
+        if wk[1] != 0:
+            eje.plot(xs, -(wk[0] * xs + bk) / wk[1], **estilo)
+        elif wk[0] != 0:
+            eje.axvline(-bk / wk[0], **estilo)
+    eje.scatter(X[:, 0], X[:, 1], c=yy, cmap='bwr', s=120, edgecolors='k', zorder=3)
+    eje.set_xlim(-0.5, 1.5); eje.set_ylim(-0.5, 1.5)
+    eje.set_title('puerta ' + nombre + ': ' + str(len(pasos)) + ' correcciones')
+    eje.set_xlabel('x1'); eje.set_ylabel('x2')
+plt.tight_layout()
+plt.show()</code></pre>
+<figure class="salida-fig"><img src="../img/2-1-1-b5-1.png" alt="Gráfica que produce el bloque 5: Las rectas de decisión, corrección a corrección" width="990" height="440" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> las rectas azules van saltando por el plano hasta que la naranja deja el punto rojo a un lado y los azules al otro. En la Y la recta final pasa justo por el punto (1, 1): $2 + 1 - 3 = 0$, que con nuestro convenio cuenta como 1. En la O pasa por (0, 1) y (1, 0): $1 - 1 = 0$. Acierta, pero por los pelos. En el laboratorio verás esta misma secuencia paso a paso.</p>
+    </div>
+    <div class="bloque-py" data-bloque="6" data-titulo="Lo mismo con scikit-learn">
+      <p>scikit-learn trae un perceptrón ya programado, <code>Perceptron</code>, en <code>sklearn.linear_model</code>. Usa la misma regla, pero por defecto baraja los ejemplos en cada época (con la semilla <code>random_state</code>) y tiene su propio criterio de parada, así que sus pesos no tienen por qué coincidir con los nuestros. <code>coef_</code> guarda los pesos, <code>intercept_</code> el sesgo y <code>score</code> el acierto.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>from sklearn.linear_model import Perceptron
+
+for nombre, yy in [('Y', y_Y), ('O', y_O)]:
+    modelo = Perceptron(random_state=0)           # misma regla, con barajado y parada propios
+    modelo.fit(X, yy)
+    print(nombre, '| pesos', modelo.coef_[0], 'sesgo', modelo.intercept_[0],
+          '| predice', modelo.predict(X), '| acierto', modelo.score(X, yy))</code></pre>
+<pre class="salida">Y | pesos [2. 2.] sesgo -2.0 | predice [0 0 0 1] | acierto 1.0
+O | pesos [2. 2.] sesgo -1.0 | predice [0 1 1 1] | acierto 1.0</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> acierto 1.0 en las dos puertas. Los pesos son $(2, 2)$ en ambas; cambia solo el sesgo, −2 para la Y y −1 para la O, igual que en nuestra tabla a mano, donde la diferencia entre Y y O también estaba solo en el sesgo.</p>
+    </div>
+    <div class="bloque-py" data-bloque="7" data-titulo="Escalón frente a sigmoide: el perceptrón y la regresión logística">
+      <p>Con los pesos que aprendió nuestro perceptrón para la Y, comparamos la decisión con escalón y la que daría la sigmoide de la regresión logística sobre la misma puntuación.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def sigmoide(z):
+    return 1 / (1 + np.exp(-z))
+
+z = X @ w_Y + b_Y                                 # puntuaciones de la puerta Y aprendida
+print('puntuación z :', z)
+print('escalón      :', escalon(z))
+print('sigmoide     :', np.round(sigmoide(z), 3))</code></pre>
+<pre class="salida">puntuación z : [-3. -2. -1.  0.]
+escalón      : [0 0 0 1]
+sigmoide     : [0.047 0.119 0.269 0.5  ]</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> las puntuaciones son −3, −2, −1 y 0. El escalón da 0, 0, 0, 1: perfecto. Pero la sigmoide del caso (1, 1) es 0.5: leída como probabilidad, el modelo duda por completo en el único caso positivo. El perceptrón se paró en cuanto dejó de fallar, sin dejar margen. La regresión logística, que corrige siempre, seguiría empujando la recta hasta separar con holgura.</p>
+    </div>
+    <div class="caja aplicacion"><div class="caja-titulo">Cambia esto y observa</div><ul>
+      <li>En el bloque 3, llama a <code>entrenar_perceptron(X, y_Y, eta=0.5)</code>: obtienes pesos $(1, 0.5)$ y sesgo $-1.5$, exactamente la mitad, con las mismas 11 correcciones. Partiendo de cero, cada corrección es un múltiplo de $\eta$, así que la recta es la misma.</li>
+      <li>Prueba <code>eta=0.1</code>: ahora termina en 4 épocas con 8 correcciones y pesos $(0.2, 0.1)$, $b \approx -0.2$. Con 0.1 aparecen redondeos (0.1 no se escribe exacto en binario) y los casos que caían justo en $z = 0$ caen a un lado u otro.</li>
+      <li>Da la vuelta al orden de los ejemplos: <code>entrenar_perceptron(X[::-1], y_Y[::-1])</code>. Necesita 8 épocas y 15 correcciones y acaba en $w = (1, 2)$, $b = -3$: el orden de los ejemplos cambia el camino y la recta final.</li>
+    </ul></div>
+  </section>
+
+  <section class="etapa" id="laboratorio" data-corto="Laboratorio"><h2>Laboratorio interactivo</h2>
+    <div class="lab" id="lab-perc">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 1</span><span class="lab-titulo">El perceptrón, ejemplo a ejemplo</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-perc-lienzo"></div><div class="lab-panel" id="lab-perc-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> es el algoritmo del bloque 3, con los pesos a cero y los ejemplos en el orden (0, 0), (0, 1), (1, 0), (1, 1). Pulsa «Un ejemplo» para ver cada paso; el ejemplo que se está mirando aparece rodeado. El fondo coloreado es la zona donde la neurona dice 1. Las rectas tenues son las anteriores.</p><ul>
+        <li>Con la puerta Y y $\eta = 1$, llega a 11 correcciones, $w = (2, 1)$ y $b = -3$, como en el bloque 3. Cuenta cuántas veces se mueve la recta en la primera época.</li>
+        <li>Cambia a la puerta O: 5 correcciones y $w = (1, 1)$, $b = -1$, como en el bloque 4.</li>
+        <li>Con $\eta = 0.5$ la recta recorre exactamente el mismo camino; con $\eta = 0.1$ el camino cambia (8 correcciones).</li>
+        <li>Elige la puerta XOR (la de la clase siguiente) y pulsa «Época» muchas veces: la recta nunca deja de moverse. Tras 20 épocas lleva 78 correcciones.</li>
+      </ul></div>
+    </div>
+    <div class="lab" id="lab-manual">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 2</span><span class="lab-titulo">Pon tú los pesos</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-manual-lienzo"></div><div class="lab-panel" id="lab-manual-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> mueve los pesos y el sesgo y mira la recta $w_1x_1 + w_2x_2 + b = 0$ y las puntuaciones de los cuatro casos. Un punto con borde grueso es un acierto.</p><ul>
+        <li>Empieza en $w = (1, 1)$, $b = -1.5$: los cuatro aciertos de la puerta Y. Sube $b$ a $-0.5$ y cambia a la puerta O: siguen siendo cuatro.</li>
+        <li>Pon $w_2 = 0$: la recta se vuelve vertical, y la segunda entrada deja de importar. ¿Puedes aún acertar la Y? (No: necesitas que las dos entradas cuenten.)</li>
+        <li>Multiplica los tres números por 2: la recta no se mueve. La decisión solo depende de las proporciones entre los pesos.</li>
+        <li>Con la puerta XOR, intenta llegar a 4 aciertos. No lo conseguirás; el récord es 3. Es la pregunta de <a href="2-1-2.html">ia-2.1.2</a>.</li>
+      </ul></div>
+    </div>
+  </section>
+
+  <section class="etapa" id="ejemplos" data-corto="Ejemplos"><h2>Ejemplos resueltos</h2>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 1 <span class="nombre">Directo: una neurona dada</span></span></div>
+      <div class="enunciado"><p>Una neurona tiene pesos $w = (3, -2)$ y sesgo $b = -1$. ¿Qué decide para la entrada $(1, 1)$? ¿Y para $(1, 0)$?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> Calcular $z = 3x_1 - 2x_2 - 1$ y mirar su signo.</p></div>
+        <div class="paso"><p>Para $(1, 1)$: $z = 3 - 2 - 1 = 0$. Cero cuenta como $\ge 0$: decide 1.</p></div>
+        <div class="paso"><p>Para $(1, 0)$: $z = 3 - 0 - 1 = 2$: decide 1. <span class="resultado">$\hat y(1,1) = 1$, $\hat y(1,0) = 1$</span></p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 2 <span class="nombre">Aplicado: una época completa a mano</span></span></div>
+      <div class="enunciado"><p>Entrena a mano la primera época del perceptrón con la puerta O, desde pesos y sesgo a cero, con $\eta = 1$ y el orden (0, 0), (0, 1), (1, 0), (1, 1). Compara con el historial del bloque 4.</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>(0, 0), $y = 0$.</strong> $z = 0 \Rightarrow \hat y = 1$. Error ($-1$): $w = (0, 0)$, $b = -1$.</p></div>
+        <div class="paso"><p><strong>(0, 1), $y = 1$.</strong> $z = 0 + 0 - 1 = -1 \Rightarrow \hat y = 0$. Error ($+1$): $w_1 = 0$, $w_2 = 0 + 1 = 1$, $b = -1 + 1 = 0$.</p></div>
+        <div class="paso"><p><strong>(1, 0), $y = 1$.</strong> $z = 0 + 0 + 0 = 0 \Rightarrow \hat y = 1$. Acierto: nada cambia.</p></div>
+        <div class="paso"><p><strong>(1, 1), $y = 1$.</strong> $z = 0 + 1 + 0 = 1 \Rightarrow \hat y = 1$. Acierto. La época termina con dos correcciones y $w = (0, 1)$, $b = 0$, que son las correcciones 1 y 2 del historial del bloque 4. <span class="resultado">$w = (0, 1)$, $b = 0$ tras la primera época</span></p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 3 <span class="nombre">Al límite: ¿y si una entrada nunca cambia?</span></span></div>
+      <div class="enunciado"><p>Quitamos el sesgo de la neurona (lo fijamos en 0 para siempre) y entrenamos la puerta Y. ¿Puede el perceptrón aprenderla? Piensa en el caso (0, 0).</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> Sin sesgo, $z = w_1 x_1 + w_2 x_2$. Para el caso (0, 0), $z = 0$ sean cuales sean los pesos.</p></div>
+        <div class="paso"><p>Con nuestro convenio, $z = 0$ da $\hat y = 1$, pero la puerta Y pide 0. Y la regla de corrección no puede arreglarlo: cambia cada peso en proporción a su entrada, que aquí son ceros.</p></div>
+        <div class="paso"><p>Geométricamente: sin sesgo, la frontera $w_1x_1 + w_2x_2 = 0$ pasa siempre por el origen, y el punto (0, 0) queda sobre ella. <span class="resultado">Sin sesgo, ninguna recta deja (0, 0) del lado del 0: el perceptrón nunca termina</span></p></div>
+        <div class="paso"><p><strong>Truco habitual.</strong> Por eso el sesgo se trata a veces como un peso más, $w_0$, cuya entrada vale siempre 1. Así nunca es cero y siempre puede corregirse. Es lo que hace la fórmula de la regla de Rosenblatt en muchos textos.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="etapa" id="errores" data-corto="Errores"><h2>Errores frecuentes y cómo depurarlos</h2>
+    <div class="bloque-py" data-bloque="8" data-titulo="Un error frecuente: pesos de la longitud equivocada">
+      <p>Cada entrada necesita su peso. Si el vector de pesos tiene una longitud distinta del número de columnas de <code>X</code>, el producto falla. Este bloque falla a propósito.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>w_mal = np.array([1.0, 1.0, 1.0])                 # forma: (3,)  ¡tres pesos para dos entradas!
+print(X @ w_mal)</code></pre>
+<pre class="salida error">Traceback (most recent call last):
+  File "2-1-1.py", line 100, in &lt;module&gt;
+    print(X @ w_mal)
+          ~~^~~~~~~
+ValueError: matmul: Input operand 1 has a mismatch in its core dimension 0, with gufunc signature (n?,k),(k,m?)-&gt;(n?,m?) (size 3 is different from 2)</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> el mensaje dice que hay una discordancia de tamaños: «size 3 is different from 2». <code>X</code> tiene 2 columnas y <code>w_mal</code> tiene 3 números. Para depurarlo, imprime <code>X.shape</code> y <code>w.shape</code>: el último número de la primera debe coincidir con el de la segunda.</p>
+    </div>
+    <div class="tabla-scroll"><table class="tabla-datos tabla-errores"><thead><tr><th>Síntoma</th><th>Causa probable</th><th>Cómo comprobarlo</th><th>Arreglo</th></tr></thead><tbody>
+      <tr><td><code>ValueError: matmul: ... mismatch in its core dimension</code></td><td>Hay más o menos pesos que entradas</td><td><code>print(X.shape, w.shape)</code></td><td>Crear los pesos con <code>np.zeros(X.shape[1])</code></td></tr>
+      <tr><td>El entrenamiento agota todas las épocas sin terminar</td><td>Los datos no se pueden separar con una recta (como el XOR), o falta el sesgo</td><td>Imprimir los errores de cada época: si nunca llegan a 0, no hay recta</td><td>Comprobar el sesgo; si no es eso, hace falta más de una neurona (<a href="2-1-2.html">ia-2.1.2</a>)</td></tr>
+      <tr><td>Los pesos no cambian nunca, aunque haya errores</td><td>Se calcula la corrección pero no se guarda (<code>w + eta * ...</code> sin <code>w =</code>)</td><td>Imprimir <code>w</code> antes y después de cada corrección</td><td>Escribir <code>w = w + eta * (yi - pred) * xi</code></td></tr>
+      <tr><td>Todas las rectas del historial son iguales</td><td>Se guardó <code>w</code> sin copiarlo y todas las entradas apuntan al mismo array</td><td><code>historial[0][0] is historial[-1][0]</code> da <code>True</code></td><td>Guardar <code>w.copy()</code></td></tr>
+    </tbody></table></div>
+  </section>
+
+  <section class="etapa" id="ejercicios" data-corto="Ejercicios"><h2>Ejercicios</h2>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 1</span><span class="nivel nivel-1">básico</span></div>
+      <p>Una neurona tiene pesos $w = (0.5, -1, 2)$ y sesgo $b = -0.5$. Calcula su puntuación $z$ para la entrada $x = (2, 1, 0.5)$.</p>
+      <details class="pista"><summary>Pista</summary><div><p>Multiplica entrada por peso, suma los tres productos y añade el sesgo.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="0.5" data-tol-abs="0.001" data-etiqueta="$z=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$0.5\cdot 2 - 1\cdot 1 + 2\cdot 0.5 - 0.5 = 1 - 1 + 1 - 0.5 = 0.5$. Como es $\ge 0$, la neurona decide 1.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 2</span><span class="nivel nivel-1">básico</span></div>
+      <p>Con $w = (1, 1)$, ¿cuál es el sesgo <em>más bajo</em> (el más negativo) con el que la neurona todavía se comporta como la puerta Y? (Recuerda: $z = 0$ cuenta como 1.)</p>
+      <details class="pista"><summary>Pista</summary><div><p>El caso (1, 1) da $z = 2 + b$, que debe ser $\ge 0$. Los casos (0, 1) y (1, 0) dan $z = 1 + b$, que debe ser negativo.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="-2" data-tol-abs="0.001" data-etiqueta="$b=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>Necesitas $2 + b \ge 0$, es decir $b \ge -2$, y $1 + b \lt 0$, es decir $b \lt -1$. Valen los sesgos de $-2$ (incluido) a $-1$ (sin incluir); el más bajo es $-2$, con el que el caso (1, 1) queda justo sobre la frontera. Por el otro lado no hay un máximo exacto: $-1.01$ vale, pero $-1$ ya no.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 3</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>La neurona tiene $w = (2, 1)$, $b = -1$ y $\eta = 1$. Ve el ejemplo $x = (1, 0)$ de la puerta Y ($y = 0$). Tras la corrección, ¿cuánto vale el sesgo?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Primero calcula $z$ y la decisión. Si acierta, no hay corrección.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="-2" data-tol-abs="0.001" data-etiqueta="$b=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$z = 2 + 0 - 1 = 1 \Rightarrow \hat y = 1$, pero $y = 0$: error de $-1$. Los pesos pasan a $w_1 = 2 - 1 = 1$, $w_2 = 1 - 0 = 1$, y el sesgo a $b = -1 - 1 = -2$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 4</span><span class="nivel nivel-2">intermedio · código</span></div>
+      <p>Predice qué imprime este código (sin ejecutarlo). Escribe los cuatro números separados por espacios.</p>
+      <pre class="codigo" data-lenguaje="python"><code>X = np.array([[0, 0], [0, 1], [1, 0], [1, 1]])
+w = np.array([-1.0, -1.0])
+b = 0.5
+print((X @ w + b &gt;= 0).astype(int))</code></pre>
+      <details class="pista"><summary>Pista</summary><div><p>Calcula $-x_1 - x_2 + 0.5$ para cada fila.</p></div></details>
+      <div class="comprobar" data-tipo="texto" data-respuesta="1 0 0 0" data-aceptar="1 0 0 0|[1 0 0 0]|1,0,0,0|1, 0, 0, 0" data-etiqueta="Salida:"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>Las sumas son 0.5, −0.5, −0.5 y −1.5, así que se imprime <code>[1 0 0 0]</code>. Es la puerta NO-O (NOR): da 1 solo cuando las dos entradas son 0. Con pesos negativos la neurona «se opone» a sus entradas.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 5</span><span class="nivel nivel-3">avanzado</span></div>
+      <p>Una neurona con $w = (1, 1)$ y $b = -1.5$ es la puerta Y. Quieres la puerta NO-Y (NAND), que da justo lo contrario: 0 solo en (1, 1). ¿Qué pesos y sesgo usarías? Da el sesgo si los pesos son $(-1, -1)$.</p>
+      <details class="pista"><summary>Pista 1</summary><div><p>Cambiar el signo de toda la puntuación invierte la decisión… salvo en los puntos con $z = 0$.</p></div></details>
+      <details class="pista"><summary>Pista 2</summary><div><p>Con $w = (-1, -1)$: el caso (1, 1) da $-2 + b$, que debe ser negativo; (0, 1) da $-1 + b$, que debe ser $\ge 0$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="1.5" data-tol-abs="0.001" data-etiqueta="$b=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>Cambiamos de signo pesos y sesgo: $w = (-1, -1)$, $b = 1.5$. Comprobación: (0, 0) da 1.5, (0, 1) y (1, 0) dan 0.5, (1, 1) da −0.5: decisiones 1, 1, 1, 0. Cualquier $b$ con $1 \le b \lt 2$ funciona; 1.5 deja el mismo margen a ambos lados.</p></div></details>
+    </div>
+  </section>
+
+  <section class="etapa" id="evaluacion" data-corto="Cuestionario"><h2>Cuestionario</h2>
+    <p>Con un 70 % la clase queda aprobada.</p>
+    <div class="quiz" data-quiz="ia-2.1.1"></div>
+  </section>
+
+  <section id="resumen"><h2>Resumen y siguiente paso</h2>
+    <ul>
+      <li>Una neurona artificial calcula una suma ponderada de sus entradas más un sesgo, $z = \vb{w}\cdot\vb{x} + b$, y decide 1 si $z \ge 0$.</li>
+      <li>Cada peso dice cuánto y en qué sentido influye su entrada; el sesgo es la inclinación de partida.</li>
+      <li>Con dos entradas, la frontera de decisión es una recta; los pesos la inclinan y el sesgo la desplaza.</li>
+      <li>El perceptrón aprende los pesos corrigiéndolos solo cuando se equivoca: $w_i \leftarrow w_i + \eta(y - \hat y)x_i$.</li>
+      <li>Si una recta puede separar los datos, el perceptrón la encuentra; se diferencia de la regresión logística en el escalón y en que deja de corregir cuando ya no falla.</li>
+    </ul>
+    <div class="caja definicion"><div class="caja-titulo">Chuleta</div>
+      <p>$z = \vb{w}\cdot\vb{x} + b$ · $\hat y = 1$ si $z \ge 0$ · $w_i \leftarrow w_i + \eta(y-\hat y)x_i$ · $b \leftarrow b + \eta(y-\hat y)$ · frontera: $x_2 = -(w_1x_1 + b)/w_2$</p>
+      <p><code>pred = (X @ w + b &gt;= 0).astype(int)</code> · <code>w = w + eta * (yi - pred) * xi</code> · <code>Perceptron(random_state=0).fit(X, y)</code> · <code>modelo.coef_</code>, <code>modelo.intercept_</code></p></div>
+    <p><strong>Volvemos al problema inicial:</strong> la decisión de salir a pasear es una neurona: con pesos 2, 1 y −1.5 y sesgo −1, sola y cansada te quedas en casa (−0.5) y acompañada y descansada sales (2). Y no hace falta inventar los pesos: el perceptrón los aprende de ejemplos, como hizo con las puertas Y y O en 6 y 4 épocas.</p>
+    <p><strong>Lo que viene:</strong> en <a href="2-1-2.html">ia-2.1.2</a> pondremos al perceptrón frente a la puerta O exclusiva (XOR), que ninguna recta puede separar, y veremos que la solución es usar varias neuronas en capas.</p>
+  </section>
+
+  <section id="fuentes"><h2>Fuentes</h2>
+    <ul class="referencias">
+      <li><a href="https://es.wikipedia.org/wiki/Neurona_de_McCulloch-Pitts" target="_blank" rel="noopener">Wikipedia: Neurona de McCulloch-Pitts</a> — el modelo de Warren McCulloch y Walter Pitts (1943): suma con pesos menos un umbral y activación escalón que da 1 si el argumento es $\ge 0$.</li>
+      <li><a href="https://en.wikipedia.org/wiki/Artificial_neuron" target="_blank" rel="noopener">Wikipedia (en inglés): Artificial neuron</a> — título y revista del artículo de 1943; analogía con dendritas, cuerpo celular y axón; los modelos sencillos se llaman «caricature models»; el sesgo como peso de una entrada fija igual a 1.</li>
+      <li><a href="https://es.wikipedia.org/wiki/Perceptrón" target="_blank" rel="noopener">Wikipedia: Perceptrón</a> — introducido por Frank Rosenblatt en 1958; regla de aprendizaje $w \leftarrow w + \alpha(\delta - y)x$, que solo actúa cuando la salida difiere de la deseada; teorema de convergencia de Novikoff para datos separables.</li>
+      <li><a href="https://en.wikipedia.org/wiki/Perceptron" target="_blank" rel="noopener">Wikipedia (en inglés): Perceptron</a> — historia en el Cornell Aeronautical Laboratory, regla con tasa de aprendizaje y entrada $x_0 = 1$ para el sesgo, garantía de convergencia solo si los datos son linealmente separables.</li>
+      <li><a href="https://scikit-learn.org/stable/modules/generated/sklearn.linear_model.Perceptron.html" target="_blank" rel="noopener">Documentación de scikit-learn: Perceptron</a> — parámetros por defecto (<code>shuffle=True</code>, <code>eta0=1.0</code>, <code>max_iter=1000</code>, <code>random_state=0</code>), atributos <code>coef_</code> e <code>intercept_</code>, método <code>score</code>.</li>
+      <li><a href="https://numpy.org/doc/stable/reference/generated/numpy.dot.html" target="_blank" rel="noopener">Documentación de NumPy: numpy.dot</a> — producto escalar de dos vectores.</li>
+    </ul>
+  </section>
+</article>
+</main>
+<script>
+Curso.alCargar(function () {
+  'use strict';
+  const X = [[0, 0], [0, 1], [1, 0], [1, 1]];
+  const PUERTAS = { Y: [0, 0, 0, 1], O: [0, 1, 1, 1], XOR: [0, 1, 1, 0] };
+  function esc(z) { return z >= 0 ? 1 : 0; }
+  function recta(q, w1, w2, b, op) {
+    if (Math.abs(w2) > 1e-12) q.fn(function (x) { return -(w1 * x + b) / w2; }, op);
+    else if (Math.abs(w1) > 1e-12) q.vline(-b / w1, op);
+  }
+  function fondo(q, w1, w2, b) {
+    const n = 30, d = 2 / n;
+    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+      const x = -0.5 + (i + 0.5) * d, y = -0.5 + (j + 0.5) * d;
+      if (esc(w1 * x + w2 * y + b)) q.rect(-0.5 + i * d, -0.5 + j * d, d, d, { color: 'rojo', fill: 'rojo', fillAlpha: 0.12, width: 0 });
+    }
+  }
+  const OPT = { xmin: -0.5, xmax: 1.5, ymin: -0.5, ymax: 1.5, equal: true, height: 320, xlabel: 'x₁', ylabel: 'x₂', xticks: 0.5 };
+
+  (function () { // figura 3.2
+    const p = new Viz.Plot2D('#fig-puertas', Object.assign({}, OPT, { height: 260 }));
+    p.draw = function (q) {
+      recta(q, 1, 1, -1.5, { color: 'texto', width: 2 });
+      recta(q, 1, 1, -0.5, { color: 'gris', width: 2, dash: [6, 4] });
+      X.forEach(function (x, i) { q.point(x[0], x[1], { r: 6, color: PUERTAS.Y[i] ? 'rojo' : 'azul' }); });
+    };
+    p.legend([{ label: 'frontera de la Y', color: 'texto' }, { label: 'frontera de la O', color: 'gris', dash: [6, 4] }]);
+  })();
+
+  (function () { // Lab 1
+    let puerta = 'Y', eta = 1, w, b, k, epoca, corr, erroresEpoca, hist, acabado;
+    const p = new Viz.Plot2D('#lab-perc-lienzo', OPT);
+    const panel = Viz.panel('#lab-perc-panel');
+    panel.select({ label: 'Puerta', options: [['Y', 'Y (AND)'], ['O', 'O (OR)'], ['XOR', 'XOR (adelanto)']], value: puerta, onChange: function (v) { puerta = v; reiniciar(); } });
+    panel.select({ label: 'Tasa de aprendizaje η', options: [['1', '1'], ['0.5', '0.5'], ['0.1', '0.1']], value: '1', onChange: function (v) { eta = parseFloat(v); reiniciar(); } });
+    panel.buttons([{ label: 'Un ejemplo', primary: true, onClick: function () { paso(); pintar(); } }, { label: 'Época', onClick: function () { for (let i = 0; i < 4 && !acabado; i++) paso(); pintar(); } }, { label: 'Reiniciar', onClick: function () { reiniciar(); } }]);
+    const lec = panel.readouts([['ep', 'Época'], ['ej', 'Último ejemplo'], ['w', 'Pesos w'], ['b', 'Sesgo b'], ['c', 'Correcciones'], ['a', 'Aciertos ahora']]);
+    function reiniciar() { w = [0, 0]; b = 0; k = 0; epoca = 1; corr = 0; erroresEpoca = 0; hist = []; acabado = false; ultimo = null; pintar(); }
+    let ultimo = null;
+    function paso() {
+      if (acabado) return;
+      const y = PUERTAS[puerta], xi = X[k];
+      const pred = esc(xi[0] * w[0] + xi[1] * w[1] + b);
+      let txt = '(' + xi[0] + ', ' + xi[1] + '): ';
+      if (pred !== y[k]) {
+        hist.push([w[0], w[1], b]);
+        w = [w[0] + eta * (y[k] - pred) * xi[0], w[1] + eta * (y[k] - pred) * xi[1]];
+        b = b + eta * (y[k] - pred);
+        corr++; erroresEpoca++; txt += 'falla, corrige';
+      } else txt += 'acierta';
+      ultimo = { i: k, txt: txt };
+      k++;
+      if (k === 4) {
+        if (erroresEpoca === 0) acabado = true;
+        else if (epoca >= 20) acabado = true;
+        else { k = 0; epoca++; erroresEpoca = 0; }
+      }
+    }
+    function pintar() {
+      const y = PUERTAS[puerta];
+      let ac = 0;
+      X.forEach(function (x, i) { if (esc(x[0] * w[0] + x[1] * w[1] + b) === y[i]) ac++; });
+      lec.set('ep', String(epoca) + (acabado ? (erroresEpoca === 0 ? ' (sin errores: fin)' : ' (límite de 20)') : ''));
+      lec.set('ej', ultimo ? ultimo.txt : '—');
+      lec.set('w', '(' + Curso.fmt(w[0], 4) + ', ' + Curso.fmt(w[1], 4) + ')');
+      lec.set('b', Curso.fmt(b, 4));
+      lec.set('c', String(corr));
+      lec.set('a', ac + ' de 4');
+      p.redraw();
+    }
+    p.draw = function (q) {
+      const y = PUERTAS[puerta];
+      fondo(q, w[0], w[1], b);
+      hist.forEach(function (h) { recta(q, h[0], h[1], h[2], { color: 'tenue', width: 1.5 }); });
+      recta(q, w[0], w[1], b, { color: 'azul', width: 2.5 });
+      X.forEach(function (x, i) { q.point(x[0], x[1], { r: 7, color: y[i] ? 'rojo' : 'azul' }); });
+      if (ultimo) q.circle(X[ultimo.i][0], X[ultimo.i][1], 0.1, { color: 'texto', width: 2 });
+    };
+    reiniciar();
+  })();
+
+  (function () { // Lab 2
+    let puerta = 'Y', w1 = 1, w2 = 1, b = -1.5;
+    const p = new Viz.Plot2D('#lab-manual-lienzo', OPT);
+    const panel = Viz.panel('#lab-manual-panel');
+    panel.select({ label: 'Puerta', options: [['Y', 'Y (AND)'], ['O', 'O (OR)'], ['XOR', 'XOR']], value: puerta, onChange: function (v) { puerta = v; pintar(); } });
+    panel.slider({ label: '$w_1$', min: -3, max: 3, step: 0.1, value: w1, onInput: function (v) { w1 = v; pintar(); } });
+    panel.slider({ label: '$w_2$', min: -3, max: 3, step: 0.1, value: w2, onInput: function (v) { w2 = v; pintar(); } });
+    panel.slider({ label: 'sesgo $b$', min: -4, max: 4, step: 0.1, value: b, onInput: function (v) { b = v; pintar(); } });
+    const lec = panel.readouts([['z', 'Puntuaciones z (00, 01, 10, 11)'], ['d', 'Decisiones'], ['a', 'Aciertos']]);
+    function pintar() {
+      const y = PUERTAS[puerta], zs = [], ds = [];
+      let ac = 0;
+      X.forEach(function (x, i) { const z = Math.round((w1 * x[0] + w2 * x[1] + b) * 1000) / 1000; zs.push(Curso.fmt(z, 3)); ds.push(esc(z)); if (esc(z) === y[i]) ac++; });
+      lec.set('z', zs.join(' · '));
+      lec.set('d', ds.join(' '));
+      lec.set('a', ac + ' de 4');
+      p.redraw();
+    }
+    p.draw = function (q) {
+      const y = PUERTAS[puerta];
+      fondo(q, w1, w2, b);
+      recta(q, w1, w2, b, { color: 'azul', width: 2.5 });
+      X.forEach(function (x, i) {
+        const ok = esc(Math.round((w1 * x[0] + w2 * x[1] + b) * 1000) / 1000) === y[i];
+        q.point(x[0], x[1], { r: ok ? 8 : 6, color: y[i] ? 'rojo' : 'azul', hueco: !ok });
+      });
+    };
+    pintar();
+  })();
+});
+</script>
+</body>
+</html>

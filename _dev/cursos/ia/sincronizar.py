@@ -47,6 +47,9 @@ import time
 import traceback
 import warnings
 
+# Anaconda y PyTorch traen cada uno su copia de OpenMP en Windows; sin esto, «import torch» aborta.
+os.environ.setdefault('KMP_DUPLICATE_LIB_OK', 'TRUE')
+
 RAIZ = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', '..'))
 IA = os.path.join(RAIZ, 'public', 'ia')
 MARCA = re.compile(r'^# %% (\d+) · (.+?)\s*$')
@@ -198,7 +201,7 @@ def sincronizar(clase, comprobar=False):
         problemas.append('hay un <div class="bloque-py"> sin data-bloque o sin hueco <!-- py:inicio --><!-- py:fin -->')
     if problemas:
         raise SystemExit(clase + ': ' + '; '.join(problemas))
-    lento = '  ⚠ tarda más de 2 minutos' if dt > 120 else ''
+    lento = '  ⚠ tarda más de 4 minutos' if dt > 240 else ''
     if comprobar:
         # Los finales de línea (CRLF o LF) no cuentan: dependen del editor, no de la ejecución.
         if nueva.replace('\r\n', '\n') != pagina.replace('\r\n', '\n'):

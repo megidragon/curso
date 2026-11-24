@@ -1,0 +1,553 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ia-2.4.1 Tensores y derivación automática · Redes neuronales e IA</title>
+<link rel="stylesheet" href="../../assets/css/curso.css">
+<script src="../../assets/js/cursos/ia-data.js"></script>
+<script src="../../assets/js/core.js"></script>
+<script src="../../assets/js/num.js"></script>
+<script src="../../assets/js/viz.js"></script>
+<script src="../../assets/js/quiz.js"></script>
+<script src="../../assets/quiz/ia/2-4-1.js"></script>
+</head>
+<body data-id="ia-2.4.1" data-root="../..">
+<main class="contenido">
+<article class="ancho leccion">
+  <header class="leccion-cabecera">
+    <h1>Tensores y derivación automática</h1>
+    <p class="subtitulo">En una frase: un tensor es un <em>array</em> de NumPy que además recuerda cómo se calculó, y por eso PyTorch puede derivar por ti.</p>
+    <div class="chips"><span class="chip">⏱ 2–3 h</span><span class="chip">Nivel: intermedio</span><span class="chip">Necesitas: <a href="2-2-3.html">ia-2.2.3</a> (tu motor de derivación) y <a href="../fase1/1-1-2.html">ia-1.1.2</a> (descenso de gradiente)</span></div>
+  </header>
+  <section class="objetivos"><h2>Al terminar sabrás</h2><ul>
+    <li>Crear tensores, leer su forma, su tipo y su dispositivo, y operar con ellos igual que con NumPy.</li>
+    <li>Pasar datos de NumPy a PyTorch y de vuelta, sabiendo cuándo se comparte la memoria y cuándo se copia.</li>
+    <li>Pedir a PyTorch un gradiente con <code>requires_grad</code>, <code>backward()</code> y <code>.grad</code>, y comprobarlo a mano.</li>
+    <li>Explicar por qué hay que poner los gradientes a cero en cada paso y qué pasa si se te olvida.</li>
+    <li>Usar <code>torch.no_grad()</code> y <code>detach()</code> para que una cuenta no se apunte en el grafo.</li>
+  </ul></section>
+
+  <section class="etapa" id="para-que" data-corto="¿Para qué?"><h2>¿Para qué sirve?</h2>
+    <p>En <a href="../fase1/1-1-2.html">ia-1.1.2</a> ajustaste una recta a los precios de 50 pisos. Para bajar la cuesta necesitabas dos derivadas, la del error respecto a la pendiente $w$ y la del error respecto al término independiente $b$, y las escribiste a mano en la función <code>gradiente</code>. Con dos parámetros eso se puede hacer. En el módulo de retropropagación (<a href="2-2-2.html">ia-2.2.2</a> e <a href="2-2-3.html">ia-2.2.3</a>) viste lo que cuesta hacerlo en una red: cada capa nueva pide más derivadas, y cualquier error en una de ellas estropea el entrenamiento sin avisar.</p>
+    <p>La red de la próxima clase tiene 101 770 números ajustables. Nadie escribe a mano esas derivadas. <strong>El problema de esta clase:</strong> volver a entrenar la recta de los pisos sin escribir ni una sola derivada, y comprobar que llegamos exactamente a la misma recta que dan los mínimos cuadrados.</p>
+    <p>La herramienta es <strong>PyTorch</strong>, una biblioteca de Python para aprendizaje automático. Según su artículo de Wikipedia, la desarrolló sobre todo el laboratorio de investigación en inteligencia artificial de Facebook, se basa en una biblioteca anterior llamada Torch y se distribuye con una licencia BSD modificada. En tu máquina está instalada la versión 2.11.</p>
+  </section>
+
+  <section class="etapa" id="idea" data-corto="La idea"><h2>La idea, sin fórmulas</h2>
+    <p>Piensa en el tique de la compra. Mientras pasas por caja, la máquina apunta cada producto en orden. Si al llegar a casa quieres saber cuánto habrías ahorrado sin el café, no repites la compra: lees el tique de abajo arriba.</p>
+    <p>Un tensor de PyTorch funciona así. Cada vez que haces una cuenta con él (multiplicar, sumar, elevar al cuadrado), PyTorch apunta la operación en un tique: el <strong>grafo de cálculo</strong>. Cuando llamas a <code>backward()</code>, PyTorch lee el tique al revés y aplica la regla de la cadena en cada renglón, como hacías tú en <a href="2-2-1.html">ia-2.2.1</a> y como hacía tu motor de <a href="2-2-3.html">ia-2.2.3</a>. Al final deja la derivada de cada entrada en su atributo <code>.grad</code>.</p>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Tensor</span></div>
+      <p><strong>Qué es:</strong> una tabla de números con cualquier número de dimensiones: un número suelto, un vector, una matriz o una pila de matrices. En Wikipedia lo describen como una forma de organizar los datos en un <em>array</em> multidimensional. <strong>Ejemplo:</strong> <code>torch.tensor([[1.0, 2.0], [3.0, 4.0]])</code> es una matriz de forma (2, 2). <strong>Por qué importa aquí:</strong> es el objeto con el que PyTorch guarda datos, pesos y resultados. Se usa casi igual que un <em>array</em> de NumPy (<a href="../fase0/0-1-3.html">ia-0.1.3</a>).</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Derivación automática</span></div>
+      <p><strong>Qué es:</strong> que el programa calcule las derivadas exactas de una cuenta a partir de las operaciones que la forman, sin que tú escribas la fórmula. <strong>Ejemplo:</strong> calculas $f = (a\cdot b + c)^2$ y PyTorch te devuelve $\partial f/\partial a$, $\partial f/\partial b$ y $\partial f/\partial c$. <strong>Por qué importa aquí:</strong> es lo que construiste en <a href="2-2-3.html">ia-2.2.3</a>, ahora en versión industrial. La documentación de PyTorch llama a esta parte <em>autograd</em>.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Hoja del grafo</span></div>
+      <p><strong>Qué es:</strong> un tensor que has creado tú directamente, no como resultado de otra cuenta. <strong>Ejemplo:</strong> en $f = (a\cdot b + c)^2$, las hojas son $a$, $b$ y $c$; $a\cdot b$ no es hoja. <strong>Por qué importa aquí:</strong> según el tutorial de <em>autograd</em>, solo las hojas que piden gradiente guardan su <code>.grad</code>. Los pesos de una red son hojas.</p></div>
+    <figure class="figura"><div id="fig-grafo"></div><figcaption>El grafo de $f = (a\cdot b + c)^2$ con $a = 2$, $b = -3$, $c = 10$. Arriba de cada nodo, el valor hacia delante; debajo, en rojo, la derivada de $f$ respecto a ese nodo, calculada hacia atrás.</figcaption></figure>
+    <p><strong>Un ejemplo diminuto, a mano.</strong> Toma $a = 2$, $b = -3$ y $c = 10$.</p>
+    <ul>
+      <li>Hacia delante: $e = a\cdot b = -6$; $d = e + c = 4$; $f = d^2 = 16$.</li>
+      <li>Hacia atrás: la derivada de $d^2$ respecto a $d$ es $2d = 8$. La suma deja pasar la derivada tal cual: $\partial f/\partial c = 8$ y $\partial f/\partial e = 8$.</li>
+      <li>El producto la multiplica por «el otro factor»: $\partial f/\partial a = 8\cdot b = -24$ y $\partial f/\partial b = 8\cdot a = 16$.</li>
+    </ul>
+    <p>En el bloque 3 PyTorch dará exactamente $-24$, $16$ y $8$.</p>
+  </section>
+
+  <section class="etapa" id="paso-a-paso" data-corto="Paso a paso"><h2>Paso a paso</h2>
+    <p>Esta clase no trae fórmulas nuevas. Usaremos dos que ya conoces: la <a href="2-2-1.html">regla de la cadena</a>, que encadena derivadas locales, y el <a href="../fase1/1-1-1.html">error cuadrático medio</a>, $\frac{1}{n}\sum (w x_i + b - y_i)^2$, que mide lo lejos que pasa la recta de los pisos.</p>
+
+    <h3 id="s31">3.1 El tensor: un array con forma, tipo y dispositivo</h3>
+    <p>Un tensor se crea con <code>torch.tensor(datos)</code>, a partir de una lista de Python, igual que <code>np.array</code>. La documentación de <code>torch.tensor</code> dice que el tipo de número se deduce de los datos y que la función siempre copia lo que le das. Cada tensor tiene tres atributos que mirarás a menudo:</p>
+    <ul>
+      <li><code>.shape</code>, la forma: cuántos números hay en cada dimensión. Es lo mismo que en NumPy.</li>
+      <li><code>.dtype</code>, el tipo de número. PyTorch usa por defecto <code>float32</code> (números reales de 32 bits) cuando le das decimales, mientras que NumPy usa <code>float64</code>. Lo comprobarás en el bloque 2.</li>
+      <li><code>.device</code>, el dispositivo: dónde está guardado. Según el tutorial de tensores, se crean en la CPU por defecto. En <a href="2-4-3.html">ia-2.4.3</a> verás cómo moverlos a una tarjeta gráfica.</li>
+    </ul>
+    <p>Las operaciones se escriben como en NumPy. La tabla resume las que vas a usar:</p>
+    <div class="tabla-scroll"><table class="tabla-datos"><thead><tr><th>Qué quieres</th><th>NumPy</th><th>PyTorch</th></tr></thead><tbody>
+      <tr><td>Crear desde una lista</td><td><code>np.array(l)</code></td><td><code>torch.tensor(l)</code></td></tr>
+      <tr><td>Unos, ceros, azar uniforme</td><td><code>np.ones((2, 3))</code>…</td><td><code>torch.ones(2, 3)</code>, <code>torch.zeros</code>, <code>torch.rand</code></td></tr>
+      <tr><td>Forma</td><td><code>a.shape</code></td><td><code>t.shape</code></td></tr>
+      <tr><td>Producto de matrices</td><td><code>a @ b</code></td><td><code>t @ u</code></td></tr>
+      <tr><td>Suma por columnas</td><td><code>a.sum(axis=0)</code></td><td><code>t.sum(dim=0)</code></td></tr>
+      <tr><td>Sacar un número suelto</td><td><code>float(a.mean())</code></td><td><code>t.mean().item()</code></td></tr>
+      <tr><td>Pasar de uno a otro</td><td><code>t.numpy()</code></td><td><code>torch.from_numpy(a)</code></td></tr>
+    </tbody></table></div>
+    <p><strong>Cálculo a mano.</strong> Con $T = \begin{pmatrix}1&2&3\\4&5&6\end{pmatrix}$ y $v = (1, 0, -1)$, el producto $T v$ es $(1 - 3,\ 4 - 6) = (-2, -2)$. La suma de cada columna es $(5, 7, 9)$ y la media de los seis números es $21/6 = 3.5$. El bloque 1 lo repetirá.</p>
+
+    <h3 id="s32">3.2 El puente con NumPy: copiar o compartir</h3>
+    <p>Hay dos maneras de convertir un <em>array</em> en tensor, y se comportan distinto:</p>
+    <ul>
+      <li><code>torch.tensor(a)</code> hace una <strong>copia</strong>. Si después cambias <code>a</code>, el tensor no se entera.</li>
+      <li><code>torch.from_numpy(a)</code> <strong>comparte la memoria</strong>: según su documentación, los dos objetos usan los mismos números, así que un cambio en uno aparece en el otro. Es más rápido porque no copia nada.</li>
+    </ul>
+    <p>En sentido contrario, <code>t.numpy()</code> devuelve un <em>array</em> que también comparte memoria con el tensor (el tutorial de tensores lo muestra con un ejemplo). Funciona solo con tensores de la CPU y, como verás en el bloque 9, solo si el tensor no está apuntando cuentas en un grafo.</p>
+    <p><strong>Cálculo a mano.</strong> Si <code>a = np.array([1.0, 2.0, 3.0])</code>, creas <code>s = torch.from_numpy(a)</code> y <code>c = torch.tensor(a)</code>, y luego haces <code>a[0] = 100</code>, entonces <code>s</code> vale $(100, 2, 3)$ y <code>c</code> sigue valiendo $(1, 2, 3)$.</p>
+
+    <h3 id="s33">3.3 Pedir gradientes: requires_grad, backward y .grad</h3>
+    <p>Por defecto un tensor no apunta nada: <code>torch.tensor</code> tiene <code>requires_grad=False</code>. Para que PyTorch lleve el tique hay que pedírselo al crear las hojas:</p>
+    <pre class="codigo" data-lenguaje="texto"><code>a = torch.tensor(2.0, requires_grad=True)</code></pre>
+    <p>A partir de ahí, cada resultado que dependa de <code>a</code> guarda en su atributo <code>grad_fn</code> la operación que lo produjo. El tutorial de <em>autograd</em> lo explica así: PyTorch registra las operaciones en un grafo dirigido y sin ciclos, y cada tensor apunta, con <code>grad_fn</code>, a la función que sabe calcular su paso hacia atrás. Al llamar a <code>f.backward()</code> sobre el resultado final, PyTorch recorre el grafo desde <code>f</code> hasta las hojas y rellena <code>a.grad</code>, <code>b.grad</code> y <code>c.grad</code>.</p>
+    <p>Tres detalles que conviene saber desde el principio:</p>
+    <ul>
+      <li><code>backward()</code> se llama sobre un <strong>número suelto</strong>, como una pérdida. Es lo normal: siempre derivamos un error.</li>
+      <li>El grafo se construye de nuevo en cada cálculo y se libera tras <code>backward()</code>. Por eso, si quieres repetir, repites la cuenta.</li>
+      <li>Solo las hojas guardan <code>.grad</code>. Los resultados intermedios (como $e = a\cdot b$) la dejan en <code>None</code>.</li>
+    </ul>
+    <p><strong>Cálculo a mano.</strong> Con $a = 1$, $b = 2$ y $c = 3$: $d = 1\cdot 2 + 3 = 5$ y $2d = 10$. Entonces $\partial f/\partial a = 10\cdot b = 20$, $\partial f/\partial b = 10\cdot a = 10$ y $\partial f/\partial c = 10$.</p>
+
+    <h3 id="s34">3.4 Los gradientes se acumulan</h3>
+    <p>Aquí está la sorpresa más frecuente de PyTorch. Si llamas a <code>backward()</code> dos veces, la segunda vez el gradiente <strong>no sustituye</strong> al anterior: <strong>se suma</strong>. El tutorial de <em>autograd</em> lo dice tal cual: PyTorch acumula los gradientes, y hay que ponerlos a cero antes de calcularlos de nuevo.</p>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Acumular</span></div>
+      <p><strong>Qué es:</strong> sumar lo nuevo a lo que ya había, como una hucha. <strong>Ejemplo:</strong> si <code>a.grad</code> vale $-24$ y vuelves a derivar la misma cuenta, pasa a valer $-48$. <strong>Por qué importa aquí:</strong> en un entrenamiento, cada paso debe usar el gradiente de <em>ese</em> paso. Si no vacías la hucha, cada paso arrastra los anteriores y el descenso de gradiente se desorienta.</p></div>
+    <p>Para vaciarla, <code>a.grad.zero_()</code> pone el gradiente a cero. El guion bajo final es la convención de PyTorch para las operaciones que cambian el tensor sobre sí mismo («en el sitio»). En la próxima clase lo hará por ti <code>optimizador.zero_grad()</code>.</p>
+    <p><strong>Cálculo a mano.</strong> Con la cuenta de la figura, el gradiente de una sola pasada es $-24$. Tras tres pasadas sin vaciar: $-24 \cdot 3 = -72$.</p>
+
+    <h3 id="s35">3.5 Apagar el registro: torch.no_grad y detach</h3>
+    <p>No todas las cuentas deben entrar en el tique. Hay dos casos típicos:</p>
+    <ul>
+      <li><strong>La actualización de los pesos.</strong> La línea <code>w -= tasa * w.grad</code> no forma parte del modelo: es el paso del descenso. Si PyTorch la apuntara, el grafo crecería en cada época y, de hecho, PyTorch se niega a cambiar en el sitio una hoja que pide gradiente (lo verás en la tabla de errores).</li>
+      <li><strong>Usar el modelo ya entrenado.</strong> Para predecir no hace falta derivar. La documentación de <code>torch.no_grad</code> dice que es útil para la inferencia, cuando sabes que no llamarás a <code>backward()</code>, y que reduce la memoria.</li>
+    </ul>
+    <p>Dentro de un bloque <code>with torch.no_grad():</code>, todos los resultados salen con <code>requires_grad=False</code>. Si solo quieres «desenganchar» un tensor concreto, <code>t.detach()</code> devuelve uno con los mismos números y sin historia.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: dentro de <code>with torch.no_grad():</code> calculas <code>z = w * 3</code>, con <code>w</code> que pide gradiente. ¿Qué vale <code>z.requires_grad</code>?</summary><div><p><code>False</code>. Dentro de <code>no_grad</code> nada se apunta, aunque las entradas pidan gradiente. Por eso <code>z.grad_fn</code> es <code>None</code>: <code>z</code> no sabe de dónde viene.</p></div></details>
+  </section>
+
+  <section class="etapa" id="python" data-corto="Python"><h2>Hazlo en Python</h2>
+    <p>El código completo de la clase está en <a href="../codigo/2-4-1.py" download>2-4-1.py</a>. Empieza siempre con <code>import torch</code>.</p>
+    <div class="bloque-py" data-bloque="1" data-titulo="Del array al tensor">
+      <p>Creamos la matriz $T$ del apartado 3.1, miramos sus tres atributos y repetimos las cuentas hechas a mano. Al final hacemos el mismo producto con NumPy para comparar.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import numpy as np
+import torch
+
+t = torch.tensor([[1.0, 2.0, 3.0],
+                  [4.0, 5.0, 6.0]])     # forma: (2, 3)
+print(t)
+print('forma:', t.shape, '· tipo:', t.dtype, '· dispositivo:', t.device)
+print('suma de cada columna:', t.sum(dim=0))       # forma: (3,)
+print('media de todo:', t.mean().item())           # .item() saca el número de Python
+v = torch.tensor([1.0, 0.0, -1.0])                 # forma: (3,)
+print('producto matriz por vector:', t @ v)        # forma: (2,)
+print('lo mismo en NumPy:', np.array(t.tolist()) @ np.array([1.0, 0.0, -1.0]))</code></pre>
+<pre class="salida">tensor([[1., 2., 3.],
+        [4., 5., 6.]])
+forma: torch.Size([2, 3]) · tipo: torch.float32 · dispositivo: cpu
+suma de cada columna: tensor([5., 7., 9.])
+media de todo: 3.5
+producto matriz por vector: tensor([-2., -2.])
+lo mismo en NumPy: [-2. -2.]</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> forma <code>torch.Size([2, 3])</code>, tipo <code>float32</code> y dispositivo <code>cpu</code>, como esperábamos. Las sumas por columnas (5, 7, 9), la media 3.5 y el producto $(-2, -2)$ coinciden con el cálculo a mano y con NumPy. <code>.item()</code> convierte un tensor de un solo número en un número normal de Python.</p>
+    </div>
+    <div class="bloque-py" data-bloque="2" data-titulo="El puente con NumPy">
+      <p>Convertimos el mismo <em>array</em> de dos maneras y después lo cambiamos. Si el apartado 3.2 es cierto, solo una de las dos versiones verá el 100.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>a = np.array([1.0, 2.0, 3.0])                      # forma: (3,)
+compartido = torch.from_numpy(a)                   # comparte la memoria con a
+copia = torch.tensor(a)                            # hace una copia aparte
+a[0] = 100.0                                       # cambiamos el array original
+print('from_numpy:', compartido)
+print('tensor    :', copia)
+de_vuelta = copia.numpy()                          # de tensor a array (sin copiar)
+print(type(de_vuelta), de_vuelta)
+print('entero por defecto:', torch.tensor([1, 2]).dtype, '· real por defecto:', torch.tensor([1.0]).dtype)</code></pre>
+<pre class="salida">from_numpy: tensor([100.,   2.,   3.], dtype=torch.float64)
+tensor    : tensor([1., 2., 3.], dtype=torch.float64)
+&lt;class 'numpy.ndarray'&gt; [1. 2. 3.]
+entero por defecto: torch.int64 · real por defecto: torch.float32</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> <code>from_numpy</code> muestra el 100 (comparte memoria) y <code>torch.tensor</code> conserva el 1 (copió). Las dos llevan <code>dtype=torch.float64</code>, porque heredan el tipo de NumPy. En cambio, un tensor creado desde una lista con decimales sale <code>float32</code>, y uno con enteros, <code>int64</code>. Recuerda esto: mezclar <code>float32</code> y <code>float64</code> es un error frecuente.</p>
+    </div>
+    <div class="bloque-py" data-bloque="3" data-titulo="El grafo de ia-2.2.1, sin derivar a mano">
+      <p>La expresión $f = (a\cdot b + c)^2$ es la que derivaste nodo a nodo en <a href="2-2-1.html">ia-2.2.1</a>; aquí con los valores de la figura. Marcamos las tres hojas con <code>requires_grad=True</code>, calculamos y llamamos a <code>backward()</code>. En la última línea repetimos la regla de la cadena a mano, con números de Python, para comparar.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>a = torch.tensor(2.0, requires_grad=True)
+b = torch.tensor(-3.0, requires_grad=True)
+c = torch.tensor(10.0, requires_grad=True)
+e = a * b                                          # primer nodo: -6
+d = e + c                                          # segundo nodo: 4
+f = d ** 2                                         # salida: 16
+print('f =', f.item(), '· f recuerda su origen:', f.grad_fn.name())
+f.backward()                                       # recorre el grafo hacia atrás
+print('df/da =', a.grad.item(), ' df/db =', b.grad.item(), ' df/dc =', c.grad.item())
+# la regla de la cadena a mano: df/dd = 2·d, y d depende de a a través de a·b
+dd = 2 * (2.0 * -3.0 + 10.0)
+print('a mano:  ', dd * -3.0, '        ', dd * 2.0, '        ', dd * 1.0)</code></pre>
+<pre class="salida">f = 16.0 · f recuerda su origen: PowBackward0
+df/da = -24.0  df/db = 16.0  df/dc = 8.0
+a mano:   -24.0          16.0          8.0</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> $f = 16$, y su <code>grad_fn</code> se llama <code>PowBackward0</code>: la última operación fue una potencia. Las tres derivadas, $-24$, $16$ y $8$, son las del ejemplo a mano. No hemos escrito ninguna fórmula de derivada: solo la cuenta.</p>
+    </div>
+    <div class="bloque-py" data-bloque="4" data-titulo="Los gradientes se acumulan">
+      <p>Vaciamos <code>a.grad</code> y repetimos la cuenta y <code>backward()</code> tres veces seguidas, sin vaciar entre medias. Luego vaciamos y repetimos una vez más.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>a.grad.zero_()                                     # empezamos desde cero
+for vuelta in range(1, 4):
+    f = (a * b + c) ** 2                           # mismo cálculo, grafo nuevo
+    f.backward()
+    print(f'vuelta {vuelta}: a.grad = {a.grad.item()}')
+a.grad.zero_()                                     # ponemos el gradiente a cero
+f = (a * b + c) ** 2
+f.backward()
+print('tras poner a cero y repetir:', a.grad.item())</code></pre>
+<pre class="salida">vuelta 1: a.grad = -24.0
+vuelta 2: a.grad = -48.0
+vuelta 3: a.grad = -72.0
+tras poner a cero y repetir: -24.0</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> $-24$, $-48$, $-72$: cada pasada suma otro $-24$, como predijimos en 3.4. Tras <code>a.grad.zero_()</code> volvemos al valor correcto de una pasada, $-24$.</p>
+    </div>
+    <div class="bloque-py" data-bloque="5" data-titulo="Los pisos de ia-1.1.2, sin escribir ninguna derivada">
+      <p>Generamos los mismos 50 pisos que en <a href="../fase1/1-1-2.html">ia-1.1.2</a> (misma semilla, superficie en cientos de m²) y entrenamos la recta con la misma tasa, 0.5, y las mismas 1000 épocas. La diferencia: no hay función <code>gradiente</code>. Calculamos la pérdida, llamamos a <code>backward()</code> y usamos <code>w.grad</code> y <code>b.grad</code>. La actualización va dentro de <code>torch.no_grad()</code> y, después, vaciamos los gradientes.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>rng = np.random.default_rng(0)                     # la misma semilla que en ia-1.1.2
+n = 50
+metros = np.round(rng.uniform(40, 120, n))         # forma: (50,)
+precio = np.round(1.8 * metros + 30 + rng.normal(0, 15, n), 1)  # forma: (50,)
+x = torch.tensor(metros / 100)                     # forma: (50,); float64, como NumPy
+y = torch.tensor(precio)                           # forma: (50,)
+
+w = torch.tensor(0.0, dtype=torch.float64, requires_grad=True)
+b = torch.tensor(0.0, dtype=torch.float64, requires_grad=True)
+tasa, historial = 0.5, []
+for epoca in range(1000):
+    perdida = torch.mean((w * x + b - y) ** 2)     # error cuadrático medio
+    historial.append(perdida.item())
+    perdida.backward()                             # PyTorch calcula d/dw y d/db
+    with torch.no_grad():                          # la actualización no se apunta en el grafo
+        w -= tasa * w.grad
+        b -= tasa * b.grad
+    w.grad.zero_()                                 # imprescindible: si no, se acumulan
+    b.grad.zero_()
+print(f'w = {w.item():.4f}, b = {b.item():.4f}, pérdida final = {historial[-1]:.2f}')
+w_exacta, b_exacta = np.polyfit(metros, precio, 1)
+print(f'mínimos cuadrados: {w_exacta * 100:.4f}, {b_exacta:.4f}')</code></pre>
+<pre class="salida">w = 189.6600, b = 22.5554, pérdida final = 223.56
+mínimos cuadrados: 189.6600, 22.5554</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> $w = 189.66$ y $b = 22.5554$, con una pérdida final de 223.56. Los mínimos cuadrados (<code>np.polyfit</code>, que da la pendiente por m² y aquí multiplicamos por 100 para pasarla a cientos de m²) dan los mismos números con cuatro decimales. El problema inicial está resuelto: la misma recta, sin derivar a mano. Usamos <code>float64</code> en <code>w</code> y <code>b</code> para que el tipo coincida con el de los datos, que vienen de NumPy.</p>
+    </div>
+    <div class="bloque-py" data-bloque="6" data-titulo="La curva de pérdida">
+      <p>Dibujamos la pérdida de cada época en escala logarítmica, como en ia-1.1.2.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import matplotlib.pyplot as plt
+
+plt.plot(historial)
+plt.yscale('log')
+plt.xlabel('época')
+plt.ylabel('pérdida (ECM)')
+plt.title('Regresión de los pisos con derivación automática')
+plt.show()</code></pre>
+<figure class="salida-fig"><img src="../img/2-4-1-b6-1.png" alt="Gráfica que produce el bloque 6: La curva de pérdida" width="704" height="528" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la pérdida cae muy deprisa en las primeras épocas y después se aplana cerca de 223.56, el error que ninguna recta puede bajar porque los precios tienen ruido. Es la misma forma que viste en ia-1.1.2: PyTorch no cambia el algoritmo, solo te ahorra las derivadas.</p>
+    </div>
+    <div class="bloque-py" data-bloque="7" data-titulo="Olvidar poner los gradientes a cero">
+      <p>El mismo entrenamiento, pero sin las dos líneas <code>.grad.zero_()</code>. Imprimimos la pérdida en algunas épocas.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>w = torch.tensor(0.0, dtype=torch.float64, requires_grad=True)
+b = torch.tensor(0.0, dtype=torch.float64, requires_grad=True)
+for epoca in range(1, 1001):
+    perdida = torch.mean((w * x + b - y) ** 2)
+    perdida.backward()
+    with torch.no_grad():
+        w -= tasa * w.grad
+        b -= tasa * b.grad
+    # aquí faltan las dos líneas .grad.zero_()
+    if epoca in (1, 2, 3, 10, 100, 1000):
+        print(f'época {epoca:2d}: pérdida = {perdida.item():.4g}')</code></pre>
+<pre class="salida">época  1: pérdida = 3.401e+04
+época  2: pérdida = 1.692e+04
+época  3: pérdida = 4.942e+04
+época 10: pérdida = 2.172e+04
+época 100: pérdida = 5.641e+04
+época 1000: pérdida = 1018</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la pérdida no baja de forma ordenada: sube y baja ($3.4\cdot 10^4$, $1.7\cdot 10^4$, $4.9\cdot 10^4$…) y tras 1000 épocas sigue en 1018, más de cuatro veces la del bloque 5. Cada paso usa la suma de todos los gradientes anteriores, que apuntan a sitios por los que ya pasó. No hay mensaje de error: el programa «funciona», pero aprende mal. Por eso este fallo es peligroso.</p>
+    </div>
+    <div class="bloque-py" data-bloque="8" data-titulo="Apagar el registro con torch.no_grad">
+      <p>La misma multiplicación fuera y dentro de <code>torch.no_grad()</code>, y con <code>detach()</code>.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>w = torch.tensor(1.8, requires_grad=True)
+z = w * 3
+print('fuera de no_grad:', z.requires_grad, z.grad_fn.name())
+with torch.no_grad():
+    z = w * 3
+print('dentro de no_grad:', z.requires_grad, z.grad_fn)
+print('con detach():', (w * 3).detach().requires_grad)</code></pre>
+<pre class="salida">fuera de no_grad: True MulBackward0
+dentro de no_grad: False None
+con detach(): False</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> fuera, el resultado pide gradiente y recuerda su origen (<code>MulBackward0</code>, una multiplicación). Dentro, <code>requires_grad</code> es <code>False</code> y <code>grad_fn</code> es <code>None</code>. <code>detach()</code> produce lo mismo para un solo tensor.</p>
+    </div>
+    <div class="caja aplicacion"><div class="caja-titulo">Cambia esto y observa</div><ul>
+      <li>En el bloque 3, cambia <code>c</code> a <code>6.0</code>. Ahora $d = -6 + 6 = 0$ y las tres derivadas valen 0 (PyTorch puede escribir <code>-0.0</code>, que es el mismo número). En el fondo de una parábola la pendiente es nula.</li>
+      <li>En el bloque 5, cambia la tasa a 0.05: tras 1000 épocas, $w \approx 185.66$ y la pérdida es 224.45; todavía no ha llegado. Con 0.6 el entrenamiento estalla (pérdida del orden de $10^{36}$), igual que en ia-1.1.2.</li>
+      <li>En el bloque 5, cambia <code>range(1000)</code> por <code>range(10)</code>: $w \approx 115.64$ y la pérdida es 530.67. Con 100 épocas, $w \approx 185.85$ y 224.37.</li>
+      <li>En el bloque 7, prueba la tasa 0.05 sin vaciar los gradientes: tras 1000 épocas la pérdida es 26 838. Una tasa pequeña no arregla el olvido.</li>
+    </ul></div>
+  </section>
+
+  <section class="etapa" id="laboratorio" data-corto="Laboratorio"><h2>Laboratorio interactivo</h2>
+    <div class="lab" id="lab-grafo">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 1</span><span class="lab-titulo">El grafo y la hucha de gradientes</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-grafo-lienzo"></div><div class="lab-panel" id="lab-grafo-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> el grafo de $f = (a\cdot b + c)^2$. Mueve $a$, $b$ y $c$ para ver los valores hacia delante. El botón «backward()» suma el gradiente de esta pasada a <code>.grad</code>, como PyTorch; «zero_grad» vacía la hucha.</p><ul>
+        <li>Con $a = 2$, $b = -3$, $c = 10$ pulsa «backward()» una vez: <code>a.grad</code> $= -24$, <code>b.grad</code> $= 16$, <code>c.grad</code> $= 8$, como en el bloque 3.</li>
+        <li>Pulsa «backward()» dos veces más: <code>a.grad</code> llega a $-72$, como en el bloque 4.</li>
+        <li>Pon $c = 6$: $d = 0$ y el gradiente de esta pasada es cero en las tres hojas.</li>
+        <li>Cambia $b$ y pulsa «backward()» sin vaciar: la hucha mezcla gradientes de dos puntos distintos. Eso es lo que le pasa a un entrenamiento que olvida <code>zero_grad</code>.</li>
+      </ul></div>
+    </div>
+    <div class="lab" id="lab-pisos">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 2</span><span class="lab-titulo">Entrenar la recta con y sin vaciar los gradientes</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-pisos-lienzo"></div><div class="lab-panel" id="lab-pisos-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> los 50 pisos del bloque 5 y la recta $w\,x + b$, con $x$ en cientos de m². La lectura de pérdida es la que mide cada época antes de dar su paso, igual que la lista <code>historial</code> de Python. Cada época calcula el gradiente del error cuadrático medio, lo <em>suma</em> a la hucha y da un paso con lo que hay en la hucha; si la casilla está marcada, vacía la hucha tras cada paso, como el bloque 5.</p><ul>
+        <li>Con la casilla marcada y tasa 0.5, pulsa «+1000 épocas»: $w = 189.66$, $b = 22.555$ y pérdida 223.56, los números del bloque 5.</li>
+        <li>Pulsa «Reiniciar», desmarca la casilla y pulsa «+1000 épocas»: la pérdida de la última época es 1017.6, el 1018 del bloque 7. Avanza unas pocas épocas más y verás que salta a decenas de miles: no se ha asentado.</li>
+        <li>Sin vaciar, avanza de 1 en 1 y mira cómo la recta se pasa de largo y vuelve, una y otra vez.</li>
+      </ul></div>
+    </div>
+  </section>
+
+  <section class="etapa" id="ejemplos" data-corto="Ejemplos"><h2>Ejemplos resueltos</h2>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 1 <span class="nombre">Directo</span></span></div>
+      <div class="enunciado"><p>Con <code>x = torch.tensor(2.0, requires_grad=True)</code> calculas <code>g = x**3 + 2*x</code> y llamas a <code>g.backward()</code>. ¿Qué valen <code>g</code> y <code>x.grad</code>?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> Hacia delante, $g = 2^3 + 2\cdot 2 = 12$. PyTorch calcula la derivada exacta, $g'(x) = 3x^2 + 2$.</p></div>
+        <div class="paso"><p>En $x = 2$: $3\cdot 4 + 2 = 14$. Lo comprobamos ejecutándolo: PyTorch da 12.0 y 14.0. <span class="resultado">$g = 12$, <code>x.grad</code> $= 14$</span></p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 2 <span class="nombre">Una neurona con sigmoide</span></span></div>
+      <div class="enunciado"><p>Una neurona con peso $w = 0.5$ y sesgo $b = -1$ recibe $x = 4$ y debe dar $y = 1$. Su salida es $p = \sigma(w x + b)$, con la <a href="../fase1/1-2-1.html">sigmoide</a>, y la pérdida es $L = (p - y)^2$. ¿Qué gradientes deja PyTorch en <code>w.grad</code> y <code>b.grad</code>?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Hacia delante.</strong> $z = 0.5\cdot 4 - 1 = 1$; $p = \sigma(1) \approx 0.7311$; $L = (0.7311 - 1)^2 \approx 0.0723$.</p></div>
+        <div class="paso"><p><strong>Hacia atrás.</strong> $\partial L/\partial p = 2(p - 1) \approx -0.5379$. La derivada de la sigmoide es $p(1-p) \approx 0.1966$, así que $\partial L/\partial z \approx -0.5379\cdot 0.1966 \approx -0.1058$.</p></div>
+        <div class="paso"><p>Como $z = w x + b$: $\partial L/\partial w = -0.1058\cdot 4 \approx -0.4230$ y $\partial L/\partial b \approx -0.1058$. Con <code>torch.sigmoid</code> y <code>backward()</code> salen $-0.4230$ y $-0.1058$. <span class="resultado"><code>w.grad</code> $\approx -0.423$, <code>b.grad</code> $\approx -0.106$</span></p></div>
+        <div class="paso"><p><strong>Interpretación.</strong> Los dos gradientes son negativos: subir $w$ o $b$ baja la pérdida, porque la neurona da 0.73 y debería dar 1.</p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 3 <span class="nombre">Un valor que se usa dos veces</span></span></div>
+      <div class="enunciado"><p>Con <code>a = torch.tensor(3.0, requires_grad=True)</code>, calculas <code>f = a * a + a</code>. ¿Qué vale <code>a.grad</code> tras <code>f.backward()</code>? ¿Y si repites cuenta y <code>backward()</code> sin vaciar?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> $a$ entra tres veces en el grafo: dos en el producto y una en la suma. En <a href="2-2-1.html">ia-2.2.1</a> viste que, cuando un valor se usa en varios sitios, sus contribuciones se suman.</p></div>
+        <div class="paso"><p>Contribuciones: el producto aporta $a$ por cada factor, $3 + 3 = 6$; la suma aporta $1$. Total: $7$, que es $2a + 1$, la derivada de $a^2 + a$. PyTorch da $f = 12$ y <code>a.grad</code> $= 7$.</p></div>
+        <div class="paso"><p>Si repites sin vaciar, la hucha suma otro 7. <span class="resultado"><code>a.grad</code> $= 7$; tras repetir, $14$</span></p></div>
+        <div class="paso"><p><strong>La lección.</strong> Dentro de un mismo grafo, sumar contribuciones es correcto: es la regla de la cadena. Entre dos pasadas distintas, sumar es casi siempre un error. PyTorch hace lo mismo en los dos casos; distinguirlos es tarea tuya.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="etapa" id="errores" data-corto="Errores"><h2>Errores frecuentes y cómo depurarlos</h2>
+    <div class="bloque-py" data-bloque="9" data-titulo="Pasar a NumPy un tensor que guarda su historia">
+      <p>Un tensor que pide gradiente no se puede convertir directamente en <em>array</em>. Este bloque falla a propósito.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>w = torch.tensor([1.0, 2.0], requires_grad=True)
+print((w * 2).numpy())</code></pre>
+<pre class="salida error">Traceback (most recent call last):
+  File "2-4-1.py", line 111, in &lt;module&gt;
+    print((w * 2).numpy())
+          ~~~~~~~~~~~~~^^
+RuntimeError: Can't call numpy() on Tensor that requires grad. Use tensor.detach().numpy() instead.</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> el propio mensaje da el arreglo: <code>tensor.detach().numpy()</code>. Primero se desengancha del grafo y después se convierte.</p>
+    </div>
+    <div class="tabla-scroll"><table class="tabla-datos tabla-errores"><thead><tr><th>Síntoma</th><th>Causa probable</th><th>Cómo comprobarlo</th><th>Arreglo</th></tr></thead><tbody>
+      <tr><td><code>RuntimeError: Can't call numpy() on Tensor that requires grad</code></td><td>El tensor forma parte de un grafo</td><td><code>print(t.requires_grad)</code></td><td><code>t.detach().numpy()</code></td></tr>
+      <tr><td>La pérdida sube y baja sin control, sin ningún mensaje</td><td>Los gradientes se acumulan entre pasos</td><td>Imprime <code>w.grad</code> en dos pasos seguidos con los mismos datos: si crece, se acumula</td><td><code>w.grad.zero_()</code> tras cada paso (o <code>optimizador.zero_grad()</code>)</td></tr>
+      <tr><td><code>RuntimeError: a leaf Variable that requires grad is being used in an in-place operation.</code></td><td>Actualizas <code>w -= …</code> fuera de <code>torch.no_grad()</code></td><td>Mira si la línea de actualización está dentro del <code>with</code></td><td>Mete la actualización en <code>with torch.no_grad():</code></td></tr>
+      <tr><td><code>RuntimeError: Trying to backward through the graph a second time…</code></td><td>Llamas dos veces a <code>backward()</code> sobre el mismo resultado; el grafo se libera tras la primera</td><td>Busca dos <code>backward()</code> sin una cuenta nueva en medio</td><td>Repite la cuenta antes de cada <code>backward()</code></td></tr>
+      <tr><td><code>RuntimeError: dot : expected both vectors to have same dtype, but found Float and Double</code></td><td>Haces un producto (<code>@</code>) entre un tensor <code>float32</code> y otro <code>float64</code> que viene de NumPy</td><td><code>print(t.dtype, u.dtype)</code></td><td>Convierte uno: <code>u.float()</code>, o crea los datos con <code>.astype(np.float32)</code></td></tr>
+      <tr><td><code>w.grad</code> es <code>None</code></td><td><code>w</code> no pide gradiente, no es una hoja o aún no has llamado a <code>backward()</code></td><td><code>print(w.requires_grad, w.is_leaf)</code></td><td>Crea <code>w</code> con <code>requires_grad=True</code> y deriva la pérdida</td></tr>
+    </tbody></table></div>
+  </section>
+
+  <section class="etapa" id="ejercicios" data-corto="Ejercicios"><h2>Ejercicios</h2>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 1</span><span class="nivel nivel-1">básico</span></div>
+      <p>Con $a = 1$, $b = 2$ y $c = 3$, y $f = (a\cdot b + c)^2$, ¿qué valor deja PyTorch en <code>a.grad</code>?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Calcula primero $d = a\cdot b + c$. La derivada de $d^2$ es $2d$, y el producto la multiplica por $b$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="20" data-tol="0.001" data-etiqueta="a.grad $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$d = 5$, $2d = 10$ y $\partial f/\partial a = 10\cdot b = 20$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 2</span><span class="nivel nivel-1">básico</span></div>
+      <p>Predice la salida: <code>x = torch.tensor(1.0, requires_grad=True)</code>; se ejecuta dos veces <code>(3 * x**2).backward()</code> y después <code>print(x.grad.item())</code>.</p>
+      <details class="pista"><summary>Pista</summary><div><p>La derivada de $3x^2$ es $6x$. ¿Cuántas veces se suma?</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="12" data-tol="0.001" data-etiqueta="salida $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>Cada pasada aporta $6\cdot 1 = 6$, y se acumulan: $12$. Lo hemos ejecutado: imprime <code>12.0</code>.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 3</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Tienes <code>a = np.array([1.0, 2.0, 3.0])</code> y <code>s = torch.from_numpy(a)</code>. Ejecutas <code>a[1] = 7</code>. ¿Cuánto vale <code>s[1].item()</code>?</p>
+      <details class="pista"><summary>Pista</summary><div><p>¿Copia o comparte <code>from_numpy</code>?</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="7" data-tol="0.001" data-etiqueta="s[1] $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>Comparte la memoria, así que ve el cambio: $7$. Con <code>torch.tensor(a)</code> habría seguido valiendo 2.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 4</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Completa la línea que falta en este paso de descenso para que los gradientes no se acumulen. Escribe solo la línea para <code>w</code>.</p>
+      <pre class="codigo" data-lenguaje="texto"><code>perdida.backward()
+with torch.no_grad():
+    w -= tasa * w.grad
+______________</code></pre>
+      <details class="pista"><summary>Pista</summary><div><p>Es una operación «en el sitio» sobre el gradiente; termina en guion bajo.</p></div></details>
+      <div class="comprobar" data-tipo="texto" data-respuesta="w.grad.zero_()" data-aceptar="w.grad.zero_()|w.grad = None|w.grad=None" data-etiqueta="línea:"></div>
+      <details class="solucion"><summary>Solución</summary><div><p><code>w.grad.zero_()</code>. También vale <code>w.grad = None</code>: la próxima vez que llames a <code>backward()</code>, PyTorch creará un gradiente nuevo.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 5</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>¿Qué <code>dtype</code> tiene <code>torch.tensor([1, 2])</code>? Escríbelo como lo imprime PyTorch, sin el prefijo <code>torch.</code>.</p>
+      <details class="pista"><summary>Pista</summary><div><p>No hay decimales en la lista. Mira la última línea del bloque 2.</p></div></details>
+      <div class="comprobar" data-tipo="texto" data-respuesta="int64" data-aceptar="int64|torch.int64" data-etiqueta="dtype:"></div>
+      <details class="solucion"><summary>Solución</summary><div><p><code>int64</code>, enteros de 64 bits. Con <code>[1.0, 2.0]</code> sería <code>float32</code>.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 6</span><span class="nivel nivel-3">avanzado</span></div>
+      <p>Con dos puntos, $x = (1, 2)$ e $y = (2, 4)$, y la recta empezando en $w = 0$, $b = 0$, la pérdida es el error cuadrático medio. ¿Qué valor deja PyTorch en <code>w.grad</code> tras <code>backward()</code>?</p>
+      <details class="pista"><summary>Pista</summary><div><p>La derivada del ECM respecto a $w$ es la media de $2(w x_i + b - y_i)\,x_i$ (la escribiste a mano en ia-1.1.2).</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="-10" data-tol="0.001" data-etiqueta="w.grad $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>Errores: $0 - 2 = -2$ y $0 - 4 = -4$. Términos: $2\cdot(-2)\cdot 1 = -4$ y $2\cdot(-4)\cdot 2 = -16$. Media: $-10$. PyTorch llega al mismo número sin que escribas esta fórmula.</p></div></details>
+    </div>
+  </section>
+
+  <section class="etapa" id="evaluacion" data-corto="Cuestionario"><h2>Cuestionario</h2>
+    <p>Con un 70 % la clase queda aprobada.</p>
+    <div class="quiz" data-quiz="ia-2.4.1"></div>
+  </section>
+
+  <section id="resumen"><h2>Resumen y siguiente paso</h2>
+    <ul>
+      <li>Un tensor es un <em>array</em> con forma, tipo y dispositivo; se opera con él como con NumPy.</li>
+      <li><code>torch.from_numpy</code> comparte memoria; <code>torch.tensor</code> copia. PyTorch usa <code>float32</code> por defecto y NumPy, <code>float64</code>.</li>
+      <li>Con <code>requires_grad=True</code> cada cuenta se apunta en un grafo; <code>backward()</code> lo recorre al revés y deja las derivadas en <code>.grad</code>.</li>
+      <li>Los gradientes se acumulan: hay que vaciarlos en cada paso.</li>
+      <li><code>torch.no_grad()</code> y <code>detach()</code> sacan una cuenta del grafo: para actualizar pesos y para predecir.</li>
+    </ul>
+    <div class="caja definicion"><div class="caja-titulo">Chuleta</div>
+      <p><code>t = torch.tensor([[1.0, 2.0]])</code> · <code>t.shape, t.dtype, t.device</code> · <code>t.item()</code> · <code>torch.from_numpy(a)</code> · <code>t.numpy()</code></p>
+      <p><code>w = torch.tensor(0.0, requires_grad=True)</code> · <code>perdida.backward()</code> · <code>w.grad</code> · <code>w.grad.zero_()</code></p>
+      <p><code>with torch.no_grad(): w -= tasa * w.grad</code> · <code>t.detach()</code></p>
+    </div>
+    <p><strong>Volvemos al problema inicial:</strong> la recta de los pisos sale $w = 189.66$, $b = 22.5554$ (en cientos de m²), idéntica a la de los mínimos cuadrados, y no hemos escrito ninguna derivada. El bucle tiene ya la forma de cualquier entrenamiento: calcular la pérdida, <code>backward()</code>, actualizar sin grafo y vaciar los gradientes.</p>
+    <p><strong>Lo que viene:</strong> en <a href="2-4-2.html">ia-2.4.2</a> PyTorch también se encargará de los pesos (<code>nn.Module</code>), de la actualización (<code>torch.optim</code>) y de servir los datos por lotes (<code>DataLoader</code>), y reescribirás la red de dígitos de <a href="2-2-4.html">ia-2.2.4</a>.</p>
+  </section>
+
+  <section id="fuentes"><h2>Fuentes</h2>
+    <ul class="referencias">
+      <li><a href="https://docs.pytorch.org/tutorials/beginner/basics/tensorqs_tutorial.html" target="_blank" rel="noopener">PyTorch: tutorial «Tensors»</a> — qué es un tensor, creación con <code>torch.tensor</code>, <code>torch.ones</code>, <code>torch.zeros</code> y <code>torch.rand</code>, dispositivo CPU por defecto, memoria compartida con NumPy y <code>.numpy()</code>.</li>
+      <li><a href="https://docs.pytorch.org/tutorials/beginner/basics/autogradqs_tutorial.html" target="_blank" rel="noopener">PyTorch: tutorial «Automatic Differentiation with torch.autograd»</a> — <code>requires_grad</code>, <code>backward()</code>, <code>.grad</code> solo en hojas, acumulación de gradientes, grafo dirigido y <code>grad_fn</code>, <code>torch.no_grad</code> y <code>detach()</code>.</li>
+      <li><a href="https://docs.pytorch.org/docs/2.11/generated/torch.tensor.html" target="_blank" rel="noopener">PyTorch 2.11: torch.tensor</a> — firma, <code>requires_grad=False</code> por defecto, tipo deducido de los datos y copia siempre.</li>
+      <li><a href="https://docs.pytorch.org/docs/2.11/generated/torch.from_numpy.html" target="_blank" rel="noopener">PyTorch 2.11: torch.from_numpy</a> — el tensor comparte la memoria con el <em>array</em>.</li>
+      <li><a href="https://docs.pytorch.org/docs/2.11/generated/torch.no_grad.html" target="_blank" rel="noopener">PyTorch 2.11: torch.no_grad</a> — resultados con <code>requires_grad=False</code>, útil para inferencia y para ahorrar memoria.</li>
+      <li><a href="https://es.wikipedia.org/wiki/PyTorch" target="_blank" rel="noopener">Wikipedia: PyTorch</a> — desarrollo en el laboratorio de IA de Facebook, base en Torch, licencia BSD modificada.</li>
+      <li><a href="https://en.wikipedia.org/wiki/Tensor_(machine_learning)" target="_blank" rel="noopener">Wikipedia: Tensor (machine learning)</a> (en inglés) — el tensor como <em>array</em> multidimensional para organizar datos.</li>
+    </ul>
+  </section>
+</article>
+</main>
+<script>
+Curso.alCargar(function () {
+  'use strict';
+  // Los 50 pisos del bloque 5 (semilla 0), copiados de la salida de Python: superficie en m² y precio en miles de euros.
+  const M = [91, 62, 43, 41, 105, 113, 89, 98, 83, 115, 105, 40, 109, 43, 98, 54, 109, 83, 64, 74, 42, 50, 94, 92, 89, 71, 120, 118, 95, 92, 95, 71, 51, 98, 82, 65, 79, 111, 115, 69, 86, 66, 88, 67, 71, 111, 58, 90, 47, 107];
+  const P = [199.2, 123.5, 107.3, 113.6, 199.7, 239.3, 196.6, 216.8, 161.6, 227.1, 212.5, 84.5, 252.3, 100.0, 211.3, 123.3, 250.0, 199.2, 154.7, 130.1, 106.4, 130.3, 214.3, 186.3, 217.5, 138.0, 236.1, 256.4, 201.7, 225.6, 203.8, 148.3, 116.1, 190.0, 158.4, 156.5, 180.9, 249.2, 225.7, 179.5, 180.5, 172.4, 181.9, 139.6, 161.5, 245.3, 136.8, 183.2, 94.5, 201.6];
+  const X = M.map(function (m) { return m / 100; });
+
+  // Dibuja el grafo de f = (a·b + c)² en un Plot2D sin ejes.
+  function dibujarGrafo(q, v, g) {
+    const nodos = [
+      { n: 'a', x: 0.6, y: 3, val: v.a, gr: g ? g.a : null },
+      { n: 'b', x: 0.6, y: 1.6, val: v.b, gr: g ? g.b : null },
+      { n: 'c', x: 0.6, y: 0.4, val: v.c, gr: g ? g.c : null },
+      { n: 'e = a·b', x: 3.2, y: 2.3, val: v.e, gr: g ? g.e : null },
+      { n: 'd = e + c', x: 5.6, y: 1.4, val: v.d, gr: g ? g.d : null },
+      { n: 'f = d²', x: 8, y: 1.4, val: v.f, gr: g ? 1 : null }
+    ];
+    const aristas = [[0, 3], [1, 3], [3, 4], [2, 4], [4, 5]];
+    aristas.forEach(function (ar) {
+      const p = nodos[ar[0]], r = nodos[ar[1]];
+      q.arrow(p.x + 0.55, p.y, r.x - 0.75, r.y, { color: 'gris', width: 1.5 });
+    });
+    nodos.forEach(function (nd) {
+      q.rect(nd.x - 0.7, nd.y - 0.32, 1.4, 0.64, { color: 'azul', fill: 'azul', fillAlpha: 0.12, width: 1.5 });
+      q.text(nd.n, nd.x, nd.y, { size: 12, align: 'center', bold: true });
+      q.text(Curso.fmt(nd.val, 4), nd.x, nd.y + 0.55, { size: 12, align: 'center', color: 'azul' });
+      if (nd.gr !== null) q.text('∂f = ' + Curso.fmt(nd.gr, 4), nd.x, nd.y - 0.6, { size: 12, align: 'center', color: 'rojo' });
+    });
+  }
+  function adelante(a, b, c) { const e = a * b, d = e + c; return { a: a, b: b, c: c, e: e, d: d, f: d * d }; }
+  function atras(v) { const gd = 2 * v.d; return { d: gd, e: gd, c: gd, a: gd * v.b, b: gd * v.a }; }
+
+  (function () { // figura de la sección 2
+    const v = adelante(2, -3, 10);
+    const p = new Viz.Plot2D('#fig-grafo', { xmin: -0.3, xmax: 9, ymin: -0.5, ymax: 3.9, height: 260, axes: false, grid: false });
+    p.draw = function (q) { dibujarGrafo(q, v, atras(v)); };
+  })();
+
+  (function () { // Lab 1
+    let a = 2, b = -3, c = 10;
+    const hucha = { a: 0, b: 0, c: 0 };
+    let ultima = null;
+    const p = new Viz.Plot2D('#lab-grafo-lienzo', { xmin: -0.3, xmax: 9, ymin: -0.5, ymax: 3.9, height: 280, axes: false, grid: false });
+    const panel = Viz.panel('#lab-grafo-panel');
+    panel.slider({ label: '$a$', min: -5, max: 5, step: 0.5, value: a, onInput: function (x) { a = x; ultima = null; pintar(); } });
+    panel.slider({ label: '$b$', min: -5, max: 5, step: 0.5, value: b, onInput: function (x) { b = x; ultima = null; pintar(); } });
+    panel.slider({ label: '$c$', min: -10, max: 12, step: 0.5, value: c, onInput: function (x) { c = x; ultima = null; pintar(); } });
+    panel.buttons([
+      { label: 'backward()', primary: true, onClick: function () { const g = atras(adelante(a, b, c)); hucha.a += g.a; hucha.b += g.b; hucha.c += g.c; ultima = g; pintar(); } },
+      { label: 'zero_grad', onClick: function () { hucha.a = 0; hucha.b = 0; hucha.c = 0; pintar(); } }
+    ]);
+    const lec = panel.readouts([['f', '$f$'], ['ga', 'a.grad'], ['gb', 'b.grad'], ['gc', 'c.grad']]);
+    function pintar() {
+      const v = adelante(a, b, c);
+      lec.set('f', Curso.fmt(v.f, 5));
+      lec.set('ga', Curso.fmt(hucha.a, 5)); lec.set('gb', Curso.fmt(hucha.b, 5)); lec.set('gc', Curso.fmt(hucha.c, 5));
+      p.draw = function (q) { dibujarGrafo(q, v, ultima); };
+    }
+    pintar();
+  })();
+
+  (function () { // Lab 2
+    let w = 0, b = 0, gw = 0, gb = 0, epoca = 0, tasa = 0.5, vaciar = true, ultimaL = null;
+    const n = X.length;
+    function perdida() { let s = 0; for (let i = 0; i < n; i++) { const r = w * X[i] + b - P[i]; s += r * r; } return s / n; }
+    function paso() {
+      ultimaL = perdida();                              // la pérdida que calcula esta época, como en Python
+      let dw = 0, db = 0;
+      for (let i = 0; i < n; i++) { const r = w * X[i] + b - P[i]; dw += 2 * r * X[i]; db += 2 * r; }
+      gw += dw / n; gb += db / n;                       // backward() suma a la hucha
+      w -= tasa * gw; b -= tasa * gb;                   // paso con lo que hay en la hucha
+      if (vaciar) { gw = 0; gb = 0; }
+      epoca++;
+    }
+    const p = new Viz.Plot2D('#lab-pisos-lienzo', { xmin: 0.3, xmax: 1.3, ymin: 0, ymax: 320, height: 300, xlabel: 'superficie (cientos de m²)', ylabel: 'precio (miles de €)' });
+    const panel = Viz.panel('#lab-pisos-panel');
+    panel.slider({ label: 'tasa', min: 0.05, max: 0.6, step: 0.05, value: tasa, onInput: function (x) { tasa = x; } });
+    panel.checkbox({ label: 'vaciar los gradientes tras cada paso', value: true, onChange: function (x) { vaciar = x; } });
+    panel.buttons([
+      { label: '+1 época', onClick: function () { paso(); pintar(); } },
+      { label: '+1000 épocas', primary: true, onClick: function () { for (let k = 0; k < 1000; k++) paso(); pintar(); } },
+      { label: 'Reiniciar', onClick: function () { w = 0; b = 0; gw = 0; gb = 0; epoca = 0; ultimaL = null; pintar(); } }
+    ]);
+    const lec = panel.readouts([['e', 'Épocas'], ['w', '$w$'], ['b', '$b$'], ['l', 'Pérdida de la última época']]);
+    function pintar() {
+      lec.set('e', String(epoca)); lec.set('w', Curso.fmt(w, 5)); lec.set('b', Curso.fmt(b, 5)); lec.set('l', Curso.fmt(ultimaL === null ? perdida() : ultimaL, 5));
+      p.redraw();
+    }
+    p.draw = function (q) {
+      X.forEach(function (x, i) { q.point(x, P[i], { r: 3.5, color: 'gris' }); });
+      q.fn(function (x) { return w * x + b; }, { color: 'rojo', width: 2.5 });
+    };
+    pintar();
+  })();
+});
+</script>
+</body>
+</html>

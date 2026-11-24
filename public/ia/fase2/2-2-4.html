@@ -1,0 +1,559 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ia-2.2.4 Proyecto: una red hecha desde cero que reconoce dígitos · Redes neuronales e IA</title>
+<link rel="stylesheet" href="../../assets/css/curso.css">
+<script src="../../assets/js/cursos/ia-data.js"></script>
+<script src="../../assets/js/core.js"></script>
+<script src="../../assets/js/num.js"></script>
+<script src="../../assets/js/viz.js"></script>
+<script src="../../assets/js/quiz.js"></script>
+<script src="../../assets/quiz/ia/2-2-4.js"></script>
+</head>
+<body data-id="ia-2.2.4" data-root="../..">
+<main class="contenido">
+<article class="ancho leccion">
+  <header class="leccion-cabecera">
+    <h1>Proyecto: una red hecha desde cero que reconoce dígitos</h1>
+    <p class="subtitulo">En una frase: con NumPy y la retropropagación escrita en forma de matrices, entrenas una red 784-128-10 que lee dígitos escritos a mano y acierta más del 95 % de imágenes que nunca ha visto.</p>
+    <div class="chips"><span class="chip">⏱ 4 h</span><span class="chip">Nivel: medio</span><span class="chip">Necesitas: <a href="2-2-2.html">ia-2.2.2</a> (retropropagación), <a href="2-1-4.html">ia-2.1.4</a> (red 784-128-10), <a href="../fase1/1-2-3.html">ia-1.2.3</a> (softmax y <em>one-hot</em>), <a href="../fase1/1-1-2.html">ia-1.1.2</a> (épocas y minilotes)</span></div>
+  </header>
+  <section class="objetivos"><h2>Al terminar sabrás</h2><ul>
+    <li>Cargar MNIST y convertir cada imagen de 28×28 en una fila de 784 números.</li>
+    <li>Escribir la propagación hacia delante y hacia atrás para un lote entero con multiplicaciones de matrices, siguiendo la forma de cada matriz.</li>
+    <li>Usar el gradiente de softmax con entropía cruzada, $P - Y$, en una red con capa oculta.</li>
+    <li>Entrenar por minilotes con descenso de gradiente estocástico y medir el acierto en datos de prueba.</li>
+    <li>Analizar los fallos de la red y dibujar lo que «mira» cada neurona oculta.</li>
+  </ul></section>
+
+  <section class="etapa" id="para-que" data-corto="¿Para qué?"><h2>¿Para qué sirve?</h2>
+    <p>Leer números escritos a mano es un problema real: códigos postales en sobres, importes en cheques, formularios rellenados a bolígrafo. Para una persona es fácil; escribir reglas a mano («un 7 tiene una raya arriba y otra en diagonal») es casi imposible, porque cada persona escribe distinto.</p>
+    <p>El reto de esta clase: <strong>tienes 20&nbsp;000 imágenes de dígitos escritos a mano, cada una con su etiqueta. Construye, solo con NumPy y con la retropropagación que ya sabes hacer, una red que acierte el dígito en otras 4&nbsp;000 imágenes que no ha visto nunca. El objetivo: más del 95 %.</strong></p>
+    <p>En <a href="../fase1/1-2-3.html">ia-1.2.3</a> clasificaste dígitos con una regresión softmax, sin capa oculta. Ahora añadimos una capa oculta de 128 neuronas.</p>
+  </section>
+
+  <section class="etapa" id="idea" data-corto="La idea"><h2>La idea, sin fórmulas</h2>
+    <p>Hasta ahora pasábamos los ejemplos de uno en uno por la red, como un cocinero que prepara cada plato desde cero. Un restaurante con mucho trabajo hace otra cosa: corta las verduras de 64 platos de golpe, luego las fríe todas juntas. El resultado es el mismo, pero mucho más rápido. Con una red ocurre igual: en lugar de un vector de entrada, metemos una <strong>matriz</strong> con 64 imágenes, una por fila, y cada capa las procesa todas a la vez con una sola multiplicación de matrices. Hacia atrás, igual: los gradientes de las 64 imágenes se calculan y se promedian en una sola operación.</p>
+
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">MNIST</span></div>
+      <p><strong>Qué es:</strong> una colección clásica de imágenes de dígitos escritos a mano, de 28×28 píxeles en escala de grises, con 60&nbsp;000 imágenes de entrenamiento y 10&nbsp;000 de prueba. La crearon Yann LeCun, Corinna Cortes y Christopher Burges a partir de dos bases de datos del NIST, el instituto de normas de Estados Unidos; según su ficha, la mitad de las cifras las escribieron empleados de la Oficina del Censo y la otra mitad estudiantes de instituto. <strong>Ejemplo:</strong> un «7» es una matriz de 28×28 números entre 0 (fondo) y 255 (tinta). <strong>Por qué importa aquí:</strong> es el conjunto de prueba más usado para empezar con redes neuronales. Nosotros usamos un <strong>subconjunto equilibrado</strong> de 20&nbsp;000 imágenes de entrenamiento y 4&nbsp;000 de prueba (2&nbsp;000 y 400 de cada dígito), guardado en <code>mnist.npz</code>, para que todo se ejecute en segundos.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Lote (o minilote)</span></div>
+      <p><strong>Qué es:</strong> un grupo de ejemplos que se procesan juntos y con el que se da un paso de descenso de gradiente (<a href="../fase1/1-1-2.html">ia-1.1.2</a>). <strong>Ejemplo:</strong> con lotes de 64, una época de 20&nbsp;000 imágenes son 313 pasos (el último lote tiene 32). <strong>Por qué importa aquí:</strong> la red se actualiza muchas veces por época, cada vez con un gradiente calculado sobre pocos ejemplos.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Forma de una matriz</span></div>
+      <p><strong>Qué es:</strong> el número de filas y columnas, que NumPy da con <code>.shape</code> (<a href="../fase0/0-1-3.html">ia-0.1.3</a>). <strong>Ejemplo:</strong> un lote de 64 imágenes es <code>(64, 784)</code>: 64 filas (imágenes) y 784 columnas (píxeles). <strong>Por qué importa aquí:</strong> el producto <code>A @ B</code> solo existe si las columnas de <code>A</code> coinciden con las filas de <code>B</code>. Seguir las formas es la mejor manera de escribir y de depurar una red.</p></div>
+
+    <figure class="figura"><div id="fig-formas"></div><figcaption>Las formas de un lote de 64 imágenes al atravesar la red 784-128-10. Cada producto «encaja» porque la dimensión interior coincide (784 con 784, 128 con 128).</figcaption></figure>
+
+    <p><strong>Un ejemplo diminuto hecho a mano.</strong> Imagina un lote de 2 imágenes de 3 píxeles, $X = \begin{pmatrix}1&0&2\\0&1&1\end{pmatrix}$ (forma $2\times 3$), y una capa con 2 neuronas, $W = \begin{pmatrix}1&0\\0&1\\1&1\end{pmatrix}$ (forma $3\times 2$, una columna por neurona). Entonces $XW = \begin{pmatrix}1+0+2 & 0+0+2\\ 0+0+1 & 0+1+1\end{pmatrix} = \begin{pmatrix}3&2\\1&2\end{pmatrix}$: una fila por imagen y una columna por neurona. Las dos imágenes se han procesado con un solo producto.</p>
+  </section>
+
+  <section class="etapa" id="paso-a-paso" data-corto="Paso a paso"><h2>Paso a paso</h2>
+    <h3 id="s31">3.1 De imágenes a matrices</h3>
+    <p><strong>La pregunta:</strong> ¿cómo entra una imagen en la red? Se «aplana»: las 28 filas de 28 píxeles se ponen una detrás de otra y forman un vector de $28 \cdot 28 = 784$ números. Se dividen entre 255 para que vayan de 0 a 1. Las etiquetas se codifican en <em>one-hot</em> (<a href="../fase1/1-2-3.html">ia-1.2.3</a>): el dígito 7 es el vector $(0,0,0,0,0,0,0,1,0,0)$. Con todo el conjunto: $X$ tiene forma $(20\,000,\ 784)$ e $Y$, forma $(20\,000,\ 10)$.</p>
+    <p><strong>Cálculo a mano.</strong> Un píxel con valor 51 pasa a $51/255 = 0.2$; la etiqueta 3 pasa a un vector con un 1 en la posición 3 (contando desde 0).</p>
+    
+
+    <h3 id="s32">3.2 Hacia delante con un lote entero</h3>
+    <p><strong>La pregunta:</strong> ¿cómo se escribe la red 784-128-10 para un lote? Con las imágenes en filas, cada capa es «matriz por matriz, más sesgo, más activación» (<a href="2-1-4.html">ia-2.1.4</a>):</p>
+    <div class="ec-clave"><span class="ec-nombre">Propagación de un lote</span>$$Z_1 = XW_1 + \vb b_1,\quad H = \max(0, Z_1),\quad Z_2 = HW_2 + \vb b_2,\quad P = \operatorname{softmax}(Z_2)$$</div>
+    <p>$X$ es $(m, 784)$, con $m$ el tamaño del lote; $W_1$ es $(784, 128)$, una columna por neurona oculta; $Z_1$ y $H$ son $(m, 128)$; $W_2$ es $(128, 10)$; $Z_2$ y $P$ son $(m, 10)$, una fila de diez probabilidades por imagen. El sesgo $\vb b_1$, de 128 números, se suma a cada fila (NumPy lo hace solo: es la <em>difusión</em> o <em>broadcasting</em> de <a href="../fase0/0-1-3.html">ia-0.1.3</a>). La activación oculta es ReLU, $\max(0, z)$ (<a href="2-1-3.html">ia-2.1.3</a>), y la de salida, softmax (<a href="../fase1/1-2-3.html">ia-1.2.3</a>), aplicada a cada fila. La pérdida es la entropía cruzada media del lote (<a href="../fase1/1-2-2.html">ia-1.2.2</a>).</p>
+    <p><strong>Cálculo a mano.</strong> Parámetros: $784 \cdot 128 + 128 + 128 \cdot 10 + 10 = 101\,770$, el mismo número que contaste en <a href="2-1-4.html">ia-2.1.4</a>. Antes de entrenar, si la red diera la misma probabilidad, $0.1$, a cada dígito, la pérdida sería $-\ln 0.1 = \ln 10 \approx 2.3026$.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: con un lote de 32, ¿qué forma tiene $Z_2$?</summary><div><p>$(32, 10)$: una fila por imagen y una columna por dígito.</p></div></details>
+
+    <h3 id="s33">3.3 El gradiente en la salida: $P - Y$</h3>
+    <p><strong>La pregunta:</strong> ¿cuál es el error de las neuronas de salida? En <a href="../fase1/1-2-3.html">ia-1.2.3</a> dedujiste que, con softmax y entropía cruzada, la derivada de la pérdida de un ejemplo respecto a cada puntuación es «probabilidad menos verdad». Es el $\delta$ de la capa de salida de <a href="2-2-2.html">ia-2.2.2</a>.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Gradiente de softmax con entropía cruzada</span></div>
+      <div class="ff-formula">$$\frac{\partial \ell}{\partial z_k} = p_k - y_k \qquad\Longrightarrow\qquad D_2 = \frac{\partial L}{\partial Z_2} = \frac{1}{m}\,(P - Y)$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>El error de cada neurona de salida cuando la última capa es una softmax y la pérdida es la entropía cruzada: la probabilidad que dio la red menos la que debería haber dado.</dd>
+        <dt>Cada símbolo</dt><dd>$\ell$ es la pérdida de un ejemplo, $-\sum_k y_k \ln p_k$. $z_k$ es la puntuación de la clase $k$ y $p_k$ su probabilidad tras la softmax. $y_k$ es 1 para la clase correcta y 0 para las demás (<em>one-hot</em>). $L$ es la pérdida media de un lote de $m$ ejemplos. $P$ e $Y$ son las matrices $(m, 10)$ de probabilidades y etiquetas; $D_2$, la de errores. El $1/m$ aparece porque $L$ es una media.</dd>
+        <dt>Cómo trabaja</dt><dd>Con puntuaciones $(1, 3, 0)$ la softmax da $p = (0.1142,\ 0.8438,\ 0.0420)$. Si la clase correcta es la tercera, $p - y = (0.1142,\ 0.8438,\ -0.958)$: la puntuación de la clase correcta debe subir (gradiente negativo) y las otras bajar, sobre todo la segunda, que se llevaba casi toda la probabilidad. Si la red acierta con seguridad total ($p = y$), el gradiente es 0. Nunca supera 1 en valor absoluto.</dd>
+        <dt>En Python</dt><dd><code>D2 = (P - Y) / m</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Es el punto de partida de la pasada hacia atrás de la red de dígitos.</dd>
+        <dt>Saber más</dt><dd><a href="https://en.wikipedia.org/wiki/Softmax_function" target="_blank" rel="noopener">Softmax function en Wikipedia (en inglés)</a></dd>
+      </dl>
+    </div>
+    <details class="pista"><summary>Comprueba que lo has entendido: si la red da $p = (0.7, 0.2, 0.1)$ y la clase correcta es la segunda, ¿cuál es el gradiente de la segunda puntuación?</summary><div><p>$0.2 - 1 = -0.8$.</p></div></details>
+
+    <h3 id="s34">3.4 La retropropagación en forma de matrices</h3>
+    <p><strong>La pregunta:</strong> ¿cómo se escriben las reglas de <a href="2-2-2.html">ia-2.2.2</a> para un lote? Las mismas tres ideas, con matrices:</p>
+    <ul>
+      <li><strong>Gradiente de los pesos = entradas por errores.</strong> En <a href="2-2-2.html">ia-2.2.2</a> era $\delta_j\, a_i$ para un ejemplo. Para un lote, $H^{\mathsf T} D_2$ hace todas esas multiplicaciones y además suma sobre los $m$ ejemplos. Formas: $(128, m) \cdot (m, 10) = (128, 10)$, la forma de $W_2$.</li>
+      <li><strong>Gradiente del sesgo = suma de los errores</strong> de cada columna: <code>D2.sum(axis=0)</code>, forma $(10,)$.</li>
+      <li><strong>Error de la capa oculta = error que vuelve por los pesos, por la derivada de la activación.</strong> Vuelve por $W_2$ traspuesta: $D_2 W_2^{\mathsf T}$, de forma $(m, 10)\cdot(10, 128) = (m, 128)$. La derivada de ReLU es 1 donde $z &gt; 0$ y 0 donde no, así que se multiplica elemento a elemento por <code>(Z1 &gt; 0)</code>.</li>
+    </ul>
+    <div class="ec-clave"><span class="ec-nombre">Retropropagación de un lote</span>$$\begin{aligned} D_2 &= (P - Y)/m, & \nabla W_2 &= H^{\mathsf T} D_2, & \nabla \vb b_2 &= \textstyle\sum_{\text{filas}} D_2,\\ D_1 &= (D_2 W_2^{\mathsf T}) \odot [Z_1 \gt 0], & \nabla W_1 &= X^{\mathsf T} D_1, & \nabla \vb b_1 &= \textstyle\sum_{\text{filas}} D_1. \end{aligned}$$</div>
+    <p>El símbolo $\odot$ es la multiplicación elemento a elemento (<code>*</code> en NumPy) y $[Z_1 \gt 0]$ vale 1 donde $Z_1$ es positivo y 0 donde no. Una regla para no equivocarse: <strong>el gradiente de una matriz tiene siempre su misma forma</strong>. Si $W_1$ es $(784, 128)$, el único producto de $X$ $(m, 784)$ y $D_1$ $(m, 128)$ que da $(784, 128)$ es $X^{\mathsf T} D_1$.</p>
+    <p><strong>Cálculo a mano.</strong> Con un lote de 64: $D_2$ es $(64, 10)$; $\nabla W_2 = H^{\mathsf T}D_2$ es $(128, 64)\cdot(64, 10) = (128, 10)$; $D_1$ es $(64, 128)$; $\nabla W_1 = X^{\mathsf T} D_1$ es $(784, 64)\cdot(64, 128) = (784, 128)$.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿por qué $D_2 W_2^{\mathsf T}$ y no $D_2 W_2$?</summary><div><p>$D_2 W_2$ sería $(m, 10)\cdot(128, 10)$, que no encaja. Hacia atrás el error recorre los mismos pesos en sentido contrario, y eso es la traspuesta: $(m, 10)\cdot(10, 128)$.</p></div></details>
+
+    <h3 id="s35">3.5 Entrenar por minilotes</h3>
+    <p><strong>La pregunta:</strong> ¿cómo se organiza el entrenamiento? En cada <strong>época</strong> se barajan las 20&nbsp;000 imágenes, se cortan en lotes de 64 y con cada lote se hacen los cuatro pasos: hacia delante, pérdida, hacia atrás y actualización. Usar un gradiente calculado sobre un lote pequeño, en lugar de sobre todos los datos, es el descenso de gradiente estocástico.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Descenso de gradiente estocástico (por minilotes)</span></div>
+      <div class="ff-formula">$$\theta \;\leftarrow\; \theta - \eta\,\nabla_\theta L_{\mathcal B}(\theta), \qquad L_{\mathcal B} = \frac{1}{|\mathcal B|}\sum_{i\in\mathcal B} \ell_i$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>El paso de descenso de gradiente de <a href="../fase1/1-1-2.html">ia-1.1.2</a>, pero con el gradiente estimado a partir de un lote pequeño elegido al azar en lugar de con todos los datos. Es más ruidoso, pero cada paso es mucho más barato.</dd>
+        <dt>Cada símbolo</dt><dd>$\theta$ (theta) representa todos los parámetros: $W_1, \vb b_1, W_2, \vb b_2$. $\eta$ es la tasa de aprendizaje. $\mathcal B$ es el lote, un conjunto de índices de ejemplos, y $|\mathcal B|$ su tamaño ($m$). $\ell_i$ es la pérdida del ejemplo $i$ y $L_{\mathcal B}$ la media en el lote. $\nabla_\theta L_{\mathcal B}$ es su gradiente, que da la retropropagación.</dd>
+        <dt>Cómo trabaja</dt><dd>Con 20&nbsp;000 imágenes y lotes de 64, cada época da 313 pasos en lugar de 1. Con $\eta = 0.1$ y un gradiente de $-0.02$ en un peso, el peso sube $0.002$. Caso extremo: con lotes de 1 ejemplo, cada paso sigue a una sola imagen y el camino es muy ruidoso; con un lote de 20&nbsp;000 es el descenso de gradiente clásico, con un paso por época. Se barajan los datos en cada época para no repetir siempre los mismos lotes.</dd>
+        <dt>En Python</dt><dd><code>orden = rng.permutation(n)</code> · <code>for k in range(0, n, 64): idx = orden[k:k+64]</code> · <code>W1 -= tasa * gW1</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para entrenar la red de dígitos en 10 épocas con lotes de 64 y tasa 0.1.</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Descenso_de_gradiente_estocástico" target="_blank" rel="noopener">Descenso de gradiente estocástico en Wikipedia</a></dd>
+      </dl>
+    </div>
+    
+    <details class="pista"><summary>Comprueba que lo has entendido: con lotes de 100, ¿cuántos pasos tiene una época de 20 000 imágenes?</summary><div><p>$20\,000/100 = 200$.</p></div></details>
+  </section>
+
+  <section class="etapa" id="python" data-corto="Python"><h2>Hazlo en Python</h2>
+    <p>El código completo de la clase está en <a href="../codigo/2-2-4.py" download>2-2-4.py</a>, y el archivo de datos, en <a href="../datos/mnist.npz" download>mnist.npz</a>. La red entera (bloques 3 a 8) ocupa unas ochenta líneas. Al final comparamos con <code>MLPClassifier</code> de scikit-learn.</p>
+    <div class="bloque-py" data-bloque="1" data-titulo="Cargar el subconjunto de MNIST">
+      <p><code>np.load</code> abre un archivo <code>.npz</code> y devuelve un objeto parecido a un diccionario: cada array se recupera por su nombre.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import numpy as np
+
+datos = np.load('mnist.npz')
+x_ent, y_ent = datos['x_entreno'], datos['y_entreno']   # formas: (20000, 28, 28) y (20000,)
+x_pru, y_pru = datos['x_prueba'], datos['y_prueba']     # formas: (4000, 28, 28) y (4000,)
+print(x_ent.shape, y_ent.shape, x_pru.shape, y_pru.shape)
+print('tipo:', x_ent.dtype, '  mínimo:', x_ent.min(), '  máximo:', x_ent.max())
+print('imágenes de cada dígito:', np.bincount(y_ent))</code></pre>
+<pre class="salida">(20000, 28, 28) (20000,) (4000, 28, 28) (4000,)
+tipo: uint8   mínimo: 0   máximo: 255
+imágenes de cada dígito: [2000 2000 2000 2000 2000 2000 2000 2000 2000 2000]</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> 20&nbsp;000 imágenes de 28×28 para entrenar y 4&nbsp;000 para probar, guardadas como enteros de 0 a 255 (<code>uint8</code>), y exactamente 2&nbsp;000 de cada dígito: el subconjunto está equilibrado.</p>
+    </div>
+    <div class="bloque-py" data-bloque="2" data-titulo="Mirar unos cuantos dígitos">
+      <p>Dibujamos las 16 primeras imágenes con su etiqueta encima. <code>imshow</code> pinta una matriz como imagen.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import matplotlib.pyplot as plt
+
+fig, ejes = plt.subplots(2, 8, figsize=(8, 2.4))
+for i, eje in enumerate(ejes.flat):
+    eje.imshow(x_ent[i], cmap='gray_r')     # cada imagen, forma: (28, 28)
+    eje.set_title(str(y_ent[i]))
+    eje.axis('off')
+plt.tight_layout()
+plt.show()</code></pre>
+<figure class="salida-fig"><img src="../img/2-2-4-b2-1.png" alt="Gráfica que produce el bloque 2: Mirar unos cuantos dígitos" width="880" height="264" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> trazos de grosores e inclinaciones muy distintos. Esa variedad es la que hace imposible escribir reglas a mano.</p>
+    </div>
+    <div class="bloque-py" data-bloque="3" data-titulo="Preparar las matrices">
+      <p><code>reshape(-1, 784)</code> aplana cada imagen (el <code>-1</code> pide a NumPy que calcule el número de filas) y <code>np.eye(10)[y]</code> convierte las etiquetas en <em>one-hot</em> eligiendo filas de la matriz identidad.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>X_ent = x_ent.reshape(-1, 784).astype(np.float64) / 255   # forma: (20000, 784), valores de 0 a 1
+X_pru = x_pru.reshape(-1, 784).astype(np.float64) / 255   # forma: (4000, 784)
+Y_ent = np.eye(10)[y_ent]                                 # one-hot, forma: (20000, 10)
+print(X_ent.shape, X_pru.shape, Y_ent.shape)
+print('etiqueta', y_ent[0], '-&gt;', Y_ent[0])</code></pre>
+<pre class="salida">(20000, 784) (4000, 784) (20000, 10)
+etiqueta 7 -&gt; [0. 0. 0. 0. 0. 0. 0. 1. 0. 0.]</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> $X$ es $(20\,000, 784)$ e $Y$ es $(20\,000, 10)$. La primera imagen es un 7 y su fila de $Y$ tiene un 1 en la posición 7.</p>
+    </div>
+    <div class="bloque-py" data-bloque="4" data-titulo="Inicializar la red 784-128-10">
+      <p>Pesos al azar de una distribución normal, multiplicados por un factor que mantiene las sumas de cada capa en un tamaño razonable; por qué este factor y no otro lo verás en <a href="2-3-2.html">ia-2.3.2</a>. Sesgos a cero.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>rng = np.random.default_rng(0)
+W1 = rng.normal(0, 1, (784, 128)) * np.sqrt(2 / 784)   # forma: (784, 128)
+b1 = np.zeros(128)                                     # forma: (128,)
+W2 = rng.normal(0, 1, (128, 10)) * np.sqrt(2 / 128)    # forma: (128, 10)
+b2 = np.zeros(10)                                      # forma: (10,)
+n_param = W1.size + b1.size + W2.size + b2.size
+print('parámetros:', W1.size, '+', b1.size, '+', W2.size, '+', b2.size, '=', n_param)</code></pre>
+<pre class="salida">parámetros: 100352 + 128 + 1280 + 10 = 101770</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> 101&nbsp;770 parámetros, casi todos en $W_1$ (100&nbsp;352).</p>
+    </div>
+    <div class="bloque-py" data-bloque="5" data-titulo="Hacia delante con un lote entero">
+      <p>La función <code>adelante</code> de 3.2. Antes de la softmax restamos a cada fila su máximo: el resultado no cambia (la softmax solo depende de las diferencias entre puntuaciones), pero evitamos que <code>np.exp</code> desborde con números grandes. En la entropía cruzada sumamos $10^{-12}$ dentro del logaritmo para no calcular nunca $\ln 0$.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def adelante(X, W1, b1, W2, b2):
+    Z1 = X @ W1 + b1                  # forma: (lote, 128)
+    H = np.maximum(0, Z1)             # ReLU, forma: (lote, 128)
+    Z2 = H @ W2 + b2                  # forma: (lote, 10)
+    Z2 = Z2 - Z2.max(axis=1, keepdims=True)   # restar el máximo no cambia el softmax y evita desbordes
+    P = np.exp(Z2) / np.exp(Z2).sum(axis=1, keepdims=True)   # softmax, forma: (lote, 10)
+    return Z1, H, P
+
+def entropia_cruzada(P, Y):
+    return -np.mean(np.sum(Y * np.log(P + 1e-12), axis=1))
+
+Z1, H, P = adelante(X_ent[:64], W1, b1, W2, b2)
+print(Z1.shape, H.shape, P.shape, ' suma de una fila de P:', P[0].sum().round(6))
+print(f'pérdida inicial: {entropia_cruzada(P, Y_ent[:64]):.4f}   ln(10) = {np.log(10):.4f}')</code></pre>
+<pre class="salida">(64, 128) (64, 128) (64, 10)  suma de una fila de P: 1.0
+pérdida inicial: 2.4205   ln(10) = 2.3026</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> las formas son las de la figura de la sección 2. Cada fila de $P$ suma 1. La pérdida inicial, 2.4205, está cerca de $\ln 10 = 2.3026$: la red recién creada reparte la probabilidad casi a partes iguales, sin saber nada.</p>
+    </div>
+    <div class="bloque-py" data-bloque="6" data-titulo="Hacia atrás en forma matricial">
+      <p>La función <code>atras</code> de 3.4, línea a línea. Imprimimos las formas de los cuatro gradientes.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def atras(X, Y, Z1, H, P, W2):
+    m = X.shape[0]                    # tamaño del lote
+    D2 = (P - Y) / m                  # error de las salidas, forma: (lote, 10)
+    gW2 = H.T @ D2                    # (128, lote) @ (lote, 10) -&gt; (128, 10)
+    gb2 = D2.sum(axis=0)              # forma: (10,)
+    D1 = (D2 @ W2.T) * (Z1 &gt; 0)       # error de la capa oculta, forma: (lote, 128)
+    gW1 = X.T @ D1                    # (784, lote) @ (lote, 128) -&gt; (784, 128)
+    gb1 = D1.sum(axis=0)              # forma: (128,)
+    return gW1, gb1, gW2, gb2
+
+g = atras(X_ent[:64], Y_ent[:64], Z1, H, P, W2)
+print([x.shape for x in g])</code></pre>
+<pre class="salida">[(784, 128), (128,), (128, 10), (10,)]</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> cada gradiente tiene la forma de su parámetro.</p>
+    </div>
+    <div class="bloque-py" data-bloque="7" data-titulo="Comprobar los gradientes con números">
+      <p>La red de seguridad de <a href="2-2-2.html">ia-2.2.2</a>: con un lote de 5 imágenes, comparamos tres pesos de $W_1$ y uno de $W_2$ con la diferencia centrada. Elegimos píxeles del centro de la imagen (300, 400, 500), donde suele haber tinta.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>Xp, Yp = X_ent[:5], Y_ent[:5]
+def L_de(W1, b1, W2, b2):
+    return entropia_cruzada(adelante(Xp, W1, b1, W2, b2)[2], Yp)
+
+Z1p, Hp, Pp = adelante(Xp, W1, b1, W2, b2)
+gW1, gb1, gW2, gb2 = atras(Xp, Yp, Z1p, Hp, Pp, W2)
+for (i, j) in [(300, 5), (400, 17), (500, 90)]:      # tres pesos de W1 con entrada distinta de cero
+    e = np.zeros_like(W1); e[i, j] = 1e-5
+    num = (L_de(W1 + e, b1, W2, b2) - L_de(W1 - e, b1, W2, b2)) / 2e-5
+    print(f'W1[{i},{j}]  retro {gW1[i, j]: .8f}   numérico {num: .8f}')
+e = np.zeros_like(W2); e[3, 7] = 1e-5
+num = (L_de(W1, b1, W2 + e, b2) - L_de(W1, b1, W2 - e, b2)) / 2e-5
+print(f'W2[3,7]    retro {gW2[3, 7]: .8f}   numérico {num: .8f}')</code></pre>
+<pre class="salida">W1[300,5]  retro  0.00000000   numérico  0.00000000
+W1[400,17]  retro -0.01774719   numérico -0.01774719
+W1[500,90]  retro -0.02492548   numérico -0.02492548
+W2[3,7]    retro  0.00335314   numérico  0.00335314</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> coinciden en los ocho decimales. El primer peso tiene gradiente 0 por los dos métodos: la neurona oculta 5 tiene $z \le 0$ para esas cinco imágenes, ReLU la apaga y no le llega error. No es un fallo; es lo que dice la derivada de ReLU.</p>
+    </div>
+    <div class="bloque-py" data-bloque="8" data-titulo="Entrenar por minilotes">
+      <p>10 épocas, lotes de 64, tasa 0.1, barajando en cada época. Al final de cada época medimos la pérdida en todo el entrenamiento y el acierto en las 4&nbsp;000 imágenes de prueba, que la red nunca usa para aprender.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def acierto(X, y, W1, b1, W2, b2):
+    return np.mean(adelante(X, W1, b1, W2, b2)[2].argmax(axis=1) == y)
+
+tasa, lote, epocas = 0.1, 64, 10
+rng = np.random.default_rng(1)
+curva_perdida, curva_acierto = [], []
+for epoca in range(epocas):
+    orden = rng.permutation(len(X_ent))          # barajar en cada época
+    for k in range(0, len(X_ent), lote):
+        idx = orden[k:k + lote]
+        Xb, Yb = X_ent[idx], Y_ent[idx]          # formas: (64, 784) y (64, 10)
+        Z1, H, P = adelante(Xb, W1, b1, W2, b2)
+        gW1, gb1, gW2, gb2 = atras(Xb, Yb, Z1, H, P, W2)
+        W1 -= tasa * gW1; b1 -= tasa * gb1
+        W2 -= tasa * gW2; b2 -= tasa * gb2
+    perd = entropia_cruzada(adelante(X_ent, W1, b1, W2, b2)[2], Y_ent)
+    curva_perdida.append(perd)
+    curva_acierto.append(acierto(X_pru, y_pru, W1, b1, W2, b2))
+    print(f'época {epoca + 1:2d}   pérdida {perd:.4f}   acierto en prueba {curva_acierto[-1]:.4f}')</code></pre>
+<pre class="salida">época  1   pérdida 0.3320   acierto en prueba 0.8995
+época  2   pérdida 0.2419   acierto en prueba 0.9250
+época  3   pérdida 0.2044   acierto en prueba 0.9323
+época  4   pérdida 0.1829   acierto en prueba 0.9323
+época  5   pérdida 0.1474   acierto en prueba 0.9457
+época  6   pérdida 0.1319   acierto en prueba 0.9485
+época  7   pérdida 0.1209   acierto en prueba 0.9463
+época  8   pérdida 0.1062   acierto en prueba 0.9543
+época  9   pérdida 0.0984   acierto en prueba 0.9535
+época 10   pérdida 0.0902   acierto en prueba 0.9535</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> tras la primera época ya acierta casi el 90 % de las imágenes de prueba. La pérdida sigue bajando cada época; el acierto en prueba sube hasta un 95.43 % en la época 8 y termina en un <strong>95.35 %</strong>: objetivo cumplido. Sube a saltos pequeños, y alguna época baja un poco, porque cada paso usa solo 64 imágenes.</p>
+    </div>
+    <div class="bloque-py" data-bloque="9" data-titulo="Las curvas del entrenamiento">
+      <p>Las dos series del bloque anterior, una al lado de la otra.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>fig, (e1, e2) = plt.subplots(1, 2, figsize=(9, 3.2))
+e1.plot(range(1, epocas + 1), curva_perdida, marker='o')
+e1.set_xlabel('época'); e1.set_ylabel('pérdida (entrenamiento)')
+e2.plot(range(1, epocas + 1), curva_acierto, marker='o', color='tab:green')
+e2.set_xlabel('época'); e2.set_ylabel('acierto (prueba)')
+plt.tight_layout()
+plt.show()</code></pre>
+<figure class="salida-fig"><img src="../img/2-2-4-b9-1.png" alt="Gráfica que produce el bloque 9: Las curvas del entrenamiento" width="990" height="352" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la pérdida baja deprisa al principio y luego más despacio; el acierto se aplana cerca del 95 % (<a href="2-3-5.html">ia-2.3.5</a> enseña a leer estas curvas).</p>
+    </div>
+    <div class="bloque-py" data-bloque="10" data-titulo="¿En qué se equivoca?">
+      <p>Buscamos las imágenes de prueba mal clasificadas y contamos los fallos por dígito real. Dibujamos las 16 primeras con «real → predicho».</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>pred = adelante(X_pru, W1, b1, W2, b2)[2].argmax(axis=1)   # forma: (4000,)
+fallos = np.flatnonzero(pred != y_pru)
+print('fallos:', len(fallos), 'de', len(y_pru))
+print('fallos por dígito real:', np.bincount(y_pru[fallos], minlength=10))
+fig, ejes = plt.subplots(2, 8, figsize=(8, 2.6))
+for eje, i in zip(ejes.flat, fallos[:16]):
+    eje.imshow(x_pru[i], cmap='gray_r')
+    eje.set_title(f'{y_pru[i]}→{pred[i]}')    # real → predicho
+    eje.axis('off')
+plt.tight_layout()
+plt.show()</code></pre>
+<pre class="salida">fallos: 186 de 4000
+fallos por dígito real: [ 8  4 21 23 13 22 23 18 20 34]</pre>
+<figure class="salida-fig"><img src="../img/2-2-4-b10-1.png" alt="Gráfica que produce el bloque 10: ¿En qué se equivoca?" width="880" height="286" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> 186 fallos de 4&nbsp;000 (el 4.65 %). El dígito con más fallos es el 9 (34 de 400) y el que menos, el 1 (4). Varias de las imágenes falladas son difíciles también para una persona. La red solo ve píxeles: un 4 cerrado por arriba se parece mucho a un 9.</p>
+    </div>
+    <div class="bloque-py" data-bloque="11" data-titulo="Qué mira cada neurona oculta">
+      <p>Cada columna de $W_1$ tiene 784 pesos: uno por píxel. Si la reordenamos en 28×28, vemos qué píxeles «excitan» (rojo, peso positivo) o «apagan» (azul, peso negativo) a esa neurona. Dibujamos las 16 primeras.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>fig, ejes = plt.subplots(2, 8, figsize=(8, 2.2))
+for k, eje in enumerate(ejes.flat):
+    w = W1[:, k].reshape(28, 28)               # los 784 pesos de la neurona k, como imagen
+    lim = np.abs(w).max()
+    eje.imshow(w, cmap='coolwarm', vmin=-lim, vmax=lim)
+    eje.set_title(f'n.º {k}')
+    eje.axis('off')
+plt.tight_layout()
+plt.show()</code></pre>
+<figure class="salida-fig"><img src="../img/2-2-4-b11-1.png" alt="Gráfica que produce el bloque 11: Qué mira cada neurona oculta" width="880" height="242" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> los bordes de la imagen apenas cambian desde los valores iniciales al azar (allí nunca hay tinta, así que esos pesos reciben gradiente 0), mientras que en el centro aparecen manchas y trazos. No hay una neurona «del 3»: cada una detecta zonas que la capa de salida combina.</p>
+    </div>
+    <div class="bloque-py" data-bloque="12" data-titulo="Lo mismo con scikit-learn">
+      <p><code>MLPClassifier</code> de scikit-learn es un perceptrón multicapa que optimiza la entropía cruzada (<em>log-loss</em>). Lo configuramos como nuestra red (128 ReLU, descenso de gradiente estocástico, tasa 0.1, lotes de 64, 10 épocas) y quitamos dos extras que trae por defecto: el impulso (<code>momentum</code>) y la regularización L2 (<code>alpha</code>).</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>from sklearn.neural_network import MLPClassifier
+import warnings
+warnings.filterwarnings('ignore')              # avisa de que 10 épocas «no han convergido»
+
+mlp = MLPClassifier(hidden_layer_sizes=(128,), activation='relu', solver='sgd',
+                    learning_rate_init=0.1, batch_size=64, max_iter=10,
+                    momentum=0, alpha=0, random_state=0)
+mlp.fit(X_ent, y_ent)
+print(f'acierto de scikit-learn en prueba: {mlp.score(X_pru, y_pru):.4f}')
+print('formas de sus pesos:', [c.shape for c in mlp.coefs_])</code></pre>
+<pre class="salida">acierto de scikit-learn en prueba: 0.9555
+formas de sus pesos: [(784, 128), (128, 10)]</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> un 95.55 %, muy cerca de nuestro 95.35 %; la pequeña diferencia viene de otra inicialización y otro orden de los lotes. Sus pesos tienen las mismas formas que los nuestros. Ahora sabes qué hace por dentro cuando llamas a <code>fit</code>.</p>
+    </div>
+    <div class="caja aplicacion"><div class="caja-titulo">Cambia esto y observa</div><ul>
+      <li>En el bloque 8 cambia <code>epocas = 10</code> por <code>epocas = 20</code>: la pérdida de entrenamiento baja a 0.0398 y el acierto en prueba sube al 96.20 %. La pérdida se reduce a menos de la mitad, pero el acierto gana menos de un punto.</li>
+      <li>Cambia <code>lote = 64</code> por <code>lote = 20000</code> (un solo paso por época): con 10 épocas la red solo llega al 63.90 % y la pérdida se queda en 1.63. Son 10 pasos en lugar de 3&nbsp;130.</li>
+      <li>Cambia la capa oculta de 128 a 32 neuronas (en el bloque 4; en el bloque 7, el peso <code>(500, 90)</code> ya no existe: usa otro, como <code>(500, 9)</code>): 25&nbsp;450 parámetros y un 94.25 % tras 10 épocas, un punto menos.</li>
+    </ul></div>
+  </section>
+
+  <section class="etapa" id="laboratorio" data-corto="Laboratorio"><h2>Laboratorio interactivo</h2>
+    <div class="lab" id="lab-formas">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 1</span><span class="lab-titulo">Las formas de cada matriz</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-formas-lienzo"></div><div class="lab-panel" id="lab-formas-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> la tabla dice la forma de cada matriz en la pasada hacia delante y hacia atrás, para el tamaño de lote y de capa oculta que elijas, y el número de parámetros.</p><ul>
+        <li>Cambia el lote: ¿qué formas cambian y cuáles no? (Pista: los gradientes de los pesos nunca dependen del lote.)</li>
+        <li>Pon 128 neuronas ocultas y comprueba los 101&nbsp;770 parámetros. ¿Cuántos tiene una red 784-32-10?</li>
+      </ul></div>
+    </div>
+    <div class="lab" id="lab-softmax">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 2</span><span class="lab-titulo">Softmax, entropía cruzada y su gradiente</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-softmax-lienzo"></div><div class="lab-panel" id="lab-softmax-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> tres puntuaciones, sus probabilidades (barras azules) y el gradiente $p - y$ (barras rojas) para la clase correcta elegida.</p><ul>
+        <li>Pon las puntuaciones $(1, 3, 0)$ y la clase correcta 2 (la tercera): comprueba los números de la ficha de 3.3.</li>
+        <li>Sube mucho la puntuación de la clase correcta: la pérdida tiende a 0 y todas las barras rojas también.</li>
+      </ul></div>
+    </div>
+  </section>
+
+  <section class="etapa" id="ejemplos" data-corto="Ejemplos"><h2>Ejemplos resueltos</h2>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 1 <span class="nombre">Directo: formas con otro lote</span></span></div>
+      <div class="enunciado"><p>Con lotes de 32 imágenes, escribe la forma de $X$, $Z_1$, $P$, $D_1$, $\nabla W_1$ y $\nabla \vb b_2$.</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> Lo que tiene una fila por imagen cambia con el lote; los gradientes de los parámetros, no.</p></div>
+        <div class="paso"><p>$X$: $(32, 784)$; $Z_1$: $(32, 128)$; $P$: $(32, 10)$; $D_1$: $(32, 128)$; $\nabla W_1 = X^{\mathsf T}D_1$: $(784, 32)\cdot(32, 128) = (784, 128)$; $\nabla\vb b_2$: $(10,)$. <span class="resultado">Los gradientes tienen la forma de sus parámetros</span></p></div>
+        
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 2 <span class="nombre">Aplicado: un fallo de la red</span></span></div>
+      <div class="enunciado"><p>Para una imagen cuyo dígito real es el 2, la red da (resumiendo en tres clases) puntuaciones $(1, 3, 0)$ para las clases «otro dígito», «7» y «2». ¿Qué predice, cuál es la pérdida de esa imagen y qué dice el gradiente?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> Softmax, $-\ln p_{\text{correcta}}$ y $p - y$.</p></div>
+        <div class="paso"><p>$p = (0.1142,\ 0.8438,\ 0.0420)$: predice «7». Pérdida: $-\ln 0.0420 = 3.170$. Gradiente: $(0.1142,\ 0.8438,\ -0.958)$. <span class="resultado">Pérdida $\approx 3.17$</span></p></div>
+        <div class="paso"><p><strong>Comentario.</strong> El paso de entrenamiento bajará sobre todo la puntuación del «7» y subirá la del «2». Esa pérdida es unas 35 veces la media de la época 10 (0.0902).</p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 3 <span class="nombre">Al límite: una probabilidad de cero</span></span></div>
+      <div class="enunciado"><p>¿Qué pasaría si, sin el $10^{-12}$, la red diera probabilidad exactamente 0 a la clase correcta de una imagen? ¿Y con él?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> La pérdida de esa imagen es $-\ln p_{\text{correcta}}$.</p></div>
+        <div class="paso"><p>Sin protección, $\ln 0$ es $-\infty$ y la pérdida media se haría infinita (NumPy devolvería <code>inf</code> con un aviso). Con el $10^{-12}$: $-\ln(10^{-12}) \approx 27.63$, un número grande pero finito. <span class="resultado">$27.63$ en lugar de $\infty$</span></p></div>
+        <div class="paso"><p><strong>Comentario.</strong> El truco solo afecta a lo que se <em>imprime</em>: la retropropagación usa $P - Y$, que nunca pasa por un logaritmo. Por eso combinar softmax y entropía cruzada en un solo gradiente es, además de sencillo, numéricamente seguro.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="etapa" id="errores" data-corto="Errores"><h2>Errores frecuentes y cómo depurarlos</h2>
+    <div class="bloque-py" data-bloque="13" data-titulo="Un error de formas">
+      <p>El error más común: la matriz de pesos con la orientación equivocada. Falla a propósito.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>Xb = X_ent[:64]                     # forma: (64, 784)
+Z1 = Xb @ W1.T + b1                 # W1.T tiene forma (128, 784): no encaja</code></pre>
+<pre class="salida error">Traceback (most recent call last):
+  File "2-2-4.py", line 153, in &lt;module&gt;
+    Z1 = Xb @ W1.T + b1                 # W1.T tiene forma (128, 784): no encaja
+         ~~~^~~~~~
+ValueError: matmul: Input operand 1 has a mismatch in its core dimension 0, with gufunc signature (n?,k),(k,m?)-&gt;(n?,m?) (size 128 is different from 784)</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> NumPy avisa de que la dimensión interior no coincide: 784 columnas del lote frente a 128 filas de <code>W1.T</code>. La última línea del mensaje da los dos números que no encajan; con ellos y las formas comentadas en el código, el error se encuentra enseguida.</p>
+    </div>
+    <div class="tabla-scroll"><table class="tabla-datos tabla-errores"><thead><tr><th>Síntoma</th><th>Causa probable</th><th>Cómo comprobarlo</th><th>Arreglo</th></tr></thead><tbody>
+      <tr><td><code>ValueError: matmul: Input operand 1 has a mismatch in its core dimension 0</code></td><td>Una matriz con la orientación equivocada</td><td>Imprime <code>.shape</code> de los dos operandos</td><td>La dimensión interior debe coincidir; traspón con <code>.T</code> donde toque</td></tr>
+      <tr><td>La pérdida es <code>nan</code> desde el primer paso</td><td><code>np.exp</code> desborda en la softmax, o <code>ln 0</code></td><td><code>np.isfinite(P).all()</code></td><td>Resta el máximo de cada fila antes de <code>exp</code>; suma $10^{-12}$ en el logaritmo</td></tr>
+      <tr><td>El acierto se queda en torno al 10 %</td><td>Las imágenes no se dividieron entre 255, la tasa es demasiado grande o las etiquetas no van en <em>one-hot</em></td><td>Mira <code>X.max()</code> e <code>Y[0]</code></td><td>Escala a 0–1 y usa <code>np.eye(10)[y]</code></td></tr>
+      
+      
+    <tr><td>La pérdida baja muy despacio</td><td>Falta el <code>/ m</code> o la tasa es pequeña</td><td>Bloque 7</td><td><code>D2 = (P - Y) / m</code></td></tr>
+    </tbody></table></div>
+  </section>
+
+  <section class="etapa" id="ejercicios" data-corto="Ejercicios"><h2>Ejercicios</h2>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 1</span><span class="nivel nivel-1">básico</span></div>
+      <p>¿Cuántos parámetros tiene una red 784-64-10?</p>
+      <details class="pista"><summary>Pista</summary><div><p>$784\cdot 64 + 64 + 64 \cdot 10 + 10$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="50890" data-tol="0.0001" data-etiqueta="parámetros $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$50\,176 + 64 + 640 + 10 = 50\,890$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 2</span><span class="nivel nivel-1">básico</span></div>
+      <p>La red falla 186 de las 4&nbsp;000 imágenes de prueba. ¿Cuál es su acierto (como fracción entre 0 y 1)?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Aciertos entre total.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="0.9535" data-tol="0.0001" data-etiqueta="acierto $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$(4000 - 186)/4000 = 0.9535$, el número del bloque 8.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 3</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>La red da $p = (0.7, 0.2, 0.1)$ y la clase correcta es la segunda. ¿Cuál es el componente del gradiente $p - y$ para la segunda clase?</p>
+      <details class="pista"><summary>Pista</summary><div><p>$y$ tiene un 1 en la segunda posición.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="-0.8" data-tol="0.001" data-etiqueta="componente $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$0.2 - 1 = -0.8$. Los otros dos componentes son $0.7$ y $0.1$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 4</span><span class="nivel nivel-2">intermedio</span></div>
+      <p><strong>Predice la salida.</strong> ¿Qué imprime <code>(X_ent[:100].T @ np.zeros((100, 128))).shape</code>? Escríbelo como «filas,columnas».</p>
+      <details class="pista"><summary>Pista</summary><div><p><code>X_ent[:100]</code> es $(100, 784)$; su traspuesta, $(784, 100)$.</p></div></details>
+      <div class="comprobar" data-tipo="texto" data-respuesta="784,128" data-aceptar="784,128|(784,128)|(784, 128)|784, 128" data-etiqueta="forma:"></div>
+      <details class="solucion"><summary>Solución</summary><div><p><code>(784, 128)</code>: es la forma de $\nabla W_1 = X^{\mathsf T}D_1$ con un lote de 100.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 5</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Con 20&nbsp;000 imágenes y <code>for k in range(0, 20000, 64)</code>, ¿cuántos lotes hay por época?</p>
+      <details class="pista"><summary>Pista</summary><div><p>$20\,000/64 = 312.5$: el último lote está incompleto.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="313" data-tol="0.0001" data-etiqueta="lotes $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>312 lotes completos y uno de 32: 313. Por eso dividimos entre <code>m = X.shape[0]</code> y no entre 64 fijo.</p></div></details>
+    </div>
+
+  </section>
+
+  <section class="etapa" id="evaluacion" data-corto="Cuestionario"><h2>Cuestionario</h2>
+    <p>Con un 70 % la clase queda aprobada.</p>
+    <div class="quiz" data-quiz="ia-2.2.4"></div>
+  </section>
+
+  <section id="resumen"><h2>Resumen y siguiente paso</h2>
+    <ul>
+      <li>Cada imagen de 28×28 se aplana en 784 números entre 0 y 1; un lote es una matriz $(m, 784)$.</li>
+      <li>Hacia delante: $Z_1 = XW_1 + \vb b_1$, ReLU, $Z_2 = HW_2 + \vb b_2$, softmax.</li>
+      <li>Hacia atrás: $D_2 = (P-Y)/m$, $\nabla W = (\text{entrada})^{\mathsf T} D$, $D_1 = (D_2W_2^{\mathsf T})\odot[Z_1&gt;0]$; cada gradiente tiene la forma de su parámetro.</li>
+      <li>El descenso de gradiente estocástico da muchos pasos baratos por época, con lotes barajados.</li>
+      <li>Una red 784-128-10 de unas ochenta líneas de NumPy acierta el 95.35 % del subconjunto de prueba en 10 épocas.</li>
+    </ul>
+    <div class="caja definicion"><div class="caja-titulo">Chuleta</div>
+      <p>$D_2 = (P - Y)/m$ · $\nabla W_2 = H^{\mathsf T}D_2$ · $D_1 = (D_2 W_2^{\mathsf T})\odot[Z_1 \gt 0]$ · $\nabla W_1 = X^{\mathsf T}D_1$ · $\theta \leftarrow \theta - \eta\,\nabla_\theta L_{\mathcal B}$</p>
+      <p><code>X = x.reshape(-1, 784) / 255</code> · <code>Y = np.eye(10)[y]</code> · <code>Z1 = X @ W1 + b1</code> · <code>D1 = (D2 @ W2.T) * (Z1 &gt; 0)</code> · <code>gW1 = X.T @ D1</code> · <code>orden = rng.permutation(n)</code></p></div>
+    <p><strong>Volvemos al problema inicial:</strong> con 20&nbsp;000 imágenes de entrenamiento, 10 épocas y unos segundos de cálculo, nuestra red acierta el <strong>95.35 %</strong> de las 4&nbsp;000 imágenes de prueba (186 fallos). <code>MLPClassifier</code>, configurado igual, llega al 95.55 %. Para compararlo con resultados publicados, recuerda que los nuestros salen de un subconjunto (un tercio de los datos de entrenamiento y 4&nbsp;000 de las 10&nbsp;000 imágenes de prueba) y de solo 10 épocas, así que no se comparan directamente. Como referencia, la página de MNIST en Wikipedia recoge un 1.6 % de error para una red 784-800-10 entrenada con el conjunto completo.</p>
+    <p><strong>Lo que viene:</strong> la red funciona, pero la hemos entrenado con la receta más sencilla. El módulo <a href="2-3-1.html">ia-2.3</a> enseña a entrenar mejor: optimizadores como Adam, buena inicialización, regularización y cómo leer las curvas. Y en <a href="2-4-2.html">ia-2.4.2</a> reescribirás esta misma red en PyTorch.</p>
+  </section>
+
+  <section id="fuentes"><h2>Fuentes</h2>
+    <ul class="referencias">
+      <li><a href="https://en.wikipedia.org/wiki/MNIST_database" target="_blank" rel="noopener">Wikipedia (en inglés): MNIST database</a> — 60&nbsp;000 imágenes de entrenamiento y 10&nbsp;000 de prueba, 28×28 en escala de grises, construida a partir de bases de datos especiales del NIST; autores LeCun, Cortes y Burges; error del 1.6 % para un perceptrón 784-800-10.</li>
+      <li><a href="https://es.wikipedia.org/wiki/Base_de_datos_MNIST" target="_blank" rel="noopener">Wikipedia: Base de datos MNIST</a> — descripción en español: colección de dígitos escritos a mano muy usada para entrenar y probar sistemas de aprendizaje automático.</li>
+      <li><a href="https://huggingface.co/datasets/ylecun/mnist" target="_blank" rel="noopener">Hugging Face: ficha del conjunto ylecun/mnist</a> — responsables (Burges, Cortes, LeCun), origen en el NIST con la mitad escrita por empleados de la Oficina del Censo y la mitad por estudiantes de instituto; indica licencia MIT. Otras réplicas indican otra licencia: el catálogo de <a href="https://docs.voxel51.com/dataset_zoo/datasets/mnist.html" target="_blank" rel="noopener">Voxel51</a> da CC BY-SA 3.0. La página original (yann.lecun.com/exdb/mnist) muestra hoy solo un índice vacío, sin licencia.</li>
+      <li><a href="https://en.wikipedia.org/wiki/Softmax_function" target="_blank" rel="noopener">Wikipedia (en inglés): Softmax function</a> — definición, derivada de la softmax $\sigma_i(\delta_{ij} - \sigma_j)$ y su uso con la entropía cruzada en redes neuronales.</li>
+      <li><a href="https://es.wikipedia.org/wiki/Descenso_de_gradiente_estocástico" target="_blank" rel="noopener">Wikipedia: Descenso de gradiente estocástico</a> — el gradiente se estima con una muestra o un minilote; varias pasadas por los datos, barajándolos en cada una.</li>
+      <li><a href="https://numpy.org/doc/stable/reference/generated/numpy.load.html" target="_blank" rel="noopener">Documentación de NumPy: numpy.load</a> — con un <code>.npz</code> devuelve un objeto tipo diccionario con un array por nombre.</li>
+      <li><a href="https://scikit-learn.org/stable/modules/generated/sklearn.neural_network.MLPClassifier.html" target="_blank" rel="noopener">Documentación de scikit-learn: MLPClassifier</a> — optimiza la <em>log-loss</em> con LBFGS o descenso de gradiente estocástico; valores por defecto (<code>momentum=0.9</code>, <code>alpha=0.0001</code>, <code>learning_rate_init=0.001</code>); con <code>sgd</code>, <code>max_iter</code> cuenta épocas; <code>coefs_</code> y <code>score</code>.</li>
+    </ul>
+  </section>
+</article>
+</main>
+<script>
+Curso.alCargar(function () {
+  'use strict';
+  function dibujarFormas(q, m, n) {
+    // cajas con altura ~ filas y anchura ~ columnas (escala logarítmica suave)
+    function lado(v) { return 0.35 + 0.55 * Math.log10(v); }
+    let x = 0.3;
+    const filas = [['X', m, 784], ['W₁', 784, n], ['Z₁, H', m, n], ['W₂', n, 10], ['Z₂, P', m, 10]];
+    filas.forEach(function (f, i) {
+      const w = lado(f[2]), h = lado(f[1]), y0 = 2.6 - h / 2;
+      const color = f[0].indexOf('W') === 0 ? 'violeta' : 'azul';
+      q.rect(x, y0, w, h, { color: color, fill: color, fillAlpha: 0.18, width: 2 });
+      q.text(f[0], x + w / 2, y0 + h / 2, { size: 13, bold: true, color: 'texto' });
+      q.text('(' + f[1] + ', ' + f[2] + ')', x + w / 2, y0, { dy: 14, size: 11, color: 'texto' });
+      x += w + 0.25;
+      if (i < filas.length - 1) { q.text(i % 2 === 0 ? '@' : '→', x, 2.6, { size: 14, bold: true, color: 'eje' }); x += 0.3; }
+    });
+  }
+
+  (function () { // figura de la sección 2
+    const p = new Viz.Plot2D('#fig-formas', { xmin: 0, xmax: 11.2, ymin: 0.6, ymax: 4.6, height: 230, axes: false, grid: false, equal: true });
+    p.draw = function (q) { dibujarFormas(q, 64, 128); };
+  })();
+
+  (function () { // Lab 1
+    let m = 64, n = 128;
+    const p = new Viz.Plot2D('#lab-formas-lienzo', { xmin: 0, xmax: 11.2, ymin: 0.6, ymax: 4.6, height: 230, axes: false, grid: false, equal: true });
+    const panel = Viz.panel('#lab-formas-panel');
+    panel.slider({ label: 'tamaño del lote $m$', min: 1, max: 256, step: 1, value: m, onInput: function (v) { m = v; pintar(); } });
+    panel.select({ label: 'neuronas ocultas', options: [[16, '16'], [32, '32'], [64, '64'], [128, '128'], [256, '256']], value: 128, onChange: function (v) { n = Number(v); pintar(); } });
+    const lec = panel.readouts([['z1', '$Z_1$, $H$, $D_1$'], ['z2', '$Z_2$, $P$, $D_2$'], ['g1', '$\\nabla W_1$'], ['g2', '$\\nabla W_2$'], ['np', 'Parámetros']]);
+    function f(a, b) { return '(' + a + ', ' + b + ')'; }
+    function pintar() {
+      lec.set('z1', f(m, n)); lec.set('z2', f(m, 10)); lec.set('g1', f(784, n)); lec.set('g2', f(n, 10));
+      lec.set('np', String(784 * n + n + n * 10 + 10));
+      p.draw = function (q) { dibujarFormas(q, m, n); };
+    }
+    pintar();
+  })();
+
+  (function () { // Lab 2
+    const z = [1, 3, 0];
+    let c = 2;
+    const p = new Viz.Plot2D('#lab-softmax-lienzo', { xmin: -0.6, xmax: 2.6, ymin: -1.1, ymax: 1.1, height: 280, xlabel: 'clase', ylabel: 'valor', xticks: 1 });
+    const panel = Viz.panel('#lab-softmax-panel');
+    [0, 1, 2].forEach(function (k) { panel.slider({ label: 'puntuación $z_' + k + '$', min: -5, max: 8, step: 0.5, value: z[k], onInput: function (v) { z[k] = v; pintar(); } }); });
+    panel.radio({ label: 'clase correcta', options: [[0, '0'], [1, '1'], [2, '2']], value: 2, onChange: function (v) { c = Number(v); pintar(); } });
+    const lec = panel.readouts([['c0', 'Clase 0: $p$ · $p-y$'], ['c1', 'Clase 1: $p$ · $p-y$'], ['c2', 'Clase 2: $p$ · $p-y$'], ['L', 'Pérdida']]);
+    let P = [0, 0, 0];
+    function pintar() {
+      const mx = Math.max.apply(null, z), e = z.map(function (v) { return Math.exp(v - mx); }), s = e[0] + e[1] + e[2];
+      P = e.map(function (v) { return v / s; });
+      P.forEach(function (v, k) { lec.set('c' + k, Curso.fmt(v, 4) + ' · ' + Curso.fmt(v - (k === c ? 1 : 0), 4)); });
+      lec.set('L', Curso.fmt(-Math.log(P[c]), 4));
+      p.redraw();
+    }
+    p.draw = function (q) {
+      q.hline(0, { color: 'eje' });
+      q.bars([-0.17, 0.83, 1.83], P, 0.32, { color: 'azul' });
+      q.bars([0.17, 1.17, 2.17], P.map(function (v, k) { return v - (k === c ? 1 : 0); }), 0.32, { color: 'rojo' });
+    };
+    p.legend([{ label: 'probabilidad p', color: 'azul' }, { label: 'gradiente p − y', color: 'rojo' }]);
+    pintar();
+  })();
+});
+</script>
+</body>
+</html>

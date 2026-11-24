@@ -1,0 +1,501 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ia-2.3.3 Regularización en redes neuronales · Redes neuronales e IA</title>
+<link rel="stylesheet" href="../../assets/css/curso.css">
+<script src="../../assets/js/cursos/ia-data.js"></script>
+<script src="../../assets/js/core.js"></script>
+<script src="../../assets/js/num.js"></script>
+<script src="../../assets/js/viz.js"></script>
+<script src="../../assets/js/quiz.js"></script>
+<script src="../../assets/quiz/ia/2-3-3.js"></script>
+</head>
+<body data-id="ia-2.3.3" data-root="../..">
+<main class="contenido">
+<article class="ancho leccion">
+  <header class="leccion-cabecera">
+    <h1>Regularización en redes neuronales</h1>
+    <p class="subtitulo">En una frase: técnicas para que la red generalice en lugar de memorizar los ejemplos con los que entrena.</p>
+    <div class="chips"><span class="chip">⏱ 3 h</span><span class="chip">Nivel: intermedio</span><span class="chip">Necesitas: <a href="../fase1/1-1-4.html">ia-1.1.4</a> (sobreajuste y regularización) y <a href="2-3-1.html">ia-2.3.1</a> (Adam)</span></div>
+  </header>
+  <section class="objetivos"><h2>Al terminar sabrás</h2><ul>
+    <li>Reconocer el sobreajuste de una red comparando entrenamiento y validación.</li>
+    <li>Programar el <em>dropout</em> desde cero, con su reescalado.</li>
+    <li>Aplicar el decaimiento de pesos y la parada temprana con paciencia.</li>
+    <li>Ampliar un conjunto de imágenes desplazando y girando los dígitos.</li>
+  </ul></section>
+
+  <section class="etapa" id="para-que" data-corto="¿Para qué?"><h2>¿Para qué sirve?</h2>
+    <p>A menudo no tienes millones de ejemplos. Supón que solo has podido etiquetar <strong>mil imágenes</strong> de dígitos y entrenas con ellas una red con más de 270 000 pesos. En entrenamiento acierta el 100 %. En 2000 imágenes que no ha visto, el 90.4 %. ¿Ha aprendido a reconocer dígitos o se ha aprendido de memoria esas mil imágenes?</p>
+    <p>El problema de esta clase: <strong>subir el acierto en validación de esa red sin conseguir más datos etiquetados</strong>. Probarás cuatro técnicas y medirás cuánto aporta cada una.</p>
+  </section>
+
+  <section class="etapa" id="idea" data-corto="La idea"><h2>La idea, sin fórmulas</h2>
+    <p>Piensa en un estudiante que prepara un examen con solo veinte problemas resueltos. Si se los aprende de memoria, con sus números exactos, saca un 10 en esos veinte y falla cuando el examen cambia un dato. Para obligarle a entender, puedes: pedirle respuestas sencillas (decaimiento de pesos), hacerle estudiar en grupo cambiando cada día quién falta (dropout), parar de repasar cuando deja de mejorar en problemas nuevos (parada temprana), o darle variantes de los mismos problemas con otros números (aumento de datos).</p>
+    <p>Recuerda de <a href="../fase1/1-1-4.html">ia-1.1.4</a>: el <strong>sobreajuste</strong> es ajustarse tanto a los datos de entrenamiento, ruido incluido, que se empeora con datos nuevos. Una red con cientos de miles de pesos y mil imágenes tiene capacidad de sobra para memorizar.</p>
+    <figure class="figura"><div id="fig-brecha"></div><figcaption>Acierto de la red de la clase, época a época (valores del bloque 2 cada 10 épocas, copiados de la salida de Python): entrenamiento llega a 1 y validación se estanca en torno a 0.90. La distancia entre las dos curvas es la brecha de generalización.</figcaption></figure>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Regularización</span></div>
+      <p><strong>Qué es:</strong> cualquier cambio en el entrenamiento que busca reducir el error con datos nuevos, aunque no mejore (o incluso empeore) el de entrenamiento. <strong>Ejemplo:</strong> la penalización L2 de la Fase 1. <strong>Por qué importa aquí:</strong> es la familia de técnicas que cierra la brecha.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Dropout</span></div>
+      <p><strong>Qué es:</strong> apagar al azar una parte de las neuronas en cada paso de entrenamiento. <strong>Ejemplo:</strong> con $p = 0.5$, en cada minilote la mitad de las neuronas ocultas vale 0. <strong>Por qué importa aquí:</strong> la red no puede confiar en una neurona concreta, y eso dificulta memorizar.</p></div>
+    <p><strong>Un ejemplo diminuto a mano.</strong> Cuatro neuronas valen 2, 4, 6 y 8 (media 5). Con dropout de $p = 0.5$ sale la máscara 1, 0, 1, 0: quedan 2, 0, 6, 0. Como la mitad de las veces faltará la mitad de la señal, multiplicamos lo que queda por $1/(1 - 0.5) = 2$: 4, 0, 12, 0. Esa vez la media es 4, pero en promedio sobre muchas máscaras vuelve a ser 5.</p>
+  </section>
+
+  <section class="etapa" id="paso-a-paso" data-corto="Paso a paso"><h2>Paso a paso</h2>
+    <h3 id="s31">3.1 Medir el sobreajuste</h3>
+    <p>Lo primero es separar los datos: entrenas con unos y mides con otros que la red no ve nunca. La diferencia entre el acierto de entrenamiento y el de validación es la <strong>brecha</strong>. En nuestro caso, $1.000 - 0.904 = 0.096$: casi 10 puntos.</p>
+    <p><strong>Cálculo a mano.</strong> La red 784-256-256-10 tiene $784 \cdot 256 + 256 + 256 \cdot 256 + 256 + 256 \cdot 10 + 10 = 269\,322$ parámetros, unos 269 por imagen de entrenamiento.</p>
+
+    <h3 id="s32">3.2 Decaimiento de pesos</h3>
+    <p>Es la regularización L2 de <a href="../fase1/1-1-4.html">ia-1.1.4</a>: a la pérdida se le suma $\frac{\lambda}{2}\sum w^2$, cuyo gradiente es $\lambda w$. En cada paso cada peso se encoge un poco hacia cero, salvo que los datos lo empujen a crecer. Anders Krogh y John Hertz (1991) explicaron por qué esto mejora la generalización: favorece el vector de pesos más pequeño que resuelve el problema.</p>
+    <p><strong>Cálculo a mano.</strong> Un peso $w = 2$ sin gradiente de los datos, con $\lambda = 0.01$ y tasa 0.1: $w \leftarrow 2 - 0.1 \cdot 0.01 \cdot 2 = 1.998$. En la red se programa sumando <code>l2 * W[i]</code> al gradiente.</p>
+
+    <h3 id="s33">3.3 Dropout</h3>
+    <p>El artículo de Srivastava, Hinton, Krizhevsky, Sutskever y Salakhutdinov (JMLR, 2014) lo describe así: apagar al azar unidades y sus conexiones durante el entrenamiento evita que las neuronas se «co-adapten» demasiado, y equivale a entrenar muchas redes «adelgazadas» que comparten pesos. En la evaluación se usa la red entera. La versión moderna, la de PyTorch, reescala durante el entrenamiento para que en evaluación no haya que tocar nada.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Dropout invertido</span></div>
+      <div class="ff-formula">$$\tilde h = \frac{m \odot h}{1 - p}, \qquad m_j = \begin{cases} 1 & \text{con probabilidad } 1-p \\ 0 & \text{con probabilidad } p \end{cases}$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>La regla para apagar neuronas al azar durante el entrenamiento sin cambiar, en promedio, el tamaño de la señal.</dd>
+        <dt>Cada símbolo</dt><dd>$h$: activaciones de una capa; $m$: máscara de ceros y unos, una por neurona y por ejemplo; $\odot$: producto elemento a elemento; $p$: probabilidad de apagar; $\tilde h$: activaciones tras el dropout.</dd>
+        <dt>Cómo trabaja</dt><dd>Con $h = (2, 4, 6, 8)$, $p = 0.5$ y $m = (1, 0, 1, 0)$: $\tilde h = (2, 0, 6, 0)/0.5 = (4, 0, 12, 0)$. La media de $\tilde h_j$ sobre todas las máscaras es $(1-p) \cdot h_j/(1-p) = h_j$. Con $p = 0$ no cambia nada; con $p$ cerca de 1 casi todo se apaga y lo que queda se multiplica mucho. En evaluación: $\tilde h = h$.</dd>
+        <dt>En Python</dt><dd><code>h * (rng.random(h.shape) &gt;= p) / (1 - p)</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para que la red de mil imágenes no dependa de neuronas concretas.</dd>
+        <dt>Saber más</dt><dd><a href="https://en.wikipedia.org/wiki/Dilution_(neural_networks)" target="_blank" rel="noopener">Dilution (neural networks) en Wikipedia (en inglés)</a></dd>
+      </dl>
+    </div>
+    <p>En la retropropagación, la máscara se aplica también al gradiente: una neurona apagada no recibe error en ese paso. En el código es el factor <code>* mks[i - 1]</code>.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: con $p = 0.2$, ¿por cuánto se multiplican las neuronas que quedan encendidas?</summary><div><p>Por $1/(1 - 0.2) = 1.25$.</p></div></details>
+
+    <h3 id="s34">3.4 Parada temprana</h3>
+    <p>Si la pérdida de validación deja de bajar mientras la de entrenamiento sigue bajando, la red ha empezado a memorizar. La idea es quedarse con los pesos de la mejor época de validación. Como la curva de validación tiene altibajos, se espera unas cuantas épocas (la <strong>paciencia</strong>) antes de rendirse.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Parada temprana con paciencia</span></div>
+      <div class="ff-formula">$$e^\ast = \arg\min_{e \le E} L_{\text{val}}(e), \qquad \text{parar cuando } E - e^\ast = P$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>Una regla para decidir cuándo dejar de entrenar y qué pesos quedarse.</dd>
+        <dt>Cada símbolo</dt><dd>$e$: número de época; $E$: la época actual; $L_{\text{val}}(e)$: pérdida de validación en la época $e$; $\arg\min$: la época en que se alcanza el mínimo; $e^\ast$: la mejor época hasta ahora; $P$: la paciencia, cuántas épocas seguidas sin mejora se toleran.</dd>
+        <dt>Cómo trabaja</dt><dd>Con las pérdidas reales del bloque 6: 0.752, 0.441, 0.372, 0.419, 0.376, 0.357, 0.356, 0.351, <strong>0.336</strong>, 0.355, 0.343, 0.346, 0.346, 0.365… El mínimo es la época 9. Con $P = 5$, las épocas 10 a 14 no mejoran y se para en la 14. Con $P = 1$ se pararía ya en la 4, porque la 4 (0.419) empeora la 3: demasiado impaciente.</dd>
+        <dt>En Python</dt><dd>La función <code>parada_temprana(perdidas, paciencia)</code> del bloque 6</dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para no seguir entrenando cuando ya solo se memoriza, y ahorrar tiempo.</dd>
+        <dt>Saber más</dt><dd><a href="https://en.wikipedia.org/wiki/Early_stopping" target="_blank" rel="noopener">Early stopping en Wikipedia (en inglés)</a></dd>
+      </dl>
+    </div>
+
+    <h3 id="s35">3.5 Aumento de datos</h3>
+    <p>Si no tienes más datos, fabrícalos: un 7 desplazado dos píxeles o girado diez grados sigue siendo un 7. Cada época, la red ve versiones nuevas de las mismas mil imágenes y no puede memorizar sus píxeles exactos. Wikipedia enumera transformaciones geométricas (giro, reflejo, desplazamiento, escala), de color y de ruido.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Aumento de datos</span></div>
+      <div class="ff-formula">$$(x,\ y) \ \longrightarrow\ (T(x),\ y), \qquad T \text{ elegida al azar en cada época}$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>Crear ejemplos nuevos transformando los que tienes con cambios que no alteran la etiqueta.</dd>
+        <dt>Cada símbolo</dt><dd>$x$: una imagen; $y$: su etiqueta; $T$: una transformación (aquí, desplazar de −2 a 2 píxeles y girar de −12° a 12°); $T(x)$: la imagen transformada, con la <strong>misma</strong> etiqueta.</dd>
+        <dt>Cómo trabaja</dt><dd>Con 1000 imágenes y 60 épocas, la red ve $1000 \cdot 60 = 60\,000$ variantes distintas. Cuidado con las transformaciones que sí cambian la etiqueta: girar un 6 ciento ochenta grados lo convierte en un 9, y reflejar un dígito lo deja irreconocible. Por eso aquí solo usamos giros pequeños y sin reflejos.</dd>
+        <dt>En Python</dt><dd><code>np.roll(img, (dy, dx), axis=(0, 1))</code> y <code>skimage.transform.rotate(img, grados)</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para multiplicar, sin etiquetar nada, la variedad de las mil imágenes.</dd>
+        <dt>Saber más</dt><dd><a href="https://en.wikipedia.org/wiki/Data_augmentation" target="_blank" rel="noopener">Data augmentation en Wikipedia (en inglés)</a></dd>
+      </dl>
+    </div>
+    <p><code>np.roll</code> desplaza los valores de forma circular: lo que sale por un borde entra por el contrario. En MNIST los bordes son negro puro, así que no se nota. <code>rotate</code> gira en grados en sentido antihorario y, por defecto, rellena con 0 lo que queda fuera.</p>
+    <details class="pista"><summary>Pregunta rápida: ¿tendría sentido el aumento con reflejo horizontal para fotos de gatos? ¿Y para dígitos?</summary><div><p>Para gatos sí: un gato reflejado sigue siendo un gato. Para dígitos no: un 2 o un 7 reflejados ya no son dígitos válidos.</p></div></details>
+    <h3 id="s36">3.6 Por qué funciona el dropout y cómo combinar las técnicas</h3>
+    <p>El artículo del dropout da una segunda explicación además de la co-adaptación. Cada máscara define una red distinta, «adelgazada», y con $n$ neuronas hay $2^n$ máscaras posibles. Entrenar con dropout es entrenar a la vez un número enorme de redes que comparten los pesos. Al evaluar, usar la red entera con la escala correcta aproxima la <strong>media de las predicciones</strong> de todas ellas, y promediar muchos modelos suele generalizar mejor que uno solo, como los bosques aleatorios de <a href="../fase1/1-2-4.html">ia-1.2.4</a>.</p>
+    <p><strong>Cálculo a mano.</strong> Una capa de solo 10 neuronas ya admite $2^{10} = 1024$ máscaras; las 256 de la red de la clase, $2^{256}$, un número de 78 cifras. Ninguna se repite en la práctica.</p>
+    <p>Las técnicas no se excluyen: lo habitual es combinar aumento de datos (si el tipo de dato lo permite), un poco de decaimiento de pesos y parada temprana, y añadir dropout si la brecha sigue siendo grande. Cada una tiene su hiperparámetro ($\lambda$, $p$, la paciencia, la intensidad de las transformaciones), que se elige mirando la validación, nunca el conjunto de prueba final. El artículo de la normalización por lotes, que verás en <a href="2-3-4.html">ia-2.3.4</a>, señala además que esa técnica también regulariza y a veces hace innecesario el dropout.</p>
+  </section>
+
+  <section class="etapa" id="python" data-corto="Python"><h2>Hazlo en Python</h2>
+    <p>El código completo está en <a href="../codigo/2-3-3.py" download>2-3-3.py</a>. Usamos <code>mnist.npz</code>, un subconjunto equilibrado de MNIST preparado para el curso (el original tiene 60 000 imágenes de entrenamiento y 10 000 de prueba); de él tomamos solo 1000 para entrenar y 2000 para validar.</p>
+    <div class="bloque-py" data-bloque="1" data-titulo="Pocos datos: mil imágenes para entrenar">
+      <p>Cargamos los datos, aplanamos cada imagen de 28×28 en 784 números entre 0 y 1 y contamos cuántas hay de cada dígito.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import numpy as np
+import matplotlib.pyplot as plt
+
+d = np.load('mnist.npz')
+Xe = d['x_entreno'][:1000].reshape(-1, 784) / 255   # forma: (1000, 784)
+ye = d['y_entreno'][:1000]                          # forma: (1000,)
+Xv = d['x_prueba'][:2000].reshape(-1, 784) / 255    # validación, forma: (2000, 784)
+yv = d['y_prueba'][:2000]
+print('entrenamiento:', Xe.shape, ' validación:', Xv.shape)
+print('imágenes por dígito en entrenamiento:', np.bincount(ye))</code></pre>
+<pre class="salida">entrenamiento: (1000, 784)  validación: (2000, 784)
+imágenes por dígito en entrenamiento: [102 112 104  91  97  87  99 102 100 106]</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> unas 100 imágenes por dígito (de 87 a 112): pocas para 269 322 parámetros.</p>
+    </div>
+    <div class="bloque-py" data-bloque="2" data-titulo="La red de ia-2.2.4, resumida (con huecos para regularizar)">
+      <p>La red de <a href="2-2-4.html">ia-2.2.4</a>, resumida: 784-256-256-10 con ReLU, inicialización de He (<a href="2-3-2.html">ia-2.3.2</a>), softmax con entropía cruzada y Adam (<a href="2-3-1.html">ia-2.3.1</a>). La función <code>entrenar</code> admite <code>l2</code>, <code>p_drop</code> y <code>aumentar</code>, y guarda el acierto y la pérdida de validación de cada época. Primero, sin nada: 60 épocas.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def entrenar(epocas=60, l2=0.0, p_drop=0.0, aumentar=None, lr=1e-3, semilla=0):
+    r = np.random.default_rng(semilla)
+    tam = [784, 256, 256, 10]                        # una red «grande» para 1000 imágenes
+    W = [r.normal(0, np.sqrt(2 / tam[i]), (tam[i], tam[i + 1])) for i in range(3)]
+    b = [np.zeros(t) for t in tam[1:]]
+    m = [np.zeros_like(p) for p in W + b]; v = [np.zeros_like(p) for p in W + b]; t = 0
+    hist = {'ent': [], 'val': [], 'perd_val': []}
+    def adelante(x, entrenando):
+        acts, mascaras = [x], []
+        for i in range(2):
+            h = np.maximum(0, acts[-1] @ W[i] + b[i])
+            if entrenando and p_drop &gt; 0:            # dropout invertido (bloque 4)
+                mk = (r.random(h.shape) &gt;= p_drop) / (1 - p_drop)
+                h = h * mk; mascaras.append(mk)
+            else:
+                mascaras.append(1.0)
+            acts.append(h)
+        z = acts[-1] @ W[2] + b[2]
+        e = np.exp(z - z.max(axis=1, keepdims=True))
+        return acts, mascaras, e / e.sum(axis=1, keepdims=True)
+    for ep in range(epocas):
+        Xep = aumentar(Xe, r) if aumentar else Xe    # aumento de datos (bloque 7)
+        orden = r.permutation(len(Xep))
+        for k in range(0, len(Xep), 64):
+            idx = orden[k:k + 64]
+            acts, mks, p = adelante(Xep[idx], True)
+            delta = p.copy(); delta[np.arange(len(idx)), ye[idx]] -= 1; delta /= len(idx)
+            gW, gb = [None] * 3, [None] * 3
+            for i in range(2, -1, -1):
+                gW[i] = acts[i].T @ delta + l2 * W[i]   # + decaimiento de pesos
+                gb[i] = delta.sum(axis=0)
+                if i &gt; 0: delta = (delta @ W[i].T) * (acts[i] &gt; 0) * mks[i - 1]
+            t += 1                                        # Adam (ia-2.3.1)
+            for j, (p_, g) in enumerate(zip(W + b, gW + gb)):
+                m[j] = 0.9 * m[j] + 0.1 * g; v[j] = 0.999 * v[j] + 0.001 * g**2
+                p_ -= lr * (m[j] / (1 - 0.9**t)) / (np.sqrt(v[j] / (1 - 0.999**t)) + 1e-8)
+        _, _, pe = adelante(Xe, False); _, _, pv = adelante(Xv, False)
+        hist['ent'].append(np.mean(pe.argmax(1) == ye))
+        hist['val'].append(np.mean(pv.argmax(1) == yv))
+        hist['perd_val'].append(-np.mean(np.log(pv[np.arange(len(yv)), yv] + 1e-12)))
+    return hist
+
+base = entrenar()
+print(f"sin regularizar: entrenamiento {base['ent'][-1]:.3f}  validación {base['val'][-1]:.3f}")</code></pre>
+<pre class="salida">sin regularizar: entrenamiento 1.000  validación 0.904</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> acierto 1.000 en entrenamiento y 0.904 en validación. La red ha memorizado las mil imágenes.</p>
+    </div>
+    <div class="bloque-py" data-bloque="3" data-titulo="La brecha, dibujada">
+      <!-- py:inicio -->
+<pre class="codigo"><code>ep = np.arange(1, 61)
+plt.plot(ep, base['ent'], label='entrenamiento')
+plt.plot(ep, base['val'], label='validación')
+plt.xlabel('época'); plt.ylabel('acierto'); plt.ylim(0.7, 1.01); plt.legend()
+plt.title('Red 784-256-256-10 con 1000 imágenes')
+plt.show()</code></pre>
+<figure class="salida-fig"><img src="../img/2-3-3-b3-1.png" alt="Gráfica que produce el bloque 3: La brecha, dibujada" width="704" height="528" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> el acierto de entrenamiento toca el 100 % en pocas épocas; el de validación se queda plano en torno al 90 %. Seguir entrenando no ayuda.</p>
+    </div>
+    <div class="bloque-py" data-bloque="4" data-titulo="Dropout desde cero, con su reescalado">
+      <p>La función de la ficha 3.3. La probamos con diez neuronas que valen 1 y luego con 10 000 pasadas para medir la media.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def dropout(h, p, r):
+    mascara = r.random(h.shape) &gt;= p          # True = la neurona sigue encendida
+    return h * mascara / (1 - p)              # reescalar para conservar la media
+
+r = np.random.default_rng(3)
+h = np.ones((1, 10))                           # diez neuronas que valen 1
+print('una pasada:', dropout(h, 0.5, r))
+muchas = dropout(np.ones((10000, 10)), 0.5, r)
+print('media tras dropout (10 000 pasadas):', round(muchas.mean(), 4))
+print('fracción apagada:', round(np.mean(muchas == 0), 4))</code></pre>
+<pre class="salida">una pasada: [[0. 0. 2. 2. 0. 0. 0. 0. 2. 0.]]
+media tras dropout (10 000 pasadas): 1.0004
+fracción apagada: 0.4998</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> en una pasada, las neuronas encendidas valen 2 y las apagadas 0. En promedio, la media es 1.0004 (la original era 1) y se apaga el 49.98 %: justo lo que promete el reescalado.</p>
+    </div>
+    <div class="bloque-py" data-bloque="5" data-titulo="Decaimiento de pesos y dropout en la red">
+      <p>La misma red con decaimiento de pesos ($\lambda = 0.003$) y, aparte, con dropout de $p = 0.5$ en las dos capas ocultas.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>for nombre, op in [('decaimiento l2=3e-3', dict(l2=3e-3)), ('dropout p=0.5', dict(p_drop=0.5))]:
+    h_ = entrenar(**op)
+    print(f"{nombre:20s}: entrenamiento {h_['ent'][-1]:.3f}  validación {h_['val'][-1]:.3f}")</code></pre>
+<pre class="salida">decaimiento l2=3e-3 : entrenamiento 1.000  validación 0.910
+dropout p=0.5       : entrenamiento 1.000  validación 0.913</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> las dos siguen al 100 % en entrenamiento, pero la validación sube un poco: a 0.910 con decaimiento y a 0.913 con dropout, frente a 0.904 sin nada. Ayudan, pero poco: con solo mil imágenes falta variedad.</p>
+    </div>
+    <div class="bloque-py" data-bloque="6" data-titulo="Parada temprana con paciencia">
+      <p>Aplicamos la regla de la ficha 3.4, con paciencia 5, a la pérdida de validación del entrenamiento sin regularizar.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def parada_temprana(perdidas, paciencia=5):
+    mejor, mejor_ep, sin_mejora = np.inf, 0, 0
+    for e, pv in enumerate(perdidas):
+        if pv &lt; mejor:
+            mejor, mejor_ep, sin_mejora = pv, e, 0      # nueva mejor época: guardar
+        else:
+            sin_mejora += 1
+            if sin_mejora == paciencia:
+                return mejor_ep, e                      # época elegida y época de parada
+    return mejor_ep, len(perdidas) - 1
+
+elegida, parada = parada_temprana(base['perd_val'])
+print('pérdida de validación por época:', np.round(base['perd_val'], 3).tolist())
+print(f'mejor época: {elegida + 1}, se para en la {parada + 1}')
+print(f"acierto de validación en la mejor época: {base['val'][elegida]:.3f}  (al final: {base['val'][-1]:.3f})")</code></pre>
+<pre class="salida">pérdida de validación por época: [0.752, 0.441, 0.372, 0.419, 0.376, 0.357, 0.356, 0.351, 0.336, 0.355, 0.343, 0.346, 0.346, 0.365, 0.357, 0.363, 0.363, 0.368, 0.372, 0.375, 0.378, 0.379, 0.381, 0.384, 0.388, 0.388, 0.394, 0.395, 0.395, 0.4, 0.402, 0.403, 0.409, 0.405, 0.41, 0.411, 0.413, 0.413, 0.418, 0.419, 0.42, 0.421, 0.423, 0.426, 0.427, 0.427, 0.429, 0.431, 0.433, 0.433, 0.435, 0.436, 0.438, 0.44, 0.441, 0.442, 0.443, 0.445, 0.446, 0.448]
+mejor época: 9, se para en la 14
+acierto de validación en la mejor época: 0.903  (al final: 0.904)</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la pérdida de validación es mínima en la época 9 (0.336) y luego <em>sube</em> hasta 0.448, aunque el acierto se mantiene: la red está cada vez más segura de sus respuestas, también de las equivocadas. La parada temprana se queda con la época 9 y para en la 14, ahorrando 46 de las 60 épocas con prácticamente el mismo acierto (0.903 frente a 0.904).</p>
+    </div>
+    <div class="bloque-py" data-bloque="7" data-titulo="Aumento de datos: desplazar y girar dígitos">
+      <p>La función <code>aumentar</code> desplaza cada imagen hasta 2 píxeles y la gira hasta 12 grados, con un azar distinto en cada época. Primero vemos seis variantes del primer dígito; luego entrenamos con aumento.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>from skimage.transform import rotate
+
+def aumentar(X, r):
+    salida = np.empty_like(X)
+    for i, img in enumerate(X.reshape(-1, 28, 28)):
+        dx, dy = r.integers(-2, 3, size=2)              # desplazamiento de -2 a 2 píxeles
+        img = np.roll(img, (dy, dx), axis=(0, 1))
+        img = rotate(img, r.uniform(-12, 12))           # giro de -12 a 12 grados
+        salida[i] = img.ravel()
+    return salida
+
+ejemplo = aumentar(np.repeat(Xe[:1], 6, axis=0), np.random.default_rng(1))
+fig, ejes = plt.subplots(1, 7, figsize=(9, 1.6))
+for ax, img in zip(ejes, [Xe[0]] + list(ejemplo)):
+    ax.imshow(img.reshape(28, 28), cmap='gray_r'); ax.axis('off')
+ejes[0].set_title('original')
+plt.show()
+
+aum = entrenar(aumentar=aumentar)
+print(f"con aumento de datos: entrenamiento {aum['ent'][-1]:.3f}  validación {aum['val'][-1]:.3f}")</code></pre>
+<pre class="salida">con aumento de datos: entrenamiento 0.995  validación 0.949</pre>
+<figure class="salida-fig"><img src="../img/2-3-3-b7-1.png" alt="Gráfica que produce el bloque 7: Aumento de datos: desplazar y girar dígitos" width="990" height="176" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> las variantes siguen siendo claramente el mismo dígito. Con aumento, la red ya no llega al 100 % en entrenamiento (0.995) y la validación sube a 0.949: la mejora más grande de la clase, casi 5 puntos.</p>
+    </div>
+    <div class="bloque-py" data-bloque="8" data-titulo="Lo mismo con scikit-learn: alpha y early_stopping">
+      <p>En <code>MLPClassifier</code>, <code>alpha</code> es la fuerza de la penalización L2 y <code>early_stopping=True</code> aparta un 10 % de los datos de entrenamiento como validación y para cuando su acierto deja de mejorar durante 10 épocas.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>from sklearn.neural_network import MLPClassifier
+import warnings
+warnings.filterwarnings('ignore')
+for nombre, op in [('sin regularizar', dict(alpha=0.0)), ('alpha=1.0', dict(alpha=1.0)),
+                   ('early_stopping', dict(alpha=0.0, early_stopping=True))]:
+    red = MLPClassifier(hidden_layer_sizes=(256, 256), max_iter=60, random_state=0, **op).fit(Xe, ye)
+    print(f'{nombre:16s} épocas {red.n_iter_:3d}  entrenamiento {red.score(Xe, ye):.3f}  validación {red.score(Xv, yv):.3f}')</code></pre>
+<pre class="salida">sin regularizar  épocas  60  entrenamiento 1.000  validación 0.899
+alpha=1.0        épocas  60  entrenamiento 1.000  validación 0.900
+early_stopping   épocas  27  entrenamiento 0.990  validación 0.892</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> sin regularizar, 0.899 en validación; con <code>alpha=1.0</code>, 0.900; con parada temprana se detiene en la época 27 con 0.892, algo menos porque entrena con un 10 % menos de imágenes. Con tan pocos datos, ninguna penalización sustituye a la variedad.</p>
+    </div>
+    <div class="caja aplicacion"><div class="caja-titulo">Cambia esto y observa</div><ul>
+      <li>En el bloque 5, sube el decaimiento a <code>l2=3e-2</code>: el entrenamiento baja a 0.955 y la validación a 0.877. Demasiada regularización impide aprender lo que sí es útil.</li>
+      <li>En el bloque 6, cambia la paciencia a 1: se para en la época 4, quedándose con la 3, que es peor que la 9.</li>
+    </ul></div>
+  </section>
+
+  <section class="etapa" id="laboratorio" data-corto="Laboratorio"><h2>Laboratorio interactivo</h2>
+    <div class="lab" id="lab-drop">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 1</span><span class="lab-titulo">Apagar neuronas al azar</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-drop-lienzo"></div><div class="lab-panel" id="lab-drop-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> 20 neuronas con valores inventados (barras grises) y su salida tras el dropout (barras azules). El azar es de <code>Num.rng</code>, no el de Python.</p><ul>
+        <li>Pulsa «Nueva máscara» varias veces con $p = 0.5$: la media de una pasada cambia, pero la media de 1000 pasadas se queda cerca de la original.</li>
+        <li>Desactiva el reescalado: ¿cuánto vale ahora la media de 1000 pasadas? ¿Qué pasaría en evaluación, sin dropout?</li>
+        <li>Sube $p$ a 0.9: ¿por cuánto se multiplican las supervivientes?</li>
+      </ul></div>
+    </div>
+    <div class="lab" id="lab-parada">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 2</span><span class="lab-titulo">Elige la paciencia</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-parada-lienzo"></div><div class="lab-panel" id="lab-parada-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> la curva es la pérdida de validación real del bloque 6 (60 épocas, copiada de la salida de Python). Con paciencia 5 las lecturas coinciden con Python: mejor época 9, parada en la 14.</p><ul>
+        <li>Prueba paciencias de 1 a 20. ¿A partir de qué valor siempre se elige la época 9?</li>
+        <li>¿Cuántas épocas te ahorras con paciencia 10?</li>
+      </ul></div>
+    </div>
+  </section>
+
+  <section class="etapa" id="ejemplos" data-corto="Ejemplos"><h2>Ejemplos resueltos</h2>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 1 <span class="nombre">Directo: una pasada de dropout</span></span></div>
+      <div class="enunciado"><p>Activaciones $h = (1, 3, 5, 7, 9)$, $p = 0.4$, máscara $m = (1, 1, 0, 1, 0)$. Calcula $\tilde h$.</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p>Aplicar la máscara: $(1, 3, 0, 7, 0)$. Reescalar por $1/(1 - 0.4) = 1/0.6$: <span class="resultado">$\tilde h = (1.667,\ 5,\ 0,\ 11.667,\ 0)$</span></p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 2 <span class="nombre">Aplicado: parada temprana a mano</span></span></div>
+      <div class="enunciado"><p>Pérdidas de validación (inventadas) por época: 0.50, 0.42, 0.40, 0.41, 0.43, 0.39, 0.40, 0.41, 0.44. ¿Qué época eliges y dónde paras con paciencia 2? ¿Y con paciencia 3?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Paciencia 2:</strong> la mejor es la 3 (0.40); las épocas 4 y 5 no mejoran: paras en la 5 y te quedas con la 3.</p></div>
+        <div class="paso"><p><strong>Paciencia 3:</strong> tras la 3, la 4 y la 5 no mejoran, pero la 6 (0.39) sí: el contador vuelve a 0. Las 7, 8 y 9 no mejoran: paras en la 9 con la 6. <span class="resultado">Época 3 (paciencia 2) y época 6 (paciencia 3)</span></p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 3 <span class="nombre">Al límite: cuando el aumento estropea la etiqueta</span></span></div>
+      <div class="enunciado"><p>Para ganar variedad, alguien gira los dígitos entre −180° y 180°. ¿Qué esperas que pase con el acierto?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p>Un 6 girado media vuelta parece un 9, y viceversa; un 2 girado puede parecer otra cosa. Las imágenes nuevas llevan la etiqueta original, que ahora es falsa: estás enseñando a la red cosas incorrectas.</p></div>
+        <div class="paso"><p>El aumento solo ayuda si las transformaciones conservan la etiqueta. Por eso la clase usa giros de ±12°. <span class="resultado">Giros pequeños; nunca transformaciones que cambien la clase</span></p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="etapa" id="errores" data-corto="Errores"><h2>Errores frecuentes y cómo depurarlos</h2>
+    <div class="tabla-scroll"><table class="tabla-datos tabla-errores"><thead><tr><th>Síntoma</th><th>Causa probable</th><th>Cómo comprobarlo</th><th>Arreglo</th></tr></thead><tbody>
+      <tr><td>El acierto de validación cambia cada vez que evalúas el mismo modelo</td><td>El dropout sigue activo en la evaluación</td><td>Evalúa dos veces seguidas: deben dar lo mismo</td><td>Pasa <code>entrenando=False</code> al evaluar</td></tr>
+      <tr><td>Con dropout, la evaluación da salidas mucho mayores o menores que en entrenamiento</td><td>Falta el reescalado $1/(1-p)$, o se aplica también en evaluación</td><td>Compara la media de las activaciones en los dos modos</td><td>Dropout invertido: dividir entre $1-p$ solo al entrenar</td></tr>
+      <tr><td>El acierto de entrenamiento baja mucho y el de validación también</td><td>Demasiada regularización (<code>l2</code> o <code>p</code> grandes)</td><td>Reduce a la mitad y compara</td><td>Ajusta el hiperparámetro con la validación</td></tr>
+      <tr><td>El aumento de datos empeora el acierto</td><td>Transformaciones que cambian la etiqueta o imágenes desalineadas con sus etiquetas</td><td>Dibuja unas cuantas imágenes aumentadas con su etiqueta encima</td><td>Transformaciones suaves; transformar <code>X</code> sin reordenar <code>y</code></td></tr>
+      <tr><td>La parada temprana para en la época 2 o 3</td><td>Paciencia demasiado pequeña para una curva con altibajos</td><td>Dibuja la pérdida de validación</td><td>Paciencia de 5 a 10 épocas</td></tr>
+    </tbody></table></div>
+  </section>
+
+  <section class="etapa" id="ejercicios" data-corto="Ejercicios"><h2>Ejercicios</h2>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 1</span><span class="nivel nivel-1">básico</span></div>
+      <p>Con dropout $p = 0.25$, ¿por cuánto se multiplica una neurona que queda encendida?</p>
+      <details class="pista"><summary>Pista</summary><div><p>$1/(1-p)$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="1/0.75" data-tol="0.001" data-etiqueta="factor $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$1/0.75 = 1.333$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 2</span><span class="nivel nivel-1">básico</span></div>
+      <p>Un peso vale 5 y los datos no lo empujan (gradiente 0). Con $\lambda = 0.02$ y tasa 0.5, ¿cuánto vale tras un paso de decaimiento?</p>
+      <details class="pista"><summary>Pista</summary><div><p>$w \leftarrow w - \eta \lambda w$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="4.95" data-tol="0.001" data-etiqueta="$w=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$5 - 0.5 \cdot 0.02 \cdot 5 = 5 - 0.05 = 4.95$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 3</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Con las pérdidas reales del bloque 6 (0.752, 0.441, 0.372, 0.419, 0.376, 0.357, 0.356, 0.351, 0.336, 0.355, 0.343, 0.346…), ¿en qué época se para con paciencia 3?</p>
+      <details class="pista"><summary>Pista</summary><div><p>La mejor es la 9. Cuenta tres épocas sin mejora después.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="12" data-tol="0.001" data-etiqueta="época $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>Las épocas 10 (0.355), 11 (0.343) y 12 (0.346) no bajan de 0.336: se para en la 12 con los pesos de la 9.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 4</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Una capa 256 → 256 tiene pesos y sesgos. ¿Cuántos parámetros tiene?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Una matriz de 256×256 más un sesgo por neurona.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="65792" data-tol="0.0001" data-etiqueta="parámetros $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$256 \cdot 256 + 256 = 65\,792$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 5</span><span class="nivel nivel-2">intermedio</span></div>
+      <p><strong>Predice la salida.</strong> ¿Qué imprime este código?</p>
+      <pre class="codigo" data-lenguaje="python"><code>import numpy as np
+print(np.roll(np.array([1, 2, 3, 4, 5]), 2))</code></pre>
+      <details class="pista"><summary>Pista</summary><div><p>Lo que sale por la derecha entra por la izquierda. Escribe el primer número.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="4" data-tol="0.001" data-etiqueta="primer elemento $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p><code>[4 5 1 2 3]</code>: todo se mueve dos posiciones a la derecha y el 4 y el 5 reaparecen al principio.</p></div></details>
+    </div>
+  </section>
+
+  <section class="etapa" id="evaluacion" data-corto="Cuestionario"><h2>Cuestionario</h2>
+    <p>Con un 70 % la clase queda aprobada.</p>
+    <div class="quiz" data-quiz="ia-2.3.3"></div>
+  </section>
+
+  <section id="resumen"><h2>Resumen y siguiente paso</h2>
+    <ul>
+      <li>Una red grande con pocos datos memoriza: 100 % en entrenamiento, mucho menos en validación.</li>
+      <li>Decaimiento de pesos: sumar $\lambda w$ al gradiente encoge los pesos.</li>
+      <li>Dropout: apagar neuronas con probabilidad $p$ y dividir lo que queda entre $1-p$, solo al entrenar.</li>
+      <li>Parada temprana: quedarse con la mejor época de validación y esperar $P$ épocas antes de parar.</li>
+      <li>Aumento de datos: variantes que conservan la etiqueta; aquí fue lo que más ayudó.</li>
+    </ul>
+    <div class="caja definicion"><div class="caja-titulo">Chuleta</div>
+      <p>Dropout: <code>h * (rng.random(h.shape) &gt;= p) / (1 - p)</code> · L2: <code>gW += l2 * W</code></p>
+      <p>Aumento: <code>np.roll(img, (dy, dx), axis=(0, 1))</code>, <code>skimage.transform.rotate(img, grados)</code></p>
+      <p>scikit-learn: <code>MLPClassifier(alpha=…, early_stopping=True)</code></p>
+    </div>
+    <p><strong>Volvemos al problema inicial:</strong> con mil imágenes, la validación pasa de 0.904 a 0.910 con decaimiento, a 0.913 con dropout y a 0.949 con aumento de datos. La parada temprana no sube el acierto, pero ahorra 46 de 60 épocas y evita que la pérdida de validación empeore.</p>
+    <p><strong>Qué viene después:</strong> en <a href="2-3-4.html">ia-2.3.4</a>, dos ayudas que hacen el entrenamiento más rápido y estable: la normalización y el calendario de la tasa de aprendizaje.</p>
+  </section>
+
+  <section id="fuentes"><h2>Fuentes</h2>
+    <ul class="referencias">
+      <li><a href="https://jmlr.org/papers/v15/srivastava14a.html" target="_blank" rel="noopener">Srivastava, Hinton, Krizhevsky, Sutskever y Salakhutdinov, «Dropout: A Simple Way to Prevent Neural Networks from Overfitting», JMLR 15 (2014)</a> — qué es el dropout, la co-adaptación y las redes «adelgazadas».</li>
+      <li><a href="https://docs.pytorch.org/docs/2.11/generated/torch.nn.Dropout.html" target="_blank" rel="noopener">Documentación de PyTorch: torch.nn.Dropout</a> — reescalado por $1/(1-p)$ al entrenar e identidad en evaluación.</li>
+      <li><a href="https://en.wikipedia.org/wiki/Early_stopping" target="_blank" rel="noopener">Wikipedia (en inglés): Early stopping</a> — parada con un conjunto de validación y vuelta a los mejores pesos.</li>
+      <li><a href="https://en.wikipedia.org/wiki/Data_augmentation" target="_blank" rel="noopener">Wikipedia (en inglés): Data augmentation</a> — transformaciones geométricas, de color y de ruido para reducir el sobreajuste.</li>
+      <li><a href="https://proceedings.neurips.cc/paper/1991/hash/8eefcfdf5990e441f0fb6f3fad709e21-Abstract.html" target="_blank" rel="noopener">Krogh y Hertz, «A Simple Weight Decay Can Improve Generalization», NIPS 1991</a> — por qué el decaimiento de pesos mejora la generalización.</li>
+      <li><a href="https://scikit-learn.org/stable/modules/generated/sklearn.neural_network.MLPClassifier.html" target="_blank" rel="noopener">Documentación de scikit-learn: MLPClassifier</a> — <code>alpha</code>, <code>early_stopping</code>, <code>validation_fraction</code> (0.1) y <code>n_iter_no_change</code> (10).</li>
+      <li><a href="https://numpy.org/doc/stable/reference/generated/numpy.roll.html" target="_blank" rel="noopener">NumPy: numpy.roll</a> y <a href="https://scikit-image.org/docs/stable/api/skimage.transform.html#skimage.transform.rotate" target="_blank" rel="noopener">scikit-image: transform.rotate</a> — desplazamiento circular; giro en grados antihorarios con relleno 0.</li>
+      <li><a href="https://en.wikipedia.org/wiki/MNIST_database" target="_blank" rel="noopener">Wikipedia (en inglés): MNIST database</a> y <a href="https://huggingface.co/datasets/ylecun/mnist" target="_blank" rel="noopener">ficha en Hugging Face</a> — MNIST, de LeCun, Cortes y Burges: 60 000 + 10 000 imágenes de 28×28; licencia MIT según la ficha.</li>
+    </ul>
+  </section>
+</article>
+</main>
+<script>
+Curso.alCargar(function () {
+  'use strict';
+  // Pérdida de validación por época del bloque 6 (copiada de la salida de Python).
+  const PV = [0.752, 0.441, 0.372, 0.419, 0.376, 0.357, 0.356, 0.351, 0.336, 0.355, 0.343, 0.346, 0.346, 0.365, 0.357, 0.363, 0.363, 0.368, 0.372, 0.375, 0.378, 0.379, 0.381, 0.384, 0.388, 0.388, 0.394, 0.395, 0.395, 0.4, 0.402, 0.403, 0.409, 0.405, 0.41, 0.411, 0.413, 0.413, 0.418, 0.419, 0.42, 0.421, 0.423, 0.426, 0.427, 0.427, 0.429, 0.431, 0.433, 0.433, 0.435, 0.436, 0.438, 0.44, 0.441, 0.442, 0.443, 0.445, 0.446, 0.448];
+  // Acierto de validación en las épocas 1, 11, 21, 31, 41 y 51 (salida de Python).
+  const AV = [0.804, 0.902, 0.902, 0.904, 0.904, 0.905];
+
+  (function () { // figura de la sección 2
+    const p = new Viz.Plot2D('#fig-brecha', { xmin: 0, xmax: 61, ymin: 0.75, ymax: 1.02, height: 220, xlabel: 'época', ylabel: 'acierto' });
+    p.draw = function (q) {
+      q.hline(1, { color: 'rojo', width: 2 });
+      q.path(AV.map(function (a, i) { return [1 + 10 * i, a]; }), { color: 'azul', width: 2.5 });
+      AV.forEach(function (a, i) { q.point(1 + 10 * i, a, { r: 4, color: 'azul' }); });
+    };
+    p.legend([{ label: 'entrenamiento (1.000 desde pronto)', color: 'rojo' }, { label: 'validación', color: 'azul' }]);
+  })();
+
+  (function () { // Lab 1
+    const r0 = Num.rng(5), H = [];
+    for (let i = 0; i < 20; i++) H.push(Math.round((1 + 4 * r0()) * 10) / 10);
+    let p = 0.5, escalar = true, semilla = 1, salida = [];
+    const g = new Viz.Plot2D('#lab-drop-lienzo', { xmin: 0, xmax: 21, ymin: 0, ymax: 12, height: 280, xlabel: 'neurona', ylabel: 'activación' });
+    const panel = Viz.panel('#lab-drop-panel');
+    panel.slider({ label: 'probabilidad de apagar $p$', min: 0, max: 0.9, step: 0.05, value: p, onInput: function (v) { p = v; pintar(); } });
+    panel.checkbox({ label: 'Reescalar por $1/(1-p)$', value: escalar, onChange: function (v) { escalar = v; pintar(); } });
+    panel.buttons([{ label: 'Nueva máscara', primary: true, onClick: function () { semilla++; pintar(); } }]);
+    const lec = panel.readouts([['mo', 'Media original'], ['m1', 'Media de esta pasada'], ['mm', 'Media de 1000 pasadas'], ['ap', 'Apagadas en esta pasada']]);
+    function pasada(r) { return H.map(function (h) { return r() >= p ? (escalar ? h / (1 - p) : h) : 0; }); }
+    function media(v) { return v.reduce(function (a, b) { return a + b; }, 0) / v.length; }
+    function pintar() {
+      const r = Num.rng(100 + semilla);
+      salida = pasada(r);
+      let s = 0; for (let k = 0; k < 1000; k++) s += media(pasada(r));
+      lec.set('mo', media(H).toFixed(3)); lec.set('m1', media(salida).toFixed(3)); lec.set('mm', (s / 1000).toFixed(3));
+      lec.set('ap', String(salida.filter(function (x) { return x === 0; }).length) + ' de 20');
+      g.redraw();
+    }
+    g.draw = function (q) {
+      const xs = H.map(function (_, i) { return i + 1; });
+      q.bars(xs.map(function (x) { return x - 0.2; }), H, 0.35, { color: 'gris' });
+      q.bars(xs.map(function (x) { return x + 0.2; }), salida, 0.35, { color: 'azul' });
+    };
+    g.legend([{ label: 'original', color: 'gris' }, { label: 'tras dropout', color: 'azul' }]);
+    pintar();
+  })();
+
+  (function () { // Lab 2
+    let pac = 5, mejor = 0, parada = 0;
+    const g = new Viz.Plot2D('#lab-parada-lienzo', { xmin: 0, xmax: 61, ymin: 0.3, ymax: 0.8, height: 280, xlabel: 'época', ylabel: 'pérdida de validación' });
+    const panel = Viz.panel('#lab-parada-panel');
+    panel.slider({ label: 'paciencia $P$', min: 1, max: 20, step: 1, value: pac, onInput: function (v) { pac = v; pintar(); } });
+    const lec = panel.readouts([['e', 'Época elegida'], ['s', 'Época de parada'], ['l', 'Pérdida en la elegida'], ['a', 'Épocas ahorradas (de 60)']]);
+    function pintar() {
+      let m = Infinity, sin = 0; mejor = 0; parada = PV.length - 1;
+      for (let e = 0; e < PV.length; e++) {
+        if (PV[e] < m) { m = PV[e]; mejor = e; sin = 0; }
+        else { sin++; if (sin === pac) { parada = e; break; } }
+      }
+      lec.set('e', String(mejor + 1)); lec.set('s', String(parada + 1)); lec.set('l', PV[mejor].toFixed(3)); lec.set('a', String(PV.length - 1 - parada));
+      g.redraw();
+    }
+    g.draw = function (q) {
+      q.path(PV.map(function (v, i) { return [i + 1, v]; }), { color: 'azul', width: 2 });
+      q.vline(parada + 1, { color: 'rojo', dash: [5, 4] });
+      q.point(mejor + 1, PV[mejor], { r: 6, color: 'verde' });
+    };
+    g.legend([{ label: 'pérdida de validación', color: 'azul' }, { label: 'parada', color: 'rojo', dash: [5, 4] }, { label: 'época elegida', color: 'verde', punto: true }]);
+    pintar();
+  })();
+});
+</script>
+</body>
+</html>
