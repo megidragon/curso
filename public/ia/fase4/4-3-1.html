@@ -1,0 +1,795 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ia-4.3.1 Proyecto (I): el simulador, los sensores y el cerebro · Redes neuronales e IA</title>
+<link rel="stylesheet" href="../../assets/css/curso.css">
+<script src="../../assets/js/cursos/ia-data.js"></script>
+<script src="../../assets/js/core.js"></script>
+<script src="../../assets/js/num.js"></script>
+<script src="../../assets/js/viz.js"></script>
+<script src="../../assets/js/quiz.js"></script>
+<script src="../../assets/quiz/ia/4-3-1.js"></script>
+</head>
+<body data-id="ia-4.3.1" data-root="../..">
+<main class="contenido">
+<article class="ancho leccion">
+  <header class="leccion-cabecera">
+    <h1>Proyecto (I): el simulador, los sensores y el cerebro</h1>
+    <p class="subtitulo">En una frase: antes de que unos coches aprendan a conducir solos, hay que construirles un mundo en el que puedan moverse, ver y chocar.</p>
+    <div class="chips"><span class="chip">⏱ 3–4 h</span><span class="chip">Nivel: intermedio</span><span class="chip">Necesitas: <a href="../fase2/2-1-4.html">ia-2.1.4</a> (la pasada hacia delante de una red), <a href="4-1-2.html">ia-4.1.2</a> (el algoritmo genético), <a href="4-2-1.html">ia-4.2.1</a> (evolucionar los pesos de una red)</span></div>
+  </header>
+  <section class="objetivos"><h2>Al terminar sabrás</h2><ul>
+    <li>Construir con NumPy un simulador de coches en 2D: una pista con paredes, una física mínima y la detección de choques.</li>
+    <li>Calcular dónde corta un rayo a una pared con la fórmula de intersección de segmentos, y con ella programar cinco sensores de distancia.</li>
+    <li>Conectar los sensores a una red neuronal de 74 pesos que decide cuánto girar y cuánto acelerar.</li>
+    <li>Diseñar una función de aptitud y reconocer, mirando trayectorias, los comportamientos tramposos que produce una aptitud mal planteada.</li>
+  </ul></section>
+
+  <section class="etapa" id="para-que" data-corto="¿Para qué?"><h2>¿Para qué sirve?</h2>
+    <p>Quieres que un coche de un videojuego dé vueltas a un circuito él solo. Podrías programarle reglas a mano, o darle un pequeño cerebro, una red neuronal, y dejar que la <strong>evolución</strong> encuentre los pesos que conducen bien, como en <a href="4-2-1.html">ia-4.2.1</a>.</p>
+    <p>Para eso hace falta un <strong>simulador</strong>: un programa que diga dónde está cada coche, qué ve, cuándo choca y cuánto ha avanzado. Y hace falta decidir qué significa «conducir bien» con un solo número, la <strong>aptitud</strong>. Esta clase construye las dos cosas y responde a una pregunta: si premias «recorrer mucha distancia», ¿obtienes coches que conducen?</p>
+  </section>
+
+  <section class="etapa" id="idea" data-corto="La idea"><h2>La idea, sin fórmulas</h2>
+    <p>Imagina un coche de juguete con los ojos vendados en un pasillo con curvas. Solo tiene cinco palos telescópicos que salen de su morro (a cada lado, en diagonal y al frente); cada uno se alarga hasta tocar una pared y le dice a qué distancia está. Con esas cinco distancias y su velocidad, el coche decide cuánto girar el volante y cuánto pisar el acelerador.</p>
+    <figure class="figura"><div id="fig-coche"></div><figcaption>El coche (triángulo) en la salida de la pista A, con sus cinco sensores (líneas naranjas) estirados hasta la primera pared que tocan. Los números son las lecturas entre 0 y 1 que calcula el bloque 3.</figcaption></figure>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Simulador</span></div>
+      <p><strong>Qué es:</strong> un programa que imita un trozo del mundo con reglas sencillas y avanza en pasos de tiempo. <strong>Ejemplo:</strong> en cada paso el coche gira, cambia su velocidad y se mueve; si cruza una pared, ha chocado. <strong>Por qué importa aquí:</strong> la evolución prueba miles de conductores, y en un simulador cada prueba es rápida y no rompe nada.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Sensor de distancia</span></div>
+      <p><strong>Qué es:</strong> una medida de cuánto espacio libre hay en una dirección. <strong>Ejemplo:</strong> si el sensor del frente lee 0.2, la pared de delante está al 20 % del alcance máximo del sensor. <strong>Por qué importa aquí:</strong> los cinco sensores son las entradas de la red; es lo único que el coche sabe de la pista.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Lanzamiento de rayos (<em>ray casting</em>)</span></div>
+      <p><strong>Qué es:</strong> trazar una semirrecta (un rayo) desde un punto en una dirección y buscar el primer objeto que toca. <strong>Ejemplo:</strong> desde el morro del coche, hacia delante, el rayo toca la pared exterior a 99.8 unidades. <strong>Por qué importa aquí:</strong> así calculamos cada sensor.</p></div>
+    <p><strong>Un ejemplo diminuto, a mano.</strong> El coche está en $(0, 0)$ y mira hacia la derecha. Una pared vertical va de $(4, -1)$ a $(4, 3)$. El rayo del frente recorre el eje horizontal y en $(4, 0)$ está sobre la recta de la pared; como la pared va de altura $-1$ a $3$ y $0$ está entre las dos, la toca: distancia 4. Si la pared fuera de $(4, 1)$ a $(4, 3)$, el rayo pasaría por debajo. La sección 3 convierte esto en una fórmula.</p>
+    <p>El cerebro es una red como las de la <a href="../fase2/2-1-4.html">Fase 2</a>: 6 entradas, una capa oculta y 2 salidas (volante y acelerador), cuyos pesos encuentra un algoritmo genético.</p>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Comportamiento tramposo</span></div>
+      <p><strong>Qué es:</strong> una solución que obtiene una aptitud alta cumpliendo la letra de lo que pediste, pero no lo que querías. <strong>Ejemplo:</strong> en 2016, OpenAI describió un agente del juego de lanchas CoastRunners que, en lugar de terminar la carrera, daba vueltas en una laguna recogiendo los mismos premios, y sacaba más puntos que los humanos. <strong>Por qué importa aquí:</strong> la evolución optimiza el número que le das; si se puede inflar sin conducir, lo inflará.</p></div>
+  </section>
+
+  <section class="etapa" id="paso-a-paso" data-corto="Paso a paso"><h2>Paso a paso</h2>
+    <h3 id="s31">3.1 La pista: una línea central y dos paredes</h3>
+    <p>La pista sale de una <strong>línea central</strong> cerrada: 60 puntos alrededor de una elipse deformada. En cada punto tomamos la perpendicular a la dirección de avance y nos movemos 30 unidades a cada lado: salen las dos paredes, cada una con 60 <strong>tramos</strong> rectos (120 segmentos en total, 60 unidades de ancho). Todas las pistas del proyecto son inventadas. Los 60 puntos centrales sirven además como <strong>puntos de control</strong>: el más cercano dice cuánto ha avanzado el coche.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: si la línea central tuviera 80 puntos, ¿cuántos segmentos de pared habría?</summary><div><p>160: 80 por cada una de las dos paredes.</p></div></details>
+
+    <h3 id="s32">3.2 Dónde corta un rayo a un tramo de pared</h3>
+    <p>Los puntos de un rayo que sale de $\mathbf{p}$ en la dirección $\mathbf{d}$ son $\mathbf{p} + t\,\mathbf{d}$ ($t \ge 0$); los de un tramo de $\mathbf{a}$ a $\mathbf{b}$, $\mathbf{a} + u\,(\mathbf{b} - \mathbf{a})$ ($u$ entre 0 y 1). Se cortan donde coinciden; $t$ y $u$ se despejan con el <strong>producto cruzado 2D</strong>.</p>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Producto cruzado 2D</span></div>
+      <p><strong>Qué es:</strong> el número $\mathbf{v} \times \mathbf{w} = v_x w_y - v_y w_x$. Vale cero cuando los dos vectores son paralelos. <strong>Ejemplo:</strong> $(1, 0) \times (0, 4) = 4$; $(0, 1) \times (0, 4) = 0$, porque los dos apuntan hacia arriba. <strong>Por qué importa aquí:</strong> «multiplicar en cruz» por un vector elimina el término paralelo a él y despeja una incógnita.</p></div>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Intersección de un rayo y un segmento</span></div>
+      <div class="ff-formula">$$\mathbf{p} + t\,\mathbf{d} = \mathbf{a} + u\,\mathbf{e},\qquad t = \frac{(\mathbf{a}-\mathbf{p}) \times \mathbf{e}}{\mathbf{d} \times \mathbf{e}},\qquad u = \frac{(\mathbf{a}-\mathbf{p}) \times \mathbf{d}}{\mathbf{d} \times \mathbf{e}}$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>La receta para saber si un rayo toca un tramo de pared y a qué distancia. Hay corte si $t \gt 0$ (delante del coche) y $0 \le u \le 1$ (dentro del tramo).</dd>
+        <dt>Cada símbolo</dt><dd>$\mathbf{p}$: origen del rayo. $\mathbf{d}$: dirección, de longitud 1, así que $t$ es la distancia. $\mathbf{a}$, $\mathbf{b}$: extremos del tramo; $\mathbf{e} = \mathbf{b} - \mathbf{a}$. $u$: fracción del tramo desde $\mathbf{a}$ hasta el corte. $\times$: producto cruzado 2D.</dd>
+        <dt>Cómo trabaja</dt><dd>Ejemplo de la sección 2: $\mathbf{d} = (1, 0)$, $\mathbf{e} = (0, 4)$, $\mathbf{a}-\mathbf{p} = (4, -1)$. Denominador: $1 \cdot 4 - 0 = 4$. $t = (16 - 0)/4 = 4$; $u = (0 + 1)/4 = 0.25$: corte en $(4, 0)$, a un cuarto del tramo. Si el rayo es paralelo a la pared, el denominador vale 0 (en NumPy, $t$ y $u$ salen infinitos).</dd>
+        <dt>En Python</dt><dd><code>t = cruz(a - p, e) / cruz(d, e)</code> y <code>u = cruz(a - p, d) / cruz(d, e)</code> (bloque 2)</dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para los sensores (¿a qué distancia está la pared?) y para los choques (¿cruza el movimiento de este paso alguna pared?).</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Intersección_de_dos_rectas" target="_blank" rel="noopener">Intersección de dos rectas en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <p>¿De dónde sale? De $t\,\mathbf{d} - u\,\mathbf{e} = \mathbf{a} - \mathbf{p}$, multiplicando en cruz por $\mathbf{e}$ (el término de $u$ desaparece) o por $\mathbf{d}$ (desaparece el de $t$).</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: si sale $t = 7$ y $u = 1.5$, ¿toca el rayo ese tramo?</summary><div><p>No. $u = 1.5$ significa que el corte está más allá del extremo $\mathbf{b}$: el rayo toca la recta que prolonga el tramo, pero no el tramo.</p></div></details>
+
+    <h3 id="s33">3.3 Los sensores: el corte más cercano</h3>
+    <p>Un sensor compara su rayo con las 120 paredes y se queda con el corte válido más cercano (la primera pared tapa a las demás), como mucho el alcance de 150 unidades. Dividiendo entre el alcance, la lectura queda entre 0 (pared pegada) y 1 (nada a la vista).</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Lectura de un sensor por lanzamiento de rayos</span></div>
+      <div class="ff-formula">$$s_i = \frac{1}{L}\,\min\Big(L,\; \min_{j \,:\, t_{ij} \gt 0,\; 0 \le u_{ij} \le 1} t_{ij}\Big)$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>La distancia libre en la dirección del sensor $i$, escalada entre 0 y 1.</dd>
+        <dt>Cada símbolo</dt><dd>$i$: sensor (0 a 4, de derecha a izquierda). $j$: tramo de pared (0 a 119). $t_{ij}$, $u_{ij}$: los de la ficha anterior. $L = 150$: alcance. $s_i$: la lectura.</dd>
+        <dt>Cómo trabaja</dt><dd>Cortes a 99.8, 240 y 410 unidades: $s = 99.8/150 = 0.665$. Solo a 410: $\min(150, 410)/150 = 1$.</dd>
+        <dt>En Python</dt><dd><code>np.minimum(distancias(pos, d, p), ALCANCE) / ALCANCE</code> (bloque 3)</dd>
+        <dt>Para qué la usamos aquí</dt><dd>Son cinco de las seis entradas de la red que conduce.</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Ray_casting" target="_blank" rel="noopener">Ray casting en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <details class="pista"><summary>Comprueba que lo has entendido: el sensor del frente lee 0.4. ¿A qué distancia está la pared?</summary><div><p>A $0.4 \cdot 150 = 60$ unidades.</p></div></details>
+
+    <h3 id="s34">3.4 La física mínima del coche</h3>
+    <p>Sin masa, derrape ni rozamiento: el coche es una posición, un <strong>rumbo</strong> (ángulo hacia el que mira, en radianes) y una velocidad. Cada paso recibe dos mandos entre $-1$ y $1$: giro $g$ (positivo, a la izquierda) y acelerador $a$ (negativo, freno).</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Un paso del coche</span></div>
+      <div class="ff-formula">$$\theta' = \theta + 0.2\,g,\qquad v' = \min\big(5,\ \max(0,\ v + 0.5\,a)\big),\qquad \mathbf{x}' = \mathbf{x} + v'\,(\cos\theta',\ \sin\theta')$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>Las reglas de movimiento del simulador: girar, cambiar de velocidad y avanzar.</dd>
+        <dt>Cada símbolo</dt><dd>$\theta$, $\theta'$: rumbo antes y después. $v$, $v'$: velocidad (unidades por paso, entre 0 y 5). $\mathbf{x}$, $\mathbf{x}'$: posición. $g$, $a$: mandos. $0.2$: giro máximo por paso (radianes). $0.5$: cambio máximo de velocidad por paso.</dd>
+        <dt>Cómo trabaja</dt><dd>Parado en $(0, 0)$ mirando a la derecha ($\theta = 0$), con $g = 1$ y $a = 1$: $\theta' = 0.2$, $v' = 0.5$ y $\mathbf{x}' = (0.5\cos 0.2,\ 0.5 \sin 0.2) = (0.490,\ 0.099)$. Con $v = 4.8$ y $a = 1$, $v + 0.5 = 5.3$ se recorta a 5. Con $v = 0.3$ y $a = -1$ sale $-0.2$, que se recorta a 0: el coche no da marcha atrás.</dd>
+        <dt>En Python</dt><dd><code>rumbo + giro * GIRO</code>, <code>np.clip(v + acel * ACEL, 0, VMAX)</code> (bloque 4)</dd>
+        <dt>Para qué la usamos aquí</dt><dd>Es todo lo que el coche puede hacer. Hay choque si el segmento de $\mathbf{x}$ a $\mathbf{x}'$ corta una pared ($t \le 1$ en la ficha de intersección).</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Coordenadas_polares" target="_blank" rel="noopener">Coordenadas polares en Wikipedia</a> (de un ángulo y una longitud a un desplazamiento $(\cos\theta, \sin\theta)$)</dd>
+      </dl>
+    </div>
+    <p>Un detalle que importará luego: a toda velocidad, el coche completa un círculo en $2\pi/0.2 \approx 31.4$ pasos recorriendo unas 157 unidades. Ese círculo tiene unas 25 unidades de radio, 50 de diámetro: <strong>cabe dentro de la pista</strong>, que mide 60 de ancho.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: el coche va a 2 unidades por paso y pisa el freno a fondo. ¿Qué velocidad tendrá en el paso siguiente?</summary><div><p>$2 - 0.5 = 1.5$ unidades por paso.</p></div></details>
+
+    <h3 id="s35">3.5 El cerebro: una red de 74 pesos</h3>
+    <p>La red recibe 6 números (cinco sensores y la velocidad entre 5), los pasa por 8 neuronas ocultas y da 2. Las dos capas usan $\tanh$, que deja las salidas entre $-1$ y $1$, el rango de los mandos (ficha en <a href="../fase2/2-1-3.html">ia-2.1.3</a>; pasada hacia delante en <a href="../fase2/2-1-4.html">ia-2.1.4</a>). Pesos: $6 \cdot 8 + 8 = 56$ y $8 \cdot 2 + 2 = 18$, en total 74: el genoma del coche, como en <a href="4-2-1.html">ia-4.2.1</a>.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿cuántos pesos tendría la red con 4 neuronas ocultas?</summary><div><p>$6 \cdot 4 + 4 + 4 \cdot 2 + 2 = 38$.</p></div></details>
+
+    <h3 id="s36">3.6 Tres maneras de medir «conducir bien»</h3>
+    <p>Cada coche conduce hasta 600 pasos o hasta chocar. Tres maneras de puntuarlo:</p>
+    <ul>
+      <li><strong>Distancia:</strong> la suma de las velocidades de todos los pasos.</li>
+      <li><strong>Tiempo vivo:</strong> cuántos pasos ha durado sin chocar.</li>
+      <li><strong>Progreso:</strong> cuántos puntos de control ha avanzado en el sentido de la carrera (60 por vuelta), restando los que retrocede.</li>
+    </ul>
+    <p>Las dos primeras parecen razonables, pero ninguna exige <em>ir a algún sitio</em>. La tercera sí. Con un cuidado: al pasar por la salida, el punto más cercano salta del 59 al 0, y eso es avanzar 1, no retroceder 59.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Avance entre puntos de control en una pista cerrada</span></div>
+      <div class="ff-formula">$$\Delta k = \big((k' - k + 30) \bmod 60\big) - 30,\qquad \text{progreso} = \sum_{\text{pasos}} \Delta k$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>Cuántos puntos de control ha avanzado el coche en un paso, teniendo en cuenta que la pista se cierra sobre sí misma.</dd>
+        <dt>Cada símbolo</dt><dd>$k$, $k'$: punto de control más cercano antes y ahora (0 a 59). $\bmod 60$: resto de dividir entre 60 (<code>%</code> en Python). 30: media pista.</dd>
+        <dt>Cómo trabaja</dt><dd>De 10 a 12: $(2 + 30) \bmod 60 - 30 = 2$. De 59 a 0: $(-29 \bmod 60) - 30 = 31 - 30 = 1$. De 0 a 59: $(89 \bmod 60) - 30 = -1$.</dd>
+        <dt>En Python</dt><dd><code>(kn - k + n // 2) % n - n // 2</code> (bloque 5)</dd>
+        <dt>Para qué la usamos aquí</dt><dd>Es la tercera aptitud, la que mide avance real por la pista.</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Aritmética_modular" target="_blank" rel="noopener">Aritmética modular en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <details class="pista"><summary>Comprueba que lo has entendido: un coche pasa del punto 58 al 1. ¿Cuánto ha avanzado?</summary><div><p>$(1 - 58 + 30) \bmod 60 - 30 = 33 - 30 = 3$ puntos.</p></div></details>
+  </section>
+
+  <section class="etapa" id="python" data-corto="Python"><h2>Hazlo en Python</h2>
+    <p>El código completo de la clase está en <a href="../codigo/4-3-1.py" download>4-3-1.py</a>. Simulamos a muchos coches <strong>a la vez</strong>: las posiciones de 50 coches son un array de forma (50, 2).</p>
+    <div class="bloque-py" data-bloque="1" data-titulo="La pista: una línea central y dos paredes">
+      <p><code>pista</code> recibe unas ondas (amplitud, frecuencia, desfase) que abollan la elipse y devuelve la línea central, las paredes y los 120 segmentos (inicios <code>A</code>, finales <code>B</code>). <code>np.roll(x, -1, 0)</code> empareja cada punto con el siguiente, y el último con el primero.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import numpy as np
+import matplotlib.pyplot as plt
+
+def pista(forma, n=60, ancho=30.0):
+    th = np.linspace(0, 2 * np.pi, n, endpoint=False)             # forma: (60,)
+    r = 1 + sum(a * np.sin(k * th + f) for a, k, f in forma)
+    centro = np.stack([300 * r * np.cos(th), 180 * r * np.sin(th)], 1)   # forma: (60, 2)
+    tang = np.roll(centro, -1, 0) - np.roll(centro, 1, 0)
+    nor = np.stack([-tang[:, 1], tang[:, 0]], 1)
+    nor = nor / np.linalg.norm(nor, axis=1, keepdims=True)        # perpendicular, hacia la izquierda
+    izq, der = centro + ancho * nor, centro - ancho * nor
+    A = np.concatenate([izq, der])                                # inicio de cada pared, forma: (120, 2)
+    B = np.concatenate([np.roll(izq, -1, 0), np.roll(der, -1, 0)])  # final de cada pared
+    return {'centro': centro, 'izq': izq, 'der': der, 'A': A, 'B': B}
+
+PISTA_A = pista([(0.25, 3, 0.0)])
+print('puntos de la línea central:', PISTA_A['centro'].shape)
+print('tramos de pared:', PISTA_A['A'].shape[0])
+print('salida:', PISTA_A['centro'][0].round(1))
+
+def dibujar_pista(eje, p):
+    for borde in (p['izq'], p['der']):
+        eje.plot(*np.vstack([borde, borde[:1]]).T, color='black', lw=1.5)
+    eje.plot(*p['centro'][0], 'o', color='tab:red')
+    eje.set_aspect('equal'); eje.axis('off')
+
+fig, eje = plt.subplots(figsize=(6, 4))
+dibujar_pista(eje, PISTA_A)
+eje.plot(*PISTA_A['centro'].T, ':', color='gray')
+plt.show()</code></pre>
+<pre class="salida">puntos de la línea central: (60, 2)
+tramos de pared: 120
+salida: [300.   0.]</pre>
+<figure class="salida-fig"><img src="../img/4-3-1-b1-1.png" alt="Gráfica que produce el bloque 1: La pista: una línea central y dos paredes" width="660" height="440" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> 60 puntos centrales, 120 tramos y la salida en $(300, 0)$, el punto rojo. La pista tiene tres lóbulos, con curvas a la izquierda y a la derecha.</p>
+    </div>
+    <div class="bloque-py" data-bloque="2" data-titulo="Dónde corta un rayo a un tramo de pared">
+      <p>La ficha de intersección, tal cual. Los <code>...</code> de <code>v[..., 0]</code> significan «todas las dimensiones de delante»: la misma <code>cruz</code> sirve para un par de vectores o para miles.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def cruz(v, w):
+    return v[..., 0] * w[..., 1] - v[..., 1] * w[..., 0]
+
+def corte(p, d, a, b):
+    """Rayo p + t·d contra el segmento a + u·(b − a). Devuelve (t, u)."""
+    e = b - a
+    ap = a - p
+    den = cruz(d, e)                        # 0 si el rayo y la pared son paralelos
+    with np.errstate(divide='ignore'):      # dividir entre 0 da inf sin avisar
+        return cruz(ap, e) / den, cruz(ap, d) / den
+
+p, d = np.array([0.0, 0.0]), np.array([1.0, 0.0])     # rayo hacia la derecha
+a, b = np.array([4.0, -1.0]), np.array([4.0, 3.0])    # pared vertical en x = 4
+t, u = corte(p, d, a, b)
+print('t =', t, '| u =', u)
+print('punto de corte:', p + t * d, '=', a + u * (b - a))
+t2, u2 = corte(p, np.array([0.0, 1.0]), a, b)          # rayo hacia arriba: paralelo
+print('rayo paralelo: den =', cruz(np.array([0.0, 1.0]), b - a), '| t =', t2, '| u =', u2)</code></pre>
+<pre class="salida">t = 4.0 | u = 0.25
+punto de corte: [4. 0.] = [4. 0.]
+rayo paralelo: den = 0.0 | t = inf | u = inf</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> $t = 4$ y $u = 0.25$, como en la ficha; el corte es $(4, 0)$ desde el rayo y desde la pared. Con el rayo paralelo, el denominador es 0 y $t$ y $u$ salen infinitos: «no hay corte».</p>
+    </div>
+    <div class="bloque-py" data-bloque="3" data-titulo="Los sensores: cinco rayos contra todas las paredes">
+      <p><code>distancias</code> compara cada rayo con los 120 tramos por difusión (<em>broadcasting</em>): <code>[..., None, :]</code> añade un eje para los tramos. Los cortes no válidos pasan a infinito con <code>np.where</code> y nos quedamos con el mínimo; <code>np.errstate</code> silencia el aviso de dividir entre cero.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>ANGULOS = np.radians([-90, -45, 0, 45, 90])           # de derecha a izquierda
+ALCANCE = 150.0
+
+def distancias(pos, d, p):
+    e = p['B'] - p['A']                                # forma: (120, 2)
+    ap = p['A'] - pos[..., None, :]                    # forma: (..., 120, 2)
+    den = cruz(d[..., None, :], e)
+    with np.errstate(divide='ignore', invalid='ignore'):
+        t = cruz(ap, e) / den
+        u = cruz(ap, d[..., None, :]) / den
+    valido = (t &gt; 0) &amp; (u &gt;= 0) &amp; (u &lt;= 1)
+    return np.where(valido, t, np.inf).min(-1)
+
+def sensores(pos, rumbo, p):
+    """pos: (P, 2), rumbo: (P,) → lecturas entre 0 y 1, forma (P, 5)."""
+    ang = rumbo[:, None] + ANGULOS
+    d = np.stack([np.cos(ang), np.sin(ang)], -1)       # forma: (P, 5, 2)
+    return np.minimum(distancias(pos[:, None, :], d, p), ALCANCE) / ALCANCE
+
+c = PISTA_A['centro']
+rumbo0 = np.arctan2(*(c[1] - c[0])[::-1])              # mirando hacia el punto 1
+lect = sensores(c[:1], np.array([rumbo0]), PISTA_A)
+print('rumbo inicial (grados):', np.degrees(rumbo0).round(1))
+print('sensores en la salida:', lect.round(3))
+
+fig, eje = plt.subplots(figsize=(6, 4))
+dibujar_pista(eje, PISTA_A)
+for ang, l in zip(ANGULOS, lect[0]):
+    fin = c[0] + l * ALCANCE * np.array([np.cos(rumbo0 + ang), np.sin(rumbo0 + ang)])
+    eje.plot([c[0, 0], fin[0]], [c[0, 1], fin[1]], color='tab:orange')
+eje.set_xlim(150, 400); eje.set_ylim(-100, 100)
+plt.show()</code></pre>
+<pre class="salida">rumbo inicial (grados): 43.4
+sensores en la salida: [[0.199 0.281 0.665 0.291 0.202]]</pre>
+<figure class="salida-fig"><img src="../img/4-3-1-b3-1.png" alt="Gráfica que produce el bloque 3: Los sensores: cinco rayos contra todas las paredes" width="660" height="440" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> el coche mira a 43.4°. Los laterales leen 0.199 y 0.202: paredes a unas 30 unidades (0.2 · 150), la mitad del ancho. El frente lee 0.665: la curva está a 99.8 unidades.</p>
+    </div>
+    <div class="bloque-py" data-bloque="4" data-titulo="La física mínima: un paso del coche">
+      <p><code>paso</code> aplica la ficha del movimiento y dice si hay choque. Probamos con volante recto y acelerador a fondo.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>VMAX, ACEL, GIRO = 5.0, 0.5, 0.2      # unidades por paso, por paso², radianes por paso
+
+def chocan(pos, nueva, p):
+    return distancias(pos, nueva - pos, p) &lt;= 1
+
+def paso(pos, rumbo, v, giro, acel, p):
+    rumbo = rumbo + giro * GIRO
+    v = np.clip(v + acel * ACEL, 0, VMAX)
+    nueva = pos + v[:, None] * np.stack([np.cos(rumbo), np.sin(rumbo)], 1)
+    return nueva, rumbo, v, chocan(pos, nueva, p)
+
+pos, rumbo, v = c[:1].copy(), np.array([rumbo0]), np.zeros(1)
+for k in range(200):                                   # piloto tonto: recto y acelerando
+    pos, rumbo, v, choque = paso(pos, rumbo, v, np.zeros(1), np.ones(1), PISTA_A)
+    if choque[0]:
+        break
+print('choca en el paso', k, 'a velocidad', v[0], 'en', pos[0].round(1))</code></pre>
+<pre class="salida">choca en el paso 24 a velocidad 5.0 en [374.4  70.5]</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> el bucle se detiene en la vuelta 24 (el paso 25): a velocidad 5, sigue recto contra la pared exterior de la primera curva y el simulador detecta el choque.</p>
+    </div>
+    <div class="bloque-py" data-bloque="5" data-titulo="Probar el simulador con un piloto de reglas">
+      <p>Un conductor escrito a mano: gira hacia el lado con más hueco y frena si la pared de enfrente está a menos de 75 unidades. <code>evaluar</code> es el corazón del simulador: conduce a <code>P</code> coches a la vez durante 600 pasos y apunta las tres aptitudes, el giro acumulado y la trayectoria.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def piloto_reglas(x):
+    """x: (P, 6) = cinco sensores y la velocidad."""
+    giro = np.clip(3 * (x[:, 3] + x[:, 4] - x[:, 0] - x[:, 1]), -1, 1)
+    acel = np.where(x[:, 2] &gt; 0.5, 1.0, -1.0)          # frena si la pared de enfrente está cerca
+    return giro, acel
+
+def evaluar(controlador, P, p, T=600):
+    c, n = p['centro'], len(p['centro'])
+    pos = np.tile(c[0], (P, 1)); rumbo = np.full(P, np.arctan2(*(c[1] - c[0])[::-1]))
+    v = np.zeros(P); vivo = np.ones(P, bool); k = np.zeros(P, int)
+    r = {'distancia': np.zeros(P), 'pasos': np.zeros(P), 'progreso': np.zeros(P), 'giro': np.zeros(P)}
+    tray = [pos.copy()]
+    for _ in range(T):
+        x = np.concatenate([sensores(pos, rumbo, p), (v / VMAX)[:, None]], 1)   # forma: (P, 6)
+        giro, acel = controlador(x)
+        nueva, rumbo_n, v_n, choque = paso(pos, rumbo, v, giro, acel, p)
+        vivo = vivo &amp; ~choque
+        pos = np.where(vivo[:, None], nueva, pos)
+        r['giro'] += np.where(vivo, rumbo_n - rumbo, 0)
+        rumbo, v = rumbo_n, np.where(vivo, v_n, 0)
+        r['distancia'] += v; r['pasos'] += vivo
+        kn = np.argmin(((pos[:, None, :] - c) ** 2).sum(-1), 1)   # punto de control más cercano
+        r['progreso'] += (kn - k + n // 2) % n - n // 2; k = kn
+        tray.append(pos.copy())
+        if not vivo.any():
+            break
+    r['vueltas_sobre_si'] = r['giro'] / (2 * np.pi)
+    r['tray'] = np.array(tray)                          # forma: (pasos + 1, P, 2)
+    return r
+
+r = evaluar(piloto_reglas, 1, PISTA_A)
+for clave in ['distancia', 'pasos', 'progreso', 'vueltas_sobre_si']:
+    print(f'{clave:&gt;17}: {r[clave][0]:.1f}')</code></pre>
+<pre class="salida">        distancia: 2969.0
+            pasos: 600.0
+         progreso: 104.0
+ vueltas_sobre_si: 1.9</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> el piloto de reglas aguanta los 600 pasos, rueda 2969 unidades y avanza 104 puntos de control, más de una vuelta y media (60 por vuelta), girando 1.9 vueltas sobre sí mismo. La pista se puede recorrer, y ya tenemos una referencia.</p>
+    </div>
+    <div class="bloque-py" data-bloque="6" data-titulo="El cerebro: una red de 6 entradas, 8 ocultas y 2 salidas">
+      <p><code>red</code> corta los genomas, forma (P, 74), en matrices y devuelve un controlador para los <code>P</code> coches. <code>np.einsum('pi,pio->po', x, W1)</code> multiplica, para cada coche <code>p</code>, su entrada por su propia matriz.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>N_ENT, N_OCU, N_SAL = 6, 8, 2
+N_GENES = N_ENT * N_OCU + N_OCU + N_OCU * N_SAL + N_SAL
+
+def red(G):
+    """G: (P, 74) pesos de P redes. Devuelve un controlador que conduce las P a la vez."""
+    W1 = G[:, :48].reshape(-1, N_ENT, N_OCU); b1 = G[:, 48:56]
+    W2 = G[:, 56:72].reshape(-1, N_OCU, N_SAL); b2 = G[:, 72:74]
+    def controlador(x):                                 # x: (P, 6)
+        h = np.tanh(np.einsum('pi,pio-&gt;po', x, W1) + b1)    # forma: (P, 8)
+        y = np.tanh(np.einsum('pi,pio-&gt;po', h, W2) + b2)    # forma: (P, 2)
+        return y[:, 0], y[:, 1]                         # giro y acelerador
+    return controlador
+
+rng = np.random.default_rng(0)
+G = rng.normal(0, 1, (3, N_GENES))                     # tres cerebros al azar
+x = np.array([[0.2, 0.4, 1.0, 0.4, 0.2, 0.0]] * 3)     # mismos sensores para los tres
+giro, acel = red(G)(x)
+print('genes por cerebro:', N_GENES)
+print('giro:', giro.round(3))
+print('acelerador:', acel.round(3))</code></pre>
+<pre class="salida">genes por cerebro: 74
+giro: [ 0.477 -0.444 -0.299]
+acelerador: [ 0.998 -0.997 -0.967]</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> 74 genes. Con los mismos sensores, tres cerebros al azar deciden cosas distintas: el primero gira a la izquierda (0.477) y acelera (0.998); los otros dos giran a la derecha y frenan.</p>
+    </div>
+    <div class="bloque-py" data-bloque="7" data-titulo="Cincuenta cerebros al azar, conduciendo a la vez">
+      <p>50 redes con pesos al azar. <code>clasificar</code> etiqueta cada coche: «en círculos» (más de 5 vueltas sobre sí mismo sin avanzar), «parado», «da la vuelta» (al menos 60 puntos) o «choca».</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def clasificar(r):
+    circulos = (np.abs(r['vueltas_sobre_si']) &gt; 5) &amp; (np.abs(r['progreso']) &lt; 10)
+    parado = (r['pasos'] == 600) &amp; (r['distancia'] &lt; 300) &amp; ~circulos
+    conduce = r['progreso'] &gt;= 60                      # al menos una vuelta (60 puntos)
+    chocado = (r['pasos'] &lt; 600) &amp; ~conduce
+    return {'chocan': chocado.sum(), 'parados': parado.sum(),
+            'en círculos': circulos.sum(), 'dan la vuelta': conduce.sum()}
+
+G0 = np.random.default_rng(1).normal(0, 1, (50, N_GENES))
+r0 = evaluar(red(G0), 50, PISTA_A)
+print({k: int(v) for k, v in clasificar(r0).items()})
+for i in np.argsort(-r0['distancia'])[:3]:
+    print(f"coche {i:2d}: distancia {r0['distancia'][i]:6.1f}  pasos {r0['pasos'][i]:3.0f}  "
+          f"progreso {r0['progreso'][i]:4.0f}  vueltas sobre sí {r0['vueltas_sobre_si'][i]:5.1f}")</code></pre>
+<pre class="salida">{'chocan': 30, 'parados': 9, 'en círculos': 12, 'dan la vuelta': 1}
+coche 41: distancia 2942.9  pasos 600  progreso  104  vueltas sobre sí   1.9
+coche 23: distancia 2666.8  pasos 600  progreso   -1  vueltas sobre sí  18.6
+coche 21: distancia 2466.8  pasos 600  progreso   -2  vueltas sobre sí -19.0</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> 30 chocan, 9 se paran, 12 dan vueltas en círculo y solo 1 completa una vuelta. De los tres que más ruedan, el primero conduce (progreso 104), pero el segundo y el tercero ruedan más de 2400 unidades <strong>sin moverse del sitio</strong> (progreso −1 y −2, unas 19 vueltas sobre sí mismos). Para la aptitud «distancia», girar en círculo vale casi lo mismo que conducir.</p>
+    </div>
+    <div class="bloque-py" data-bloque="8" data-titulo="Un algoritmo genético compacto (copiado de la clase ia-4.1.2)">
+      <p>Una versión corta, propia de este proyecto, del algoritmo genético de <a href="4-1-2.html">ia-4.1.2</a>: 50 individuos, élite de 2, padres por torneo de dos, cruce uniforme y mutación de cada gen con probabilidad 0.2 (ruido gaussiano de desviación 0.3). La aptitud es una función que se pasa como argumento.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def evolucionar(aptitud, p, gens=25, P=50, semilla=0, sigma=0.3, prob_mut=0.2, elite=2):
+    rng = np.random.default_rng(semilla)
+    pob = rng.normal(0, 1, (P, N_GENES))
+    historia = []
+    for g in range(gens):
+        r = evaluar(red(pob), P, p)
+        f = aptitud(r)
+        historia.append(float(f.max()))
+        orden = np.argsort(-f)
+        hijos = [pob[i] for i in orden[:elite]]            # élite: los mejores pasan tal cual
+        while len(hijos) &lt; P:
+            i, j, k, l = rng.integers(0, P, 4)              # dos torneos de dos
+            m1, m2 = (pob[i] if f[i] &gt; f[j] else pob[j]), (pob[k] if f[k] &gt; f[l] else pob[l])
+            hijo = np.where(rng.random(N_GENES) &lt; 0.5, m1, m2)       # cruce uniforme
+            hijo = hijo + rng.normal(0, sigma, N_GENES) * (rng.random(N_GENES) &lt; prob_mut)
+            hijos.append(hijo)
+        pob = np.array(hijos)
+    return pob, r, historia
+
+pob, r, hist = evolucionar(lambda r: r['progreso'], PISTA_A, gens=3)
+print('mejor progreso en 3 generaciones:', hist)</code></pre>
+<pre class="salida">mejor progreso en 3 generaciones: [11.0, 33.0, 55.0]</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> el mejor progreso pasa de 11 a 33 y a 55 en tres generaciones: la evolución funciona.</p>
+    </div>
+    <div class="bloque-py" data-bloque="9" data-titulo="Tres funciones de aptitud, tres comportamientos">
+      <p>Tres evoluciones de 25 generaciones, idénticas salvo por la aptitud. De cada una, el mejor de la última generación y cuántos coches hay de cada tipo.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>APTITUDES = {'distancia': lambda r: r['distancia'],
+             'tiempo vivo': lambda r: r['pasos'],
+             'progreso': lambda r: r['progreso']}
+finales = {}
+for nombre, apt in APTITUDES.items():
+    pob, r, hist = evolucionar(apt, PISTA_A, gens=25)
+    finales[nombre] = r
+    i = np.argmax(apt(r))
+    print(f"{nombre:&gt;11} | mejor: distancia {r['distancia'][i]:6.1f}, pasos {r['pasos'][i]:3.0f}, "
+          f"progreso {r['progreso'][i]:4.0f}, vueltas sobre sí {r['vueltas_sobre_si'][i]:5.1f}")
+    print(' ' * 13, {k: int(v) for k, v in clasificar(r).items()})</code></pre>
+<pre class="salida">  distancia | mejor: distancia 2977.5, pasos 600, progreso  108, vueltas sobre sí   2.0
+              {'chocan': 38, 'parados': 5, 'en círculos': 7, 'dan la vuelta': 3}
+tiempo vivo | mejor: distancia   58.2, pasos 600, progreso    2, vueltas sobre sí   0.1
+              {'chocan': 5, 'parados': 30, 'en círculos': 16, 'dan la vuelta': 0}
+   progreso | mejor: distancia 2977.0, pasos 600, progreso  114, vueltas sobre sí   2.0
+              {'chocan': 29, 'parados': 1, 'en círculos': 0, 'dan la vuelta': 20}</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> tres aptitudes, tres poblaciones muy distintas.</p>
+      <ul>
+        <li><strong>Tiempo vivo:</strong> la trampa aparece de lleno. El mejor dura los 600 pasos pero rueda solo 58.2 unidades (progreso 2): arranca y se para. Hay 30 coches parados, 16 en círculos y ninguno que dé la vuelta.</li>
+        <li><strong>Distancia:</strong> el mejor sí conduce (progreso 108) y rueda 2977.5 unidades, el máximo posible (600 pasos a velocidad 5, menos lo que pierde acelerando al principio). Pero quedan 7 coches en círculos y solo 3 dan la vuelta. Un círculo perfecto a toda velocidad sumaría esas mismas 2977.5 unidades: esta aptitud no distingue conducir de girar en el sitio. Con esta semilla ganó un conductor.</li>
+        <li><strong>Progreso:</strong> el mejor avanza 114 puntos (casi dos vueltas) y 20 de los 50 dan la vuelta; ninguno en círculos. Esta aptitud no se puede inflar sin recorrer la pista.</li>
+      </ul>
+    </div>
+    <div class="bloque-py" data-bloque="10" data-titulo="Lo que hace cada población, dibujado">
+      <p>Trayectorias de los 50 coches de la última generación de cada evolución y, debajo, los seis con más distancia de la evolución «distancia».</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>fig, ejes = plt.subplots(1, 3, figsize=(14, 3.8))
+for eje, (nombre, r) in zip(ejes, finales.items()):
+    dibujar_pista(eje, PISTA_A)
+    for i in range(50):
+        eje.plot(*r['tray'][:, i].T, lw=0.7, alpha=0.5)
+    eje.set_title(f'aptitud: {nombre}')
+plt.show()
+r = finales['distancia']
+for i in np.argsort(-r['distancia'])[:6]:
+    print(f"distancia {r['distancia'][i]:6.1f}  progreso {r['progreso'][i]:4.0f}  "
+          f"vueltas sobre sí {r['vueltas_sobre_si'][i]:5.1f}")</code></pre>
+<pre class="salida">distancia 2977.5  progreso  108  vueltas sobre sí   2.0
+distancia 2977.5  progreso  103  vueltas sobre sí   1.8
+distancia 2975.2  progreso  104  vueltas sobre sí   1.8
+distancia 1037.5  progreso   35  vueltas sobre sí   0.8
+distancia  665.7  progreso    0  vueltas sobre sí   5.9
+distancia  486.4  progreso   -9  vueltas sobre sí  19.0</pre>
+<figure class="salida-fig"><img src="../img/4-3-1-b10-1.png" alt="Gráfica que produce el bloque 10: Lo que hace cada población, dibujado" width="1540" height="418" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> «distancia» mezcla trayectorias que recorren la pista con espirales junto a la salida; «tiempo vivo» es casi un punto: todos se quedan en la salida; «progreso» es un haz que sigue la pista. En la lista, los tres primeros son conductores (progresos 108, 103 y 104); más abajo, un coche que dio 5.9 vueltas sobre sí mismo sin avanzar y otro que dio 19 y retrocedió 9 puntos.</p>
+    </div>
+    <div class="caja aplicacion"><div class="caja-titulo">Cambia esto y observa</div><ul>
+      <li>En el bloque 9, añade <code>semilla=1</code> (o <code>semilla=2</code>) a la llamada a <code>evolucionar</code>. Con «tiempo vivo» la trampa se repite: 27 parados y 20 en círculos (22 y 22 con la semilla 2), ninguno da la vuelta. Con «distancia», esas semillas acaban sin círculos (40 y 25 coches dan la vuelta): quién gana depende del azar.</li>
+      <li>En el bloque 4, baja <code>GIRO</code> a 0.1 y vuelve a ejecutar el bloque 7: siguen apareciendo 9 coches en círculos (antes, 12). El ejemplo 3 explica por qué.</li>
+
+    </ul></div>
+  </section>
+
+  <section class="etapa" id="laboratorio" data-corto="Laboratorio"><h2>Laboratorio interactivo</h2>
+    <div class="lab" id="lab-conducir">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 1</span><span class="lab-titulo">Conduce tú el coche</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-conducir-lienzo" tabindex="0" aria-label="Pista: haz clic aquí y conduce con las flechas o con W, A, S, D"></div><div class="lab-panel" id="lab-conducir-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> haz clic en la pista y conduce con las flechas (o W, A, S, D): ↑ acelera, ↓ frena, ← y → giran. Es el simulador de Python, a 30 pasos por segundo; la carrera acaba al chocar o a los 600 pasos (20 segundos).</p><ul>
+        <li>Acércate a una pared: su sensor (lecturas arriba a la izquierda) baja hacia 0.</li>
+        <li>Haz trampa: pulsa ↑ un instante (velocidad 1 o 2) y después mantén pulsado ← sin acelerar. Das vueltas en círculo: «distancia» y «tiempo vivo» suben y el «progreso» no.</li>
+        <li>Elige «Piloto de reglas» (el del bloque 5): en la pista A termina con progreso 104, como en Python.</li>
+      </ul></div>
+    </div>
+    <div class="lab" id="lab-rayo">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 2</span><span class="lab-titulo">Un rayo contra un tramo de pared</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-rayo-lienzo"></div><div class="lab-panel" id="lab-rayo-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> el rayo sale de $(0, 0)$ y el tramo va de $(4, -1)$ a $(4, 3)$, como en el bloque 2.</p><ul>
+        <li>A 0°: $t = 4$ y $u = 0.25$. A 60°: $t = 8$ pero $u \approx 1.98$: el rayo pasa por encima del tramo.</li>
+        <li>Busca dónde $u$ vale 0 y 1 (unos −14° y 36.9°): los rayos que rozan los extremos. A 90°, el denominador vale 0.</li>
+      </ul></div>
+    </div>
+  </section>
+
+  <section class="etapa" id="ejemplos" data-corto="Ejemplos"><h2>Ejemplos resueltos</h2>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 1 <span class="nombre">Directo: un rayo hacia arriba</span></span></div>
+      <div class="enunciado"><p>Un coche está en $\mathbf{p} = (1, 1)$ y su sensor apunta hacia arriba, $\mathbf{d} = (0, 1)$. Hay una pared horizontal de $\mathbf{a} = (-2, 5)$ a $\mathbf{b} = (3, 5)$. ¿La toca el rayo? ¿A qué distancia?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> $\mathbf{e} = \mathbf{b} - \mathbf{a} = (5, 0)$ y $\mathbf{a} - \mathbf{p} = (-3, 4)$.</p></div>
+        <div class="paso"><p>Denominador: $\mathbf{d} \times \mathbf{e} = 0 \cdot 0 - 1 \cdot 5 = -5$. Numerador de $t$: $(-3) \cdot 0 - 4 \cdot 5 = -20$, así que $t = -20 / -5 = 4$. Numerador de $u$: $(-3) \cdot 1 - 4 \cdot 0 = -3$, así que $u = -3/-5 = 0.6$.</p></div>
+        <div class="paso"><p>$t \gt 0$ y $u$ entre 0 y 1: hay corte, en $\mathbf{p} + 4\mathbf{d} = (1, 5)$, que también es $\mathbf{a} + 0.6\,\mathbf{e} = (1, 5)$. <span class="resultado">Sí, a 4 unidades.</span> Un denominador negativo no es un problema: el signo se cancela.</p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 2 <span class="nombre">Aplicado: lo que entra en la red</span></span></div>
+      <div class="enunciado"><p>En un paso, los cinco rayos de un coche encuentran su pared más cercana a 30, 42, 210, 60 y 33 unidades, y el coche va a 4 unidades por paso. ¿Qué vector de 6 números recibe la red?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> Cada distancia se recorta a 150 y se divide entre 150; la velocidad se divide entre 5.</p></div>
+        <div class="paso"><p>$30/150 = 0.2$, $42/150 = 0.28$, el frente se recorta: $\min(150, 210)/150 = 1$, $60/150 = 0.4$, $33/150 = 0.22$. Velocidad: $4/5 = 0.8$.</p></div>
+        <div class="paso"><p><span class="resultado">$\mathbf{x} = (0.2,\ 0.28,\ 1,\ 0.4,\ 0.22,\ 0.8)$</span>. El piloto de reglas giraría $3\,(0.4 + 0.22 - 0.2 - 0.28) = 0.42$ (a la izquierda) y aceleraría.</p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 3 <span class="nombre">Al límite: ¿se puede prohibir el círculo con la física?</span></span></div>
+      <div class="enunciado"><p>Los coches que dan vueltas en círculo engañan a la aptitud «distancia». ¿Bastaría con reducir el giro máximo de 0.2 a 0.1 radianes por paso para que el círculo no quepa en la pista?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> Girando a tope, el coche da una vuelta completa en $2\pi/\text{giro}$ pasos y recorre $v$ unidades por paso. El círculo mide $2\pi r = v \cdot 2\pi/\text{giro}$, así que su radio es $r \approx v/\text{giro}$.</p></div>
+        <div class="paso"><p>Con giro 0.2 y $v = 5$: $r \approx 25$, diámetro 50, cabe en una pista de 60. Con giro 0.1 y $v = 5$: $r \approx 50$, diámetro 100, no cabe a toda velocidad.</p></div>
+        <div class="paso"><p>Pero a $v = 2.5$ y giro 0.1, $r \approx 25$ otra vez: daría vueltas a media velocidad. <span class="resultado">No: la trampa se arregla cambiando la aptitud, no la física.</span></p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="etapa" id="errores" data-corto="Errores"><h2>Errores frecuentes y cómo depurarlos</h2>
+    <div class="bloque-py" data-bloque="11" data-titulo="Un error de formas">
+      <p>Le pasamos a <code>sensores</code> posiciones con tres columnas en lugar de dos. El bloque falla a propósito.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>pos_mal = np.zeros((50, 3))                    # tres columnas en lugar de dos
+print(sensores(pos_mal, np.zeros(50), PISTA_A))</code></pre>
+<pre class="salida error">Traceback (most recent call last):
+  File "4-3-1.py", line 232, in &lt;module&gt;
+    print(sensores(pos_mal, np.zeros(50), PISTA_A))
+          ~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "4-3-1.py", line 73, in sensores
+    return np.minimum(distancias(pos[:, None, :], d, p), ALCANCE) / ALCANCE
+                      ~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^
+  File "4-3-1.py", line 61, in distancias
+    ap = p['A'] - pos[..., None, :]                    # forma: (..., 120, 2)
+         ~~~~~~~^~~~~~~~~~~~~~~~~~~
+ValueError: operands could not be broadcast together with shapes (120,2) (50,1,1,3)</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> NumPy no puede combinar las formas (120, 2) y (50, 1, 1, 3): el último eje vale 2 en una y 3 en la otra. El mensaje da las dos formas y la línea donde ocurrió; <code>print(pos.shape)</code> antes de llamar lo habría delatado.</p>
+    </div>
+    <div class="tabla-scroll"><table class="tabla-datos tabla-errores"><thead><tr><th>Síntoma</th><th>Causa probable</th><th>Cómo comprobarlo</th><th>Arreglo</th></tr></thead><tbody>
+      <tr><td><code>ValueError: operands could not be broadcast together</code></td><td>Un array con otra forma (posiciones con 3 columnas…)</td><td><code>print(pos.shape, rumbo.shape)</code></td><td>Posiciones (P, 2) y rumbos (P,); para un coche, <code>c[:1]</code></td></tr>
+      <tr><td>Los coches atraviesan las paredes cuando van rápido</td><td>Solo se mira la posición final, no el movimiento</td><td>Un coche a velocidad 5 contra una pared, ¿choca?</td><td>Cortar el segmento de <code>pos</code> a <code>nueva</code> con las paredes, como <code>chocan</code></td></tr>
+      <tr><td>El progreso da saltos de ±59 al pasar por la salida</td><td>No se tiene en cuenta que la pista se cierra</td><td>Imprime <code>kn - k</code> cerca de la salida</td><td><code>(kn - k + n // 2) % n - n // 2</code></td></tr>
+      <tr><td>La aptitud sube y sube, pero los coches no recorren la pista</td><td>La aptitud se puede inflar sin conducir</td><td>Dibuja las trayectorias; usa <code>clasificar</code></td><td>Premiar el progreso por la pista</td></tr>
+    </tbody></table></div>
+  </section>
+
+  <section class="etapa" id="ejercicios" data-corto="Ejercicios"><h2>Ejercicios</h2>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 1</span><span class="nivel nivel-1">básico</span></div>
+      <p>Un rayo sale de $(0, 0)$ hacia la derecha, $\mathbf{d} = (1, 0)$. Una pared va de $(6, -2)$ a $(6, 2)$. Calcula $t$.</p>
+      <details class="pista"><summary>Pista</summary><div><p>$\mathbf{e} = (0, 4)$ y $\mathbf{a} - \mathbf{p} = (6, -2)$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="6" data-tol="0.001" data-etiqueta="$t=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>Denominador: $1 \cdot 4 - 0 \cdot 0 = 4$. Numerador: $6 \cdot 4 - (-2) \cdot 0 = 24$. $t = 24/4 = 6$. (Además $u = (6 \cdot 0 - (-2) \cdot 1)/4 = 0.5$: el corte está en el centro del tramo.)</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 2</span><span class="nivel nivel-1">básico</span></div>
+      <p>La pared más cercana en la dirección de un sensor está a 45 unidades. Con alcance 150, ¿qué lee el sensor?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Divide entre el alcance.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="0.3" data-tol="0.001" data-etiqueta="$s=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$45/150 = 0.3$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 3</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Un coche pasa del punto de control 58 al punto 1 en un paso. ¿Cuánto suma al progreso?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Aplica $((k' - k + 30) \bmod 60) - 30$. En Python, <code>-27 % 60</code> vale 33.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="3" data-tol-abs="0.001" data-etiqueta="$\Delta k=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$1 - 58 + 30 = -27$; $-27 \bmod 60 = 33$; $33 - 30 = 3$. Ha avanzado 3 puntos: del 58 al 59, al 0 y al 1.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 4</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Predice qué imprime <code>print(N_GENES)</code> si en el bloque 6 cambias <code>N_OCU = 8</code> por <code>N_OCU = 4</code>.</p>
+      <details class="pista"><summary>Pista</summary><div><p>Multiplicadores y sesgos de cada capa: $6 \cdot 4 + 4$ y $4 \cdot 2 + 2$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="38" data-tol="0.001" data-etiqueta="salida $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$24 + 4 + 8 + 2 = 38$. Cuidado: la función <code>red</code> corta el genoma con números fijos (<code>G[:, :48]</code>…); habría que escribirlos en función de <code>N_ENT</code>, <code>N_OCU</code> y <code>N_SAL</code> para que siguiera funcionando.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 5</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Un coche va a 4.8 unidades por paso y la red manda acelerador 1. ¿Qué velocidad tendrá en el paso siguiente?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Suma $0.5 \cdot 1$ y recuerda el límite.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="5" data-tol="0.001" data-etiqueta="$v'=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$4.8 + 0.5 = 5.3$, que <code>np.clip</code> recorta a la velocidad máxima: 5.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 6</span><span class="nivel nivel-3">avanzado</span></div>
+      <p>Un coche gira a tope (0.2 radianes por paso) a 3 unidades por paso. ¿Qué diámetro, aproximado, tiene el círculo que describe? ¿Cabe en la pista?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Radio $\approx v/\text{giro}$, como en el ejemplo 3.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="30" data-tol="0.02" data-etiqueta="diámetro $\approx$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$r \approx 3/0.2 = 15$, diámetro 30. Cabe de sobra en una pista de 60 de ancho.</p></div></details>
+    </div>
+  </section>
+
+  <section class="etapa" id="evaluacion" data-corto="Cuestionario"><h2>Cuestionario</h2>
+    <p>Con un 70 % la clase queda aprobada.</p>
+    <div class="quiz" data-quiz="ia-4.3.1"></div>
+  </section>
+
+  <section id="resumen"><h2>Resumen y siguiente paso</h2>
+    <ul>
+      <li>El simulador: una pista de 120 segmentos y un coche con posición, rumbo y velocidad.</li>
+      <li>Un sensor corta su rayo con cada segmento ($t$ y $u$) y se queda con el más cercano; un choque es un paso que corta una pared.</li>
+      <li>El cerebro es una red 6 → 8 → 2 con $\tanh$: 74 pesos que forman el genoma.</li>
+      <li>La aptitud decide lo que aparece: premiando el tiempo vivo salen coches parados o en círculos; premiando la distancia, conductores y círculos empatan; premiando el progreso, conductores.</li>
+    </ul>
+    <div class="caja definicion"><div class="caja-titulo">Chuleta</div>
+      <p>$t = \dfrac{(\mathbf{a}-\mathbf{p}) \times \mathbf{e}}{\mathbf{d} \times \mathbf{e}}$, $u = \dfrac{(\mathbf{a}-\mathbf{p}) \times \mathbf{d}}{\mathbf{d} \times \mathbf{e}}$, corte si $t \gt 0$ y $0 \le u \le 1$ · $s = \min(L, t_{\min})/L$ · $\theta' = \theta + 0.2g$, $v' = \text{clip}(v + 0.5a, 0, 5)$ · $\Delta k = ((k'-k+30) \bmod 60) - 30$</p>
+      <p><code>np.where(valido, t, np.inf).min(-1)</code> · <code>np.einsum('pi,pio->po', x, W1)</code></p></div>
+    <p><strong>Volvemos al problema inicial:</strong> ya tenemos el mundo del coche, comprobado con un piloto de reglas (progreso 104). Y la respuesta: premiar la distancia <em>no</em> garantiza coches que conduzcan, porque girar en círculo suma lo mismo; premiar «no chocar» es peor: el mejor se queda quieto. Sirve el progreso, y con él 25 generaciones dan coches que recorren casi dos vueltas.</p>
+    <p><strong>Lo que viene:</strong> en <a href="4-3-2.html">ia-4.3.2</a> evolucionaremos con pesos fijos y con NEAT (<a href="4-2-3.html">ia-4.2.3</a>) y probaremos a los ganadores en una pista que nunca han visto.</p>
+  </section>
+
+  <section id="fuentes"><h2>Fuentes</h2>
+    <ul class="referencias">
+      <li><a href="https://es.wikipedia.org/wiki/Intersección_de_dos_rectas" target="_blank" rel="noopener">Wikipedia: Intersección de dos rectas</a> — intersección de rectas; denominador nulo si son paralelas; parámetros entre 0 y 1 para los segmentos.</li>
+      <li><a href="https://en.wikipedia.org/wiki/Line%E2%80%93line_intersection" target="_blank" rel="noopener">Wikipedia (en inglés): Line–line intersection</a> — forma paramétrica con $t$ y $u$ y condición de corte entre segmentos.</li>
+      <li><a href="https://es.wikipedia.org/wiki/Ray_casting" target="_blank" rel="noopener">Wikipedia: Ray casting</a> — trazar un rayo y quedarse con el objeto más cercano que toca.</li>
+      <li><a href="https://es.wikipedia.org/wiki/Neuroevolución" target="_blank" rel="noopener">Wikipedia: Neuroevolución</a> — evolucionar redes con solo una medida del rendimiento en la tarea.</li>
+      <li><a href="https://openai.com/index/faulty-reward-functions/" target="_blank" rel="noopener">OpenAI: Faulty reward functions in the wild (21 de diciembre de 2016)</a> — el agente de CoastRunners que daba vueltas recogiendo premios en lugar de terminar la carrera.</li>
+      <li><a href="https://en.wikipedia.org/wiki/Reward_hacking" target="_blank" rel="noopener">Wikipedia (en inglés): Reward hacking</a> — definición de los comportamientos tramposos (<em>specification gaming</em>).</li>
+      <li><a href="https://numpy.org/doc/stable/reference/generated/numpy.einsum.html" target="_blank" rel="noopener">Documentación de NumPy: numpy.einsum</a> — notación de subíndices de <code>einsum</code>.</li>
+      <li><a href="https://numpy.org/doc/stable/reference/generated/numpy.errstate.html" target="_blank" rel="noopener">Documentación de NumPy: numpy.errstate</a> — silenciar los avisos de división entre cero.</li>
+    </ul>
+  </section>
+</article>
+</main>
+<script>
+Curso.alCargar(function () {
+  'use strict';
+  /* ---- Simulador: copia en JavaScript del de 4-3-1.py (mismas constantes) ---- */
+  const N = 60, ANCHO = 30, ALCANCE = 150, VMAX = 5, ACEL = 0.5, GIRO = 0.2, T = 600;
+  const ANG = [-90, -45, 0, 45, 90].map(function (g) { return g * Math.PI / 180; });
+  const FORMAS = { A: [[0.25, 3, 0.0]], B: [[0.2, 2, 1.0], [0.12, 4, 0.5]], C: [[0.18, 3, 2.0], [0.1, 5, 0.0]] };
+  function pista(forma) {
+    const c = [];
+    for (let k = 0; k < N; k++) {
+      const th = 2 * Math.PI * k / N;
+      let r = 1; forma.forEach(function (f) { r += f[0] * Math.sin(f[1] * th + f[2]); });
+      c.push([300 * r * Math.cos(th), 180 * r * Math.sin(th)]);
+    }
+    const izq = [], der = [], segs = [];
+    for (let k = 0; k < N; k++) {
+      const s = c[(k + 1) % N], a = c[(k - 1 + N) % N];
+      let nx = -(s[1] - a[1]), ny = s[0] - a[0]; const l = Math.hypot(nx, ny); nx /= l; ny /= l;
+      izq.push([c[k][0] + ANCHO * nx, c[k][1] + ANCHO * ny]); der.push([c[k][0] - ANCHO * nx, c[k][1] - ANCHO * ny]);
+    }
+    [izq, der].forEach(function (w) { for (let k = 0; k < N; k++) segs.push([w[k], w[(k + 1) % N]]); });
+    return { centro: c, izq: izq, der: der, segs: segs };
+  }
+  function cruz(vx, vy, wx, wy) { return vx * wy - vy * wx; }
+  // t mínimo de corte del rayo (px,py)+t(dx,dy) con todas las paredes (Infinity si no corta)
+  function distancia(P, px, py, dx, dy) {
+    let mejor = Infinity;
+    for (let j = 0; j < P.segs.length; j++) {
+      const a = P.segs[j][0], b = P.segs[j][1], ex = b[0] - a[0], ey = b[1] - a[1], apx = a[0] - px, apy = a[1] - py;
+      const den = cruz(dx, dy, ex, ey); if (den === 0) continue;
+      const t = cruz(apx, apy, ex, ey) / den, u = cruz(apx, apy, dx, dy) / den;
+      if (t > 0 && u >= 0 && u <= 1 && t < mejor) mejor = t;
+    }
+    return mejor;
+  }
+  function sensores(P, x, y, rumbo) {
+    return ANG.map(function (a) { return Math.min(distancia(P, x, y, Math.cos(rumbo + a), Math.sin(rumbo + a)), ALCANCE) / ALCANCE; });
+  }
+  function cercano(P, x, y) {
+    let k = 0, dm = Infinity;
+    P.centro.forEach(function (c, i) { const d = (c[0] - x) * (c[0] - x) + (c[1] - y) * (c[1] - y); if (d < dm) { dm = d; k = i; } });
+    return k;
+  }
+  function nuevoCoche(P) {
+    const c = P.centro;
+    return { x: c[0][0], y: c[0][1], rumbo: Math.atan2(c[1][1] - c[0][1], c[1][0] - c[0][0]), v: 0, vivo: true, k: 0,
+      dist: 0, pasos: 0, prog: 0, giro: 0, n: 0, tray: [[c[0][0], c[0][1]]] };
+  }
+  // Un paso: igual que paso() y el cuerpo del bucle de evaluar() en Python
+  function avanzar(P, s, giro, acel) {
+    if (!s.vivo || s.n >= T) return;
+    s.n++;
+    const rumbo = s.rumbo + giro * GIRO;
+    const v = Math.min(VMAX, Math.max(0, s.v + acel * ACEL));
+    const nx = s.x + v * Math.cos(rumbo), ny = s.y + v * Math.sin(rumbo);
+    if (v > 0 && distancia(P, s.x, s.y, nx - s.x, ny - s.y) <= 1) { s.vivo = false; s.v = 0; s.rumbo = rumbo; return; }
+    s.giro += rumbo - s.rumbo; s.rumbo = rumbo; s.v = v; s.x = nx; s.y = ny;
+    s.dist += v; s.pasos++;
+    const kn = cercano(P, nx, ny);
+    s.prog += ((kn - s.k + N / 2) % N + N) % N - N / 2; s.k = kn;
+    s.tray.push([nx, ny]);
+  }
+  function pilotoReglas(sen) {
+    return [Math.max(-1, Math.min(1, 3 * (sen[3] + sen[4] - sen[0] - sen[1]))), sen[2] > 0.5 ? 1 : -1];
+  }
+  function dibujarPista(q, P) {
+    q.path(P.izq, { cerrar: true, color: 'texto', width: 2 });
+    q.path(P.der, { cerrar: true, color: 'texto', width: 2 });
+    q.line(P.izq[0][0], P.izq[0][1], P.der[0][0], P.der[0][1], { color: 'rojo', width: 2, dash: true });
+  }
+  function dibujarCoche(q, s, sen, colorCoche) {
+    if (sen) ANG.forEach(function (a, i) {
+      const L = sen[i] * ALCANCE;
+      q.line(s.x, s.y, s.x + L * Math.cos(s.rumbo + a), s.y + L * Math.sin(s.rumbo + a), { color: 'naranja', width: 1.2 });
+    });
+    const c = Math.cos(s.rumbo), sn = Math.sin(s.rumbo);
+    const pts = [[12, 0], [-8, 7], [-8, -7]].map(function (p) { return [s.x + p[0] * c - p[1] * sn, s.y + p[0] * sn + p[1] * c]; });
+    q.polygon(pts, { color: colorCoche, fill: colorCoche, fillAlpha: 0.8, width: 1.5 });
+  }
+  const VISTA = { xmin: -420, xmax: 420, ymin: -270, ymax: 270, equal: true, axes: false, grid: false, ticks: false };
+
+  (function () { // Figura de la sección 2: coche en la salida con sus sensores
+    const P = pista(FORMAS.A), s = nuevoCoche(P), sen = sensores(P, s.x, s.y, s.rumbo);
+    const p = new Viz.Plot2D('#fig-coche', { xmin: 150, xmax: 420, ymin: -90, ymax: 130, equal: true, axes: false, grid: false, ticks: false, height: 280 });
+    p.draw = function (q) {
+      dibujarPista(q, P); dibujarCoche(q, s, sen, 'azul');
+      ANG.forEach(function (a, i) {
+        const L = sen[i] * ALCANCE;
+        q.text(sen[i].toFixed(3), s.x + L * Math.cos(s.rumbo + a), s.y + L * Math.sin(s.rumbo + a), { size: 11, bg: true, color: 'naranja' });
+      });
+    };
+  })();
+
+  (function () { // Lab 1: conducir con el teclado
+    let P = pista(FORMAS.A), s = nuevoCoche(P), modo = 'tu';
+    const teclas = {};
+    const lienzo = document.getElementById('lab-conducir-lienzo');
+    const p = new Viz.Plot2D('#lab-conducir-lienzo', Object.assign({ height: 380 }, VISTA));
+    const panel = Viz.panel('#lab-conducir-panel');
+    panel.select({ label: 'Pista', options: [['A', 'A (la de Python)'], ['B', 'B'], ['C', 'C']], value: 'A', onChange: function (v) { P = pista(FORMAS[v]); reiniciar(); } });
+    panel.select({ label: 'Conductor', options: [['tu', 'Tú (teclado)'], ['reglas', 'Piloto de reglas (bloque 5)']], value: 'tu', onChange: function (v) { modo = v; reiniciar(); } });
+    panel.buttons([{ label: 'Reiniciar', primary: true, onClick: function () { reiniciar(); } }]);
+    const lec = panel.readouts([['e', 'Estado'], ['v', 'Velocidad'], ['d', 'Distancia'], ['t', 'Tiempo vivo'], ['g', 'Progreso'], ['c', 'Vueltas sobre sí']]);
+    let sen = sensores(P, s.x, s.y, s.rumbo), acum = 0;
+    function reiniciar() { s = nuevoCoche(P); sen = sensores(P, s.x, s.y, s.rumbo); acum = 0; pintar(); lienzo.focus(); }
+    function pintar() {
+      lec.set('e', !s.vivo ? '¡choque!' : (s.n >= T ? 'fin: 600 pasos' : (modo === 'tu' && s.n === 0 ? 'haz clic y pulsa ↑' : 'paso ' + s.n + ' de 600')));
+      lec.set('v', s.v.toFixed(1));
+      lec.set('d', s.dist.toFixed(1)); lec.set('t', String(s.pasos)); lec.set('g', String(s.prog));
+      lec.set('c', (s.giro / (2 * Math.PI)).toFixed(1));
+      p.redraw();
+    }
+    function mandos() {
+      if (modo === 'reglas') return pilotoReglas(sen);
+      const izq = teclas.ArrowLeft || teclas.a, der = teclas.ArrowRight || teclas.d;
+      const arr = teclas.ArrowUp || teclas.w, abj = teclas.ArrowDown || teclas.s;
+      return [(izq ? 1 : 0) - (der ? 1 : 0), arr ? 1 : (abj ? -1 : 0)];
+    }
+    lienzo.addEventListener('keydown', function (e) {
+      const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+      if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'w', 'a', 's', 'd'].indexOf(k) >= 0) { teclas[k] = true; e.preventDefault(); }
+    });
+    lienzo.addEventListener('keyup', function (e) { const k = e.key.length === 1 ? e.key.toLowerCase() : e.key; teclas[k] = false; });
+    lienzo.addEventListener('blur', function () { for (const k in teclas) teclas[k] = false; });
+    lienzo.addEventListener('mousedown', function () { lienzo.focus(); });
+    p.draw = function (q) {
+      dibujarPista(q, P);
+      q.path(s.tray, { color: 'azul', width: 1, alpha: 0.5 });
+      dibujarCoche(q, s, s.vivo ? sen : null, s.vivo ? 'azul' : 'rojo');
+      q.text('sensores (dcha. → izda.): ' + sen.map(function (x) { return x.toFixed(2); }).join('  '), -410, 255, { size: 12, align: 'left', color: 'naranja' });
+    };
+    Viz.anim(function (t, dt) {
+      acum += dt;
+      let cambio = false;
+      while (acum >= 1 / 30) {
+        acum -= 1 / 30;
+        if (!s.vivo || s.n >= T) { acum = 0; break; }
+        // el humano no "empieza" hasta pulsar una tecla; el piloto de reglas arranca solo
+        if (modo === 'tu' && s.n === 0 && !Object.keys(teclas).some(function (k) { return teclas[k]; })) { acum = 0; break; }
+        const m = mandos();
+        avanzar(P, s, m[0], m[1]);
+        sen = sensores(P, s.x, s.y, s.rumbo);
+        cambio = true;
+      }
+      if (cambio) pintar();
+    }, { el: '#lab-conducir', autoplay: true });
+    pintar();
+  })();
+
+  (function () { // Lab 2: un rayo contra un tramo
+    const a = [4, -1], b = [4, 3];
+    let ang = 0;
+    const p = new Viz.Plot2D('#lab-rayo-lienzo', { xmin: -1, xmax: 9, ymin: -4, ymax: 8, equal: true, height: 300, xticks: 1, yticks: 1 });
+    const panel = Viz.panel('#lab-rayo-panel');
+    panel.slider({ label: 'Ángulo del rayo (°)', min: -90, max: 90, step: 0.5, value: 0, onInput: function (v) { ang = v; pintar(); } });
+    const lec = panel.readouts([['n', 'Denominador d × e'], ['t', 't'], ['u', 'u'], ['c', '¿Toca el tramo?']]);
+    let res = null;
+    function calcular() {
+      const r = ang * Math.PI / 180, dx = Math.cos(r), dy = Math.sin(r), ex = b[0] - a[0], ey = b[1] - a[1];
+      const den = cruz(dx, dy, ex, ey);
+      const t = den === 0 || Math.abs(den) < 1e-12 ? Infinity : cruz(a[0], a[1], ex, ey) / den;
+      const u = den === 0 || Math.abs(den) < 1e-12 ? Infinity : cruz(a[0], a[1], dx, dy) / den;
+      return { dx: dx, dy: dy, den: Math.abs(den) < 1e-12 ? 0 : den, t: t, u: u, toca: t > 0 && u >= 0 && u <= 1 };
+    }
+    function f(x) { return isFinite(x) ? x.toFixed(3) : '∞ (paralelos)'; }
+    function pintar() {
+      res = calcular();
+      lec.set('n', res.den.toFixed(3)); lec.set('t', f(res.t)); lec.set('u', f(res.u));
+      lec.set('c', res.toca ? 'sí, a ' + res.t.toFixed(2) + ' unidades' : 'no');
+      p.redraw();
+    }
+    p.draw = function (q) {
+      q.line(a[0], a[1], b[0], b[1], { color: 'texto', width: 3 });
+      q.text('a', a[0] + 0.3, a[1], { size: 13 }); q.text('b', b[0] + 0.3, b[1], { size: 13 });
+      q.arrow(0, 0, 12 * res.dx, 12 * res.dy, { color: 'naranja', width: 2 });
+      q.point(0, 0, { color: 'azul', label: 'p' });
+      if (isFinite(res.t) && isFinite(res.u)) {
+        const cx = res.t * res.dx, cy = res.t * res.dy;
+        if (res.t > 0) q.point(cx, cy, { color: res.toca ? 'verde' : 'rojo', hueco: !res.toca });
+        if (!res.toca && res.t > 0) q.line(b[0], b[1], cx, cy, { color: 'tenue', dash: true });
+        if (!res.toca && res.t > 0) q.line(a[0], a[1], cx, cy, { color: 'tenue', dash: true });
+      }
+    };
+    pintar();
+  })();
+});
+</script>
+</body>
+</html>

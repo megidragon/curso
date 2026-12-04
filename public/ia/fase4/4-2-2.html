@@ -1,0 +1,733 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ia-4.2.2 NEAT (I): evolucionar también la forma de la red · Redes neuronales e IA</title>
+<link rel="stylesheet" href="../../assets/css/curso.css">
+<script src="../../assets/js/cursos/ia-data.js"></script>
+<script src="../../assets/js/core.js"></script>
+<script src="../../assets/js/num.js"></script>
+<script src="../../assets/js/viz.js"></script>
+<script src="../../assets/js/quiz.js"></script>
+<script src="../../assets/quiz/ia/4-2-2.js"></script>
+</head>
+<body data-id="ia-4.2.2" data-root="../..">
+<main class="contenido">
+<article class="ancho leccion">
+  <header class="leccion-cabecera">
+    <h1>NEAT (I): evolucionar también la forma de la red</h1>
+    <p class="subtitulo">En una frase: empezar con redes mínimas, sin neuronas ocultas, y dejar que la evolución les añada conexiones y neuronas solo cuando sirvan, llevando la cuenta de la historia de cada gen para poder cruzarlas.</p>
+    <div class="chips"><span class="chip">⏱ 2–3 h</span><span class="chip">Nivel: intermedio</span><span class="chip">Necesitas: <a href="4-2-1.html">ia-4.2.1</a> (evolucionar pesos), <a href="../fase2/2-2-3.html">ia-2.2.3</a> (orden topológico)</span></div>
+  </header>
+  <section class="objetivos"><h2>Al terminar sabrás</h2><ul>
+    <li>Leer y escribir el genoma de NEAT: genes de nodo y genes de conexión con su número de innovación.</li>
+    <li>Aplicar a mano las dos mutaciones estructurales: añadir una conexión y añadir un nodo partiendo una conexión.</li>
+    <li>Explicar para qué sirven los números de innovación y por qué se repiten dentro de una generación.</li>
+    <li>Alinear dos genomas, clasificar sus genes en coincidentes, disjuntos y de exceso, y cruzarlos.</li>
+    <li>Programar todo lo anterior desde cero y dibujar la red de un genoma.</li>
+  </ul></section>
+
+  <section class="etapa" id="para-que" data-corto="¿Para qué?"><h2>¿Para qué sirve?</h2>
+    <p>En <a href="4-2-1.html">ia-4.2.1</a> elegimos nosotros la forma de la red: 2-2-1 para el XOR y 4-4-1 para el carrito. ¿Por qué 4 neuronas ocultas y no 3 o 10? Lo decidimos a ojo. El artículo que presentó NEAT lo dice así: con una sola capa oculta, decidir cuántas neuronas ocultas hacen falta es un proceso de prueba y error. Si te quedas corto, la red no puede resolver el problema; si te pasas, la evolución tiene que ajustar muchos más genes de los necesarios.</p>
+    <p>El XOR es el ejemplo perfecto. Sabemos (lo vimos en <a href="../fase2/2-1-2.html">ia-2.1.2</a>) que una red sin neuronas ocultas no puede calcularlo. <strong>¿Puede la evolución descubrir por sí sola que hace falta una neurona oculta, y añadirla?</strong> En esta clase construimos las piezas que lo permiten; en <a href="4-2-3.html">ia-4.2.3</a> las ponemos a trabajar con la biblioteca <code>neat-python</code>.</p>
+  </section>
+
+  <section class="etapa" id="idea" data-corto="La idea"><h2>La idea, sin fórmulas</h2>
+    <p>Imagina una ciudad que empieza siendo un pueblo con tres calles. Cada año el ayuntamiento puede hacer dos tipos de obra: abrir una calle nueva entre dos sitios, o poner una rotonda en mitad de una calle existente. Las obras se apuntan en un registro con un número de expediente, por orden. Si dos pueblos vecinos que vienen del mismo pueblo original quieren fusionarse, comparan sus registros: las obras con el mismo número son la misma obra, y las que solo tiene uno de los dos son novedades propias.</p>
+    <p>NEAT (<em>NeuroEvolution of Augmenting Topologies</em>, «neuroevolución de topologías que crecen»), de Kenneth Stanley y Risto Miikkulainen (2002), funciona igual. Todas las redes empiezan mínimas: entradas conectadas directamente a la salida. Las mutaciones pueden añadir una conexión o meter una neurona en medio de una conexión. Cada vez que aparece una conexión nueva en la población recibe un número de un contador global: su <strong>número de innovación</strong>. Al cruzar dos redes, los números dicen qué genes se corresponden.</p>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Topología</span></div>
+      <p><strong>Qué es:</strong> la forma de la red: qué neuronas hay y qué conexiones las unen, sin contar el valor de los pesos. <strong>Ejemplo:</strong> 2-2-1 y 2-3-1 son topologías distintas; dos redes 2-2-1 con pesos distintos tienen la misma. <strong>Por qué importa aquí:</strong> NEAT evoluciona la topología y los pesos a la vez.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Gen de nodo y gen de conexión</span></div>
+      <p><strong>Qué es:</strong> las dos clases de gen del genoma de NEAT. Un gen de nodo dice que existe una neurona y de qué tipo es (entrada, salida u oculta). Un gen de conexión dice de qué nodo sale, a qué nodo llega, su peso, si está activa y su número de innovación. <strong>Ejemplo:</strong> «innovación 3: del nodo 3 al nodo 4, peso 0.5, activa». <strong>Por qué importa aquí:</strong> la red se construye leyendo esos genes.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Número de innovación</span></div>
+      <p><strong>Qué es:</strong> un número que se da a cada conexión nueva cuando aparece por primera vez y que los descendientes heredan sin cambiarlo nunca. El artículo los llama «marcas históricas». <strong>Ejemplo:</strong> si la conexión del nodo 1 al 5 aparece cuando el contador va por 6, en todos sus descendientes esa conexión tendrá el número 6. <strong>Por qué importa aquí:</strong> sin ellos no sabríamos qué gen de un padre corresponde a qué gen del otro.</p></div>
+    <figure class="figura"><div id="fig-mutaciones"></div><figcaption>Las dos mutaciones estructurales sobre una red mínima (entradas 1 y 2, sesgo 3, salida 4). Arriba de cada conexión, su número de innovación. Añadir una conexión crea un gen nuevo (6). Añadir un nodo desactiva la conexión que parte (línea discontinua) y crea dos genes nuevos.</figcaption></figure>
+    <h3>Un ejemplo diminuto, a mano</h3>
+    <p>Genoma inicial: conexiones 1→4 (innovación 1), 2→4 (2) y 3→4 (3). Una mutación parte la 3→4: se desactiva el gen 3, aparece el nodo 5 y dos genes nuevos, 3→5 (innovación 4) y 5→4 (innovación 5). Después otra mutación añade 1→5 (innovación 6). El genoma tiene ahora 6 genes de conexión, uno de ellos desactivado, y una neurona oculta. Es exactamente lo que hace el bloque 6.</p>
+  </section>
+
+  <section class="etapa" id="paso-a-paso" data-corto="Paso a paso"><h2>Paso a paso</h2>
+    <h3 id="s31">3.1 El genoma y su red</h3>
+    <p><strong>La pregunta:</strong> ¿cómo se pasa de una lista de genes a una red que calcula? Según el artículo, cada gen de conexión indica el nodo de entrada, el de salida, el peso, si está expresado (un «bit de activación») y el número de innovación. Las conexiones desactivadas siguen en el genoma pero no se usan para calcular.</p>
+    <p>Para calcular la salida seguimos el orden topológico de <a href="../fase2/2-2-3.html">ia-2.2.3</a>: un nodo se puede calcular cuando ya tenemos el valor de todos los nodos que le llegan. Cada nodo suma lo que le llega multiplicado por los pesos y aplica la activación. El artículo usa en todos los nodos una sigmoide más inclinada de lo normal, $\varphi(x) = 1/(1 + e^{-4.9x})$; la sigmoide se presentó en <a href="../fase2/2-1-3.html">ia-2.1.3</a>. El sesgo no es un número aparte: es un nodo de entrada que vale siempre 1, como en el artículo.</p>
+    <p><strong>Cálculo a mano.</strong> Genoma inicial con pesos 0.7, −0.5 y 0.5. Para la entrada $(0, 1)$: $z = 0.7 \cdot 0 - 0.5 \cdot 1 + 0.5 \cdot 1 = 0$ y $\varphi(0) = 0.5$. Para $(0, 0)$: $z = 0.5$ y $\varphi(0.5) = 1/(1 + e^{-2.45}) \approx 0.9206$.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿qué cambia en la red si se desactiva el gen 2→4?</summary><div><p>La entrada 2 deja de influir en la salida: el gen sigue en el genoma, pero no se usa al calcular.</p></div></details>
+
+    <h3 id="s32">3.2 Mutación: añadir una conexión</h3>
+    <p><strong>La pregunta:</strong> ¿cómo crece la red? La primera mutación estructural une dos nodos que no estaban unidos con un gen nuevo de peso al azar. Restricciones razonables: el destino no puede ser una entrada y, si queremos una red sin ciclos (de propagación hacia delante), no podemos unir un nodo con otro que ya llegue hasta él. El gen nuevo recibe el siguiente número de innovación.</p>
+    <p><strong>Cálculo a mano.</strong> En el genoma con nodos 1, 2, 3, 4 y 5, y conexiones 1→4, 2→4, 3→5 y 5→4, ¿qué conexiones nuevas son posibles hacia el nodo 5? Las que salen de 1 y de 2 (la de 3 ya existe; de 4 a 5 haría un ciclo con 5→4). Dos opciones.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿puede haber una conexión que llegue al nodo 1?</summary><div><p>No: el nodo 1 es una entrada; su valor lo pone el problema, no la red.</p></div></details>
+
+    <h3 id="s33">3.3 Mutación: añadir un nodo</h3>
+    <p><strong>La pregunta:</strong> ¿cómo se añade una neurona sin estropear lo que ya funciona? El artículo lo hace así: se elige una conexión, se desactiva y se añaden dos genes nuevos. La conexión que entra en el nodo nuevo recibe peso 1 y la que sale recibe el peso de la conexión vieja. El nodo nuevo aplica su activación, así que la función cambia un poco, pero poco: según el artículo, se eligió este método para minimizar el efecto inicial de la mutación.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">NEAT: mutación de añadir un nodo</span></div>
+      <div class="ff-formula">$$a \xrightarrow{\;w\;} b \quad\Longrightarrow\quad a \xrightarrow{\;1\;} n \xrightarrow{\;w\;} b \quad (\,a \xrightarrow{w} b \text{ queda desactivada}\,)$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>La regla con la que NEAT mete una neurona nueva en mitad de una conexión existente.</dd>
+        <dt>Cada símbolo</dt><dd>$a$ y $b$ son los nodos que unía la conexión elegida; $w$, su peso; $n$, el nodo nuevo. La flecha con un número encima es una conexión con ese peso. Las dos conexiones nuevas reciben números de innovación nuevos.</dd>
+        <dt>Cómo trabaja</dt><dd>En el bloque 5 se parte la conexión 3→4 de peso 0.5: aparecen 3→5 con peso 1 (innovación 4) y 5→4 con peso 0.5 (innovación 5). Para la entrada $(0, 0)$ la salida pasa de 0.9206 a 0.9192: casi igual. Si el nodo nuevo fuese lineal, la salida no cambiaría nada, porque $1 \cdot w = w$.</dd>
+        <dt>En Python</dt><dd><code>vieja.activa = False</code> · <code>GenConexion(a, n, 1.0, True, i1)</code> · <code>GenConexion(n, b, vieja.peso, True, i2)</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Es la única forma de que aparezcan neuronas ocultas, como la que necesita el XOR.</dd>
+        <dt>Saber más</dt><dd><a href="https://en.wikipedia.org/wiki/Neuroevolution_of_augmenting_topologies" target="_blank" rel="noopener">Neuroevolution of augmenting topologies en Wikipedia (en inglés)</a></dd>
+      </dl>
+    </div>
+    <p><strong>Cálculo a mano.</strong> Se parte una conexión 2→4 de peso −0.5 con el nodo nuevo 6. ¿Qué dos genes aparecen? 2→6 con peso 1 y 6→4 con peso −0.5. El gen 2→4 sigue en el genoma, desactivado.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿por qué no se borra la conexión vieja?</summary><div><p>Porque su número de innovación sigue sirviendo para alinear el genoma con otros al cruzar, y porque más adelante podría volver a activarse.</p></div></details>
+
+    <h3 id="s34">3.4 Los números de innovación</h3>
+    <p><strong>La pregunta:</strong> ¿qué pasa si dos redes distintas hacen la misma mutación? El artículo lo explica así: cada vez que aparece un gen nuevo por mutación estructural, se incrementa un número de innovación global y se le asigna. Pero si la misma novedad aparece varias veces por azar en la misma generación, se le daría un número distinto cada vez. Para evitarlo se guarda una lista de las innovaciones de la generación actual: una mutación idéntica en la misma generación recibe el mismo número. Así no hay una «explosión» de números de innovación.</p>
+    <p>Nuestra clase <code>Historial</code> (bloque 3) hace eso con un diccionario que se vacía al empezar cada generación. Para la mutación de añadir nodo usamos como clave la conexión que se parte, de modo que partir la misma conexión en la misma generación da el mismo nodo y los mismos dos números: es una decisión de esta implementación, coherente con la idea del artículo.</p>
+    <p><strong>Cálculo a mano.</strong> El contador va por 6. En la generación actual, la red A añade 1→5 y después la red B también añade 1→5. ¿Qué números reciben? Las dos, el 6, y el contador pasa a 7. Si B lo hiciera en la generación siguiente, recibiría el 7.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿cambia el número de innovación de un gen al heredarlo?</summary><div><p>No. El artículo insiste: los números de innovación nunca cambian; los hijos heredan los mismos.</p></div></details>
+
+    <h3 id="s35">3.5 Alinear y cruzar</h3>
+    <p><strong>La pregunta:</strong> ¿cómo se cruzan dos redes de formas distintas? Se ponen sus genes de conexión en fila, ordenados por número de innovación, y se comparan. Los genes con el mismo número en los dos padres son <strong>coincidentes</strong>. Los demás son <strong>disjuntos</strong> si caen dentro del rango de números del otro padre y <strong>de exceso</strong> si caen después de su último número.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Cruce de NEAT</span></div>
+      <div class="ff-formula">$$\text{hijo} = \{\,\text{azar}(g^A_i, g^B_i) : i \in A \cap B\,\} \;\cup\; \{\,g^A_i : i \in A \setminus B\,\} \qquad (A \text{ más apto})$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>La regla del artículo para formar el genoma hijo: los genes coincidentes se toman al azar de uno u otro padre; los disjuntos y de exceso, siempre del padre más apto.</dd>
+        <dt>Cada símbolo</dt><dd>$A$ y $B$ son los conjuntos de números de innovación de cada padre; $g^A_i$ es el gen de $A$ con número $i$. $A \cap B$ («intersección») son los números que tienen los dos: los coincidentes. $A \setminus B$ («A menos B») son los que solo tiene $A$. $\cup$ es «unir». Los genes que solo tiene el padre menos apto no pasan al hijo.</dd>
+        <dt>Cómo trabaja</dt><dd>En el bloque 7, $A = \{1, \dots, 6\}$ y $B = \{1, \dots, 5, 7, 8\}$. Coincidentes: del 1 al 5. Disjunto: el 6 (solo en A, y menor que el 8, el último de B). De exceso: el 7 y el 8 (solo en B, y mayores que el 6, el último de A). Si A es el más apto, el hijo tiene los genes 1 a 6 y pierde el 7 y el 8. Además, si un gen está desactivado en alguno de los padres, el artículo le da un 75 % de probabilidad de quedar desactivado en el hijo. Si los dos padres tienen la misma aptitud, el artículo toma también al azar los disjuntos y los de exceso.</dd>
+        <dt>En Python</dt><dd><code>gen = c if i not in b or rng.random() &lt; 0.5 else b[i]</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para cruzar redes con topologías distintas sin tener que analizar su forma.</dd>
+        <dt>Saber más</dt><dd><a href="https://en.wikipedia.org/wiki/Neuroevolution_of_augmenting_topologies" target="_blank" rel="noopener">Neuroevolution of augmenting topologies en Wikipedia (en inglés)</a></dd>
+      </dl>
+    </div>
+    <p><strong>Cálculo a mano.</strong> Padre A con genes $\{1, 2, 3, 5\}$ y padre B con $\{1, 2, 4, 6, 7\}$. Coincidentes: 1 y 2. El último de A es 5 y el último de B es 7. Disjuntos: 3 y 5 (de A) y 4 (de B), porque caen antes del último del otro. De exceso: 6 y 7 (de B), porque pasan del 5.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: si A es el más apto en ese ejemplo, ¿cuántos genes tiene el hijo?</summary><div><p>Los coincidentes (1, 2) y los disjuntos de A (3, 5): cuatro genes.</p></div></details>
+  </section>
+
+  <section class="etapa" id="python" data-corto="Python"><h2>Hazlo en Python</h2>
+    <p>El código completo de la clase está en <a href="../codigo/4-2-2.py" download>4-2-2.py</a>. Todo se programa desde cero con Python y NumPy; no usamos <code>neat-python</code> hasta la clase siguiente. Usamos <code>@dataclass</code>, que según la documentación de Python genera solo el <code>__init__</code> y el <code>__repr__</code> de una clase a partir de sus campos, y <code>copy.deepcopy</code>, que copia un objeto con todo lo que contiene, para que mutar al hijo no cambie al padre.</p>
+    <div class="bloque-py" data-bloque="1" data-titulo="El genoma: genes de nodo y genes de conexión">
+      <p>Los genes de nodo son un diccionario (número de nodo → tipo) y los de conexión, una lista de <code>GenConexion</code>. Creamos el genoma mínimo del XOR, como en el artículo: dos entradas, un sesgo y una salida, con las tres conexiones directas.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import copy
+from dataclasses import dataclass
+import numpy as np
+
+@dataclass
+class GenConexion:
+    entrada: int        # nodo de origen
+    salida: int         # nodo de destino
+    peso: float
+    activa: bool        # el «bit de activación» del artículo
+    innovacion: int     # número de innovación: la marca histórica
+
+class Genoma:
+    def __init__(self, nodos, conexiones):
+        self.nodos = dict(nodos)            # id -&gt; 'entrada', 'sesgo', 'oculta' o 'salida'
+        self.conexiones = list(conexiones)  # lista de GenConexion
+
+    def mostrar(self):
+        print('nodos:', self.nodos)
+        for c in sorted(self.conexiones, key=lambda c: c.innovacion):
+            estado = '' if c.activa else '  (DESACTIVADA)'
+            print(f'  innov {c.innovacion:2d}: {c.entrada} -&gt; {c.salida}   peso {c.peso:+.2f}{estado}')
+
+base = Genoma({1: 'entrada', 2: 'entrada', 3: 'sesgo', 4: 'salida'},
+              [GenConexion(1, 4, 0.7, True, 1),
+               GenConexion(2, 4, -0.5, True, 2),
+               GenConexion(3, 4, 0.5, True, 3)])
+base.mostrar()</code></pre>
+<pre class="salida">nodos: {1: 'entrada', 2: 'entrada', 3: 'sesgo', 4: 'salida'}
+  innov  1: 1 -&gt; 4   peso +0.70
+  innov  2: 2 -&gt; 4   peso -0.50
+  innov  3: 3 -&gt; 4   peso +0.50</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> cuatro nodos y tres conexiones numeradas 1, 2 y 3. No hay neuronas ocultas.</p>
+    </div>
+    <div class="bloque-py" data-bloque="2" data-titulo="Del genoma a la red: calcular la salida">
+      <p><code>evaluar</code> calcula cada nodo cuando ya tiene el valor de todos los que le llegan, y avisa si eso nunca ocurre (un ciclo).</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def sigmoide(z):
+    return 1 / (1 + np.exp(-4.9 * z))           # la sigmoide «inclinada» del artículo
+
+def evaluar(genoma, x1, x2):
+    """Calcula cada nodo cuando ya están listos todos los que le llegan."""
+    activas = [c for c in genoma.conexiones if c.activa]
+    valores = {n: v for n, v in zip([1, 2, 3], [x1, x2, 1.0])}  # el sesgo vale siempre 1
+    pendientes = [n for n, t in genoma.nodos.items() if t in ('oculta', 'salida')]
+    while pendientes:
+        listos = [n for n in pendientes
+                  if all(c.entrada in valores for c in activas if c.salida == n)]
+        if not listos:
+            raise ValueError('la red tiene un ciclo: no se puede calcular hacia delante')
+        for n in listos:
+            z = sum(valores[c.entrada] * c.peso for c in activas if c.salida == n)
+            valores[n] = sigmoide(z)
+            pendientes.remove(n)
+    return valores[4]
+
+for x1, x2 in [(0, 0), (0, 1), (1, 0), (1, 1)]:
+    print(f'entrada ({x1}, {x2}) -&gt; salida {evaluar(base, x1, x2):.4f}')</code></pre>
+<pre class="salida">entrada (0, 0) -&gt; salida 0.9206
+entrada (0, 1) -&gt; salida 0.5000
+entrada (1, 0) -&gt; salida 0.9972
+entrada (1, 1) -&gt; salida 0.9686</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> las salidas para $(0, 0)$ y $(0, 1)$ son 0.9206 y 0.5000, las del cálculo a mano. Con estos pesos la red no se parece al XOR, y ningún peso lo arreglaría: sin neuronas ocultas no puede.</p>
+    </div>
+    <div class="bloque-py" data-bloque="3" data-titulo="El registro de innovaciones">
+      <p>El <code>Historial</code> guarda el siguiente número libre y un diccionario con las novedades de esta generación.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>class Historial:
+    """Da números de innovación; repite el número si la misma novedad ocurre en la misma generación."""
+    def __init__(self, siguiente_innov, siguiente_nodo):
+        self.siguiente_innov = siguiente_innov
+        self.siguiente_nodo = siguiente_nodo
+        self.esta_generacion = {}
+
+    def conexion(self, entrada, salida):
+        clave = ('conexion', entrada, salida)
+        if clave not in self.esta_generacion:
+            self.esta_generacion[clave] = self.siguiente_innov
+            self.siguiente_innov += 1
+        return self.esta_generacion[clave]
+
+    def nodo(self, innov_partida):
+        """Al partir la conexión innov_partida: (nodo nuevo, innov de entrada, innov de salida)."""
+        clave = ('nodo', innov_partida)
+        if clave not in self.esta_generacion:
+            self.esta_generacion[clave] = (self.siguiente_nodo, self.siguiente_innov,
+                                           self.siguiente_innov + 1)
+            self.siguiente_nodo += 1
+            self.siguiente_innov += 2
+        return self.esta_generacion[clave]
+
+    def nueva_generacion(self):
+        self.esta_generacion = {}
+
+hist = Historial(siguiente_innov=4, siguiente_nodo=5)
+print('la conexión 1 -&gt; 5, dos veces en esta generación:', hist.conexion(1, 5), hist.conexion(1, 5))
+hist.nueva_generacion()
+print('la misma conexión en otra generación:', hist.conexion(1, 5))</code></pre>
+<pre class="salida">la conexión 1 -&gt; 5, dos veces en esta generación: 4 4
+la misma conexión en otra generación: 5</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> pedir dos veces la conexión 1→5 en la misma generación da el mismo número, 4. En una generación nueva, la misma conexión recibe el 5: ya no se considera la misma innovación.</p>
+    </div>
+    <div class="bloque-py" data-bloque="4" data-titulo="Mutación estructural 1: añadir una conexión">
+      <p><code>llega</code> busca si hay un camino entre dos nodos; lo usamos para descartar conexiones que formarían un ciclo. Este bloque solo define la función; la usamos en el bloque 6.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def llega(genoma, desde, hasta):
+    """¿Hay un camino de conexiones activas de 'desde' a 'hasta'?"""
+    vistos, pila = set(), [desde]
+    while pila:
+        n = pila.pop()
+        if n == hasta:
+            return True
+        if n not in vistos:
+            vistos.add(n)
+            pila += [c.salida for c in genoma.conexiones if c.entrada == n]
+    return False
+
+def mutar_conexion(genoma, hist, rng):
+    existentes = {(c.entrada, c.salida) for c in genoma.conexiones}
+    candidatas = [(a, b) for a in genoma.nodos for b in genoma.nodos
+                  if genoma.nodos[b] in ('oculta', 'salida') and a != b
+                  and (a, b) not in existentes and not llega(genoma, b, a)]  # sin ciclos
+    if not candidatas:
+        return None
+    a, b = candidatas[rng.integers(len(candidatas))]
+    nueva = GenConexion(a, b, float(rng.normal(0, 1)), True, hist.conexion(a, b))
+    genoma.conexiones.append(nueva)
+    return nueva</code></pre>
+<!-- py:fin -->
+    </div>
+    <div class="bloque-py" data-bloque="5" data-titulo="Mutación estructural 2: añadir un nodo partiendo una conexión">
+      <p>Elegimos al azar una conexión activa del genoma inicial, la partimos y comparamos la salida antes y después.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def mutar_nodo(genoma, hist, rng):
+    activas = [c for c in genoma.conexiones if c.activa]
+    vieja = activas[rng.integers(len(activas))]
+    vieja.activa = False                                    # se desactiva, no se borra
+    nodo, inn_a, inn_b = hist.nodo(vieja.innovacion)
+    genoma.nodos[nodo] = 'oculta'
+    genoma.conexiones.append(GenConexion(vieja.entrada, nodo, 1.0, True, inn_a))  # peso 1
+    genoma.conexiones.append(GenConexion(nodo, vieja.salida, vieja.peso, True, inn_b))  # peso viejo
+    return vieja
+
+rng = np.random.default_rng(3)
+hist = Historial(siguiente_innov=4, siguiente_nodo=5)
+hijo = copy.deepcopy(base)
+partida = mutar_nodo(hijo, hist, rng)
+print('se parte la conexión', partida.entrada, '-&gt;', partida.salida)
+hijo.mostrar()
+for x1, x2 in [(0, 0), (1, 1)]:
+    print(f'({x1}, {x2}): antes {evaluar(base, x1, x2):.4f}   después {evaluar(hijo, x1, x2):.4f}')</code></pre>
+<pre class="salida">se parte la conexión 3 -&gt; 4
+nodos: {1: 'entrada', 2: 'entrada', 3: 'sesgo', 4: 'salida', 5: 'oculta'}
+  innov  1: 1 -&gt; 4   peso +0.70
+  innov  2: 2 -&gt; 4   peso -0.50
+  innov  3: 3 -&gt; 4   peso +0.50  (DESACTIVADA)
+  innov  4: 3 -&gt; 5   peso +1.00
+  innov  5: 5 -&gt; 4   peso +0.50
+(0, 0): antes 0.9206   después 0.9192
+(1, 1): antes 0.9686   después 0.9681</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> se ha partido la conexión del sesgo, 3→4: queda desactivada y aparecen 3→5 con peso 1 (innovación 4) y 5→4 con el peso viejo, 0.5 (innovación 5). La salida apenas cambia: de 0.9206 a 0.9192 y de 0.9686 a 0.9681. La red tiene ya una neurona oculta sin haber perdido lo que hacía.</p>
+    </div>
+    <div class="bloque-py" data-bloque="6" data-titulo="Dibujar la red a partir de su genoma">
+      <p><code>dibujar</code> coloca cada nodo a la altura del camino más largo que llega hasta él desde las entradas. Las conexiones de peso positivo van en rojo, las de peso negativo en azul, con grosor según el peso, y las desactivadas en gris discontinuo y en arco. El número de cada conexión es su innovación. Antes de dibujar, añadimos una conexión al genoma del bloque 5.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import matplotlib.pyplot as plt
+
+def dibujar(genoma, eje, titulo=''):
+    capa = {n: 0 for n, t in genoma.nodos.items() if t in ('entrada', 'sesgo')}
+    for _ in range(len(genoma.nodos)):                      # profundidad = camino más largo
+        for c in genoma.conexiones:
+            if c.activa and c.entrada in capa:
+                capa[c.salida] = max(capa.get(c.salida, 0), capa[c.entrada] + 1)
+    salida_max = max(capa.get(n, 1) for n, t in genoma.nodos.items() if t == 'salida')
+    for n, t in genoma.nodos.items():
+        if t == 'salida':
+            capa[n] = salida_max
+        capa.setdefault(n, 1)
+    pos = {}
+    for k in set(capa.values()):
+        fila = sorted(n for n in capa if capa[n] == k)
+        for i, n in enumerate(fila):
+            pos[n] = (i - (len(fila) - 1) / 2, k)
+    for c in genoma.conexiones:
+        (x0, y0), (x1, y1) = pos[c.entrada], pos[c.salida]
+        t = np.linspace(0, 1, 30)
+        curva = 0 if c.activa else -0.4 * np.sin(np.pi * t)     # las desactivadas, en arco
+        xs, ys = x0 + (x1 - x0) * t + curva, y0 + (y1 - y0) * t
+        if c.activa:
+            eje.plot(xs, ys, color='tab:red' if c.peso &gt; 0 else 'tab:blue',
+                     lw=0.8 + 1.5 * min(abs(c.peso), 2))
+        else:
+            eje.plot(xs, ys, color='gray', ls='--', lw=1)
+        eje.text(xs[15], ys[15], str(c.innovacion), fontsize=8,
+                 bbox=dict(boxstyle='round', fc='white', ec='none', alpha=0.8))
+    colores = {'entrada': 'lightgreen', 'sesgo': 'khaki', 'oculta': 'lightgray', 'salida': 'lightskyblue'}
+    for n, (x, y) in pos.items():
+        eje.scatter(x, y, s=500, color=colores[genoma.nodos[n]], edgecolor='black', zorder=3)
+        eje.text(x, y, str(n), ha='center', va='center', zorder=4)
+    eje.set_title(titulo, fontsize=10); eje.axis('off'); eje.margins(0.2)
+
+hijo2 = copy.deepcopy(hijo)
+nueva = mutar_conexion(hijo2, hist, rng)
+print('conexión añadida:', nueva.entrada, '-&gt;', nueva.salida, ' innovación', nueva.innovacion)
+fig, ejes = plt.subplots(1, 3, figsize=(11, 3.6))
+dibujar(base, ejes[0], 'genoma inicial')
+dibujar(hijo, ejes[1], 'tras añadir un nodo')
+dibujar(hijo2, ejes[2], 'tras añadir una conexión')
+plt.show()</code></pre>
+<pre class="salida">conexión añadida: 1 -&gt; 5  innovación 6</pre>
+<figure class="salida-fig"><img src="../img/4-2-2-b6-1.png" alt="Gráfica que produce el bloque 6: Dibujar la red a partir de su genoma" width="1210" height="396" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la mutación ha añadido 1→5 con innovación 6. En el dibujo del centro se ve el nodo 5 en mitad de la antigua conexión 3→4, que queda en arco gris; en el de la derecha, la conexión nueva 1→5, azul porque su peso salió negativo.</p>
+    </div>
+    <div class="bloque-py" data-bloque="7" data-titulo="Alinear dos genomas por su número de innovación">
+      <p>Construimos dos padres que comparten antepasado. En la misma generación, los dos parten la conexión 2→4 (y por eso reciben los mismos números 4 y 5); A añade 1→5. En la generación siguiente, B añade 3→5 y también 1→5.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def alinear(g1, g2):
+    a = {c.innovacion: c for c in g1.conexiones}
+    b = {c.innovacion: c for c in g2.conexiones}
+    filas = []
+    for i in sorted(set(a) | set(b)):
+        if i in a and i in b:
+            tipo = 'coincide'
+        elif i &gt; max(b) or i &gt; max(a):
+            tipo = 'exceso'
+        else:
+            tipo = 'disjunto'
+        filas.append((i, a.get(i), b.get(i), tipo))
+    return filas
+
+hist = Historial(siguiente_innov=4, siguiente_nodo=5)
+padre_a, padre_b = copy.deepcopy(base), copy.deepcopy(base)
+for g in (padre_a, padre_b):                    # los dos parten la conexión 2 -&gt; 4
+    vieja = [c for c in g.conexiones if c.innovacion == 2][0]
+    vieja.activa = False
+    nodo, i1, i2 = hist.nodo(2)
+    g.nodos[nodo] = 'oculta'
+    g.conexiones += [GenConexion(2, nodo, 1.0, True, i1), GenConexion(nodo, 4, vieja.peso, True, i2)]
+padre_a.conexiones.append(GenConexion(1, 5, 0.9, True, hist.conexion(1, 5)))
+hist.nueva_generacion()
+padre_b.conexiones.append(GenConexion(3, 5, -1.1, True, hist.conexion(3, 5)))
+padre_b.conexiones.append(GenConexion(1, 5, -0.3, True, hist.conexion(1, 5)))
+for i, ca, cb, tipo in alinear(padre_a, padre_b):
+    txt = lambda c: f'{c.entrada}-&gt;{c.salida}' + ('' if c.activa else ' DES') if c else '   ---'
+    print(f'innov {i}:  A {txt(ca):10s}  B {txt(cb):10s}  {tipo}')</code></pre>
+<pre class="salida">innov 1:  A 1-&gt;4        B 1-&gt;4        coincide
+innov 2:  A 2-&gt;4 DES    B 2-&gt;4 DES    coincide
+innov 3:  A 3-&gt;4        B 3-&gt;4        coincide
+innov 4:  A 2-&gt;5        B 2-&gt;5        coincide
+innov 5:  A 5-&gt;4        B 5-&gt;4        coincide
+innov 6:  A 1-&gt;5        B    ---      disjunto
+innov 7:  A    ---      B 3-&gt;5        exceso
+innov 8:  A    ---      B 1-&gt;5        exceso</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> los genes 1 a 5 coinciden. El 6 es disjunto (solo en A, dentro del rango de B) y el 7 y el 8 son de exceso (solo en B, después del último de A). Fíjate en un detalle: A y B tienen los dos la conexión 1→5, pero con números distintos (6 y 8), porque apareció en generaciones distintas. Para NEAT son genes diferentes.</p>
+    </div>
+    <div class="bloque-py" data-bloque="8" data-titulo="El cruce">
+      <p>Cruzamos suponiendo que A es el más apto y dibujamos los dos padres y el hijo.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def cruzar(mejor, peor, rng):
+    """Coincidentes: de cualquiera al azar. Disjuntos y de exceso: del más apto."""
+    hijo = Genoma({n: t for n, t in mejor.nodos.items()}, [])
+    a = {c.innovacion: c for c in mejor.conexiones}
+    b = {c.innovacion: c for c in peor.conexiones}
+    for i, c in sorted(a.items()):
+        gen = copy.copy(c if i not in b or rng.random() &lt; 0.5 else b[i])
+        if i in b and (not c.activa or not b[i].activa):
+            gen.activa = rng.random() &gt;= 0.75               # 75 %: queda desactivado
+        hijo.conexiones.append(gen)
+    return hijo
+
+rng = np.random.default_rng(0)
+hijo = cruzar(padre_a, padre_b, rng)                    # suponemos que A es el más apto
+hijo.mostrar()
+fig, ejes = plt.subplots(1, 3, figsize=(11, 3.6))
+dibujar(padre_a, ejes[0], 'padre A (más apto)')
+dibujar(padre_b, ejes[1], 'padre B')
+dibujar(hijo, ejes[2], 'hijo')
+plt.show()</code></pre>
+<pre class="salida">nodos: {1: 'entrada', 2: 'entrada', 3: 'sesgo', 4: 'salida', 5: 'oculta'}
+  innov  1: 1 -&gt; 4   peso +0.70
+  innov  2: 2 -&gt; 4   peso -0.50  (DESACTIVADA)
+  innov  3: 3 -&gt; 4   peso +0.50
+  innov  4: 2 -&gt; 5   peso +1.00
+  innov  5: 5 -&gt; 4   peso -0.50
+  innov  6: 1 -&gt; 5   peso +0.90</pre>
+<figure class="salida-fig"><img src="../img/4-2-2-b8-1.png" alt="Gráfica que produce el bloque 8: El cruce" width="1210" height="396" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> el hijo tiene los genes 1 a 6: los coincidentes y el disjunto de A. Los de exceso de B (7 y 8) no pasan. El gen 2, desactivado en los dos padres, sale también desactivado. El peso de 5→4 vale −0.50, el mismo en los dos padres, porque los dos lo heredaron de la misma conexión 2→4.</p>
+    </div>
+    <div class="bloque-py" data-bloque="9" data-titulo="¿Para qué sirve repetir números en una generación?">
+      <p>Hacemos crecer una población de 50 genomas durante 30 generaciones solo con mutaciones, con las probabilidades del artículo para poblaciones pequeñas: añadir nodo 0.03, añadir conexión 0.05, y mutar los pesos en el 80 % de los genomas (cada peso, un 90 % de veces se perturba y un 10 % se cambia por uno nuevo). Lo hacemos dos veces: repitiendo el número cuando la misma mutación se da en la misma generación, y sin repetirlo.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def mutar_pesos(genoma, rng):
+    if rng.random() &lt; 0.8:                                   # 80 % de los genomas
+        for c in genoma.conexiones:
+            if rng.random() &lt; 0.9:
+                c.peso += float(rng.uniform(-0.5, 0.5))       # 90 %: perturbación uniforme
+            else:
+                c.peso = float(rng.normal(0, 1))             # 10 %: valor nuevo
+
+def poblacion_que_crece(repetir, generaciones=30, tam=50, semilla=0):
+    rng = np.random.default_rng(semilla)
+    hist = Historial(siguiente_innov=4, siguiente_nodo=5)
+    pob = [copy.deepcopy(base) for _ in range(tam)]
+    for g in range(generaciones):
+        if repetir:
+            hist.nueva_generacion()
+        else:
+            hist.esta_generacion = {}                        # olvidar tras cada mutación
+        for genoma in pob:
+            mutar_pesos(genoma, rng)
+            if rng.random() &lt; 0.03:
+                mutar_nodo(genoma, hist, rng)
+            if not repetir: hist.esta_generacion = {}
+            if rng.random() &lt; 0.05:
+                mutar_conexion(genoma, hist, rng)
+            if not repetir: hist.esta_generacion = {}
+    distintos = {c.innovacion for genoma in pob for c in genoma.conexiones}
+    return len(distintos), sum(len(g.nodos) - 4 for g in pob)
+
+for repetir in (True, False):
+    n_innov, ocultas = poblacion_que_crece(repetir)
+    print(f'repetir números en la generación = {repetir}: {n_innov} innovaciones distintas, '
+          f'{ocultas} neuronas ocultas en total')</code></pre>
+<pre class="salida">repetir números en la generación = True: 117 innovaciones distintas, 45 neuronas ocultas en total
+repetir números en la generación = False: 127 innovaciones distintas, 45 neuronas ocultas en total</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> con las mismas mutaciones (las dos versiones usan la misma semilla y salen 45 neuronas ocultas en total), sin repetir hacen falta 127 números en lugar de 117. Esos 10 de más son mutaciones idénticas que se dieron en la misma generación y que, sin el registro, quedarían como genes distintos que nunca se alinearían al cruzar.</p>
+    </div>
+    <div class="caja aplicacion"><div class="caja-titulo">Cambia esto y observa</div><ul>
+      <li>En el bloque 5, cambia la semilla de <code>rng</code>: se partirá otra conexión, pero la salida seguirá cambiando muy poco.</li>
+      <li>En el bloque 8, llama a <code>cruzar(padre_b, padre_a, rng)</code>: ahora el hijo hereda los genes 7 y 8 de B y pierde el 6.</li>
+      <li>En el bloque 3, llama a <code>hist.nueva_generacion()</code> entre las dos peticiones: recibirán números distintos.</li>
+      <li>En el bloque 9, sube <code>tam</code> a 200: con más genomas, más mutaciones coinciden en la misma generación.</li>
+    </ul></div>
+  </section>
+
+  <section class="etapa" id="laboratorio" data-corto="Laboratorio"><h2>Laboratorio interactivo</h2>
+    <div class="lab" id="lab-crece">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 1</span><span class="lab-titulo">Haz crecer un genoma</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-crece-lienzo"></div><div class="lab-panel" id="lab-crece-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> los botones aplican las mutaciones de la sección 3 sobre el genoma mínimo, con un generador de azar propio del navegador.</p><ul>
+        <li>Añade un nodo: busca en la tabla el gen desactivado y los dos nuevos. ¿Qué pesos tienen?</li>
+        <li>Pulsa «Nueva generación» y repite una mutación que ya hiciste en otro genoma: con el botón «Otro genoma (misma generación)» verás que recibe el mismo número.</li>
+        <li>Añade muchas conexiones: ¿llega un momento en que no se puede añadir ninguna más? ¿Por qué?</li>
+      </ul></div>
+    </div>
+    <div class="lab" id="lab-cruce">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 2</span><span class="lab-titulo">Alinea y cruza</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-cruce-lienzo"></div><div class="lab-panel" id="lab-cruce-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> los padres son los del bloque 7.</p><ul>
+        <li>Cambia cuál de los dos es más apto y cruza varias veces. ¿Qué genes cambian de un hijo a otro y cuáles no?</li>
+        <li>Con «igual de aptos», los disjuntos y de exceso también se eligen al azar. ¿Puede salir un hijo con los genes 6, 7 y 8?</li>
+      </ul></div>
+    </div>
+  </section>
+
+  <section class="etapa" id="ejemplos" data-corto="Ejemplos"><h2>Ejemplos resueltos</h2>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 1 <span class="nombre">Directo: leer un genoma</span></span></div>
+      <div class="enunciado"><p>Un genoma tiene los nodos 1, 2 (entradas), 3 (sesgo), 4 (salida) y 5 (oculto), y las conexiones 1→4 (activa, peso 1), 2→4 (desactivada), 2→5 (peso 1), 5→4 (peso 2) y 3→4 (peso −1). Con una activación lineal (la salida de cada nodo es su suma), ¿qué sale para la entrada $(1, 1)$?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> Ignorar la conexión desactivada y calcular en orden: primero el nodo 5, después el 4.</p></div>
+        <div class="paso"><p>Nodo 5: $1 \cdot 1 = 1$. Nodo 4: $1 \cdot 1 + 1 \cdot 2 + 1 \cdot (-1) = 2$.</p></div>
+        <div class="paso"><p><span class="resultado">salida $= 2$</span></p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 2 <span class="nombre">Aplicado: dos mutaciones seguidas</span></span></div>
+      <div class="enunciado"><p>El contador de innovación va por 4 y el de nodos por 5. Un genoma mínimo (genes 1: 1→4, 2: 2→4, 3: 3→4) sufre, en la misma generación, primero «añadir nodo» sobre el gen 1 y después «añadir conexión» 2→5. Escribe los genes nuevos con sus números.</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> Añadir nodo gasta un nodo y dos números; añadir conexión, un número.</p></div>
+        <div class="paso"><p>Nodo: gen 1 desactivado; nuevos 1→5 (innovación 4, peso 1) y 5→4 (innovación 5, peso el del gen 1).</p></div>
+        <div class="paso"><p>Conexión: 2→5 (innovación 6, peso al azar). <span class="resultado">genes nuevos 4, 5 y 6</span></p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 3 <span class="nombre">Al límite: la misma conexión con dos números</span></span></div>
+      <div class="enunciado"><p>En el bloque 7, los dos padres tienen la conexión 1→5, pero con números 6 y 8. ¿Qué problema puede causar al cruzar? ¿Es un error del algoritmo?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> El cruce alinea por número, no por los nodos que une.</p></div>
+        <div class="paso"><p>Si B fuese el más apto, el hijo heredaría el 8 (la 1→5 de B) y no el 6, que solo tiene A, el menos apto. Si los dos fuesen igual de aptos y se tomaran al azar los disjuntos y los de exceso, el hijo podría heredar los dos: dos genes que unen 1 con 5.</p></div>
+        <div class="paso"><p>No es un error: es el precio de no analizar la forma de la red. El artículo lo reduce repitiendo números dentro de una generación, pero no lo elimina entre generaciones distintas. <span class="resultado">se tratan como genes distintos</span></p></div>
+        <div class="paso"><p><strong>Comentario.</strong> Nuestro <code>cruzar</code> no comprueba duplicados; una versión más cuidadosa debería descartar un segundo gen con la misma pareja de nodos. Lo verás tratado en la biblioteca de <a href="4-2-3.html">ia-4.2.3</a>, que identifica cada conexión por la pareja de nodos.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="etapa" id="errores" data-corto="Errores"><h2>Errores frecuentes y cómo depurarlos</h2>
+    <div class="bloque-py" data-bloque="10" data-titulo="Un error típico: una conexión que forma un ciclo">
+      <p>Añadimos a mano, sin pasar por <code>mutar_conexion</code>, una conexión de la salida al nodo oculto. Como ya existía la 5→4, el nodo 4 espera al 5 y el 5 espera al 4. El bloque falla a propósito.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>con_ciclo = copy.deepcopy(hijo2)
+con_ciclo.conexiones.append(GenConexion(4, 5, 0.3, True, 99))   # salida -&gt; oculta: ciclo
+evaluar(con_ciclo, 1, 0)</code></pre>
+<pre class="salida error">Traceback (most recent call last):
+  File "4-2-2.py", line 270, in &lt;module&gt;
+    evaluar(con_ciclo, 1, 0)
+    ~~~~~~~^^^^^^^^^^^^^^^^^
+  File "4-2-2.py", line 46, in evaluar
+    raise ValueError('la red tiene un ciclo: no se puede calcular hacia delante')
+ValueError: la red tiene un ciclo: no se puede calcular hacia delante</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> es el aviso que programamos en <code>evaluar</code>: ningún nodo pendiente tiene listas todas sus entradas. Sin él, el bucle <code>while</code> no terminaría nunca.</p>
+    </div>
+    <div class="tabla-scroll"><table class="tabla-datos tabla-errores"><thead><tr><th>Síntoma</th><th>Causa probable</th><th>Cómo comprobarlo</th><th>Arreglo</th></tr></thead><tbody>
+      <tr><td><code>ValueError: la red tiene un ciclo</code> o un bucle que no termina</td><td>Una conexión que vuelve hacia atrás</td><td><code>llega(genoma, b, a)</code> antes de añadir <code>a → b</code></td><td>Descartar esas conexiones al mutar</td></tr>
+      <tr><td>Al mutar al hijo cambia también el padre</td><td>Copia superficial: comparten los mismos genes</td><td><code>hijo.conexiones[0] is padre.conexiones[0]</code></td><td><code>copy.deepcopy(padre)</code></td></tr>
+      <tr><td>La misma mutación tiene números distintos en dos genomas de la misma generación</td><td>No se guarda la lista de innovaciones de la generación</td><td>Imprimir el diccionario del historial</td><td>Un registro por generación, como <code>Historial</code></td></tr>
+      <tr><td><code>KeyError</code> con un número de nodo al evaluar</td><td>Se añadió la conexión pero no el gen del nodo nuevo</td><td><code>print(genoma.nodos)</code></td><td>Crear el nodo en la misma función que sus conexiones</td></tr>
+      <tr><td>El hijo tiene menos genes de lo esperado</td><td>Se tomaron los disjuntos del padre menos apto, o se confundió cuál es el más apto</td><td>Imprimir <code>alinear(a, b)</code> y las aptitudes</td><td>Pasar siempre el más apto como primer argumento</td></tr>
+    </tbody></table></div>
+  </section>
+
+  <section class="etapa" id="ejercicios" data-corto="Ejercicios"><h2>Ejercicios</h2>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 1</span><span class="nivel nivel-1">básico</span></div>
+      <p>Un genoma tiene 7 genes de conexión. Sufre una mutación de añadir nodo. ¿Cuántos genes de conexión tiene después, contando los desactivados?</p>
+      <details class="pista"><summary>Pista</summary><div><p>La conexión vieja no se borra.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="9" data-tol="0.001" data-etiqueta="genes $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$7 + 2 = 9$, uno de ellos desactivado.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 2</span><span class="nivel nivel-1">básico</span></div>
+      <p>Se parte una conexión de peso 1.8. ¿Qué peso tiene la conexión que sale del nodo nuevo?</p>
+      <details class="pista"><summary>Pista</summary><div><p>La que entra recibe 1.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="1.8" data-tol="0.001" data-etiqueta="peso $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>La que sale hereda el peso viejo: 1.8.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 3</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Padre A: innovaciones $\{1, 2, 3, 4, 7\}$. Padre B: $\{1, 2, 5, 6\}$. ¿Cuántos genes de exceso hay?</p>
+      <details class="pista"><summary>Pista</summary><div><p>El último de B es 6.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="1" data-tol="0.001" data-etiqueta="exceso $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>Solo el 7 pasa del último de B. Disjuntos: 3, 4 (de A) y 5, 6 (de B), que caen antes del 7.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 4</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Con el <code>Historial</code> del bloque 3 recién creado (<code>Historial(4, 5)</code>), se ejecuta <code>hist.nodo(2)</code> y después <code>hist.conexion(1, 5)</code>. Predice lo que devuelve la segunda llamada.</p>
+      <details class="pista"><summary>Pista</summary><div><p>Añadir un nodo gasta dos números.</p></div></details>
+      <div class="comprobar" data-tipo="texto" data-respuesta="6" data-aceptar="6" data-etiqueta="salida:"></div>
+      <details class="solucion"><summary>Solución</summary><div><p><code>hist.nodo(2)</code> devuelve <code>(5, 4, 5)</code> y deja el contador en 6; la conexión recibe el 6.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 5</span><span class="nivel nivel-3">avanzado</span></div>
+      <p>Un genoma tiene 2 entradas, 1 sesgo, 1 salida y 2 nodos ocultos, 5 y 6, con las conexiones 1→5, 5→6 y 6→4. ¿Cuántas conexiones nuevas puede añadir <code>mutar_conexion</code>? (El destino no puede ser una entrada ni el sesgo, no puede repetir conexiones, no puede unir un nodo consigo mismo y no puede crear ciclos.)</p>
+      <details class="pista"><summary>Pista</summary><div><p>Destinos posibles: 4, 5 y 6. Para cada uno, cuenta los orígenes que no crean ciclo.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="9" data-tol="0.001" data-etiqueta="conexiones $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>Hacia 4: desde 1, 2, 3 y 5 (la 6→4 ya existe): 4. Hacia 5: desde 2 y 3 (1→5 existe; desde 6 o 4 habría ciclo): 2. Hacia 6: desde 1, 2 y 3 (5→6 existe; 4→6 haría ciclo): 3. Total: 9.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 6</span><span class="nivel nivel-3">abierto</span></div>
+      <p>Modifica <code>cruzar</code> para que, si los dos padres tienen la misma aptitud, los genes disjuntos y de exceso se tomen al azar de cualquiera de los dos, como indica el artículo. Necesitarás pasar las aptitudes a la función.</p>
+      <details class="pista"><summary>Pista</summary><div><p>Recorre la unión de los números de innovación de los dos padres, no solo los de A.</p></div></details>
+      <details class="solucion"><summary>Una respuesta posible</summary><div><p>Recorre <code>sorted(set(a) | set(b))</code>; si el número está en los dos, elige al azar; si está en uno solo, inclúyelo con probabilidad 0.5 cuando las aptitudes sean iguales y siempre si es del más apto. Recuerda añadir al hijo los genes de nodo que usen esas conexiones y comprobar que no aparece un ciclo.</p></div></details>
+    </div>
+  </section>
+
+  <section class="etapa" id="evaluacion" data-corto="Cuestionario"><h2>Cuestionario</h2>
+    <p>Con un 70 % la clase queda aprobada.</p>
+    <div class="quiz" data-quiz="ia-4.2.2"></div>
+  </section>
+
+  <section id="resumen"><h2>Resumen y siguiente paso</h2>
+    <ul>
+      <li>NEAT evoluciona a la vez la forma de la red y sus pesos, empezando por redes sin neuronas ocultas.</li>
+      <li>El genoma tiene genes de nodo y genes de conexión (entrada, salida, peso, activa, innovación).</li>
+      <li>Dos mutaciones estructurales: añadir conexión y añadir nodo (la vieja se desactiva; entra con 1, sale con el peso viejo).</li>
+      <li>Los números de innovación son marcas históricas; dentro de una generación, la misma mutación recibe el mismo número.</li>
+      <li>Al cruzar se alinean por número: coincidentes al azar; disjuntos y de exceso, del más apto.</li>
+    </ul>
+    <div class="caja definicion"><div class="caja-titulo">Chuleta</div>
+      <p>$a \xrightarrow{w} b \Rightarrow a \xrightarrow{1} n \xrightarrow{w} b$ · coincidente: en los dos · disjunto: en uno, dentro del rango del otro · de exceso: en uno, más allá del último del otro · 75 % de quedar desactivado si lo está en algún padre</p>
+      <p><code>GenConexion(a, b, peso, True, hist.conexion(a, b))</code> · <code>vieja.activa = False</code> · <code>copy.deepcopy(genoma)</code></p></div>
+    <p><strong>Volvemos al problema inicial:</strong> ya tenemos las piezas para que la evolución añada la neurona oculta que el XOR necesita: la mutación de añadir nodo la crea sin estropear la red, y los números de innovación permiten cruzar redes que han crecido de forma distinta. Falta lo más delicado: proteger esas redes nuevas, que al principio suelen rendir peor, para que no desaparezcan antes de mejorar.</p>
+    <p><strong>Lo que viene:</strong> en <a href="4-2-3.html">ia-4.2.3</a> añadimos la pieza que falta, las especies, y usamos <code>neat-python</code> para ver a NEAT descubrir la solución del XOR y equilibrar el carrito.</p>
+  </section>
+
+  <section id="fuentes"><h2>Fuentes</h2>
+    <ul class="referencias">
+      <li><a href="https://nn.cs.utexas.edu/downloads/papers/stanley.ec02.pdf" target="_blank" rel="noopener">K. O. Stanley y R. Miikkulainen (2002), «Evolving Neural Networks through Augmenting Topologies», <em>Evolutionary Computation</em> 10(2)</a>: genes de nodo y de conexión (entrada, salida, peso, bit de activación, innovación); las dos mutaciones estructurales (peso 1 hacia el nodo nuevo, peso viejo hacia fuera, conexión vieja desactivada, para minimizar el efecto); números de innovación globales que nunca cambian y lista de innovaciones de la generación; genes coincidentes, disjuntos y de exceso; cruce (disjuntos y de exceso del más apto, al azar si la aptitud es igual); 75 % de quedar desactivado; probabilidades 0.03 (nodo), 0.05 (conexión), 80 %/90 %/10 % para los pesos; sigmoide $1/(1+e^{-4.9x})$; población inicial sin ocultas; sesgo como entrada que vale 1; la elección del número de ocultas es prueba y error.</li>
+      <li><a href="https://en.wikipedia.org/wiki/Neuroevolution_of_augmenting_topologies" target="_blank" rel="noopener">Wikipedia (en inglés): Neuroevolution of augmenting topologies</a>: autores, año y universidad; las tres ideas de NEAT (marcas históricas, especies, crecimiento desde estructuras mínimas).</li>
+      <li><a href="https://docs.python.org/es/3/library/dataclasses.html" target="_blank" rel="noopener">Documentación de Python: dataclasses</a>: qué genera <code>@dataclass</code>.</li>
+      <li><a href="https://docs.python.org/es/3/library/copy.html" target="_blank" rel="noopener">Documentación de Python: copy</a>: diferencia entre copia superficial y <code>deepcopy</code>.</li>
+    </ul>
+  </section>
+</article>
+</main>
+<script>
+Curso.alCargar(function () {
+  'use strict';
+
+  // Utilidades compartidas: genomas en JavaScript y su dibujo
+  function copiar(g) { return { nodos: Object.assign({}, g.nodos), con: g.con.map(function (c) { return Object.assign({}, c); }) }; }
+  function base() { return { nodos: { 1: 'entrada', 2: 'entrada', 3: 'sesgo', 4: 'salida' }, con: [{ e: 1, s: 4, w: 0.7, act: true, inn: 1 }, { e: 2, s: 4, w: -0.5, act: true, inn: 2 }, { e: 3, s: 4, w: 0.5, act: true, inn: 3 }] }; }
+  function posiciones(g, x0, ancho) {
+    const capa = {};
+    Object.keys(g.nodos).forEach(function (n) { if (g.nodos[n] === 'entrada' || g.nodos[n] === 'sesgo') capa[n] = 0; });
+    for (let r = 0; r < 12; r++) g.con.forEach(function (c) { if (c.act && capa[c.e] !== undefined) capa[c.s] = Math.max(capa[c.s] || 0, capa[c.e] + 1); });
+    let smax = 1; Object.keys(g.nodos).forEach(function (n) { if (g.nodos[n] === 'salida') smax = Math.max(smax, capa[n] || 1); });
+    Object.keys(g.nodos).forEach(function (n) { if (g.nodos[n] === 'salida') capa[n] = smax; if (capa[n] === undefined) capa[n] = 1; });
+    const pos = {}, filas = {};
+    Object.keys(capa).forEach(function (n) { (filas[capa[n]] = filas[capa[n]] || []).push(+n); });
+    Object.keys(filas).forEach(function (k) { const f = filas[k].sort(function (a, b) { return a - b; }); f.forEach(function (n, i) { pos[n] = [x0 + ancho / 2 + (i - (f.length - 1) / 2) * ancho / 3.5, 0.5 + 3 * k / smax]; }); });
+    return pos;
+  }
+  function dibujarGenoma(q, g, x0, ancho, titulo) {
+    const pos = posiciones(g, x0, ancho);
+    g.con.forEach(function (c) {
+      const a = pos[c.e], b = pos[c.s]; const pts = [];
+      for (let k = 0; k <= 20; k++) { const t = k / 20; pts.push([a[0] + (b[0] - a[0]) * t + (c.act ? 0 : 0.35 * Math.sin(Math.PI * t)), a[1] + (b[1] - a[1]) * t]); }
+      q.path(pts, c.act ? { color: c.w > 0 ? 'rojo' : 'azul', width: 1 + 1.5 * Math.min(Math.abs(c.w), 2) } : { color: 'gris', width: 1, dash: [4, 3] });
+      q.text(String(c.inn), pts[10][0], pts[10][1], { size: 11, bold: true });
+    });
+    const col = { entrada: 'verde', sesgo: 'naranja', oculta: 'gris', salida: 'azul' };
+    Object.keys(pos).forEach(function (n) { q.circle(pos[n][0], pos[n][1], 0.2, { color: col[g.nodos[n]], fill: col[g.nodos[n]], fillAlpha: 0.35 }); q.text(String(n), pos[n][0], pos[n][1], { size: 12, bold: true }); });
+    if (titulo) q.text(titulo, x0 + ancho / 2, 4.1, { size: 12 });
+  }
+  function tabla(g) {
+    return '<table class="tabla-datos"><tr><th>innov</th><th>conexión</th><th>peso</th><th></th></tr>' + g.con.slice().sort(function (a, b) { return a.inn - b.inn; }).map(function (c) {
+      return '<tr><td>' + c.inn + '</td><td>' + c.e + '→' + c.s + '</td><td>' + c.w.toFixed(2) + '</td><td>' + (c.act ? '' : 'DES') + '</td></tr>';
+    }).join('') + '</table>';
+  }
+
+  (function () { // figura de la sección 2
+    const g0 = base(), g1 = copiar(g0), g2 = copiar(g0);
+    g1.nodos[5] = 'oculta'; g1.con.push({ e: 1, s: 5, w: 0.8, act: true, inn: 4 }); g1.con.push({ e: 5, s: 4, w: 0.6, act: true, inn: 5 });
+    g2.nodos[5] = 'oculta'; g2.con.push({ e: 1, s: 5, w: 0.8, act: true, inn: 4 }); g2.con.push({ e: 5, s: 4, w: 0.6, act: true, inn: 5 });
+    g1.con.push({ e: 2, s: 5, w: -0.9, act: true, inn: 6 });
+    const g3 = copiar(g2); g3.con[2].act = false; g3.nodos[6] = 'oculta'; g3.con.push({ e: 3, s: 6, w: 1, act: true, inn: 7 }); g3.con.push({ e: 6, s: 4, w: 0.5, act: true, inn: 8 });
+    const p = new Viz.Plot2D('#fig-mutaciones', { xmin: 0, xmax: 12, ymin: 0, ymax: 4.4, height: 230, axes: false, grid: false });
+    p.draw = function (q) {
+      dibujarGenoma(q, g2, 0, 3.6, 'antes');
+      dibujarGenoma(q, g1, 4.2, 3.6, 'añadir conexión 2→5 (6)');
+      dibujarGenoma(q, g3, 8.4, 3.6, 'añadir nodo en 3→4 (7, 8)');
+    };
+  })();
+
+  (function () { // Lab 1: haz crecer un genoma
+    let rng, g, otro, hist, sigInn, sigNodo, ultimo = '';
+    function reiniciar() { rng = Num.rng(11); g = base(); otro = null; hist = {}; sigInn = 4; sigNodo = 5; ultimo = '—'; pintar(); }
+    function llega(gen, desde, hasta) { const vistos = {}, pila = [desde]; while (pila.length) { const n = pila.pop(); if (n === hasta) return true; if (!vistos[n]) { vistos[n] = true; gen.con.forEach(function (c) { if (c.e === n) pila.push(c.s); }); } } return false; }
+    function numConexion(a, b) { const k = 'c' + a + '-' + b; if (hist[k] === undefined) { hist[k] = sigInn++; } return hist[k]; }
+    function addCon(gen, a, b) { gen.con.push({ e: a, s: b, w: rng.gauss(), act: true, inn: numConexion(a, b) }); ultimo = 'conexión ' + a + '→' + b + ' (innovación ' + gen.con[gen.con.length - 1].inn + ')'; }
+    function candidatas(gen) {
+      const ex = {}; gen.con.forEach(function (c) { ex[c.e + '-' + c.s] = true; });
+      const out = [], ns = Object.keys(gen.nodos).map(Number);
+      ns.forEach(function (a) { ns.forEach(function (b) { const t = gen.nodos[b]; if ((t === 'oculta' || t === 'salida') && a !== b && !ex[a + '-' + b] && !llega(gen, b, a)) out.push([a, b]); }); });
+      return out;
+    }
+    function mutCon(gen) { const c = candidatas(gen); if (!c.length) { ultimo = 'no queda ninguna conexión posible sin ciclos'; return; } const e = c[Math.floor(rng() * c.length)]; addCon(gen, e[0], e[1]); }
+    function mutNodo(gen) {
+      const act = gen.con.filter(function (c) { return c.act; }); const v = act[Math.floor(rng() * act.length)];
+      v.act = false; const k = 'n' + v.inn;
+      if (hist[k] === undefined) { hist[k] = [sigNodo++, sigInn, sigInn + 1]; sigInn += 2; }
+      const t = hist[k]; gen.nodos[t[0]] = 'oculta';
+      gen.con.push({ e: v.e, s: t[0], w: 1, act: true, inn: t[1] }); gen.con.push({ e: t[0], s: v.s, w: v.w, act: true, inn: t[2] });
+      ultimo = 'nodo ' + t[0] + ' en ' + v.e + '→' + v.s + ' (innovaciones ' + t[1] + ' y ' + t[2] + ')';
+    }
+    const p = new Viz.Plot2D('#lab-crece-lienzo', { xmin: 0, xmax: 10, ymin: 0, ymax: 4.4, height: 300, axes: false, grid: false });
+    const panel = Viz.panel('#lab-crece-panel');
+    panel.buttons([{ label: 'Añadir conexión', primary: true, onClick: function () { mutCon(g); pintar(); } }, { label: 'Añadir nodo', primary: true, onClick: function () { mutNodo(g); pintar(); } },
+      { label: 'Nueva generación', onClick: function () { hist = {}; ultimo = 'registro de la generación vaciado'; pintar(); } },
+      { label: 'Otro genoma (misma generación)', onClick: function () { otro = g; g = base(); ultimo = 'genoma nuevo; el anterior se ve a la derecha'; pintar(); } },
+      { label: 'Reiniciar', onClick: reiniciar }]);
+    const lec = panel.readouts([['u', 'Última mutación'], ['c', 'Siguiente innovación libre'], ['t', 'Genes de conexión']]);
+    function pintar() { lec.set('u', ultimo); lec.set('c', String(sigInn)); lec.set('t', tabla(g)); p.redraw(); }
+    p.draw = function (q) { dibujarGenoma(q, g, 0, otro ? 5 : 10, 'genoma actual'); if (otro) dibujarGenoma(q, otro, 5, 5, 'genoma anterior'); };
+    reiniciar();
+  })();
+
+  (function () { // Lab 2: alinea y cruza (padres del bloque 7)
+    const A = base(), B = base();
+    [A, B].forEach(function (g) { g.con[1].act = false; g.nodos[5] = 'oculta'; g.con.push({ e: 2, s: 5, w: 1, act: true, inn: 4 }); g.con.push({ e: 5, s: 4, w: -0.5, act: true, inn: 5 }); });
+    A.con.push({ e: 1, s: 5, w: 0.9, act: true, inn: 6 });
+    B.con.push({ e: 3, s: 5, w: -1.1, act: true, inn: 7 }); B.con.push({ e: 1, s: 5, w: -0.3, act: true, inn: 8 });
+    let rng = Num.rng(5), modo = 'A', hijo = null;
+    function cruzar() {
+      const a = {}, b = {}; A.con.forEach(function (c) { a[c.inn] = c; }); B.con.forEach(function (c) { b[c.inn] = c; });
+      const h = { nodos: Object.assign({}, A.nodos), con: [] };
+      const todos = Object.keys(Object.assign({}, a, b)).map(Number).sort(function (x, y) { return x - y; });
+      todos.forEach(function (i) {
+        let gen = null;
+        if (a[i] && b[i]) { gen = Object.assign({}, rng() < 0.5 ? a[i] : b[i]); if (!a[i].act || !b[i].act) gen.act = rng() >= 0.75; }
+        else if (a[i] && (modo === 'A' || (modo === '=' && rng() < 0.5))) gen = Object.assign({}, a[i]);
+        else if (b[i] && (modo === 'B' || (modo === '=' && rng() < 0.5))) gen = Object.assign({}, b[i]);
+        if (gen) h.con.push(gen);
+      });
+      hijo = h; pintar();
+    }
+    function alineacion() {
+      const a = {}, b = {}; A.con.forEach(function (c) { a[c.inn] = c; }); B.con.forEach(function (c) { b[c.inn] = c; });
+      let s = '<table class="tabla-datos"><tr><th>innov</th><th>A</th><th>B</th><th>tipo</th><th>hijo</th></tr>';
+      for (let i = 1; i <= 8; i++) {
+        const tipo = a[i] && b[i] ? 'coincide' : (i > 6 || i > 8 ? 'exceso' : 'disjunto');
+        const enH = hijo && hijo.con.filter(function (c) { return c.inn === i; })[0];
+        const f = function (c) { return c ? c.e + '→' + c.s + (c.act ? '' : ' DES') : '—'; };
+        s += '<tr><td>' + i + '</td><td>' + f(a[i]) + '</td><td>' + f(b[i]) + '</td><td>' + tipo + '</td><td>' + (hijo ? f(enH) : '') + '</td></tr>';
+      }
+      return s + '</table>';
+    }
+    const p = new Viz.Plot2D('#lab-cruce-lienzo', { xmin: 0, xmax: 12, ymin: 0, ymax: 4.4, height: 260, axes: false, grid: false });
+    const panel = Viz.panel('#lab-cruce-panel');
+    panel.radio({ label: 'Más apto', options: [['A', 'A'], ['B', 'B'], ['=', 'igual de aptos']], value: 'A', onChange: function (v) { modo = v; } });
+    panel.buttons([{ label: 'Cruzar', primary: true, onClick: cruzar }]);
+    const lec = panel.readouts([['t', 'Alineación']]);
+    function pintar() { lec.set('t', alineacion()); p.redraw(); }
+    p.draw = function (q) {
+      dibujarGenoma(q, A, 0, 4, 'padre A'); dibujarGenoma(q, B, 4, 4, 'padre B');
+      if (hijo) {
+        Object.keys(B.nodos).forEach(function (n) { hijo.nodos[n] = B.nodos[n]; });
+        dibujarGenoma(q, hijo, 8, 4, 'hijo');
+      }
+    };
+    pintar();
+  })();
+});
+</script>
+</body>
+</html>

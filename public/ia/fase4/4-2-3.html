@@ -1,0 +1,754 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ia-4.2.3 NEAT (II): especies y práctica con neat-python · Redes neuronales e IA</title>
+<link rel="stylesheet" href="../../assets/css/curso.css">
+<script src="../../assets/js/cursos/ia-data.js"></script>
+<script src="../../assets/js/core.js"></script>
+<script src="../../assets/js/num.js"></script>
+<script src="../../assets/js/viz.js"></script>
+<script src="../../assets/js/quiz.js"></script>
+<script src="../../assets/quiz/ia/4-2-3.js"></script>
+</head>
+<body data-id="ia-4.2.3" data-root="../..">
+<main class="contenido">
+<article class="ancho leccion">
+  <header class="leccion-cabecera">
+    <h1>NEAT (II): especies y práctica con neat-python</h1>
+    <p class="subtitulo">En una frase: agrupar las redes en especies según lo parecidas que son, para que una idea nueva compita solo con sus parientes mientras madura, y usarlo todo con la biblioteca <code>neat-python</code>.</p>
+    <div class="chips"><span class="chip">⏱ 2–3 h</span><span class="chip">Nivel: intermedio</span><span class="chip">Necesitas: <a href="4-2-2.html">ia-4.2.2</a> (genoma de NEAT), <a href="4-2-1.html">ia-4.2.1</a> (CartPole)</span></div>
+  </header>
+  <section class="objetivos"><h2>Al terminar sabrás</h2><ul>
+    <li>Explicar por qué una estructura nueva suele rendir peor al principio y cómo las especies la protegen.</li>
+    <li>Calcular a mano la distancia de compatibilidad del artículo de NEAT y la aptitud compartida.</li>
+    <li>Escribir y leer un archivo de configuración de <code>neat-python</code> 2.0, parámetro a parámetro.</li>
+    <li>Ejecutar NEAT en el XOR y en el CartPole, y dibujar sus curvas de aptitud, sus especies y la red ganadora.</li>
+    <li>Distinguir lo que dice el artículo, lo que dice la documentación y lo que hace el código instalado.</li>
+  </ul></section>
+
+  <section class="etapa" id="para-que" data-corto="¿Para qué?"><h2>¿Para qué sirve?</h2>
+    <p>En <a href="4-2-2.html">ia-4.2.2</a> construimos las piezas de NEAT: redes que empiezan sin neuronas ocultas y mutaciones que las hacen crecer. Pero hay un problema. Cuando una red recibe una neurona nueva, sus pesos todavía no están ajustados para aprovecharla, y casi siempre puntúa un poco peor que sus primas sin neurona. En una población donde solo se reproducen los mejores, esa red desaparece en la generación siguiente, aunque con unos ajustes hubiera sido la única capaz de resolver el problema.</p>
+    <p>El artículo de NEAT lo dice así: añadir nodos y conexiones suele bajar al principio la aptitud, y las estructuras recién ampliadas tienen pocas esperanzas de sobrevivir más de una generación. <strong>¿Cómo damos tiempo a las ideas nuevas?</strong> Y con eso resuelto: ¿descubre NEAT por sí solo la neurona oculta que necesita el XOR? ¿Y es capaz de equilibrar el carrito de <a href="4-2-1.html">ia-4.2.1</a> sin que le digamos qué forma debe tener la red?</p>
+  </section>
+
+  <section class="etapa" id="idea" data-corto="La idea"><h2>La idea, sin fórmulas</h2>
+    <p>Piensa en una liga de fútbol con equipos de todas las categorías. Si un equipo de chavales de 12 años tuviera que jugar contra profesionales, perdería siempre y nunca llegaría a mejorar. Por eso hay categorías: cada equipo compite con los de su edad. Además, cada club tiene un número limitado de fichas, así que ningún club puede quedarse con todos los jugadores aunque gane mucho.</p>
+    <p>NEAT hace lo mismo con las redes. Las agrupa en <strong>especies</strong> según su parecido: dos redes con la misma historia de mutaciones y pesos parecidos van a la misma especie. Dentro de cada especie compiten entre ellas, y cada especie recibe un número de hijos según lo bien que lo hacen sus miembros <em>de media</em>. Una especie nueva, con una neurona recién añadida, compite al principio solo con sus parientes y tiene unas cuantas generaciones para ajustar sus pesos.</p>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Especie</span></div>
+      <p><strong>Qué es:</strong> un grupo de genomas de la población que se parecen lo bastante entre sí. <strong>Ejemplo:</strong> todas las redes que tienen una neurona oculta en la misma conexión y pesos parecidos. <strong>Por qué importa aquí:</strong> las redes compiten sobre todo dentro de su especie, así que una novedad no compite de entrada con las redes ya pulidas.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Distancia de compatibilidad</span></div>
+      <p><strong>Qué es:</strong> un número que dice lo distintos que son dos genomas: cuántos genes tiene uno que no tiene el otro y cuánto difieren los pesos de los que comparten. <strong>Ejemplo:</strong> dos copias idénticas están a distancia 0. <strong>Por qué importa aquí:</strong> si la distancia es menor que un umbral, los dos genomas van a la misma especie.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Estancamiento</span></div>
+      <p><strong>Qué es:</strong> una especie está estancada cuando lleva muchas generaciones sin mejorar su mejor aptitud. <strong>Ejemplo:</strong> en el artículo, 15 generaciones sin mejora bastaban para que la especie dejara de reproducirse. <strong>Por qué importa aquí:</strong> así las especies sin futuro dejan sitio a otras.</p></div>
+    <figure class="figura"><div id="fig-especies"></div><figcaption>Una población de genomas inventados, dibujados según su parecido. Los colores son las especies: cada genoma va a la primera especie cuyo representante (punto grande) está a menos del umbral (círculo). Un genoma lejos de todos funda una especie nueva.</figcaption></figure>
+    <h3>Un ejemplo diminuto, a mano</h3>
+    <p>Una población inventada de 6 redes: 5 sin neurona oculta con aptitud 3.0 y 1 recién mutada, con neurona oculta, con aptitud 2.8. Sin especies, si solo se reproducen las 3 mejores, la red mutada desaparece. Con especies, las 5 primeras forman una especie y la mutada otra. Si los hijos se reparten según la aptitud media, cada especie recibe la mitad (3.0 frente a 2.8, casi lo mismo): la especie nueva tiene 3 hijos en la generación siguiente para seguir intentándolo.</p>
+  </section>
+
+  <section class="etapa" id="paso-a-paso" data-corto="Paso a paso"><h2>Paso a paso</h2>
+    <h3 id="s31">3.1 Medir lo distintos que son dos genomas</h3>
+    <p><strong>La pregunta:</strong> ¿cómo decidimos si dos redes son de la misma especie? Con los números de innovación de <a href="4-2-2.html">ia-4.2.2</a> es fácil: cuantos más genes disjuntos y de exceso haya entre dos genomas, menos historia comparten. El artículo propone una combinación de tres cosas: los genes de exceso, los disjuntos y la diferencia media de los pesos de los genes coincidentes.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Distancia de compatibilidad de NEAT</span></div>
+      <div class="ff-formula">$$\delta = \frac{c_1 E}{N} + \frac{c_2 D}{N} + c_3 \, \overline{W}$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>La medida de parecido entre dos genomas que usa NEAT para agruparlos en especies.</dd>
+        <dt>Cada símbolo</dt><dd>$\delta$ («delta») es la distancia. $E$ es el número de genes de exceso y $D$ el de disjuntos. $\overline{W}$ es la media de la diferencia de peso (en valor absoluto) de los genes coincidentes, incluidos los desactivados. $N$ es el número de genes del genoma más grande; según el artículo, puede tomarse $N = 1$ si los dos tienen menos de 20 genes. $c_1$, $c_2$ y $c_3$ son coeficientes que dan importancia a cada parte; en los experimentos del artículo, $c_1 = c_2 = 1$ y $c_3 = 0.4$.</dd>
+        <dt>Cómo trabaja</dt><dd>Dos genomas pequeños con $E = 2$, $D = 1$ y pesos coincidentes que difieren de media $0.5$: $\delta = 2 + 1 + 0.4 \cdot 0.5 = 3.2$. Con el umbral del artículo, $\delta_t = 3$, estarían en especies distintas. Dos genomas con los mismos genes y pesos que difieren de media 2.5: $\delta = 0.4 \cdot 2.5 = 1$, misma especie. El artículo comenta que una diferencia media de peso de 3.0 pesa más o menos como un gen disjunto o de exceso.</dd>
+        <dt>En Python</dt><dd><code>c1 * E / N + c2 * D / N + c3 * W</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para entender cómo se forman las especies y comparar con lo que calcula <code>neat-python</code> (bloque 7).</dd>
+        <dt>Saber más</dt><dd><a href="https://en.wikipedia.org/wiki/Speciation_(genetic_algorithm)" target="_blank" rel="noopener">Speciation (genetic algorithm) en Wikipedia (en inglés; redirige al artículo «Genetic algorithm», que trata la especiación como una heurística para mantener la diversidad)</a></dd>
+      </dl>
+    </div>
+    <p>Con la distancia, el artículo forma las especies así: cada especie existente tiene un representante, un genoma de la generación anterior elegido al azar; cada genoma nuevo se mete en la <em>primera</em> especie con cuyo representante es compatible ($\delta \lt \delta_t$), y si no encaja en ninguna, funda una especie nueva.</p>
+    <p><strong>Cálculo a mano.</strong> Genoma A con innovaciones $\{1, 2, 3, 5\}$ y pesos $(0.5, 1.0, -0.5, 2.0)$; genoma B con $\{1, 2, 4\}$ y pesos $(0.3, 1.4, 0.8)$. Coincidentes: 1 y 2, con diferencias $0.2$ y $0.4$, media $\overline{W} = 0.3$. El último de B es 4: el 5 de A es de exceso ($E = 1$); el 3 de A y el 4 de B son disjuntos ($D = 2$). Con $N = 1$: $\delta = 1 + 2 + 0.4 \cdot 0.3 = 3.12$.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿cuánto vale $\delta$ entre un genoma y una copia suya idéntica?</summary><div><p>0: no hay genes de exceso ni disjuntos, y los pesos coincidentes no difieren.</p></div></details>
+
+    <h3 id="s32">3.2 Compartir la aptitud</h3>
+    <p><strong>La pregunta:</strong> ¿cómo evitamos que una especie buena se quede con toda la población? El artículo usa la <strong>aptitud compartida explícita</strong>: cada genoma divide su aptitud entre el número de genomas de su especie. Una especie muy grande no gana por tener muchos miembros; cuenta lo bien que lo hacen, de media.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Aptitud compartida (explícita)</span></div>
+      <div class="ff-formula">$$f'_i = \frac{f_i}{\sum_{j=1}^{n} \operatorname{sh}\big(\delta(i, j)\big)}$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>La aptitud corregida de cada genoma: su aptitud repartida entre todos los de su especie.</dd>
+        <dt>Cada símbolo</dt><dd>$f_i$ es la aptitud del genoma $i$ y $f'_i$ la ajustada. $n$ es el tamaño de la población. $\operatorname{sh}$ es la función de compartir: vale 1 si $\delta(i, j) \lt \delta_t$ y 0 si no. Como las especies ya están formadas con ese mismo umbral, el artículo señala que la suma del denominador es simplemente el número de genomas de la especie de $i$.</dd>
+        <dt>Cómo trabaja</dt><dd>Especie A con 4 genomas de aptitud 3, especie B con 2 genomas de aptitud 3. Ajustadas: $3/4 = 0.75$ en A y $3/2 = 1.5$ en B. Sumas por especie: $4 \cdot 0.75 = 3$ y $2 \cdot 1.5 = 3$. Como cada especie recibe hijos en proporción a la suma de sus ajustadas, las dos reciben los mismos: la grande no se come a la pequeña.</dd>
+        <dt>En Python</dt><dd><code>f_ajustada = f / len(especie)</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para entender cómo reparte NEAT los hijos entre especies y por qué sobreviven las especies pequeñas.</dd>
+        <dt>Saber más</dt><dd><a href="https://en.wikipedia.org/wiki/Neuroevolution_of_augmenting_topologies" target="_blank" rel="noopener">Neuroevolution of augmenting topologies en Wikipedia (en inglés)</a></dd>
+      </dl>
+    </div>
+    <p>Después, según el artículo, cada especie elimina a sus peores miembros y la población entera se sustituye por los hijos de los que quedan. El campeón de cada especie con más de cinco redes pasa intacto a la generación siguiente, y una especie que no mejora su mejor aptitud en 15 generaciones deja de reproducirse.</p>
+    <p><strong>Cálculo a mano.</strong> Población de 10. Especie A: 6 genomas de aptitud media 2. Especie B: 4 genomas de aptitud media 3. Sumas de ajustadas: A, $6 \cdot 2/6 = 2$; B, $4 \cdot 3/4 = 3$. Hijos: A, $10 \cdot 2/5 = 4$; B, $10 \cdot 3/5 = 6$.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: sin compartir, repartiendo según la suma de aptitudes brutas, ¿cuántos hijos recibiría A?</summary><div><p>Suma de A: $6 \cdot 2 = 12$; de B: $4 \cdot 3 = 12$. A recibiría 5 de 10, aunque sus redes son peores: su ventaja sería solo ser más numerosa.</p></div></details>
+
+    <h3 id="s33">3.3 Lo que cambia en neat-python</h3>
+    <p><strong>La pregunta:</strong> ¿hace la biblioteca exactamente lo del artículo? No del todo, y conviene saberlo para leer sus informes. Mirando el código instalado (versión 2.0.0):</p>
+    <ul>
+      <li><strong>La distancia</strong> no distingue genes de exceso y disjuntos: los cuenta juntos con un solo coeficiente, <code>compatibility_disjoint_coefficient</code>. Suma las diferencias de peso de las conexiones homólogas (por <code>compatibility_weight_coefficient</code>), más 1 por cada diferencia de activación, y lo divide entre el número de conexiones del genoma más grande. Además añade una parte igual para los genes de nodo (diferencias de sesgo y de respuesta). Las conexiones homólogas se reconocen por la pareja de nodos que unen, igual que define el glosario de la documentación: «dos genes homólogos tienen la misma clave».</li>
+      <li><strong>Las especies:</strong> un genoma va a la especie de representante <em>más cercano</em> entre las compatibles, no a la primera.</li>
+      <li><strong>El reparto:</strong> la aptitud ajustada de una especie es su aptitud media reescalada entre la mínima y la máxima de la población, $(\bar f - f_{\min}) / \max(1, f_{\max} - f_{\min})$. Los hijos se reparten en proporción a ese número.</li>
+      <li><strong>El cruce</strong> sí alinea los genes por número de innovación, como el artículo (lo dice su propio código, citando la página 108).</li>
+      <li><strong>La activación</strong> <code>sigmoid</code> es $1/(1 + e^{-5z})$, según la documentación y el código; el artículo usaba 4.9.</li>
+    </ul>
+    <p><strong>Cálculo a mano.</strong> Población con aptitudes entre 1.8 y 3.9. Una especie con media 2.5: ajustada $(2.5 - 1.8)/\max(1, 2.1) = 0.7/2.1 \approx 0.333$.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: si todas las aptitudes de la población están entre 2.0 y 2.5, ¿entre qué número se divide?</summary><div><p>Entre $\max(1, 0.5) = 1$: el rango se toma como mínimo 1 para no dividir entre un número muy pequeño.</p></div></details>
+
+    <h3 id="s34">3.4 El archivo de configuración, línea a línea</h3>
+    <p><strong>La pregunta:</strong> ¿qué hay que decirle a <code>neat-python</code>? Todo va en un archivo de texto con cuatro secciones obligatorias (en la versión 2.0, el código exige que estén todos los parámetros, salvo unos pocos con valor por defecto). Usamos la configuración del ejemplo del XOR de la documentación. Lo escribimos dentro del <code>.py</code> como una cadena y lo guardamos en un archivo temporal, para que el código funcione solo. Lo que dice la documentación de cada parámetro:</p>
+    <div class="tabla-scroll"><table class="tabla-datos"><thead><tr><th>Parámetro</th><th>Valor</th><th>Qué hace (según la documentación)</th></tr></thead><tbody>
+      <tr><td colspan="3"><strong>[NEAT]</strong></td></tr>
+      <tr><td><code>fitness_criterion</code></td><td>max</td><td>Función que resume las aptitudes de la población para decidir si se para: aquí, la máxima.</td></tr>
+      <tr><td><code>fitness_threshold</code></td><td>3.9</td><td>Cuando ese resumen alcanza o supera este valor, la evolución termina.</td></tr>
+      <tr><td><code>pop_size</code></td><td>150</td><td>Individuos por generación (como en el artículo).</td></tr>
+      <tr><td><code>reset_on_extinction</code></td><td>False</td><td>Si todas las especies se extinguen por estancamiento: con True se crea una población nueva al azar; con False, se lanza una excepción.</td></tr>
+      <tr><td><code>no_fitness_termination</code></td><td>False</td><td>Con True se ignora el umbral y solo para el número máximo de generaciones.</td></tr>
+      <tr><td colspan="3"><strong>[DefaultGenome]</strong></td></tr>
+      <tr><td><code>num_inputs</code>, <code>num_outputs</code>, <code>num_hidden</code></td><td>2, 1, 0</td><td>Entradas, salidas y neuronas ocultas iniciales. Empezamos sin ocultas, como el artículo.</td></tr>
+      <tr><td><code>feed_forward</code></td><td>True</td><td>No se permiten conexiones recurrentes (ciclos).</td></tr>
+      <tr><td><code>initial_connection</code></td><td>full_direct</td><td>Cada entrada conectada a todas las salidas desde el principio.</td></tr>
+      <tr><td><code>activation_default</code>, <code>activation_options</code>, <code>activation_mutate_rate</code></td><td>sigmoid, sigmoid, 0.0</td><td>Activación de los nodos nuevos, lista de las permitidas y probabilidad de que una mutación la cambie.</td></tr>
+      <tr><td><code>aggregation_*</code></td><td>sum</td><td>Cómo se combinan las entradas de un nodo: sumándolas.</td></tr>
+      <tr><td><code>bias_init_mean</code>, <code>bias_init_stdev</code></td><td>0.0, 1.0</td><td>Media y desviación de la normal con la que se eligen los sesgos nuevos.</td></tr>
+      <tr><td><code>bias_max_value</code>, <code>bias_min_value</code></td><td>30, −30</td><td>Límites del sesgo.</td></tr>
+      <tr><td><code>bias_mutate_rate</code>, <code>bias_mutate_power</code>, <code>bias_replace_rate</code></td><td>0.7, 0.5, 0.1</td><td>Probabilidad de sumar al sesgo un valor normal de desviación <code>mutate_power</code>; probabilidad de cambiarlo por uno nuevo.</td></tr>
+      <tr><td><code>response_*</code></td><td>1.0 y ceros</td><td>Igual que el sesgo, para el multiplicador de la respuesta de cada nodo. Aquí está fijo en 1.</td></tr>
+      <tr><td><code>weight_*</code></td><td>0, 1, ±30, 0.8, 0.5, 0.1</td><td>Igual que el sesgo, para los pesos: 80 % de probabilidad de perturbar un peso y 10 % de cambiarlo por uno nuevo.</td></tr>
+      <tr><td><code>enabled_default</code>, <code>enabled_mutate_rate</code></td><td>True, 0.01</td><td>Las conexiones nuevas nacen activas; con probabilidad 0.01, una mutación sortea (50/50) si está activa.</td></tr>
+      <tr><td><code>conn_add_prob</code>, <code>conn_delete_prob</code></td><td>0.5, 0.5</td><td>Probabilidad de añadir o de borrar una conexión en cada mutación.</td></tr>
+      <tr><td><code>node_add_prob</code>, <code>node_delete_prob</code></td><td>0.2, 0.2</td><td>Probabilidad de añadir un nodo (partiendo una conexión) o de borrarlo.</td></tr>
+      <tr><td><code>compatibility_disjoint_coefficient</code></td><td>1.0</td><td>Peso de los genes disjuntos y de exceso en la distancia.</td></tr>
+      <tr><td><code>compatibility_weight_coefficient</code></td><td>0.5</td><td>Peso de las diferencias de peso, sesgo o respuesta en la distancia.</td></tr>
+      <tr><td colspan="3"><strong>[DefaultSpeciesSet]</strong></td></tr>
+      <tr><td><code>compatibility_threshold</code></td><td>3.0</td><td>Genomas a menos de esta distancia son de la misma especie.</td></tr>
+      <tr><td colspan="3"><strong>[DefaultStagnation]</strong></td></tr>
+      <tr><td><code>species_fitness_func</code></td><td>max</td><td>Cómo se resume la aptitud de una especie para decidir si está estancada.</td></tr>
+      <tr><td><code>max_stagnation</code></td><td>20</td><td>Generaciones sin mejorar tras las que una especie se considera estancada y se elimina.</td></tr>
+      <tr><td><code>species_elitism</code></td><td>2</td><td>Número de especies (las mejores) protegidas del estancamiento.</td></tr>
+      <tr><td colspan="3"><strong>[DefaultReproduction]</strong></td></tr>
+      <tr><td><code>elitism</code></td><td>2</td><td>Los mejores de cada especie que pasan sin cambios a la generación siguiente.</td></tr>
+      <tr><td><code>survival_threshold</code></td><td>0.2</td><td>Fracción de cada especie que puede tener hijos.</td></tr>
+      <tr><td><code>min_species_size</code></td><td>2</td><td>Mínimo de genomas por especie tras reproducirse.</td></tr>
+    </tbody></table></div>
+    <p><strong>Cálculo a mano.</strong> Una especie de 25 genomas con <code>survival_threshold = 0.2</code>: pueden ser padres los $\lceil 0.2 \cdot 25 \rceil = 5$ mejores (el código redondea hacia arriba y exige al menos 2).</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿qué parámetro cambiarías para que NEAT parase al llegar a 500 pasos en el CartPole?</summary><div><p><code>fitness_threshold = 500</code> (con <code>fitness_criterion = max</code>). Es lo que hace el bloque 9.</p></div></details>
+  </section>
+
+  <section class="etapa" id="python" data-corto="Python"><h2>Hazlo en Python</h2>
+    <p>El código completo de la clase está en <a href="../codigo/4-2-3.py" download>4-2-3.py</a>. Usamos <code>neat-python</code> 2.0 (<code>import neat</code>) y Gymnasium. La documentación instala la biblioteca con esta orden (no hace falta si ya la tienes):</p>
+    <pre class="codigo" data-lenguaje="texto"><code>pip install neat-python</code></pre>
+    <div class="bloque-py" data-bloque="1" data-titulo="El archivo de configuración">
+      <p><code>neat.Config</code> recibe las cuatro clases que hacen cada parte (genoma, reproducción, especies y estancamiento) y la ruta del archivo; las secciones del archivo llevan esos mismos nombres.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import os
+import tempfile
+import neat
+
+CONFIG_XOR = """
+[NEAT]
+fitness_criterion      = max
+fitness_threshold      = 3.9
+pop_size               = 150
+reset_on_extinction    = False
+no_fitness_termination = False
+
+[DefaultGenome]
+num_inputs              = 2
+num_outputs             = 1
+num_hidden              = 0
+feed_forward            = True
+initial_connection      = full_direct
+activation_default      = sigmoid
+activation_mutate_rate  = 0.0
+activation_options      = sigmoid
+aggregation_default     = sum
+aggregation_mutate_rate = 0.0
+aggregation_options     = sum
+bias_init_mean          = 0.0
+bias_init_stdev         = 1.0
+bias_max_value          = 30.0
+bias_min_value          = -30.0
+bias_mutate_power       = 0.5
+bias_mutate_rate        = 0.7
+bias_replace_rate       = 0.1
+response_init_mean      = 1.0
+response_init_stdev     = 0.0
+response_max_value      = 30.0
+response_min_value      = -30.0
+response_mutate_power   = 0.0
+response_mutate_rate    = 0.0
+response_replace_rate   = 0.0
+weight_init_mean        = 0.0
+weight_init_stdev       = 1.0
+weight_max_value        = 30
+weight_min_value        = -30
+weight_mutate_power     = 0.5
+weight_mutate_rate      = 0.8
+weight_replace_rate     = 0.1
+enabled_default         = True
+enabled_mutate_rate     = 0.01
+conn_add_prob           = 0.5
+conn_delete_prob        = 0.5
+node_add_prob           = 0.2
+node_delete_prob        = 0.2
+compatibility_disjoint_coefficient = 1.0
+compatibility_weight_coefficient   = 0.5
+
+[DefaultSpeciesSet]
+compatibility_threshold = 3.0
+
+[DefaultStagnation]
+species_fitness_func = max
+max_stagnation       = 20
+species_elitism      = 2
+
+[DefaultReproduction]
+elitism            = 2
+survival_threshold = 0.2
+min_species_size   = 2
+"""
+
+def cargar(texto, nombre):
+    """Escribe la configuración en un archivo temporal y la carga."""
+    ruta = os.path.join(tempfile.gettempdir(), nombre)
+    with open(ruta, 'w') as f:
+        f.write(texto)
+    return neat.Config(neat.DefaultGenome, neat.DefaultReproduction,
+                       neat.DefaultSpeciesSet, neat.DefaultStagnation, ruta)
+
+config = cargar(CONFIG_XOR, 'xor.cfg')
+print('neat-python', neat.__version__)
+print('población:', config.pop_size, ' umbral de aptitud:', config.fitness_threshold)
+print('entradas:', config.genome_config.input_keys, ' salidas:', config.genome_config.output_keys)
+print('umbral de compatibilidad:', config.species_set_config.compatibility_threshold)</code></pre>
+<pre class="salida">neat-python 2.0.0
+población: 150  umbral de aptitud: 3.9
+entradas: [-1, -2]  salidas: [0]
+umbral de compatibilidad: 3.0</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> versión 2.0.0. La biblioteca numera las entradas con números negativos (−1 y −2) y las salidas desde 0, una convención que su código explica en un comentario.</p>
+    </div>
+    <div class="bloque-py" data-bloque="2" data-titulo="NEAT resuelve el XOR">
+      <p>La función de aptitud recibe la lista de genomas y pone en cada uno su <code>fitness</code>, como en el ejemplo de la documentación: 4 menos la suma de errores al cuadrado. <code>Population(config, seed=0)</code> fija la semilla del módulo <code>random</code>, que es el que usa la biblioteca. <code>StatisticsReporter</code> es un «informador»: un objeto que la biblioteca avisa en cada generación y que guarda su historia.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>X = [(0.0, 0.0), (0.0, 1.0), (1.0, 0.0), (1.0, 1.0)]
+T = [0.0, 1.0, 1.0, 0.0]
+
+def evaluar_xor(genomas, config):
+    for gid, genoma in genomas:
+        red = neat.nn.FeedForwardNetwork.create(genoma, config)
+        genoma.fitness = 4.0 - sum((red.activate(x)[0] - t) ** 2 for x, t in zip(X, T))
+
+pob = neat.Population(config, seed=0)          # la semilla fija el módulo random
+stats = neat.StatisticsReporter()               # guarda la historia de cada generación
+pob.add_reporter(stats)
+ganador = pob.run(evaluar_xor, 300)             # como mucho 300 generaciones
+print('generaciones evaluadas:', len(stats.most_fit_genomes))
+print('aptitud del ganador:', round(ganador.fitness, 4))
+print('tamaño (nodos, conexiones activas):', ganador.size())
+red = neat.nn.FeedForwardNetwork.create(ganador, config)
+for x, t in zip(X, T):
+    print(f'  {x} -&gt; {red.activate(x)[0]:.3f}   (esperado {t})')</code></pre>
+<pre class="salida">generaciones evaluadas: 98
+aptitud del ganador: 3.9231
+tamaño (nodos, conexiones activas): (2, 5)
+  (0.0, 0.0) -&gt; 0.239   (esperado 0.0)
+  (0.0, 1.0) -&gt; 0.873   (esperado 1.0)
+  (1.0, 0.0) -&gt; 1.000   (esperado 1.0)
+  (1.0, 1.0) -&gt; 0.059   (esperado 0.0)</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> en 98 generaciones aparece una red con aptitud 3.9231, por encima del umbral 3.9. Tiene 2 nodos (la salida y uno oculto) y 5 conexiones activas. Sus salidas no son exactamente 0 y 1 (0.239 para la entrada $(0,0)$), pero todas están del lado correcto de 0.5.</p>
+    </div>
+    <div class="bloque-py" data-bloque="3" data-titulo="Las curvas de aptitud">
+      <p><code>stats.most_fit_genomes</code> guarda el mejor genoma de cada generación y <code>get_fitness_mean()</code>, la aptitud media.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import matplotlib.pyplot as plt
+import numpy as np
+
+mejor = [g.fitness for g in stats.most_fit_genomes]
+media = stats.get_fitness_mean()
+plt.figure(figsize=(6, 3))
+plt.plot(mejor, label='mejor'); plt.plot(media, label='media')
+plt.axhline(3.9, color='gray', ls='--', lw=1, label='umbral 3.9')
+plt.xlabel('generación'); plt.ylabel('aptitud'); plt.legend(); plt.show()
+print('mejor en las generaciones 0, 25, 50 y 75:', [round(mejor[g], 3) for g in (0, 25, 50, 75)])</code></pre>
+<pre class="salida">mejor en las generaciones 0, 25, 50 y 75: [2.983, 3.0, 3.003, 3.496]</pre>
+<figure class="salida-fig"><img src="../img/4-2-3-b3-1.png" alt="Gráfica que produce el bloque 3: Las curvas de aptitud" width="660" height="330" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> el mejor pasa mucho tiempo en torno a 3: hasta la generación 50 está en 3.003. Ese 3 es lo que consigue una red sin neurona oculta bien ajustada. El salto (3.496 en la 75 y 3.923 al final) llega cuando una red con neurona oculta ajusta sus pesos.</p>
+    </div>
+    <div class="bloque-py" data-bloque="4" data-titulo="Las especies a lo largo del tiempo">
+      <p><code>get_species_sizes()</code> da, para cada generación, cuántos genomas tiene cada especie (0 si no existe). Lo dibujamos apilado: el alto total es siempre 150.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>tamanos = np.array(stats.get_species_sizes())   # forma: (generaciones, especies)
+print('forma de la tabla de especies:', tamanos.shape)
+vivas = (tamanos &gt; 0).sum(axis=1)
+print('especies vivas en las generaciones 0, 25, 50, 75 y última:',
+      [int(vivas[g]) for g in (0, 25, 50, 75, -1)])
+plt.figure(figsize=(6, 3))
+plt.stackplot(range(len(tamanos)), tamanos.T)
+plt.xlabel('generación'); plt.ylabel('individuos por especie'); plt.show()</code></pre>
+<pre class="salida">forma de la tabla de especies: (98, 13)
+especies vivas en las generaciones 0, 25, 50, 75 y última: [1, 3, 8, 9, 6]</pre>
+<figure class="salida-fig"><img src="../img/4-2-3-b4-1.png" alt="Gráfica que produce el bloque 4: Las especies a lo largo del tiempo" width="660" height="330" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> en toda la ejecución han existido 13 especies. Al principio hay 1: todos los genomas son casi iguales. Con las mutaciones aparecen más (3 en la generación 25, 8 en la 50, 9 en la 75) y algunas desaparecen por estancamiento; al final quedan 6.</p>
+    </div>
+    <div class="bloque-py" data-bloque="5" data-titulo="La red ganadora, dibujada">
+      <p><code>required_for_output</code>, de <code>neat.graphs</code>, da los nodos que influyen de verdad en la salida; dibujamos solo esos y las conexiones activas (rojo positivas, azul negativas).</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>from neat.graphs import required_for_output
+
+def dibujar_red(genoma, config, eje):
+    entradas, salidas = config.genome_config.input_keys, config.genome_config.output_keys
+    activas = [c.key for c in genoma.connections.values() if c.enabled]
+    usados = required_for_output(entradas, salidas, activas)
+    ocultos = sorted(n for n in usados if n not in salidas)
+    pos = {k: (i, 0) for i, k in enumerate(entradas)}
+    pos.update({k: (i + 0.5, 1) for i, k in enumerate(ocultos)})
+    pos.update({k: (i + 0.5, 2) for i, k in enumerate(salidas)})
+    for (a, b) in activas:
+        if a in pos and b in pos:
+            w = genoma.connections[(a, b)].weight
+            eje.annotate('', xy=pos[b], xytext=pos[a], arrowprops=dict(arrowstyle='-&gt;',
+                         color='tab:red' if w &gt; 0 else 'tab:blue', lw=0.5 + min(abs(w), 4)))
+    for k, (x, y) in pos.items():
+        eje.scatter(x, y, s=600, color='white', edgecolor='black', zorder=3)
+        eje.text(x, y, str(k), ha='center', va='center', zorder=4)
+    eje.axis('off'); eje.margins(0.25)
+    return ocultos
+
+fig, eje = plt.subplots(figsize=(4, 3.5))
+ocultos = dibujar_red(ganador, config, eje)
+plt.show()
+print('nodos ocultos que influyen en la salida:', ocultos)
+for c in sorted(ganador.connections.values(), key=lambda c: c.innovation):
+    print(f'  innov {c.innovation:3d}: {c.key}  peso {c.weight:+.2f}  activa {c.enabled}')</code></pre>
+<pre class="salida">nodos ocultos que influyen en la salida: [767]
+  innov 1797: (-2, 767)  peso -3.14  activa True
+  innov 1798: (767, 0)  peso +11.58  activa True
+  innov 1836: (-1, 767)  peso +1.54  activa True
+  innov 2602: (-2, 0)  peso +3.01  activa True
+  innov 4314: (-1, 0)  peso -0.94  activa True</pre>
+<figure class="salida-fig"><img src="../img/4-2-3-b5-1.png" alt="Gráfica que produce el bloque 5: La red ganadora, dibujada" width="440" height="385" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> NEAT ha descubierto la neurona oculta: la 767. Recibe las dos entradas y envía a la salida un peso grande, +11.58; las entradas también llegan directamente a la salida. Los números de innovación son altos (de 1797 a 4314) porque cuentan todas las novedades de toda la población a lo largo de 98 generaciones.</p>
+    </div>
+    <div class="bloque-py" data-bloque="6" data-titulo="¿Necesita NEAT una neurona oculta? Diez ejecuciones">
+      <p>Repetimos con diez semillas, cargando la configuración de nuevo en cada ejecución, y contamos las neuronas ocultas que influyen en la salida. Al final, repetimos la semilla 0 con el objeto <code>config</code> del bloque 2, que ya se ha usado una vez.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>resultados = []
+for semilla in range(10):
+    cfg = cargar(CONFIG_XOR, 'xor.cfg')            # configuración nueva en cada ejecución
+    p = neat.Population(cfg, seed=semilla)
+    s = neat.StatisticsReporter(); p.add_reporter(s)
+    g = p.run(evaluar_xor, 300)
+    activas = [c.key for c in g.connections.values() if c.enabled]
+    n_ocultos = len(required_for_output([-1, -2], [0], activas) - {0})
+    resultados.append((semilla, len(s.most_fit_genomes), round(g.fitness, 3), n_ocultos))
+    print(f'semilla {semilla}: {len(s.most_fit_genomes):3d} generaciones, aptitud {g.fitness:.3f}, '
+          f'{n_ocultos} ocultos')
+print('media de generaciones:', np.mean([r[1] for r in resultados]))
+p = neat.Population(config, seed=0)                # ¡el config del bloque 2, ya usado!
+s = neat.StatisticsReporter(); p.add_reporter(s); p.run(evaluar_xor, 300)
+print('semilla 0 reutilizando el config del bloque 2:', len(s.most_fit_genomes), 'generaciones')</code></pre>
+<pre class="salida">semilla 0:  98 generaciones, aptitud 3.923, 1 ocultos
+semilla 1:  76 generaciones, aptitud 3.982, 4 ocultos
+semilla 2:  70 generaciones, aptitud 3.988, 2 ocultos
+semilla 3:  54 generaciones, aptitud 4.000, 2 ocultos
+semilla 4: 117 generaciones, aptitud 3.986, 2 ocultos
+semilla 5:  59 generaciones, aptitud 3.942, 4 ocultos
+semilla 6:  69 generaciones, aptitud 3.944, 3 ocultos
+semilla 7:   6 generaciones, aptitud 3.913, 1 ocultos
+semilla 8:  84 generaciones, aptitud 3.941, 1 ocultos
+semilla 9:  17 generaciones, aptitud 3.990, 1 ocultos
+media de generaciones: 65.0
+semilla 0 reutilizando el config del bloque 2: 68 generaciones</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> las diez ejecuciones lo resuelven, entre 6 y 117 generaciones (65.0 de media), y todas las ganadoras usan al menos una neurona oculta: entre 1 y 4. NEAT no tenía ninguna al empezar; las ha añadido porque sin ellas el XOR no se puede calcular. Como referencia, el artículo informa de 32 generaciones de media en 100 ejecuciones y 2.35 neuronas ocultas de media; nuestra configuración y la biblioteca no son las mismas. La última línea es un aviso: con la misma semilla, pero reutilizando un <code>config</code> ya usado, salen 68 generaciones en lugar de 98. El objeto guarda contadores internos (por ejemplo, el del siguiente número de nodo) que cambian la ejecución.</p>
+    </div>
+    <div class="bloque-py" data-bloque="7" data-titulo="La distancia de compatibilidad: artículo y biblioteca">
+      <p>Tomamos dos genomas de la última población y calculamos la distancia con la fórmula del artículo (con los números de innovación, que <code>neat-python</code> 2.0 guarda en cada conexión) y con el método <code>distance</code> de la biblioteca.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>miembros = list(pob.population.values())
+a, b = miembros[0], miembros[-1]
+
+def distancia_articulo(a, b, c1=1.0, c2=1.0, c3=0.4):
+    ia = {c.innovation: c for c in a.connections.values()}
+    ib = {c.innovation: c for c in b.connections.values()}
+    corte = min(max(ia), max(ib))                    # lo que pasa de aquí es exceso
+    solo = set(ia) ^ set(ib)                         # genes de uno solo
+    E = sum(1 for i in solo if i &gt; corte)
+    D = len(solo) - E
+    W = np.mean([abs(ia[i].weight - ib[i].weight) for i in set(ia) &amp; set(ib)])
+    N = max(len(ia), len(ib))
+    N = 1 if N &lt; 20 else N                           # genomas pequeños
+    return E, D, W, c1 * E / N + c2 * D / N + c3 * W
+
+E, D, W, delta = distancia_articulo(a, b)
+print(f'genomas {a.key} y {b.key}: E = {E}, D = {D}, W = {W:.3f}')
+print(f'distancia del artículo (c1 = c2 = 1, c3 = 0.4): {delta:.3f}')
+print(f'distancia de neat-python: {a.distance(b, config.genome_config):.3f}')</code></pre>
+<pre class="salida">genomas 13468 y 13708: E = 6, D = 5, W = 11.838
+distancia del artículo (c1 = c2 = 1, c3 = 0.4): 15.735
+distancia de neat-python: 3.847</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la fórmula del artículo da 15.735 y la biblioteca, 3.847. No miden en la misma escala: aquí los pesos pueden llegar a ±30 y difieren de media 11.838, que el artículo suma casi entero (por 0.4), mientras que la biblioteca divide la suma entre el número de genes. Por eso el umbral 3.0 del artículo y el 3.0 de esta configuración no significan lo mismo: el umbral siempre se ajusta a la fórmula que se usa.</p>
+    </div>
+    <div class="bloque-py" data-bloque="8" data-titulo="Repartir la aptitud dentro de cada especie">
+      <p>Para la última generación calculamos, especie por especie, la aptitud ajustada tal como la calcula el código de la biblioteca.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>todas = [g.fitness for g in pob.population.values()]
+minimo, rango = min(todas), max(1.0, max(todas) - min(todas))
+print('especie  miembros  mejor   media   ajustada')
+for sid, esp in pob.species.species.items():
+    f = [g.fitness for g in esp.members.values()]
+    ajustada = (np.mean(f) - minimo) / rango                  # como en neat-python
+    print(f'{sid:7d}  {len(f):8d}  {max(f):.3f}  {np.mean(f):.3f}  {ajustada:.3f}')</code></pre>
+<pre class="salida">especie  miembros  mejor   media   ajustada
+     10        29  3.173  2.434  0.485
+     13        29  3.000  2.586  0.538
+     11        22  3.241  2.547  0.524
+     12        25  3.495  2.497  0.507
+      4        27  3.451  2.363  0.460
+      8        18  3.923  2.441  0.487</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la especie 8 tiene a la ganadora (3.923), pero su aptitud ajustada (0.487) no es la mayor: la ajustada mira la media de la especie, no a su mejor miembro. Todas quedan entre 0.460 y 0.538, así que todas reciben una parte parecida de hijos: ninguna se come a las demás.</p>
+    </div>
+    <div class="bloque-py" data-bloque="9" data-titulo="NEAT equilibra el palo del CartPole">
+      <p>La misma configuración con 4 entradas, población de 50 y umbral 500. La red empuja a la derecha si su salida pasa de 0.5. Aptitud: la media de pasos en los episodios con semillas 0, 1 y 2, como en <a href="4-2-1.html">ia-4.2.1</a>.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import gymnasium as gym
+
+CONFIG_CP = (CONFIG_XOR.replace('fitness_threshold      = 3.9', 'fitness_threshold      = 500')
+                       .replace('pop_size               = 150', 'pop_size               = 50')
+                       .replace('num_inputs              = 2', 'num_inputs              = 4'))
+config_cp = cargar(CONFIG_CP, 'cartpole.cfg')
+env = gym.make('CartPole-v1')
+
+def jugar(red, semilla):
+    obs, info = env.reset(seed=semilla)
+    pasos, fin = 0, False
+    while not fin:
+        obs, r, terminado, truncado, info = env.step(int(red.activate(obs)[0] &gt; 0.5))
+        pasos, fin = pasos + 1, terminado or truncado
+    return pasos
+
+def evaluar_cp(genomas, config):
+    for gid, genoma in genomas:
+        red = neat.nn.FeedForwardNetwork.create(genoma, config)
+        genoma.fitness = float(np.mean([jugar(red, s) for s in (0, 1, 2)]))
+
+pob_cp = neat.Population(config_cp, seed=2)
+stats_cp = neat.StatisticsReporter(); pob_cp.add_reporter(stats_cp)
+ganador_cp = pob_cp.run(evaluar_cp, 30)
+print('mejor de cada generación:', [round(g.fitness, 1) for g in stats_cp.most_fit_genomes])
+print('tamaño del ganador (nodos, conexiones activas):', ganador_cp.size())</code></pre>
+<pre class="salida">mejor de cada generación: [49.7, 90.7, 168.0, 185.7, 185.7, 392.3, 392.3, 486.0, 486.0, 486.0, 486.0, 486.0, 500.0]
+tamaño del ganador (nodos, conexiones activas): (2, 4)</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> el mejor sube de 49.7 a 500 en 13 generaciones (de la 0 a la 12). El ganador tiene 2 nodos (la salida y uno oculto) y 4 conexiones activas.</p>
+    </div>
+    <div class="bloque-py" data-bloque="10" data-titulo="El ganador del CartPole, en episodios nuevos">
+      <p>Probamos al ganador en 20 episodios que no ha visto y lo dibujamos.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>red_cp = neat.nn.FeedForwardNetwork.create(ganador_cp, config_cp)
+nuevos = [jugar(red_cp, s) for s in range(1000, 1020)]
+print('pasos en 20 episodios nuevos:', nuevos)
+print('media:', np.mean(nuevos))
+fig, eje = plt.subplots(figsize=(4, 3))
+dibujar_red(ganador_cp, config_cp, eje)
+plt.show()
+for c in ganador_cp.connections.values():
+    print(f'  {c.key}  peso {c.weight:+.2f}  activa {c.enabled}')</code></pre>
+<pre class="salida">pasos en 20 episodios nuevos: [500, 500, 500, 362, 476, 500, 500, 303, 404, 500, 500, 500, 406, 364, 428, 298, 500, 500, 427, 500]
+media: 448.4
+  (-1, 0)  peso -0.79  activa False
+  (-2, 0)  peso +0.55  activa True
+  (-4, 0)  peso +1.55  activa True
+  (-3, 0)  peso +2.50  activa False
+  (-3, 93)  peso +1.00  activa True
+  (93, 0)  peso +2.06  activa True</pre>
+<figure class="salida-fig"><img src="../img/4-2-3-b10-1.png" alt="Gráfica que produce el bloque 10: El ganador del CartPole, en episodios nuevos" width="440" height="330" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> aguanta 448.4 pasos de media; llega a 500 en 11 de los 20 episodios y el peor dura 298. Generaliza peor que la red 4-4-1 de <a href="4-2-1.html">ia-4.2.1</a>, que llegó a 500 en los 20: haber superado el umbral en 3 episodios no garantiza nada en otros. La red es diminuta: no usa la entrada −1 (la posición del carrito) y la −3 (el ángulo del palo) le llega a la salida a través de la neurona oculta 93; dos conexiones directas quedaron desactivadas.</p>
+    </div>
+    <div class="caja aplicacion"><div class="caja-titulo">Cambia esto y observa</div><ul>
+      <li>En el bloque 6, cambia <code>compatibility_threshold</code> de <code>CONFIG_XOR</code> a un valor menor (por ejemplo 1.5): habrá más especies. Mira si cambian las generaciones necesarias.</li>
+      <li>En el bloque 9, evalúa la aptitud con 10 episodios en lugar de 3: la evolución tarda más, pero el ganador debería generalizar mejor. Compruébalo con el bloque 10.</li>
+      <li>En la configuración, pon <code>node_add_prob = 0.0</code>: NEAT ya no puede añadir neuronas. ¿Llega alguna vez al umbral del XOR?</li>
+    </ul></div>
+  </section>
+
+  <section class="etapa" id="laboratorio" data-corto="Laboratorio"><h2>Laboratorio interactivo</h2>
+    <div class="lab" id="lab-umbral">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 1</span><span class="lab-titulo">El umbral de compatibilidad</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-umbral-lienzo"></div><div class="lab-panel" id="lab-umbral-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> 24 genomas inventados (cada fila es uno; cada cuadro, un gen con su número de innovación en el eje horizontal). Se agrupan en especies con la fórmula del artículo y su regla de «la primera especie compatible». El color es la especie.</p><ul>
+        <li>Baja el umbral $\delta_t$ hasta 1: ¿cuántas especies salen? Súbelo a 6.</li>
+        <li>Sube $c_3$: ahora los pesos importan más que la estructura. ¿Se parten especies que tenían los mismos genes?</li>
+        <li>Pon $c_1 = c_2 = 0$: solo cuentan los pesos.</li>
+      </ul></div>
+    </div>
+    <div class="lab" id="lab-reparto">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 2</span><span class="lab-titulo">¿Cuántos hijos recibe cada especie?</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-reparto-lienzo"></div><div class="lab-panel" id="lab-reparto-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> tres especies en una población de 150. Las barras comparan el reparto con aptitud compartida (artículo) y el reparto según la suma de aptitudes brutas.</p><ul>
+        <li>Haz la especie A enorme (100 genomas) con la misma aptitud media que las demás. ¿Cuántos hijos recibe con cada regla?</li>
+        <li>Haz C pequeña (5 genomas) con aptitud un poco menor: con aptitud compartida sigue recibiendo hijos.</li>
+      </ul></div>
+    </div>
+  </section>
+
+  <section class="etapa" id="ejemplos" data-corto="Ejemplos"><h2>Ejemplos resueltos</h2>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 1 <span class="nombre">Directo: una distancia</span></span></div>
+      <div class="enunciado"><p>Dos genomas pequeños tienen 1 gen de exceso, 0 disjuntos y 4 coincidentes con diferencias de peso 0.5, 1.0, 0.0 y 1.5. Con los coeficientes del artículo y $N = 1$, ¿cuánto vale $\delta$? ¿Son de la misma especie con $\delta_t = 3$?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> $\overline{W} = (0.5 + 1 + 0 + 1.5)/4 = 0.75$.</p></div>
+        <div class="paso"><p>$\delta = 1 \cdot 1 + 1 \cdot 0 + 0.4 \cdot 0.75 = 1.3$. <span class="resultado">$\delta = 1.3$: misma especie</span></p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 2 <span class="nombre">Aplicado: reparto de hijos</span></span></div>
+      <div class="enunciado"><p>Población de 150. Especie A: 90 genomas con aptitud media 3.0. Especie B: 60 genomas con aptitud media 3.0. Con aptitud compartida del artículo, ¿cuántos hijos recibe cada una? ¿Y repartiendo según la suma de aptitudes brutas?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> La suma de ajustadas de una especie es su aptitud media.</p></div>
+        <div class="paso"><p>Compartida: A suma 3.0, B suma 3.0: 75 hijos cada una.</p></div>
+        <div class="paso"><p>Bruta: A suma 270, B suma 180: A recibe $150 \cdot 270/450 = 90$ y B, 60. <span class="resultado">75 y 75 frente a 90 y 60</span></p></div>
+        <div class="paso"><p><strong>Comentario.</strong> Sin compartir, el tamaño se perpetúa solo; con compartir, lo que cuenta es la calidad media.</p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 3 <span class="nombre">Al límite: el umbral que no cuadra</span></span></div>
+      <div class="enunciado"><p>Copias la configuración del artículo a <code>neat-python</code>: <code>compatibility_threshold = 3.0</code>, <code>compatibility_disjoint_coefficient = 1.0</code> y <code>compatibility_weight_coefficient = 0.4</code>. ¿Tendrás las mismas especies que el artículo?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> Comparar las dos fórmulas.</p></div>
+        <div class="paso"><p>El artículo usa $N = 1$ para genomas pequeños y la <em>media</em> de diferencias de peso. La biblioteca divide entre el número de conexiones del genoma más grande, suma también una parte de nodos y suma, no promedia, las diferencias de peso antes de dividir. Además, en el bloque 7 los pesos difieren mucho más de lo que esperaba el artículo, porque los límites son ±30.</p></div>
+        <div class="paso"><p>Para los mismos dos genomas, las distancias salen distintas (15.735 frente a 3.847 en el bloque 7). <span class="resultado">no: los mismos números no dan las mismas especies</span></p></div>
+        <div class="paso"><p><strong>Comentario.</strong> La práctica habitual es mirar cuántas especies salen (bloque 4) y ajustar el umbral hasta tener un número razonable. La documentación de una versión posterior describe incluso un ajuste automático (<code>target_num_species</code>), que la 2.0.0 instalada no acepta.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="etapa" id="errores" data-corto="Errores"><h2>Errores frecuentes y cómo depurarlos</h2>
+    <div class="bloque-py" data-bloque="11" data-titulo="Un error típico: la configuración no tiene lo que la versión instalada espera">
+      <p>Dos pruebas. Primera: añadimos <code>compatibility_excess_coefficient</code>, un parámetro que describe la documentación más reciente. Segunda: quitamos <code>compatibility_threshold</code>. La segunda falla a propósito.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>con_exceso = CONFIG_XOR.replace('[DefaultGenome]', '[DefaultGenome]\ncompatibility_excess_coefficient = 2.0')
+c = cargar(con_exceso, 'exceso.cfg')
+print('¿usa compatibility_excess_coefficient?', hasattr(c.genome_config, 'compatibility_excess_coefficient'))
+sin_umbral = CONFIG_XOR.replace('compatibility_threshold = 3.0', '')
+cargar(sin_umbral, 'sin_umbral.cfg')</code></pre>
+<pre class="salida error">¿usa compatibility_excess_coefficient? False
+Traceback (most recent call last):
+  File "4-2-3.py", line 248, in &lt;module&gt;
+    cargar(sin_umbral, 'sin_umbral.cfg')
+    ~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "4-2-3.py", line 77, in cargar
+    return neat.Config(neat.DefaultGenome, neat.DefaultReproduction,
+           ~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+                       neat.DefaultSpeciesSet, neat.DefaultStagnation, ruta)
+                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\Agustin\anaconda3\Lib\site-packages\neat\config.py", line 214, in __init__
+    self.species_set_config = species_set_type.parse_config(species_set_dict)
+                              ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^
+  File "C:\Users\Agustin\anaconda3\Lib\site-packages\neat\species.py", line 63, in parse_config
+    return DefaultClassConfig(param_dict,
+                              [ConfigParameter('compatibility_threshold', float)],
+                              'DefaultSpeciesSet')
+  File "C:\Users\Agustin\anaconda3\Lib\site-packages\neat\config.py", line 134, in __init__
+    setattr(self, p.name, p.interpret(param_dict, section_name))
+                          ~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\Agustin\anaconda3\Lib\site-packages\neat\config.py", line 73, in interpret
+    raise RuntimeError(f"Missing required configuration item in [{section_name}] section: '{self.name}'")
+RuntimeError: Missing required configuration item in [DefaultSpeciesSet] section: 'compatibility_threshold'</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> el primer parámetro se acepta sin protestar, pero no se usa: la versión 2.0.0 no lo conoce y la sección <code>[DefaultGenome]</code> no avisa de parámetros desconocidos. El segundo caso sí falla, con un mensaje claro: falta un parámetro obligatorio en <code>[DefaultSpeciesSet]</code>.</p>
+    </div>
+    <div class="tabla-scroll"><table class="tabla-datos tabla-errores"><thead><tr><th>Síntoma</th><th>Causa probable</th><th>Cómo comprobarlo</th><th>Arreglo</th></tr></thead><tbody>
+      <tr><td><code>RuntimeError: Missing required configuration item…</code></td><td>Falta un parámetro: la versión 2.0 los exige casi todos</td><td>Leer la sección y el nombre del mensaje</td><td>Añadirlo con el valor de la documentación</td></tr>
+      <tr><td><code>UnknownConfigItemError</code></td><td>Parámetro mal escrito o de otra versión (por ejemplo <code>target_num_species</code>)</td><td><code>print(neat.__version__)</code></td><td>Quitarlo o corregir el nombre</td></tr>
+      <tr><td>Un parámetro de la documentación no cambia nada</td><td>La versión instalada no lo implementa y <code>[DefaultGenome]</code> no avisa</td><td><code>hasattr(config.genome_config, 'nombre')</code></td><td>Comprobarlo en el código instalado</td></tr>
+      <tr><td>La misma semilla da resultados distintos</td><td>Se reutiliza un objeto <code>Config</code> ya usado (bloque 6: 68 en lugar de 98 generaciones)</td><td>Ejecutar dos veces seguidas</td><td>Cargar la configuración de nuevo antes de cada ejecución</td></tr>
+      <tr><td><code>RuntimeError: Fitness not assigned to genome …</code></td><td>La función de aptitud no pone <code>genoma.fitness</code> a algún genoma</td><td>Revisar el bucle de la función de aptitud</td><td>Asignar <code>fitness</code> a todos, como número</td></tr>
+      <tr><td><code>CompleteExtinctionException</code></td><td>Todas las especies se estancan a la vez</td><td>Mirar el número de especies vivas</td><td><code>reset_on_extinction = True</code> o más <code>species_elitism</code></td></tr>
+    </tbody></table></div>
+  </section>
+
+  <section class="etapa" id="ejercicios" data-corto="Ejercicios"><h2>Ejercicios</h2>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 1</span><span class="nivel nivel-1">básico</span></div>
+      <p>Con los coeficientes del artículo y $N = 1$: $E = 1$, $D = 2$, $\overline{W} = 0.5$. ¿Cuánto vale $\delta$?</p>
+      <details class="pista"><summary>Pista</summary><div><p>$c_1 = c_2 = 1$, $c_3 = 0.4$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="3.2" data-tol="0.001" data-etiqueta="$\delta=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$1 + 2 + 0.2 = 3.2$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 2</span><span class="nivel nivel-1">básico</span></div>
+      <p>Un genoma de aptitud 3.6 está en una especie de 12 genomas. ¿Cuál es su aptitud compartida según el artículo?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Se divide entre el tamaño de su especie.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="0.3" data-tol="0.001" data-etiqueta="$f'=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$3.6/12 = 0.3$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 3</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Población de 100 con dos especies. A: 70 genomas de aptitud media 2. B: 30 de aptitud media 3. Con aptitud compartida, ¿cuántos hijos recibe B?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Las sumas de ajustadas son las medias: 2 y 3.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="60" data-tol="0.001" data-etiqueta="hijos de B $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$100 \cdot 3/(2 + 3) = 60$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 4</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>En <code>neat-python</code>, ¿qué número tiene la primera entrada de la red? Predice la salida de <code>print(config.genome_config.input_keys[0])</code>.</p>
+      <details class="pista"><summary>Pista</summary><div><p>Mira la salida del bloque 1.</p></div></details>
+      <div class="comprobar" data-tipo="texto" data-respuesta="-1" data-aceptar="-1" data-etiqueta="salida:"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>Las entradas son <code>[-1, -2]</code>: la primera es <code>-1</code>.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 5</span><span class="nivel nivel-3">avanzado</span></div>
+      <p>Aptitudes de la población entre 1.0 y 3.4. Con la fórmula de <code>neat-python</code>, ¿cuál es la aptitud ajustada de una especie con media 2.2?</p>
+      <details class="pista"><summary>Pista</summary><div><p>$(\bar f - f_{\min})/\max(1, f_{\max} - f_{\min})$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="0.5" data-tol="0.001" data-etiqueta="ajustada $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$(2.2 - 1.0)/\max(1, 2.4) = 1.2/2.4 = 0.5$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 6</span><span class="nivel nivel-3">abierto</span></div>
+      <p>Cambia la red del CartPole para que tenga 2 salidas y elija la acción con la salida mayor (<code>int(np.argmax(red.activate(obs)))</code>). ¿Cambia algo en las generaciones necesarias o en la generalización? Recuerda cambiar <code>num_outputs</code>.</p>
+      <details class="pista"><summary>Pista</summary><div><p>Repite con varias semillas antes de sacar conclusiones, como en el bloque 6.</p></div></details>
+      <details class="solucion"><summary>Una respuesta posible</summary><div><p>Con dos salidas la red tiene más conexiones iniciales (8 en lugar de 4 con <code>full_direct</code>). No hay una respuesta única: compara la media de generaciones y la media de pasos en episodios nuevos de varias semillas con las de la red de una salida.</p></div></details>
+    </div>
+  </section>
+
+  <section class="etapa" id="evaluacion" data-corto="Cuestionario"><h2>Cuestionario</h2>
+    <p>Con un 70 % la clase queda aprobada.</p>
+    <div class="quiz" data-quiz="ia-4.2.3"></div>
+  </section>
+
+  <section id="resumen"><h2>Resumen y siguiente paso</h2>
+    <ul>
+      <li>Las estructuras nuevas rinden peor al principio; las especies las protegen para que maduren.</li>
+      <li>La distancia de compatibilidad combina genes de exceso, disjuntos y diferencias de peso; por debajo del umbral, misma especie.</li>
+      <li>La aptitud compartida reparte los hijos según la calidad media de cada especie, no según su tamaño.</li>
+      <li><code>neat-python</code> 2.0 se configura con un archivo de cuatro secciones; su distancia y su reparto difieren en detalles del artículo.</li>
+      <li>En nuestras ejecuciones, NEAT resolvió el XOR las 10 veces añadiendo entre 1 y 4 neuronas ocultas, y equilibró el carrito con una red de un solo nodo oculto.</li>
+    </ul>
+    <div class="caja definicion"><div class="caja-titulo">Chuleta</div>
+      <p>$\delta = c_1 E/N + c_2 D/N + c_3 \overline{W}$ · $f'_i = f_i / |\text{especie}(i)|$</p>
+      <p><code>config = neat.Config(neat.DefaultGenome, neat.DefaultReproduction, neat.DefaultSpeciesSet, neat.DefaultStagnation, ruta)</code> · <code>pob = neat.Population(config, seed=0)</code> · <code>pob.add_reporter(neat.StatisticsReporter())</code> · <code>ganador = pob.run(evaluar, 300)</code> · <code>neat.nn.FeedForwardNetwork.create(genoma, config)</code></p></div>
+    <p><strong>Volvemos al problema inicial:</strong> con las especies protegiendo las novedades, NEAT descubrió solo la neurona oculta del XOR en las diez ejecuciones del bloque 6 y equilibró el carrito en 13 generaciones con una red de 2 nodos y 4 conexiones activas, aunque esa red aguanta 448.4 pasos de media en episodios nuevos, menos que la de <a href="4-2-1.html">ia-4.2.1</a>.</p>
+    <p><strong>Lo que viene:</strong> en NEAT cada conexión es un gen. Para redes de millones de conexiones, eso no escala. En <a href="4-2-4.html">ia-4.2.4</a> vemos cómo un genoma pequeño puede describir una red enorme: las CPPN y HyperNEAT.</p>
+  </section>
+
+  <section id="fuentes"><h2>Fuentes</h2>
+    <ul class="referencias">
+      <li><a href="https://nn.cs.utexas.edu/downloads/papers/stanley.ec02.pdf" target="_blank" rel="noopener">K. O. Stanley y R. Miikkulainen (2002), «Evolving Neural Networks through Augmenting Topologies», <em>Evolutionary Computation</em> 10(2)</a>: las estructuras nuevas bajan al principio la aptitud y no sobreviven sin protección; la distancia de compatibilidad (ecuación 1) con $N = 1$ por debajo de 20 genes; especies por representante y primera especie compatible; aptitud compartida explícita (ecuación 2); eliminación de los peores, campeón de especies de más de 5, 15 generaciones de estancamiento; parámetros del experimento ($c_1 = c_2 = 1$, $c_3 = 0.4$, $\delta_t = 3$, población 150); XOR: 32 generaciones de media, 2.35 ocultas de media en 100 ejecuciones.</li>
+      <li><a href="https://neat-python.readthedocs.io/en/latest/config_file.html" target="_blank" rel="noopener">Documentación de neat-python: Configuration file description</a>: significado de cada parámetro de la tabla; el parámetro <code>seed</code>; <code>compatibility_excess_coefficient</code> y <code>target_num_species</code> (versión 2.1), que la 2.0.0 instalada no implementa.</li>
+      <li><a href="https://neat-python.readthedocs.io/en/latest/xor_example.html" target="_blank" rel="noopener">Documentación de neat-python: Overview of the basic XOR example</a>: la configuración del XOR que usamos, la aptitud $4 - \sum$ errores², <code>Population</code>, <code>StatisticsReporter</code>, <code>FeedForwardNetwork.create</code>.</li>
+      <li><a href="https://neat-python.readthedocs.io/en/latest/activation.html" target="_blank" rel="noopener">Documentación de neat-python: activation functions</a>: <code>sigmoid</code> es $1/(1 + e^{-5z})$.</li>
+      <li><a href="https://neat-python.readthedocs.io/en/latest/glossary.html" target="_blank" rel="noopener">Documentación de neat-python: Glossary</a>: genes homólogos con la misma clave; distancia genómica.</li>
+      <li>Código fuente de <code>neat-python</code> 2.0.0 instalado (<code>genome.py</code>, <code>genes.py</code>, <code>species.py</code>, <code>reproduction.py</code>, <code>config.py</code>): cómo calcula de verdad la distancia, las especies, la aptitud ajustada y la lectura de la configuración.</li>
+      <li><a href="https://en.wikipedia.org/wiki/Speciation_(genetic_algorithm)" target="_blank" rel="noopener">Wikipedia (en inglés): Speciation (genetic algorithm)</a>, que redirige a «Genetic algorithm»: la especiación como heurística que mantiene la diversidad y evita la convergencia prematura.</li>
+      <li><a href="https://gymnasium.farama.org/environments/classic_control/cart_pole/" target="_blank" rel="noopener">Gymnasium: Cart Pole</a>: el entorno del bloque 9.</li>
+    </ul>
+  </section>
+</article>
+</main>
+<script>
+Curso.alCargar(function () {
+  'use strict';
+
+  (function () { // figura de la sección 2: especies en un plano inventado
+    const rng = Num.rng(4), pts = [];
+    [[1.5, 1.5], [5, 3.5], [8, 1.2]].forEach(function (c, k) { for (let i = 0; i < 9 - 2 * k; i++) pts.push([c[0] + 0.9 * rng.gauss(), c[1] + 0.7 * rng.gauss()]); });
+    pts.push([4.6, 0.6]);
+    const R = 1.8, reps = [], esp = [];
+    pts.forEach(function (p) {
+      let k = -1;
+      for (let j = 0; j < reps.length; j++) if (Math.hypot(p[0] - reps[j][0], p[1] - reps[j][1]) < R) { k = j; break; }
+      if (k < 0) { reps.push(p); k = reps.length - 1; }
+      esp.push(k);
+    });
+    const p = new Viz.Plot2D('#fig-especies', { xmin: -1, xmax: 11, ymin: -1, ymax: 5.5, height: 240, equal: true, axes: false, grid: false });
+    p.draw = function (q) {
+      reps.forEach(function (r, k) { q.circle(r[0], r[1], R, { color: k, fill: k, fillAlpha: 0.08, width: 1 }); });
+      pts.forEach(function (pt, i) { q.point(pt[0], pt[1], { r: 4, color: esp[i] }); });
+      reps.forEach(function (r, k) { q.point(r[0], r[1], { r: 8, color: k }); });
+      q.text('especies: ' + reps.length, 9.5, 5, { size: 12 });
+    };
+  })();
+
+  (function () { // Lab 1: umbral de compatibilidad con la fórmula del artículo
+    const rng = Num.rng(21), G = [];
+    const plantillas = [[1, 2, 3], [1, 2, 3, 4, 5], [1, 2, 3, 4, 5, 8, 9], [1, 2, 3, 6, 7], [1, 2, 3, 6, 7, 10, 11, 12]];
+    for (let i = 0; i < 24; i++) {
+      const pl = plantillas[i % 5].slice();
+      if (rng() < 0.3) pl.push(13 + Math.floor(rng() * 3));
+      const w = {}; pl.forEach(function (n) { w[n] = (i % 2 ? 1.5 : -1.5) + rng.gauss(); });
+      G.push(w);
+    }
+    let c1 = 1, c2 = 1, c3 = 0.4, dt = 3, esp = [];
+    function dist(a, b) {
+      const ka = Object.keys(a).map(Number), kb = Object.keys(b).map(Number);
+      const corte = Math.min(Math.max.apply(null, ka), Math.max.apply(null, kb));
+      let E = 0, D = 0, W = 0, m = 0;
+      ka.concat(kb.filter(function (k) { return a[k] === undefined; })).forEach(function (k) {
+        if (a[k] !== undefined && b[k] !== undefined) { W += Math.abs(a[k] - b[k]); m++; }
+        else if (k > corte) E++; else D++;
+      });
+      return c1 * E + c2 * D + c3 * (m ? W / m : 0);
+    }
+    function especiar() {
+      const reps = []; esp = [];
+      G.forEach(function (g) { let k = -1; for (let j = 0; j < reps.length; j++) if (dist(g, reps[j]) < dt) { k = j; break; } if (k < 0) { reps.push(g); k = reps.length - 1; } esp.push(k); });
+      const tam = {}; esp.forEach(function (k) { tam[k] = (tam[k] || 0) + 1; });
+      lec.set('n', String(reps.length)); lec.set('t', Object.keys(tam).map(function (k) { return tam[k]; }).join(', '));
+      p.redraw();
+    }
+    const p = new Viz.Plot2D('#lab-umbral-lienzo', { xmin: 0, xmax: 16, ymin: 0, ymax: 25, height: 320, axes: false, grid: false });
+    const panel = Viz.panel('#lab-umbral-panel');
+    panel.slider({ label: 'umbral $\\delta_t$', min: 0.5, max: 10, step: 0.5, value: dt, onInput: function (v) { dt = v; especiar(); } });
+    panel.slider({ label: '$c_1$ (exceso)', min: 0, max: 3, step: 0.1, value: c1, onInput: function (v) { c1 = v; especiar(); } });
+    panel.slider({ label: '$c_2$ (disjuntos)', min: 0, max: 3, step: 0.1, value: c2, onInput: function (v) { c2 = v; especiar(); } });
+    panel.slider({ label: '$c_3$ (pesos)', min: 0, max: 3, step: 0.1, value: c3, onInput: function (v) { c3 = v; especiar(); } });
+    const lec = panel.readouts([['n', 'Especies'], ['t', 'Tamaños']]);
+    p.draw = function (q) {
+      const orden = G.map(function (g, i) { return i; }).sort(function (a, b) { return esp[a] - esp[b] || a - b; });
+      orden.forEach(function (i, fila) {
+        Object.keys(G[i]).forEach(function (k) { q.rect(+k - 0.45, 23.5 - fila, 0.9, 0.8, { color: esp[i] % 8, fill: esp[i] % 8, fillAlpha: 0.25 + 0.5 * Math.min(1, Math.abs(G[i][k]) / 3) }); });
+        q.text('esp. ' + (esp[i] + 1), 15.6, 23.9 - fila, { size: 9 });
+      });
+      for (let k = 1; k <= 15; k++) q.text(String(k), k, 24.7, { size: 9 });
+    };
+    especiar();
+  })();
+
+  (function () { // Lab 2: reparto de hijos
+    const S = [{ n: 50, f: 3.0 }, { n: 50, f: 3.0 }, { n: 50, f: 3.0 }], NOM = ['A', 'B', 'C'];
+    const p = new Viz.Plot2D('#lab-reparto-lienzo', { xmin: 0.3, xmax: 3.7, ymin: 0, ymax: 155, height: 280, xlabel: 'especie (1 = A, 2 = B, 3 = C)', ylabel: 'hijos', xticks: 1 });
+    const panel = Viz.panel('#lab-reparto-panel');
+    const lec = panel.readouts([['c', 'Con aptitud compartida'], ['b', 'Con aptitud bruta']]);
+    function repartos() {
+      const sc = S.reduce(function (a, s) { return a + s.f; }, 0), sb = S.reduce(function (a, s) { return a + s.f * s.n; }, 0);
+      return [S.map(function (s) { return 150 * s.f / sc; }), S.map(function (s) { return 150 * s.f * s.n / sb; })];
+    }
+    S.forEach(function (s, k) {
+      panel.slider({ label: 'tamaño de ' + NOM[k], min: 2, max: 140, step: 1, value: s.n, onInput: function (v) { s.n = v; pintar(); } });
+      panel.slider({ label: 'aptitud media de ' + NOM[k], min: 0.5, max: 4, step: 0.1, value: s.f, onInput: function (v) { s.f = v; pintar(); } });
+    });
+    function pintar() { const r = repartos(); lec.set('c', r[0].map(function (x) { return x.toFixed(1); }).join(' · ')); lec.set('b', r[1].map(function (x) { return x.toFixed(1); }).join(' · ')); p.redraw(); }
+    p.draw = function (q) {
+      const r = repartos();
+      q.bars([0.82, 1.82, 2.82], r[0], 0.34, { color: 0 });
+      q.bars([1.18, 2.18, 3.18], r[1], 0.34, { color: 1 });
+      q.bars([1, 2, 3], S.map(function (s) { return s.n; }), 0.06, { color: 'gris' });
+      q.legend([{ label: 'compartida', color: 0 }, { label: 'bruta', color: 1 }, { label: 'tamaño actual', color: 'gris' }]);
+    };
+    pintar();
+  })();
+});
+</script>
+</body>
+</html>

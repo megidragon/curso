@@ -1,0 +1,853 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ia-4.3.2 Proyecto (II): evolucionar, visualizar y analizar · Redes neuronales e IA</title>
+<link rel="stylesheet" href="../../assets/css/curso.css">
+<script src="../../assets/js/cursos/ia-data.js"></script>
+<script src="../../assets/js/core.js"></script>
+<script src="../../assets/js/num.js"></script>
+<script src="../../assets/js/viz.js"></script>
+<script src="../../assets/js/quiz.js"></script>
+<script src="../../assets/quiz/ia/4-3-2.js"></script>
+</head>
+<body data-id="ia-4.3.2" data-root="../..">
+<main class="contenido">
+<article class="ancho leccion">
+  <header class="leccion-cabecera">
+    <h1>Proyecto (II): evolucionar, visualizar y analizar</h1>
+    <p class="subtitulo">En una frase: ponemos a evolucionar a los coches del simulador, con pesos fijos y con NEAT, y comprobamos si lo que aprenden sirve en una pista que nunca han visto.</p>
+    <div class="chips"><span class="chip">⏱ 3–4 h</span><span class="chip">Nivel: intermedio</span><span class="chip">Necesitas: <a href="4-3-1.html">ia-4.3.1</a> (el simulador), <a href="4-2-3.html">ia-4.2.3</a> (NEAT con neat-python)</span></div>
+  </header>
+  <section class="objetivos"><h2>Al terminar sabrás</h2><ul>
+    <li>Ejecutar una evolución completa sobre el simulador, con una red de pesos fijos y con NEAT, guardando al mejor de cada generación.</li>
+    <li>Leer una curva de aptitud: la del mejor y la de la media, y lo que dice cada una.</li>
+    <li>Escribir y entender, línea a línea, un archivo de configuración de neat-python 2.0.</li>
+    <li>Comprobar si un conductor generaliza a una pista nueva y mejorar la generalización entrenando en varias pistas.</li>
+    <li>Mirar dentro de una red ganadora para explicar qué hace.</li>
+  </ul></section>
+
+  <section class="etapa" id="para-que" data-corto="¿Para qué?"><h2>¿Para qué sirve?</h2>
+    <p>En <a href="4-3-1.html">ia-4.3.1</a> vimos que solo el <strong>progreso</strong> por la pista produce coches que conducen. Ahora queremos un conductor para un videojuego en el que el jugador crea circuitos nuevos. Las preguntas son prácticas:</p>
+    <ul>
+      <li>¿Cuántas generaciones hacen falta? ¿Qué se ve en la generación 1, en la 10 y en la 40?</li>
+      <li>¿Es mejor una red de forma fija o dejar que NEAT decida la forma?</li>
+      <li>El ganador, ¿sabe conducir, o solo se ha aprendido de memoria una pista?</li>
+    </ul>
+    
+  </section>
+
+  <section class="etapa" id="idea" data-corto="La idea"><h2>La idea, sin fórmulas</h2>
+    <p>Piensa en una autoescuela muy rara: cada día, 50 alumnos que nunca han visto un coche dan una vuelta al mismo circuito, y los que llegan más lejos tienen «hijos» que conducen casi como ellos. Nadie les explica nada. A los 40 días conducen bien… en <em>ese</em> circuito. La prueba de verdad es llevarlos a otro.</p>
+    <figure class="figura"><div id="fig-bucle"></div><figcaption>El bucle de neuroevolución sobre el simulador. Cada vuelta del bucle es una generación: 50 carreras de hasta 600 pasos.</figcaption></figure>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Curva de aptitud</span></div>
+      <p><strong>Qué es:</strong> una gráfica con la generación en el eje horizontal y la aptitud en el vertical. Se suelen dibujar dos: la del <strong>mejor</strong> individuo y la de la <strong>media</strong> de la población. <strong>Ejemplo:</strong> si el mejor llega a 105 en la generación 5 pero la media es 9.6, hay un buen conductor rodeado de 49 que chocan enseguida. <strong>Por qué importa aquí:</strong> es la forma de ver si la evolución avanza, se estanca o ha terminado.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Generalización</span></div>
+      <p><strong>Qué es:</strong> que lo aprendido funcione en situaciones que no se vieron al aprender. Lo contrario es el <strong>sobreajuste</strong>: memorizar el ejemplo en lugar de aprender la regla. <strong>Ejemplo:</strong> un coche que aprendió «a los 40 pasos, gira a la izquierda» solo sirve en un circuito; uno que aprendió «gira hacia donde hay hueco» sirve en muchos. <strong>Por qué importa aquí:</strong> el objetivo es un conductor, no una grabación de una vuelta.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Pesos fijos frente a NEAT</span></div>
+      <p><strong>Qué es:</strong> con <strong>pesos fijos</strong>, la forma de la red está decidida de antemano (aquí, 6 → 8 → 2, 74 números) y la evolución solo cambia los números. Con <strong>NEAT</strong> (<a href="4-2-2.html">ia-4.2.2</a> y <a href="4-2-3.html">ia-4.2.3</a>) la red empieza mínima, solo entradas conectadas con salidas, y las mutaciones pueden añadir o quitar neuronas y conexiones. <strong>Ejemplo:</strong> NEAT puede acabar con 3 neuronas ocultas y 10 conexiones. <strong>Por qué importa aquí:</strong> son las dos formas de neuroevolución de esta fase; las compararemos en el mismo problema.</p></div>
+    <p><strong>Un ejemplo diminuto, a mano.</strong> Tres coches de una generación avanzan 11, 4 y 0 puntos de control. La aptitud del mejor es 11 y la media $(11 + 4 + 0)/3 = 5$. Si en la generación siguiente avanzan 33, 12 y 3, el mejor ha subido a 33 y la media a 16: la evolución avanza por arriba y por abajo.</p>
+  </section>
+
+  <section class="etapa" id="paso-a-paso" data-corto="Paso a paso"><h2>Paso a paso</h2>
+    <p>Esta clase no tiene fórmulas nuevas: usa las fichas de <a href="4-3-1.html">ia-4.3.1</a> (intersección de un rayo y un segmento, lectura de un sensor, un paso del coche y avance entre puntos de control).</p>
+    <h3 id="s31">3.1 El bucle evolutivo sobre el simulador</h3>
+    <p>Copiamos el simulador de <a href="4-3-1.html">ia-4.3.1</a> en versión compacta y el algoritmo genético que allí escribimos (una copia corta del de <a href="4-1-2.html">ia-4.1.2</a>): población de 50, élite de 2, torneos de dos, cruce uniforme y mutación gaussiana. La aptitud es el progreso en la pista A. Para no perder nada, en cada generación guardamos el genoma del mejor coche y la aptitud media.</p>
+    <p><strong>Cuánto cuesta.</strong> 40 generaciones de 50 coches son $50 \cdot 40 = 2000$ carreras de hasta 600 pasos: hasta $1\,200\,000$ pasos de coche, cada uno con 5 rayos contra 120 tramos. Por eso simulamos a los 50 coches a la vez con NumPy.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: si entrenas en dos pistas, ¿cuántas carreras hacen falta en 40 generaciones de 50 coches?</summary><div><p>$2 \cdot 50 \cdot 40 = 4000$: cada coche corre en las dos pistas.</p></div></details>
+
+    <h3 id="s32">3.2 Guardar al mejor de cada generación</h3>
+    <p>La población cambia en cada generación y los individuos de antes desaparecen. Si queremos ver «la generación 1, la 10 y la 40», hay que guardar sus genomas mientras existen. Con pesos fijos basta un array de 74 números por generación. En neat-python lo hace un <strong>informador</strong> (<em>reporter</em>): <code>neat.StatisticsReporter()</code> guarda una copia del mejor genoma de cada generación en su lista <code>most_fit_genomes</code> (lo comprobamos en el código instalado, <code>neat/statistics.py</code>) y nos da la aptitud media con <code>get_fitness_mean()</code> y el tamaño de cada especie con <code>get_species_sizes()</code>.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿por qué no basta con guardar al ganador final?</summary><div><p>Porque así no podemos ver cómo apareció la conducción: el ganador final es solo la última foto de la película.</p></div></details>
+
+    <h3 id="s33">3.3 Leer las curvas de aptitud</h3>
+    <p>Con élite, la curva del <strong>mejor</strong> nunca baja; la de la <strong>media</strong> es ruidosa, porque cada generación nacen hijos mutados que chocan enseguida. Si el mejor sube y la media no, ha aparecido una buena idea que aún no se ha extendido; si la media se acerca al mejor, casi todos la han heredado; si el mejor se queda plano, o hay un techo o la evolución se ha atascado.</p>
+    <p>Un techo a mano: a velocidad 5, en 600 pasos un coche rueda como mucho unas 2977 unidades (<a href="4-3-1.html">ia-4.3.1</a>), y los puntos de control están separados unas 29 unidades. Unos $2977 / 29 \approx 103$ puntos si fuera por el centro; ir por el interior de las curvas acorta el camino y permite algo más. Un progreso alrededor de 110 está muy cerca de lo máximo.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: el mejor está en 115 y la media en 92.7. ¿Qué dice eso de la población?</summary><div><p>Que la mayoría de los coches ya conduce bien: la idea se ha extendido a casi toda la población.</p></div></details>
+
+    <h3 id="s34">3.4 NEAT con neat-python: la configuración, línea a línea</h3>
+    <p>neat-python lee sus parámetros de un archivo de texto con secciones entre corchetes. Para que el <code>.py</code> sea independiente, lo escribimos como una cadena y lo guardamos en un archivo temporal. La versión instalada es la 2.0.0. Cada parámetro, con lo que dice su documentación:</p>
+    <div class="tabla-scroll"><table class="tabla-datos"><thead><tr><th>Parámetro</th><th>Valor</th><th>Qué significa (documentación de neat-python)</th></tr></thead><tbody>
+      <tr><td colspan="3"><strong>[NEAT]</strong>: el experimento</td></tr>
+      <tr><td><code>pop_size</code></td><td>50</td><td>Individuos por generación (los mismos que con pesos fijos, para comparar).</td></tr>
+      <tr><td><code>fitness_criterion</code>, <code>fitness_threshold</code></td><td>max, 1000</td><td>La evolución se detiene si la aptitud del mejor alcanza el umbral. 1000 es inalcanzable aquí.</td></tr>
+      <tr><td><code>no_fitness_termination</code></td><td>True</td><td>Ignora el umbral y termina solo por número de generaciones (las 40 que pedimos en <code>run</code>).</td></tr>
+      <tr><td><code>reset_on_extinction</code></td><td>False</td><td>Si todas las especies se extinguen, lanza <code>CompleteExtinctionException</code> en lugar de empezar de cero.</td></tr>
+      <tr><td colspan="3"><strong>[DefaultGenome]</strong>: cómo es cada red y cómo muta</td></tr>
+      <tr><td><code>num_inputs</code>, <code>num_hidden</code>, <code>num_outputs</code></td><td>6, 0, 2</td><td>Cinco sensores y la velocidad; ninguna neurona oculta al principio; giro y acelerador.</td></tr>
+      <tr><td><code>initial_connection</code></td><td>full_direct</td><td>Cada entrada conectada con cada salida (y con las ocultas, si las hubiera): $6 \cdot 2 = 12$ conexiones al empezar.</td></tr>
+      <tr><td><code>feed_forward</code></td><td>True</td><td>Prohíbe las conexiones recurrentes (que vuelven hacia atrás).</td></tr>
+      <tr><td><code>activation_default</code>, <code>activation_options</code>, <code>activation_mutate_rate</code></td><td>tanh, tanh, 0.0</td><td>Todas las neuronas usan $\tanh$ y no cambian de función. Ojo: en neat-python la tanh es $\tanh(2.5\,z)$, más empinada que la habitual.</td></tr>
+      <tr><td><code>aggregation_*</code></td><td>sum</td><td>Cada neurona suma sus entradas ponderadas.</td></tr>
+      <tr><td><code>bias_*</code></td><td>media 0, desv. 1, entre −30 y 30</td><td>Sesgos iniciales gaussianos; en cada mutación, con probabilidad 0.7 se les suma ruido de desviación 0.5 y con probabilidad 0.1 se sustituyen por un valor nuevo.</td></tr>
+      <tr><td><code>response_*</code></td><td>1, sin mutación</td><td>El multiplicador de respuesta de cada neurona se queda fijo en 1.</td></tr>
+      <tr><td><code>weight_*</code></td><td>media 0, desv. 1, entre −30 y 30</td><td>Pesos de las conexiones: con probabilidad 0.8 reciben ruido de desviación 0.5 y con 0.1 se sustituyen.</td></tr>
+      <tr><td><code>enabled_default</code>, <code>enabled_mutate_rate</code></td><td>True, 0.01</td><td>Las conexiones nuevas nacen activas; con probabilidad 0.01 se sortea de nuevo si están activas.</td></tr>
+      <tr><td><code>conn_add_prob</code>, <code>conn_delete_prob</code></td><td>0.5, 0.2</td><td>Probabilidad de que una mutación añada o borre una conexión.</td></tr>
+      <tr><td><code>node_add_prob</code>, <code>node_delete_prob</code></td><td>0.2, 0.1</td><td>Probabilidad de que una mutación añada una neurona (partiendo una conexión) o la borre con sus conexiones.</td></tr>
+      <tr><td><code>compatibility_disjoint_coefficient</code>, <code>compatibility_weight_coefficient</code></td><td>1.0, 0.5</td><td>Cuánto pesan los genes no compartidos y las diferencias de pesos en la distancia entre dos genomas (la de <a href="4-2-3.html">ia-4.2.3</a>).</td></tr>
+      <tr><td colspan="3"><strong>[DefaultSpeciesSet]</strong>, <strong>[DefaultStagnation]</strong> y <strong>[DefaultReproduction]</strong></td></tr>
+      <tr><td><code>compatibility_threshold</code></td><td>3.0</td><td>Dos genomas a menos de esta distancia son de la misma especie.</td></tr>
+      <tr><td><code>species_fitness_func</code>, <code>max_stagnation</code>, <code>species_elitism</code></td><td>max, 15, 2</td><td>La aptitud de una especie es la de su mejor miembro; una especie que no mejora en más de 15 generaciones se elimina, salvo las 2 mejores.</td></tr>
+      <tr><td><code>elitism</code>, <code>survival_threshold</code></td><td>2, 0.2</td><td>Los 2 mejores de cada especie pasan sin cambios; solo el 20 % mejor de cada especie se reproduce.</td></tr>
+    </tbody></table></div>
+    <p>Dos avisos sobre la versión. La documentación en línea describe ya la versión 2.1, con parámetros que la 2.0.0 instalada no tiene (por ejemplo <code>target_num_species</code>, marcado como «añadido en la versión 2.1»): manda el código instalado, y en él el apartado <code>[DefaultSpeciesSet]</code> solo admite <code>compatibility_threshold</code>. Y la 2.0 exige escribir casi todos los parámetros: si falta uno, no arranca (lo verás en la sección de errores).</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: con <code>initial_connection = full_direct</code>, 6 entradas, 2 salidas y ninguna oculta, ¿cuántas conexiones tiene cada red al empezar?</summary><div><p>$6 \cdot 2 = 12$. El bloque 8 lo confirma: en la generación 1, el mejor tiene 12 conexiones.</p></div></details>
+
+    <h3 id="s35">3.5 El examen: una pista nueva y el remedio de entrenar en varias</h3>
+    <p>Probamos a cada ganador en tres pistas: la A, donde se entrenó, y la B y la C, que nunca ha visto (todas inventadas). Si conduce en las tres, ha aprendido algo general; si solo en la A, se ha sobreajustado a ella.</p>
+    <p>El remedio clásico es <strong>entrenar en varias pistas a la vez</strong>: cada coche corre en la A y en la B, y su aptitud es el <strong>peor</strong> de sus dos progresos. ¿Por qué el peor y no la suma? Con la suma, un especialista que hace 115 en A y 40 en B (155 en total) gana a un coche que hace 70 y 70 (140). Con el mínimo, el especialista vale 40 y el generalista 70: gana quien va bien en todas. Después probamos en la C, que sigue sin ver nadie.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: un coche hace 112 en A y 35 en B. ¿Cuál es su aptitud con el mínimo?</summary><div><p>35, el peor de los dos.</p></div></details>
+
+    <h3 id="s36">3.6 Mirar dentro de la red ganadora</h3>
+    <p>Una red de 74 pesos no se entiende mirando los números. Se entiende <strong>preguntándole</strong>: le damos entradas preparadas y miramos qué responde. Por ejemplo, ponemos el frente despejado y vamos cambiando el hueco de la izquierda frente al de la derecha, del −1 (todo el hueco a la derecha) al +1 (todo a la izquierda), y miramos el volante. Con NEAT, en cambio, la red suele ser tan pequeña que se pueden leer sus conexiones una a una.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: si al poner más hueco a la izquierda el giro se vuelve positivo, ¿hacia dónde gira el coche?</summary><div><p>Hacia la izquierda: un giro positivo aumenta el rumbo, que es girar en sentido contrario a las agujas del reloj. Es decir, hacia el hueco.</p></div></details>
+  </section>
+
+  <section class="etapa" id="python" data-corto="Python"><h2>Hazlo en Python</h2>
+    <p>El código completo está en <a href="../codigo/4-3-2.py" download>4-3-2.py</a>. Se ejecuta entero en unos dos minutos en un procesador normal. Las semillas están fijadas (<code>np.random.default_rng(0)</code> para el genético; <code>random.seed(0)</code> y <code>seed=0</code> para neat-python, que usa el módulo <code>random</code>), así que verás exactamente estos números.</p>
+    <div class="bloque-py" data-bloque="1" data-titulo="El simulador de ia-4.3.1, compacto (I): pista y sensores">
+      <p>Las mismas funciones que en <a href="4-3-1.html">ia-4.3.1</a>, sin comentarios largos, más dos pistas nuevas: la B, para entrenar en varias, y la C, que guardamos para el examen.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import numpy as np
+import matplotlib.pyplot as plt
+
+def pista(forma, n=60, ancho=30.0):
+    th = np.linspace(0, 2 * np.pi, n, endpoint=False)
+    r = 1 + sum(a * np.sin(k * th + f) for a, k, f in forma)
+    centro = np.stack([300 * r * np.cos(th), 180 * r * np.sin(th)], 1)      # forma: (60, 2)
+    tang = np.roll(centro, -1, 0) - np.roll(centro, 1, 0)
+    nor = np.stack([-tang[:, 1], tang[:, 0]], 1)
+    nor = nor / np.linalg.norm(nor, axis=1, keepdims=True)
+    izq, der = centro + ancho * nor, centro - ancho * nor
+    return {'centro': centro, 'izq': izq, 'der': der, 'A': np.concatenate([izq, der]),
+            'B': np.concatenate([np.roll(izq, -1, 0), np.roll(der, -1, 0)])}   # 120 tramos
+
+def cruz(v, w):
+    return v[..., 0] * w[..., 1] - v[..., 1] * w[..., 0]
+
+def distancias(pos, d, p):
+    e, ap = p['B'] - p['A'], p['A'] - pos[..., None, :]
+    den = cruz(d[..., None, :], e)
+    with np.errstate(divide='ignore', invalid='ignore'):
+        t, u = cruz(ap, e) / den, cruz(ap, d[..., None, :]) / den
+    return np.where((t &gt; 0) &amp; (u &gt;= 0) &amp; (u &lt;= 1), t, np.inf).min(-1)
+
+ANGULOS, ALCANCE = np.radians([-90, -45, 0, 45, 90]), 150.0
+def sensores(pos, rumbo, p):                                     # → forma (P, 5)
+    ang = rumbo[:, None] + ANGULOS
+    d = np.stack([np.cos(ang), np.sin(ang)], -1)
+    return np.minimum(distancias(pos[:, None, :], d, p), ALCANCE) / ALCANCE
+
+PISTAS = {'A': pista([(0.25, 3, 0.0)]),                          # la de entrenamiento
+          'B': pista([(0.2, 2, 1.0), (0.12, 4, 0.5)]),           # una segunda pista
+          'C': pista([(0.18, 3, 2.0), (0.1, 5, 0.0)])}           # la que nadie ve al entrenar
+print({k: p['A'].shape for k, p in PISTAS.items()})</code></pre>
+<pre class="salida">{'A': (120, 2), 'B': (120, 2), 'C': (120, 2)}</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> las tres pistas tienen 120 tramos de pared, 60 por lado.</p>
+    </div>
+    <div class="bloque-py" data-bloque="2" data-titulo="El simulador de ia-4.3.1, compacto (II): física y carrera">
+      <p><code>evaluar</code> junta la física de un paso y el bucle de la carrera. Para comprobar que la copia es fiel, conducimos con el piloto de reglas de <a href="4-3-1.html">ia-4.3.1</a> en las tres pistas.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>VMAX, ACEL, GIRO, T = 5.0, 0.5, 0.2, 600
+
+def evaluar(controlador, P, p):
+    c, n = p['centro'], len(p['centro'])
+    pos = np.tile(c[0], (P, 1)); rumbo = np.full(P, np.arctan2(*(c[1] - c[0])[::-1]))
+    v, vivo, k = np.zeros(P), np.ones(P, bool), np.zeros(P, int)
+    r = {'distancia': np.zeros(P), 'pasos': np.zeros(P), 'progreso': np.zeros(P)}
+    tray = [pos.copy()]
+    for _ in range(T):
+        giro, acel = controlador(np.concatenate([sensores(pos, rumbo, p), (v / VMAX)[:, None]], 1))
+        rumbo = rumbo + giro * GIRO
+        v_n = np.clip(v + acel * ACEL, 0, VMAX)
+        nueva = pos + v_n[:, None] * np.stack([np.cos(rumbo), np.sin(rumbo)], 1)
+        vivo = vivo &amp; ~(distancias(pos, nueva - pos, p) &lt;= 1)       # ¿cruza una pared?
+        pos, v = np.where(vivo[:, None], nueva, pos), np.where(vivo, v_n, 0)
+        r['distancia'] += v; r['pasos'] += vivo
+        kn = np.argmin(((pos[:, None, :] - c) ** 2).sum(-1), 1)
+        r['progreso'] += (kn - k + n // 2) % n - n // 2; k = kn
+        tray.append(pos.copy())
+        if not vivo.any():
+            break
+    r['tray'] = np.array(tray)                                    # forma: (pasos + 1, P, 2)
+    return r
+
+def piloto_reglas(x):
+    return np.clip(3 * (x[:, 3] + x[:, 4] - x[:, 0] - x[:, 1]), -1, 1), np.where(x[:, 2] &gt; 0.5, 1.0, -1.0)
+
+for nombre, p in PISTAS.items():
+    r = evaluar(piloto_reglas, 1, p)
+    print(f"pista {nombre}: piloto de reglas → progreso {r['progreso'][0]:.0f}, pasos {r['pasos'][0]:.0f}")</code></pre>
+<pre class="salida">pista A: piloto de reglas → progreso 104, pasos 600
+pista B: piloto de reglas → progreso 101, pasos 600
+pista C: piloto de reglas → progreso 108, pasos 600</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> en la pista A, progreso 104 en 600 pasos, el mismo número que en la clase anterior: la copia funciona igual. Las pistas B (101) y C (108) también se pueden recorrer, así que el examen es justo.</p>
+    </div>
+    <div class="bloque-py" data-bloque="3" data-titulo="Las tres pistas">
+      <p>Dibujamos las tres pistas con la salida en rojo. Todas se recorren en sentido antihorario.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def dibujar_pista(eje, p):
+    for borde in (p['izq'], p['der']):
+        eje.plot(*np.vstack([borde, borde[:1]]).T, color='black', lw=1.2)
+    eje.plot(*p['centro'][0], 'o', color='tab:red', ms=4)
+    eje.set_aspect('equal'); eje.axis('off')
+
+fig, ejes = plt.subplots(1, 3, figsize=(13, 3.2))
+for eje, (nombre, p) in zip(ejes, PISTAS.items()):
+    dibujar_pista(eje, p); eje.set_title(f'pista {nombre}')
+plt.show()</code></pre>
+<figure class="salida-fig"><img src="../img/4-3-2-b3-1.png" alt="Gráfica que produce el bloque 3: Las tres pistas" width="1430" height="352" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la A tiene tres lóbulos; la B es más alargada; la C tiene entrantes más bruscos y curvas a la derecha más cerradas que las de la A.</p>
+    </div>
+    <div class="bloque-py" data-bloque="4" data-titulo="Pesos fijos: la red y el algoritmo genético (copiados de ia-4.3.1)">
+      <p>La red 6 → 8 → 2 y el algoritmo genético compacto. Un cambio: ahora <code>evolucionar</code> recibe una función que puntúa a toda la población de una vez y guarda <code>(aptitud, genoma)</code> del mejor de cada generación, además de la media.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>N_GENES = 6 * 8 + 8 + 8 * 2 + 2                                   # 74
+
+def red(G):
+    W1, b1 = G[:, :48].reshape(-1, 6, 8), G[:, 48:56]
+    W2, b2 = G[:, 56:72].reshape(-1, 8, 2), G[:, 72:74]
+    def controlador(x):
+        h = np.tanh(np.einsum('pi,pio-&gt;po', x, W1) + b1)
+        y = np.tanh(np.einsum('pi,pio-&gt;po', h, W2) + b2)
+        return y[:, 0], y[:, 1]
+    return controlador
+
+def evolucionar(aptitud, gens=40, P=50, semilla=0, sigma=0.3, prob_mut=0.2, elite=2):
+    """aptitud(pob) → array de P números. Devuelve el mejor genoma y la media de cada generación."""
+    rng = np.random.default_rng(semilla)
+    pob = rng.normal(0, 1, (P, N_GENES))
+    mejores, medias = [], []
+    for g in range(gens):
+        f = aptitud(pob)
+        orden = np.argsort(-f)
+        mejores.append((f[orden[0]], pob[orden[0]].copy())); medias.append(f.mean())
+        hijos = [pob[i] for i in orden[:elite]]
+        while len(hijos) &lt; P:
+            i, j, k, l = rng.integers(0, P, 4)
+            m1, m2 = (pob[i] if f[i] &gt; f[j] else pob[j]), (pob[k] if f[k] &gt; f[l] else pob[l])
+            hijo = np.where(rng.random(N_GENES) &lt; 0.5, m1, m2)
+            hijos.append(hijo + rng.normal(0, sigma, N_GENES) * (rng.random(N_GENES) &lt; prob_mut))
+        pob = np.array(hijos)
+    return mejores, medias</code></pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> 74 genes, como en la clase anterior. Este bloque solo define funciones; la evolución empieza en el siguiente.</p>
+    </div>
+    <div class="bloque-py" data-bloque="5" data-titulo="Evolucionar 40 generaciones en la pista A">
+      <p>40 generaciones con la aptitud de progreso. Imprimimos el mejor y la media de algunas generaciones.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def progreso_en(nombre):
+    return lambda pob: evaluar(red(pob), len(pob), PISTAS[nombre])['progreso']
+
+mejores_ga, medias_ga = evolucionar(progreso_en('A'), gens=40)
+for g in [0, 4, 9, 19, 29, 39]:
+    print(f'generación {g + 1:2d}: mejor progreso {mejores_ga[g][0]:4.0f} | media {medias_ga[g]:6.1f}')</code></pre>
+<pre class="salida">generación  1: mejor progreso   11 | media    0.6
+generación  5: mejor progreso  105 | media    9.6
+generación 10: mejor progreso  105 | media   12.7
+generación 20: mejor progreso  112 | media   32.9
+generación 30: mejor progreso  115 | media   47.4
+generación 40: mejor progreso  115 | media   92.7</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> en la generación 1 el mejor solo avanza 11 puntos y la media es 0.6: casi todos chocan enseguida. En la 5 ya hay un coche que da más de una vuelta y media (105), pero la media es 9.6: un buen conductor entre muchos malos. A partir de ahí el mejor sube despacio (112 en la generación 20, 115 en la 30 y en la 40), cerca del techo de la sección 3.3, mientras la media sube mucho más (32.9, 47.4, 92.7): la idea de conducir se extiende por la población.</p>
+    </div>
+    <div class="bloque-py" data-bloque="6" data-titulo="El mejor de las generaciones 1, 10 y 40">
+      <p>Volvemos a correr al mejor genoma guardado de tres generaciones y dibujamos su trayectoria. El color va del morado (principio de la carrera) al amarillo (final); la cruz roja marca dónde termina.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>fig, ejes = plt.subplots(1, 3, figsize=(13, 3.6))
+for eje, g in zip(ejes, [0, 9, 39]):
+    f, genoma = mejores_ga[g]
+    r = evaluar(red(genoma[None]), 1, PISTAS['A'])
+    dibujar_pista(eje, PISTAS['A'])
+    tr = r['tray'][:, 0]
+    eje.scatter(tr[:, 0], tr[:, 1], c=np.arange(len(tr)), cmap='viridis', s=3)
+    eje.plot(*tr[-1], 'x', color='tab:red', ms=9, mew=2)
+    eje.set_title(f'generación {g + 1}: progreso {f:.0f}, {r["pasos"][0]:.0f} pasos')
+plt.show()</code></pre>
+<figure class="salida-fig"><img src="../img/4-3-2-b6-1.png" alt="Gráfica que produce el bloque 6: El mejor de las generaciones 1, 10 y 40" width="1430" height="396" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> en la generación 1, el mejor avanza poco a poco hasta la primera curva grande (11 puntos) y acaba chocando en el paso 545: más que conducir, se arrastra. En la 10, el mejor da una vuelta completa y sigue hasta la mitad de la segunda (105 puntos, sin chocar en los 600 pasos). En la 40 llega algo más lejos (115): su trayectoria va pegada a la pared interior de las curvas, que es el camino más corto. Las tres carreras se cortan a los 600 pasos o al chocar; la cruz de las generaciones 10 y 40 no es un choque, es el final del tiempo.</p>
+    </div>
+    <div class="bloque-py" data-bloque="7" data-titulo="NEAT con neat-python: la configuración">
+      <p>La configuración de la sección 3.4 como cadena, escrita en un archivo temporal (<code>tempfile.gettempdir()</code> es la carpeta de temporales del sistema) y leída con <code>neat.Config</code>, que recibe las cuatro clases que implementan el genoma, la reproducción, las especies y el estancamiento.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import neat, os, random, tempfile
+
+CONFIG = """
+[NEAT]
+fitness_criterion      = max
+fitness_threshold      = 1000
+no_fitness_termination = True
+pop_size               = 50
+reset_on_extinction    = False
+
+[DefaultGenome]
+num_inputs             = 6
+num_hidden             = 0
+num_outputs            = 2
+initial_connection     = full_direct
+feed_forward           = True
+activation_default     = tanh
+activation_options     = tanh
+activation_mutate_rate = 0.0
+aggregation_default    = sum
+aggregation_options    = sum
+aggregation_mutate_rate = 0.0
+bias_init_mean         = 0.0
+bias_init_stdev        = 1.0
+bias_max_value         = 30.0
+bias_min_value         = -30.0
+bias_mutate_power      = 0.5
+bias_mutate_rate       = 0.7
+bias_replace_rate      = 0.1
+response_init_mean     = 1.0
+response_init_stdev    = 0.0
+response_max_value     = 30.0
+response_min_value     = -30.0
+response_mutate_power  = 0.0
+response_mutate_rate   = 0.0
+response_replace_rate  = 0.0
+weight_init_mean       = 0.0
+weight_init_stdev      = 1.0
+weight_max_value       = 30.0
+weight_min_value       = -30.0
+weight_mutate_power    = 0.5
+weight_mutate_rate     = 0.8
+weight_replace_rate    = 0.1
+enabled_default        = True
+enabled_mutate_rate    = 0.01
+conn_add_prob          = 0.5
+conn_delete_prob       = 0.2
+node_add_prob          = 0.2
+node_delete_prob       = 0.1
+compatibility_disjoint_coefficient = 1.0
+compatibility_weight_coefficient   = 0.5
+
+[DefaultSpeciesSet]
+compatibility_threshold = 3.0
+
+[DefaultStagnation]
+species_fitness_func   = max
+max_stagnation         = 15
+species_elitism        = 2
+
+[DefaultReproduction]
+elitism                = 2
+survival_threshold     = 0.2
+"""
+ruta = os.path.join(tempfile.gettempdir(), 'coches_neat.cfg')
+with open(ruta, 'w') as f:
+    f.write(CONFIG)
+config = neat.Config(neat.DefaultGenome, neat.DefaultReproduction,
+                     neat.DefaultSpeciesSet, neat.DefaultStagnation, ruta)
+print('versión de neat-python:', neat.__version__)
+print('entradas:', config.genome_config.input_keys, '| salidas:', config.genome_config.output_keys)</code></pre>
+<pre class="salida">versión de neat-python: 2.0.0
+entradas: [-1, -2, -3, -4, -5, -6] | salidas: [0, 1]</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> versión 2.0.0. neat-python numera las entradas con números negativos (de −1 a −6) y las salidas con 0 y 1; las neuronas ocultas que aparezcan recibirán números nuevos. Lo usaremos en el bloque 13 para leer la red.</p>
+    </div>
+    <div class="bloque-py" data-bloque="8" data-titulo="NEAT: evolucionar 40 generaciones en la pista A">
+      <p>neat-python pide una función que reciba la lista de <code>(id, genoma)</code> y la configuración, y ponga en cada genoma su <code>fitness</code>. Convertimos cada genoma en una red con <code>neat.nn.FeedForwardNetwork.create</code>, y <code>controlador_neat</code> conduce a los 50 coches a la vez llamando a <code>activate</code> de cada red con sus seis entradas. Es más lento que la red de pesos fijos, porque cada red se evalúa con un bucle de Python y no con NumPy.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def controlador_neat(redes):
+    """Conduce a la vez a varios coches, cada uno con su red de neat-python."""
+    def controlador(x):
+        y = np.array([r.activate(fila) for r, fila in zip(redes, x.tolist())])
+        return y[:, 0], y[:, 1]
+    return controlador
+
+def evaluar_genomas(genomas, config):
+    redes = [neat.nn.FeedForwardNetwork.create(g, config) for _, g in genomas]
+    r = evaluar(controlador_neat(redes), len(redes), PISTAS['A'])
+    for (_, g), prog in zip(genomas, r['progreso']):
+        g.fitness = float(prog)
+
+random.seed(0)
+poblacion = neat.Population(config, seed=0)
+estadisticas = neat.StatisticsReporter()
+poblacion.add_reporter(estadisticas)
+ganador_neat = poblacion.run(evaluar_genomas, 40)
+
+mejores_neat = [g.fitness for g in estadisticas.most_fit_genomes]
+medias_neat = estadisticas.get_fitness_mean()
+especies = estadisticas.get_species_sizes()
+for g in [0, 4, 9, 19, 29, 39]:
+    m = estadisticas.most_fit_genomes[g]
+    ocultas = len(m.nodes) - 2
+    activas = sum(c.enabled for c in m.connections.values())
+    print(f'generación {g + 1:2d}: mejor {mejores_neat[g]:4.0f} | media {medias_neat[g]:6.1f} | '
+          f'especies {sum(1 for s in especies[g] if s &gt; 0)} | ocultas {ocultas} | conexiones {activas}')</code></pre>
+<pre class="salida">generación  1: mejor    2 | media    0.1 | especies 1 | ocultas 0 | conexiones 12
+generación  5: mejor  110 | media   19.7 | especies 1 | ocultas 0 | conexiones 9
+generación 10: mejor  113 | media   24.4 | especies 1 | ocultas 1 | conexiones 10
+generación 20: mejor  114 | media   58.6 | especies 1 | ocultas 1 | conexiones 10
+generación 30: mejor  114 | media   52.5 | especies 1 | ocultas 0 | conexiones 5
+generación 40: mejor  115 | media   61.0 | especies 1 | ocultas 3 | conexiones 10</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> NEAT arranca más abajo (el mejor de la generación 1 avanza 2 puntos) pero en la generación 5 ya tiene un coche que avanza 110. Termina en 115, como el genético. Dos cosas llaman la atención. Con el umbral de compatibilidad 3.0, toda la población cabe en <strong>una sola especie</strong> durante las 40 generaciones: la protección por especies de <a href="4-2-3.html">ia-4.2.3</a> no llega a actuar. Y la forma de la red sube y baja: el mejor tiene 12 conexiones al principio, 5 en la generación 30 y 3 neuronas ocultas con 10 conexiones en la 40. NEAT no solo añade: también borra.</p>
+    </div>
+    <div class="bloque-py" data-bloque="9" data-titulo="Pesos fijos frente a NEAT: las curvas">
+      <p>Las cuatro curvas juntas: mejor y media de cada método. La línea gris marca una vuelta (60 puntos). Cada generación de los dos métodos son 50 carreras, así que el eje horizontal también mide el gasto.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>gens = np.arange(1, 41)
+plt.figure(figsize=(8, 4))
+plt.plot(gens, [m[0] for m in mejores_ga], color='tab:blue', label='pesos fijos: mejor')
+plt.plot(gens, medias_ga, ':', color='tab:blue', label='pesos fijos: media')
+plt.plot(gens, mejores_neat, color='tab:orange', label='NEAT: mejor')
+plt.plot(gens, medias_neat, ':', color='tab:orange', label='NEAT: media')
+plt.axhline(60, color='gray', lw=0.8); plt.text(1, 62, 'una vuelta', color='gray')
+plt.xlabel('generación'); plt.ylabel('progreso (puntos de control)'); plt.legend()
+plt.show()
+
+def primera(curva, umbral):
+    return next((g + 1 for g, v in enumerate(curva) if v &gt;= umbral), None)
+print('primera generación con una vuelta: pesos fijos', primera([m[0] for m in mejores_ga], 60),
+      '| NEAT', primera(mejores_neat, 60))</code></pre>
+<pre class="salida">primera generación con una vuelta: pesos fijos 4 | NEAT 3</pre>
+<figure class="salida-fig"><img src="../img/4-3-2-b9-1.png" alt="Gráfica que produce el bloque 9: Pesos fijos frente a NEAT: las curvas" width="880" height="440" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> las dos curvas del mejor suben muy deprisa: NEAT pasa de una vuelta en la generación 3 y el genético en la 4. Después, las dos se quedan casi planas cerca de 115, el techo práctico de la sección 3.3. Donde se ven diferencias es en la media: la de NEAT va por delante hasta la generación 28 aproximadamente, y después la del genético la supera y acaba en 92.7 frente a 61.0. En calidad del mejor, en esta pista y con esta semilla, los dos métodos empatan.</p>
+    </div>
+    <div class="bloque-py" data-bloque="10" data-titulo="El examen: una pista que nunca han visto">
+      <p>Los dos ganadores corren en las tres pistas. Dibujamos su carrera en la C.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>genoma_ga = mejores_ga[-1][1]
+red_neat = neat.nn.FeedForwardNetwork.create(ganador_neat, config)
+conductores = {'pesos fijos': red(genoma_ga[None]), 'NEAT': controlador_neat([red_neat])}
+fig, ejes = plt.subplots(1, 2, figsize=(11, 3.8))
+for eje, (nombre, ctrl) in zip(ejes, conductores.items()):
+    for pis in ['A', 'B', 'C']:
+        r = evaluar(ctrl, 1, PISTAS[pis])
+        print(f"{nombre:&gt;11} en la pista {pis}: progreso {r['progreso'][0]:4.0f}, pasos {r['pasos'][0]:3.0f}")
+    dibujar_pista(eje, PISTAS['C'])
+    eje.plot(*r['tray'][:, 0].T, color='tab:blue'); eje.plot(*r['tray'][-1, 0], 'x', color='tab:red', ms=9, mew=2)
+    eje.set_title(f'{nombre} en la pista C')
+plt.show()</code></pre>
+<pre class="salida">pesos fijos en la pista A: progreso  115, pasos 600
+pesos fijos en la pista B: progreso  111, pasos 600
+pesos fijos en la pista C: progreso   17, pasos  98
+       NEAT en la pista A: progreso  115, pasos 600
+       NEAT en la pista B: progreso   31, pasos 171
+       NEAT en la pista C: progreso   37, pasos 182</pre>
+<figure class="salida-fig"><img src="../img/4-3-2-b10-1.png" alt="Gráfica que produce el bloque 10: El examen: una pista que nunca han visto" width="1210" height="418" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> el examen da un resultado que no esperarías. El ganador de pesos fijos, que hace 115 en la A, también conduce en la B (111), pero en la C se estrella a los 98 pasos con solo 17 puntos: en la figura se ve que se estrella en la parte superior izquierda de la pista, al salir de la primera curva. El ganador de NEAT empata en la A (115) pero generaliza peor a la B (31 puntos, choca a los 171 pasos) y algo mejor a la C (37 puntos, choca a los 182 pasos, en el extremo izquierdo de la pista). Ninguno de los dos aprueba la pista C: los dos se han ajustado a la A.</p>
+    </div>
+    <div class="bloque-py" data-bloque="11" data-titulo="Entrenar en dos pistas a la vez">
+      <p>Otra evolución de pesos fijos, de 40 generaciones, con la aptitud «el peor progreso entre A y B». Cuesta el doble de carreras. La C sigue sin verse.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def progreso_en_varias(nombres):
+    """La aptitud es el peor progreso entre todas las pistas: obliga a ir bien en todas."""
+    return lambda pob: np.min([progreso_en(n)(pob) for n in nombres], axis=0)
+
+mejores_ab, medias_ab = evolucionar(progreso_en_varias(['A', 'B']), gens=40)
+genoma_ab = mejores_ab[-1][1]
+print('mejor aptitud (peor de A y B) en la generación 40:', mejores_ab[-1][0])
+for pis in ['A', 'B', 'C']:
+    r = evaluar(red(genoma_ab[None]), 1, PISTAS[pis])
+    print(f"entrenado en A y B, en la pista {pis}: progreso {r['progreso'][0]:4.0f}, pasos {r['pasos'][0]:3.0f}")</code></pre>
+<pre class="salida">mejor aptitud (peor de A y B) en la generación 40: 111.0
+entrenado en A y B, en la pista A: progreso  114, pasos 600
+entrenado en A y B, en la pista B: progreso  111, pasos 600
+entrenado en A y B, en la pista C: progreso  117, pasos 600</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la mejor aptitud final es 111: el mejor coche avanza al menos 111 puntos en las dos pistas. Y el examen ahora sí sale bien: 114 en A, 111 en B y <strong>117 en la C</strong>, la pista que nunca vio, sin chocar en los 600 pasos. Entrenar en dos pistas ha bastado, en esta ejecución, para que aprendiera algo que sirve en una tercera.</p>
+    </div>
+    <div class="bloque-py" data-bloque="12" data-titulo="Mirar dentro: ¿qué hace el volante?">
+      <p>Al conductor entrenado en A y B le damos nueve situaciones con el frente despejado (sensor del frente a 1) y velocidad 4, cambiando el reparto del hueco entre izquierda y derecha. Después repetimos con una pared justo delante (sensor del frente a 0.1).</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>dif = np.linspace(-1, 1, 9)                         # (izquierda − derecha) de los sensores laterales
+x = np.zeros((9, 6))
+x[:, 0] = x[:, 1] = 0.5 - dif / 2                   # sensores de la derecha
+x[:, 3] = x[:, 4] = 0.5 + dif / 2                   # sensores de la izquierda
+x[:, 2], x[:, 5] = 1.0, 0.8                         # frente despejado, velocidad 4
+giro_ab, acel_ab = red(np.tile(genoma_ab, (9, 1)))(x)
+print('izq − dcha:', dif.round(2))
+print('giro      :', giro_ab.round(2))
+print('acelerador:', acel_ab.round(2))
+x[:, 2] = 0.1                                       # ahora, una pared justo enfrente
+print('acelerador con pared delante:', red(np.tile(genoma_ab, (9, 1)))(x)[1].round(2))</code></pre>
+<pre class="salida">izq − dcha: [-1.   -0.75 -0.5  -0.25  0.    0.25  0.5   0.75  1.  ]
+giro      : [-0.97 -0.84 -0.32  0.5   0.9   0.98  1.    1.    1.  ]
+acelerador: [1. 1. 1. 1. 1. 1. 1. 1. 1.]
+acelerador con pared delante: [1. 1. 1. 1. 1. 1. 1. 1. 1.]</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> el volante hace lo razonable: con todo el hueco a la derecha gira a la derecha (−0.97); con todo el hueco a la izquierda, a la izquierda (1.0). Cambia de signo entre −0.5 y −0.25, no exactamente en 0, así que tiende un poco hacia la izquierda, que es el sentido en que se recorren las pistas. Es la misma regla que el piloto de reglas de <a href="4-3-1.html">ia-4.3.1</a>: «gira hacia el hueco». El acelerador, en cambio, vale 1 en todos los casos, incluso con una pared justo delante: este conductor <strong>nunca frena</strong>. No lo necesita, porque gira lo bastante a velocidad máxima en estas pistas.</p>
+    </div>
+    <div class="bloque-py" data-bloque="13" data-titulo="Mirar dentro de la red de NEAT">
+      <p>El ganador de NEAT es tan pequeño que podemos listar sus conexiones activas, con nombres en lugar de números.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>nombres = {-1: 's_dcha', -2: 's_diag_dcha', -3: 's_frente', -4: 's_diag_izq', -5: 's_izq',
+           -6: 'velocidad', 0: 'GIRO', 1: 'ACELERADOR'}
+print('nodos:', sorted(ganador_neat.nodes))
+for (i, o), c in sorted(ganador_neat.connections.items()):
+    if c.enabled:
+        print(f'{nombres.get(i, f"oculta {i}"):&gt;12} → {nombres.get(o, f"oculta {o}"):&lt;12} peso {c.weight:6.2f}')</code></pre>
+<pre class="salida">nodos: [0, 1, 287, 324, 371]
+   velocidad → GIRO         peso   1.51
+   velocidad → oculta 287   peso  -0.85
+  s_diag_izq → GIRO         peso   8.45
+    s_frente → ACELERADOR   peso  -0.56
+ s_diag_dcha → oculta 324   peso   1.26
+ s_diag_dcha → oculta 371   peso   1.00
+      s_dcha → oculta 287   peso   1.94
+  oculta 287 → GIRO         peso   0.14
+  oculta 324 → ACELERADOR   peso   0.72
+  oculta 371 → GIRO         peso  -5.01</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la red de NEAT tiene 2 salidas, 3 neuronas ocultas (287, 324 y 371) y 10 conexiones activas. Lo que más pesa en el volante es la diagonal izquierda, conectada directamente al giro con peso 8.45: si hay hueco en diagonal a la izquierda, gira a la izquierda. La diagonal derecha llega al giro a través de la oculta 371 con peso −5.01: si hay hueco en diagonal a la derecha, gira a la derecha. Es la misma idea, «gira hacia el hueco», pero mirando solo las dos diagonales. Ni el sensor de la izquierda ni el del frente llegan al volante; el del frente solo llega al acelerador.</p>
+    </div>
+    <div class="caja aplicacion"><div class="caja-titulo">Cambia esto y observa</div><ul>
+      <li>En el bloque 7, baja <code>compatibility_threshold</code> de 3.0 a 1.5 y vuelve a ejecutar el bloque 8. Ahora sí hay especies: 4 en la generación 1, 10 en la 10 y 12 en la 40. El mejor llega a 111 en la generación 10 y a 114 en la 40: un resultado parecido, por un camino distinto.</li>
+      <li>En el bloque 5, cambia la semilla de <code>evolucionar</code> (<code>semilla=1</code>) y repite el bloque 10: el ganador será otro, y su resultado en la pista C también. Un solo experimento con una sola semilla no basta para decidir qué método generaliza mejor.</li>
+    </ul></div>
+  </section>
+
+  <section class="etapa" id="laboratorio" data-corto="Laboratorio"><h2>Laboratorio interactivo</h2>
+    <div class="lab" id="lab-evol">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 1</span><span class="lab-titulo">La evolución en directo</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo"><div id="lab-evol-lienzo"></div><div id="lab-evol-curva"></div></div><div class="lab-panel" id="lab-evol-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> el mismo simulador y la misma red 6 → 8 → 2 que en Python, con un algoritmo genético igual al del bloque 4 pero con 30 coches por generación. Todos los coches de la generación corren a la vez; cuando terminan, nacen los hijos y empieza la siguiente. Usa su propio generador de azar, así que sus cifras no son las de Python y cambian con la semilla: mira lo que sale en tu pantalla.</p><ul>
+        <li>Mira la curva de abajo: ¿cuántas generaciones tarda el mejor en pasar la línea de una vuelta?</li>
+        <li>Cambia la aptitud a «tiempo vivo» y reinicia: ¿aparecen coches que se quedan quietos en la salida?</li>
+        <li>Cuando el mejor dé vueltas, elige otra pista en «Probar al mejor en» y pulsa el botón: ¿sigue conduciendo o choca?</li>
+        <li>Entrena en la pista C desde el principio y prueba al ganador en la A. ¿Generaliza mejor en esa dirección?</li>
+      </ul></div>
+    </div>
+  </section>
+
+  <section class="etapa" id="ejemplos" data-corto="Ejemplos"><h2>Ejemplos resueltos</h2>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 1 <span class="nombre">Directo: leer una fila del informe</span></span></div>
+      <div class="enunciado"><p>El bloque 5 imprime «generación 5: mejor progreso 105 | media 9.6». ¿Qué significa, en coches?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> Una vuelta son 60 puntos de control; la población, 50 coches.</p></div>
+        <div class="paso"><p>El mejor avanza $105/60 = 1.75$ vueltas en 600 pasos. La suma de los progresos de los 50 es $50 \cdot 9.6 = 480$; si quitamos los 105 del mejor, quedan 375 para los otros 49, unos 7.7 de media cada uno.</p></div>
+        <div class="paso"><p><span class="resultado">Un coche ya conduce casi dos vueltas; el resto, en media, no pasa de la primera curva.</span> La buena idea existe, pero aún no se ha extendido.</p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 2 <span class="nombre">Aplicado: suma o mínimo</span></span></div>
+      <div class="enunciado"><p>Entrenas en dos pistas. Tres coches avanzan: P (115 en A, 40 en B), Q (70, 70) y R (100, 95). ¿Quién gana con la suma? ¿Y con el mínimo? ¿Y si R no existiera?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> Calcula las dos aptitudes de cada coche.</p></div>
+        <div class="paso"><p>Suma: P 155, Q 140, R 195. Mínimo: P 40, Q 70, R 95. Con los tres, R gana con las dos reglas.</p></div>
+        <div class="paso"><p>Sin R: con la suma gana P (155 frente a 140), el especialista; con el mínimo gana Q (70 frente a 40), el que va bien en las dos. <span class="resultado">El mínimo premia la regularidad; la suma permite compensar una pista mala con otra muy buena.</span></p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 3 <span class="nombre">Al límite: ¿qué método es mejor?</span></span></div>
+      <div class="enunciado"><p>Con los números de esta clase, ¿podemos decir que NEAT es mejor (o peor) que los pesos fijos para este problema?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> Mira qué se ha medido: una ejecución de cada método, con una semilla, una pista de entrenamiento y dos de examen.</p></div>
+        <div class="paso"><p>Los números: los dos llegan a 115 en A; NEAT pasa la vuelta una generación antes (3 frente a 4); su media va por delante hasta la generación 28 y luego por detrás; en la pista B gana el genético (111 frente a 31) y en la C, NEAT (37 frente a 17), aunque ninguno la termina. Son diferencias en sentidos opuestos, de una sola ejecución.</p></div>
+        <div class="paso"><p><span class="resultado">Con una sola ejecución, no.</span> Habría que repetir cada método con muchas semillas y comparar medias y dispersión, y también el tiempo de cálculo. Lo medido es esto: los dos llegan a 115 en la pista de entrenamiento, y lo que más mejoró la generalización fue entrenar en dos pistas, no cambiar de método.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="etapa" id="errores" data-corto="Errores"><h2>Errores frecuentes y cómo depurarlos</h2>
+    <div class="bloque-py" data-bloque="14" data-titulo="Un parámetro que falta en la configuración">
+      <p>Quitamos la línea <code>pop_size</code> de la configuración y volvemos a leerla. El bloque falla a propósito.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>sin_pop = CONFIG.replace('pop_size               = 50\n', '')
+with open(ruta, 'w') as f:
+    f.write(sin_pop)
+neat.Config(neat.DefaultGenome, neat.DefaultReproduction,
+            neat.DefaultSpeciesSet, neat.DefaultStagnation, ruta)</code></pre>
+<pre class="salida error">Traceback (most recent call last):
+  File "4-3-2.py", line 303, in &lt;module&gt;
+    neat.Config(neat.DefaultGenome, neat.DefaultReproduction,
+    ~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+                neat.DefaultSpeciesSet, neat.DefaultStagnation, ruta)
+                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\Agustin\anaconda3\Lib\site-packages\neat\config.py", line 186, in __init__
+    setattr(self, p.name, p.parse('NEAT', parameters))
+                          ~~~~~~~^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\Agustin\anaconda3\Lib\site-packages\neat\config.py", line 43, in parse
+    raise Exception(f"Missing parameter: {self.name}")
+Exception: Missing parameter: pop_size</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> neat-python 2.0 no se inventa el tamaño de la población: «falta el parámetro: pop_size». La última línea dice qué falta; las de arriba, que el fallo ocurrió al leer la sección <code>[NEAT]</code> dentro de <code>neat.Config</code>.</p>
+    </div>
+    <div class="tabla-scroll"><table class="tabla-datos tabla-errores"><thead><tr><th>Síntoma</th><th>Causa probable</th><th>Cómo comprobarlo</th><th>Arreglo</th></tr></thead><tbody>
+      <tr><td><code>Exception: Missing parameter: pop_size</code> (u otro nombre)</td><td>Falta un parámetro obligatorio</td><td>Última línea del error</td><td>Añadirlo; parte de la configuración del bloque 7</td></tr>
+      <tr><td><code>RuntimeError: Fitness not assigned to genome …</code></td><td>Algún genoma se quedó sin <code>g.fitness</code></td><td>Cuenta genomas recibidos y aptitudes asignadas</td><td>Asignar un <code>float</code> a cada <code>(id, genoma)</code></td></tr>
+      <tr><td>El ganador da vueltas perfectas en la pista A y choca en otra</td><td>Sobreajuste: ha aprendido esa pista, no a conducir</td><td>Pruébalo en pistas que no vio al entrenar</td><td>Entrenar en varias pistas con la aptitud del peor caso</td></tr>
+      <tr><td>NEAT tarda mucho más por generación que el genético</td><td>Cada red se evalúa en un bucle de Python, no con NumPy</td><td><code>time.perf_counter()</code> por generación</td><td>Carreras más cortas o <code>neat.ParallelEvaluator</code></td></tr>
+    </tbody></table></div>
+  </section>
+
+  <section class="etapa" id="ejercicios" data-corto="Ejercicios"><h2>Ejercicios</h2>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 1</span><span class="nivel nivel-1">básico</span></div>
+      <p>Una evolución usa 30 coches por generación durante 25 generaciones, en una sola pista. ¿Cuántas carreras simula?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Una carrera por coche y generación.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="750" data-tol="0.001" data-etiqueta="carreras $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$30 \cdot 25 = 750$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 2</span><span class="nivel nivel-1">básico</span></div>
+      <p>Un coche avanza 112 puntos en la pista A y 35 en la B. ¿Cuál es su aptitud con la regla del bloque 11?</p>
+      <details class="pista"><summary>Pista</summary><div><p>La regla es el peor de los dos.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="35" data-tol="0.001" data-etiqueta="aptitud $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$\min(112, 35) = 35$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 3</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Añades un sexto sensor (atrás) y pones <code>num_inputs = 7</code>. Con <code>initial_connection = full_direct</code>, 2 salidas y ninguna oculta, ¿cuántas conexiones tiene cada red al empezar?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Cada entrada con cada salida.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="14" data-tol="0.001" data-etiqueta="conexiones $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$7 \cdot 2 = 14$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 4</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Predice qué imprime <code>print(primera([5, 40, 70, 90], 60))</code> con la función <code>primera</code> del bloque 9.</p>
+      <details class="pista"><summary>Pista</summary><div><p>Devuelve el número de generación (contando desde 1) del primer valor que llega al umbral.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="3" data-tol="0.001" data-etiqueta="salida $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>El primer valor $\ge 60$ es 70, en la posición 2 (contando desde 0); la función suma 1: imprime <code>3</code>. Si ninguno llegara, imprimiría <code>None</code>.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 5</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>¿Cuántos genes tendría la red de pesos fijos con 7 entradas, 8 ocultas y 2 salidas?</p>
+      <details class="pista"><summary>Pista</summary><div><p>$7 \cdot 8 + 8$ en la primera capa.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="82" data-tol="0.001" data-etiqueta="genes $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$56 + 8 + 16 + 2 = 82$.</p></div></details>
+    </div>
+  </section>
+
+  <section class="etapa" id="evaluacion" data-corto="Cuestionario"><h2>Cuestionario</h2>
+    <p>Con un 70 % la clase queda aprobada.</p>
+    <div class="quiz" data-quiz="ia-4.3.2"></div>
+  </section>
+
+  <section id="resumen"><h2>Resumen y siguiente paso</h2>
+    <ul>
+      <li>El bucle de neuroevolución sobre el simulador: 50 carreras por generación, aptitud = progreso, y guardar al mejor de cada generación para poder verlo después.</li>
+      <li>La curva del mejor dice si ha aparecido una buena idea; la de la media, si se ha extendido por la población.</li>
+      <li>neat-python 2.0 se configura con un archivo de texto en el que hay que escribir casi todos los parámetros; su tanh es $\tanh(2.5z)$.</li>
+      <li>Un ganador entrenado en una sola pista no generalizó: los dos (pesos fijos y NEAT) chocaron en la pista C. Entrenar en A y B con la aptitud del peor caso dio un conductor que avanzó 117 puntos en la C.</li>
+      <li>Una red se entiende haciéndole preguntas: entradas preparadas y mirar qué responde.</li>
+    </ul>
+    <div class="caja definicion"><div class="caja-titulo">Chuleta</div>
+      <p>carreras = población × generaciones × pistas · aptitud en varias pistas = mínimo de los progresos</p>
+      <p><code>neat.Config(neat.DefaultGenome, neat.DefaultReproduction, neat.DefaultSpeciesSet, neat.DefaultStagnation, ruta)</code> · <code>pob = neat.Population(config, seed=0)</code> · <code>pob.add_reporter(neat.StatisticsReporter())</code> · <code>pob.run(evaluar_genomas, 40)</code> · <code>neat.nn.FeedForwardNetwork.create(g, config).activate(x)</code></p></div>
+    <p><strong>Volvemos al problema inicial:</strong> ¿cuántas generaciones? En esta pista, 3 o 4 para dar la primera vuelta y unas 30 para llegar al techo (115). ¿Pesos fijos o NEAT? Aquí empatan en la pista de entrenamiento y ninguno gana con claridad en las pistas nuevas; con una sola ejecución no se puede decidir. ¿Sabe conducir el ganador? Si se entrena en una sola pista, no: se aprende esa pista. Para el videojuego, la receta que funcionó es entrenar en varias pistas a la vez con la aptitud del peor caso: así salió un conductor que gira hacia el hueco y que completó casi dos vueltas en una pista que nunca había visto.</p>
+    <p><strong>Lo que viene:</strong> la Fase 5 aborda el mismo tipo de problema, aprender a actuar a partir de una recompensa, con otra familia de métodos: el aprendizaje por refuerzo. En <a href="../fase5/5-3-1.html">ia-5.3.1</a> se compara una red Q profunda con la neuroevolución.</p>
+  </section>
+
+  <section id="fuentes"><h2>Fuentes</h2>
+    <ul class="referencias">
+      <li><a href="https://neat-python.readthedocs.io/en/latest/config_file.html" target="_blank" rel="noopener">Documentación de neat-python: Configuration file description</a> — significado de cada parámetro de la configuración (secciones <code>[NEAT]</code>, <code>[DefaultGenome]</code>, <code>[DefaultSpeciesSet]</code>, <code>[DefaultStagnation]</code> y <code>[DefaultReproduction]</code>), opciones de <code>initial_connection</code>, <code>target_num_species</code> marcado como añadido en la versión 2.1.</li>
+      <li><a href="https://neat-python.readthedocs.io/en/latest/module_summaries.html" target="_blank" rel="noopener">Documentación de neat-python: Module summaries</a> — <code>Population.run</code> y lo que recibe la función de aptitud (lista de pares <code>(id, genoma)</code> y la configuración); <code>FeedForwardNetwork.create</code> y <code>activate</code>; <code>get_fitness_mean</code> y <code>get_species_sizes</code> del <code>StatisticsReporter</code>.</li>
+      <li><a href="https://neat-python.readthedocs.io/en/latest/activation.html" target="_blank" rel="noopener">Documentación de neat-python: Overview of builtin activation functions</a> — la tanh de neat-python es $\tanh(2.5z)$.</li>
+      <li>Código instalado de neat-python 2.0.0 (<code>neat/config.py</code>, <code>neat/statistics.py</code>, <code>neat/population.py</code>, <code>neat/activations.py</code>) — parámetros obligatorios y el error «Missing parameter», la lista <code>most_fit_genomes</code>, la semilla de <code>Population</code>, la tanh con factor 2.5. Donde la documentación en línea (versión 2.1) y el código instalado difieren, manda el código.</li>
+      <li><a href="https://en.wikipedia.org/wiki/Neuroevolution_of_augmenting_topologies" target="_blank" rel="noopener">Wikipedia (en inglés): Neuroevolution of augmenting topologies</a> — NEAT, de Stanley y Miikkulainen (2002): evoluciona pesos y estructura a la vez, empieza con redes sin neuronas ocultas y usa especies para proteger las innovaciones.</li>
+      <li><a href="https://es.wikipedia.org/wiki/Neuroevolución" target="_blank" rel="noopener">Wikipedia: Neuroevolución</a> — la neuroevolución solo necesita una medida del rendimiento en una tarea; se aplica en juegos y robótica evolutiva.</li>
+      <li><a href="https://es.wikipedia.org/wiki/Sobreajuste" target="_blank" rel="noopener">Wikipedia: Sobreajuste</a> — sobreajuste como pérdida de generalización: el rendimiento con muestras nuevas empeora aunque mejore con las de entrenamiento.</li>
+      <li><a href="https://numpy.org/doc/stable/reference/generated/numpy.einsum.html" target="_blank" rel="noopener">Documentación de NumPy: numpy.einsum</a> — el producto de matrices por lotes que usa la red de pesos fijos.</li>
+    </ul>
+  </section>
+</article>
+</main>
+<script>
+Curso.alCargar(function () {
+  'use strict';
+  (function () { // Figura de la sección 2: el bucle
+    const p = new Viz.Plot2D('#fig-bucle', { xmin: 0, xmax: 12, ymin: 0, ymax: 4.2, height: 230, axes: false, grid: false, ticks: false });
+    const cajas = [[0.2, 2.4, 'Población: 50 redes'], [3.2, 2.4, 'Cada una conduce en'], [6.2, 2.4, 'Aptitud = progreso'], [9.2, 2.4, 'Guardar al mejor'], [6.2, 0.4, 'Hijos: cruce y mutación'], [0.2, 0.4, 'Nueva generación']];
+    const sub = ['(genomas)', 'el simulador', '(puntos de control)', 'y la media', '(los 2 mejores, intactos)', ''];
+    p.draw = function (q) {
+      cajas.forEach(function (c, i) {
+        q.rect(c[0], c[1], 2.6, 1.3, { color: i === 1 ? 'naranja' : 'azul', fill: i === 1 ? 'naranja' : 'azul', fillAlpha: 0.12, width: 1.5 });
+        q.text(c[2], c[0] + 1.3, c[1] + 0.85, { size: 12, bold: true });
+        if (sub[i]) q.text(sub[i], c[0] + 1.3, c[1] + 0.4, { size: 11, color: 'tenue' });
+      });
+      q.arrow(2.8, 3.05, 3.2, 3.05, { color: 'texto', width: 1.5 });
+      q.arrow(5.8, 3.05, 6.2, 3.05, { color: 'texto', width: 1.5 });
+      q.arrow(8.8, 3.05, 9.2, 3.05, { color: 'texto', width: 1.5 });
+      q.arrow(10.5, 2.4, 8.2, 1.7, { color: 'texto', width: 1.5 });
+      q.arrow(6.2, 1.05, 2.8, 1.05, { color: 'texto', width: 1.5 });
+      q.arrow(1.5, 1.7, 1.5, 2.4, { color: 'texto', width: 1.5 });
+    };
+  })();
+
+  /* ---- Simulador: la misma copia en JavaScript que en ia-4.3.1 ---- */
+  const N = 60, ANCHO = 30, ALCANCE = 150, VMAX = 5, ACEL = 0.5, GIRO = 0.2, T = 600, NG = 74;
+  const ANG = [-90, -45, 0, 45, 90].map(function (g) { return g * Math.PI / 180; });
+  const FORMAS = { A: [[0.25, 3, 0.0]], B: [[0.2, 2, 1.0], [0.12, 4, 0.5]], C: [[0.18, 3, 2.0], [0.1, 5, 0.0]] };
+  function pista(forma) {
+    const c = [];
+    for (let k = 0; k < N; k++) {
+      const th = 2 * Math.PI * k / N;
+      let r = 1; forma.forEach(function (f) { r += f[0] * Math.sin(f[1] * th + f[2]); });
+      c.push([300 * r * Math.cos(th), 180 * r * Math.sin(th)]);
+    }
+    const izq = [], der = [], segs = [];
+    for (let k = 0; k < N; k++) {
+      const s = c[(k + 1) % N], a = c[(k - 1 + N) % N];
+      let nx = -(s[1] - a[1]), ny = s[0] - a[0]; const l = Math.hypot(nx, ny); nx /= l; ny /= l;
+      izq.push([c[k][0] + ANCHO * nx, c[k][1] + ANCHO * ny]); der.push([c[k][0] - ANCHO * nx, c[k][1] - ANCHO * ny]);
+    }
+    [izq, der].forEach(function (w) { for (let k = 0; k < N; k++) segs.push([w[k], w[(k + 1) % N]]); });
+    return { centro: c, izq: izq, der: der, segs: segs };
+  }
+  const PISTAS = { A: pista(FORMAS.A), B: pista(FORMAS.B), C: pista(FORMAS.C) };
+  function cruz(vx, vy, wx, wy) { return vx * wy - vy * wx; }
+  function distancia(P, px, py, dx, dy) {
+    let mejor = Infinity;
+    for (let j = 0; j < P.segs.length; j++) {
+      const a = P.segs[j][0], b = P.segs[j][1], ex = b[0] - a[0], ey = b[1] - a[1], apx = a[0] - px, apy = a[1] - py;
+      const den = cruz(dx, dy, ex, ey); if (den === 0) continue;
+      const t = cruz(apx, apy, ex, ey) / den, u = cruz(apx, apy, dx, dy) / den;
+      if (t > 0 && u >= 0 && u <= 1 && t < mejor) mejor = t;
+    }
+    return mejor;
+  }
+  function sensores(P, s) {
+    return ANG.map(function (a) { return Math.min(distancia(P, s.x, s.y, Math.cos(s.rumbo + a), Math.sin(s.rumbo + a)), ALCANCE) / ALCANCE; });
+  }
+  function cercano(P, x, y) {
+    let k = 0, dm = Infinity;
+    P.centro.forEach(function (c, i) { const d = (c[0] - x) * (c[0] - x) + (c[1] - y) * (c[1] - y); if (d < dm) { dm = d; k = i; } });
+    return k;
+  }
+  function nuevoCoche(P) {
+    const c = P.centro;
+    return { x: c[0][0], y: c[0][1], rumbo: Math.atan2(c[1][1] - c[0][1], c[1][0] - c[0][0]), v: 0, vivo: true, k: 0, dist: 0, pasos: 0, prog: 0, n: 0 };
+  }
+  function avanzar(P, s, giro, acel) {
+    if (!s.vivo || s.n >= T) return;
+    s.n++;
+    const rumbo = s.rumbo + giro * GIRO;
+    const v = Math.min(VMAX, Math.max(0, s.v + acel * ACEL));
+    const nx = s.x + v * Math.cos(rumbo), ny = s.y + v * Math.sin(rumbo);
+    if (v > 0 && distancia(P, s.x, s.y, nx - s.x, ny - s.y) <= 1) { s.vivo = false; s.v = 0; s.rumbo = rumbo; return; }
+    s.rumbo = rumbo; s.v = v; s.x = nx; s.y = ny; s.dist += v; s.pasos++;
+    const kn = cercano(P, nx, ny);
+    s.prog += ((kn - s.k + N / 2) % N + N) % N - N / 2; s.k = kn;
+  }
+  // La red 6 → 8 → 2 con los genes en el mismo orden que red() en Python
+  function red(G, x) {
+    const h = [];
+    for (let o = 0; o < 8; o++) { let z = G[48 + o]; for (let i = 0; i < 6; i++) z += x[i] * G[i * 8 + o]; h.push(Math.tanh(z)); }
+    const y = [];
+    for (let o = 0; o < 2; o++) { let z = G[72 + o]; for (let j = 0; j < 8; j++) z += h[j] * G[56 + j * 2 + o]; y.push(Math.tanh(z)); }
+    return y;
+  }
+  function dibujarPista(q, P) {
+    q.path(P.izq, { cerrar: true, color: 'texto', width: 2 });
+    q.path(P.der, { cerrar: true, color: 'texto', width: 2 });
+    q.line(P.izq[0][0], P.izq[0][1], P.der[0][0], P.der[0][1], { color: 'rojo', width: 2, dash: true });
+  }
+  function dibujarCoche(q, s, color, alfa) {
+    const c = Math.cos(s.rumbo), sn = Math.sin(s.rumbo);
+    const pts = [[12, 0], [-8, 7], [-8, -7]].map(function (p) { return [s.x + p[0] * c - p[1] * sn, s.y + p[0] * sn + p[1] * c]; });
+    q.polygon(pts, { color: color, fill: color, fillAlpha: alfa, width: 1, alpha: alfa });
+  }
+
+  (function () { // Lab 1: la evolución en directo
+    const POB = 30;
+    let rng, pob, coches, pistaEnt = 'A', pistaPrueba = 'C', aptitud = 'prog', gen = 0, historia = [], campeon = null, mejorHist = -Infinity, modo = 'evol', prueba = null, semilla = 1;
+    let pasosPorFotograma = 10;
+    const p = new Viz.Plot2D('#lab-evol-lienzo', { xmin: -420, xmax: 420, ymin: -270, ymax: 270, equal: true, axes: false, grid: false, ticks: false, height: 340 });
+    const curva = new Viz.Plot2D('#lab-evol-curva', { xmin: 0, xmax: 30, ymin: -10, ymax: 130, height: 170, xlabel: 'generación', ylabel: 'mejor aptitud' });
+    const panel = Viz.panel('#lab-evol-panel');
+    panel.select({ label: 'Pista de entrenamiento', options: [['A', 'A'], ['B', 'B'], ['C', 'C']], value: 'A', onChange: function (v) { pistaEnt = v; reiniciar(); } });
+    panel.select({ label: 'Aptitud', options: [['prog', 'progreso'], ['dist', 'distancia'], ['pasos', 'tiempo vivo']], value: 'prog', onChange: function (v) { aptitud = v; reiniciar(); } });
+    panel.slider({ label: 'Semilla', min: 1, max: 20, step: 1, value: 1, onInput: function (v) { semilla = v; }, onChange: function () { reiniciar(); } });
+    panel.slider({ label: 'Pasos por fotograma', min: 1, max: 60, step: 1, value: 10, onInput: function (v) { pasosPorFotograma = v; } });
+    panel.buttons([{ label: 'Reiniciar evolución', primary: true, onClick: function () { reiniciar(); } }]);
+    panel.select({ label: 'Probar al mejor en', options: [['A', 'pista A'], ['B', 'pista B'], ['C', 'pista C']], value: 'C', onChange: function (v) { pistaPrueba = v; } });
+    const bots = panel.buttons([{ label: 'Probar', onClick: function () { probar(); } }, { label: 'Seguir evolucionando', onClick: function () { modo = 'evol'; pintar(); } }]);
+    const lec = panel.readouts([['m', 'Modo'], ['g', 'Generación'], ['p', 'Paso'], ['v', 'Coches en marcha'], ['u', 'Mejor de la generación anterior'], ['h', 'Mejor de todas'], ['r', 'Resultado de la prueba']]);
+    function valor(s) { return aptitud === 'prog' ? s.prog : (aptitud === 'dist' ? s.dist : s.pasos); }
+    function nuevaGeneracion() {
+      coches = pob.map(function () { return nuevoCoche(PISTAS[pistaEnt]); });
+    }
+    function reiniciar() {
+      rng = Num.rng(semilla);
+      pob = []; for (let i = 0; i < POB; i++) { const g = []; for (let j = 0; j < NG; j++) g.push(rng.gauss()); pob.push(g); }
+      gen = 1; historia = []; campeon = null; mejorHist = -Infinity; modo = 'evol'; prueba = null;
+      curva.setView(0, 30, aptitud === 'dist' ? -100 : -10, aptitud === 'prog' ? 130 : (aptitud === 'dist' ? 3100 : 620));
+      nuevaGeneracion(); pintar();
+    }
+    function reproducir() {
+      const f = coches.map(valor);
+      const orden = f.map(function (v, i) { return i; }).sort(function (a, b) { return f[b] - f[a]; });
+      historia.push(f[orden[0]]);
+      if (f[orden[0]] > mejorHist) { mejorHist = f[orden[0]]; campeon = pob[orden[0]].slice(); }
+      const hijos = [pob[orden[0]].slice(), pob[orden[1]].slice()];
+      function torneo() { const i = Math.floor(rng() * POB), j = Math.floor(rng() * POB); return f[i] > f[j] ? pob[i] : pob[j]; }
+      while (hijos.length < POB) {
+        const m1 = torneo(), m2 = torneo(), h = [];
+        for (let j = 0; j < NG; j++) { let g = rng() < 0.5 ? m1[j] : m2[j]; if (rng() < 0.2) g += 0.3 * rng.gauss(); h.push(g); }
+        hijos.push(h);
+      }
+      pob = hijos; gen++;
+      if (gen > curva.view.xmax) curva.setView(0, gen + 10, curva.view.ymin, curva.view.ymax);
+      nuevaGeneracion();
+    }
+    function probar() {
+      if (!campeon) { lec.set('r', 'aún no hay campeón: espera a que termine una generación'); return; }
+      modo = 'prueba'; prueba = nuevoCoche(PISTAS[pistaPrueba]); prueba.pista = pistaPrueba; pintar();
+    }
+    function pasoTodos() {
+      let vivos = 0;
+      coches.forEach(function (s, i) {
+        if (!s.vivo || s.n >= T) return;
+        const sen = sensores(PISTAS[pistaEnt], s);
+        sen.push(s.v / VMAX);
+        const y = red(pob[i], sen);
+        avanzar(PISTAS[pistaEnt], s, y[0], y[1]);
+        if (s.vivo && s.n < T) vivos++;
+      });
+      return vivos;
+    }
+    function pintar() {
+      const enMarcha = coches.filter(function (s) { return s.vivo && s.n < T; }).length;
+      lec.set('m', modo === 'evol' ? 'evolución (pista ' + pistaEnt + ')' : 'prueba (pista ' + prueba.pista + ')');
+      lec.set('g', String(gen));
+      lec.set('p', String(Math.max.apply(null, coches.map(function (s) { return s.n; }))));
+      lec.set('v', enMarcha + ' de ' + POB);
+      lec.set('u', historia.length ? String(Math.round(historia[historia.length - 1] * 10) / 10) : '—');
+      lec.set('h', isFinite(mejorHist) ? String(Math.round(mejorHist * 10) / 10) : '—');
+      if (prueba) lec.set('r', 'pista ' + prueba.pista + ': progreso ' + prueba.prog + ', ' + prueba.pasos + ' pasos' + (prueba.vivo ? '' : ' (chocó)'));
+      p.redraw(); curva.redraw();
+    }
+    p.draw = function (q) {
+      if (modo === 'prueba') { dibujarPista(q, PISTAS[prueba.pista]); dibujarCoche(q, prueba, prueba.vivo ? 'verde' : 'rojo', 0.9); return; }
+      dibujarPista(q, PISTAS[pistaEnt]);
+      coches.forEach(function (s) { if (!s.vivo) dibujarCoche(q, s, 'rojo', 0.25); });
+      coches.forEach(function (s) { if (s.vivo) dibujarCoche(q, s, 'azul', 0.7); });
+    };
+    curva.draw = function (q) {
+      if (aptitud === 'prog') { q.hline(60, { color: 'tenue' }); q.text('una vuelta', 1, 68, { size: 11, align: 'left', color: 'tenue' }); }
+      if (historia.length) q.path(historia.map(function (v, i) { return [i + 1, v]; }), { color: 'naranja', width: 2 });
+      historia.forEach(function (v, i) { q.point(i + 1, v, { color: 'naranja', r: 2.5 }); });
+    };
+    Viz.anim(function () {
+      if (modo === 'prueba') {
+        for (let k = 0; k < pasosPorFotograma && prueba.vivo && prueba.n < T; k++) {
+          const sen = sensores(PISTAS[prueba.pista], prueba); sen.push(prueba.v / VMAX);
+          const y = red(campeon, sen); avanzar(PISTAS[prueba.pista], prueba, y[0], y[1]);
+        }
+        pintar(); return;
+      }
+      for (let k = 0; k < pasosPorFotograma; k++) {
+        if (pasoTodos() === 0) { reproducir(); break; }
+      }
+      pintar();
+    }, { el: '#lab-evol', autoplay: true });
+    reiniciar();
+  })();
+});
+</script>
+</body>
+</html>

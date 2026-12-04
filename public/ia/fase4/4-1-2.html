@@ -1,0 +1,653 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ia-4.1.2 El algoritmo genético, paso a paso · Redes neuronales e IA</title>
+<link rel="stylesheet" href="../../assets/css/curso.css">
+<script src="../../assets/js/cursos/ia-data.js"></script>
+<script src="../../assets/js/core.js"></script>
+<script src="../../assets/js/num.js"></script>
+<script src="../../assets/js/viz.js"></script>
+<script src="../../assets/js/quiz.js"></script>
+<script src="../../assets/quiz/ia/4-1-2.js"></script>
+</head>
+<body data-id="ia-4.1.2" data-root="../..">
+<main class="contenido">
+<article class="ancho leccion">
+  <header class="leccion-cabecera">
+    <h1>El algoritmo genético, paso a paso</h1>
+    <p class="subtitulo">En una frase: una población de soluciones escritas como listas de «genes» que se seleccionan, se cruzan y mutan, generación tras generación.</p>
+    <div class="chips"><span class="chip">⏱ 3 h</span><span class="chip">Nivel: intermedio</span><span class="chip">Necesitas: <a href="4-1-1.html">ia-4.1.1</a> (aptitud, población, mutación) y <a href="../fase0/0-1-3.html">ia-0.1.3</a> (NumPy)</span></div>
+  </header>
+  <section class="objetivos"><h2>Al terminar sabrás</h2><ul>
+    <li>Codificar una solución como una lista de genes (bits o una permutación).</li>
+    <li>Aplicar a mano la selección por torneo y por ruleta, el cruce, la mutación y el elitismo.</li>
+    <li>Programar un algoritmo genético genérico y usarlo en la mochila y en el problema del viajante.</li>
+    <li>Comprobar con fuerza bruta si el genético encuentra el óptimo.</li>
+    <li>Explicar la convergencia prematura y cómo influyen la mutación y el tamaño de la población.</li>
+  </ul></section>
+
+  <section class="etapa" id="para-que" data-corto="¿Para qué?"><h2>¿Para qué sirve?</h2>
+    <p>Te vas de acampada con una mochila que aguanta 10 kg y seis objetos, cada uno con su peso y su utilidad (una puntuación). ¿Qué metes para que valga lo máximo sin pasarte de peso? Con seis objetos hay 64 combinaciones; con veinte, más de un millón; con cien, un número de 31 cifras.</p>
+    <p>El segundo problema: un repartidor visita diez ciudades y vuelve al punto de partida. ¿En qué orden, para hacer menos kilómetros? Hay 181 440 recorridos distintos. En los dos, las soluciones son <strong>combinaciones</strong> y no hay pendiente que seguir. Al final sabremos qué meter en la mochila y qué ruta tomar, y comprobaremos por fuerza bruta si el genético dio con lo mejor posible.</p>
+  </section>
+
+  <section class="etapa" id="idea" data-corto="La idea"><h2>La idea, sin fórmulas</h2>
+    <p>En <a href="4-1-1.html">ia-4.1.1</a> había un solo padre que hacía copias con errores. La mayoría de los animales tienen <strong>dos</strong> padres y heredan una mezcla de ambos: algún hijo puede heredar las virtudes de los dos. Esa mezcla, el <strong>cruce</strong>, es lo que distingue al algoritmo genético.</p>
+    <p>Cada solución es una fila de interruptores: en la mochila, el primero dice si llevas la tienda, el segundo si llevas el saco, y así. <code>1 0 1 0 0 1</code> es tienda, hornillo y botiquín. La fila es el <strong>cromosoma</strong> y cada interruptor, un <strong>gen</strong>.</p>
+    <figure class="figura"><div id="fig-cruce"></div><figcaption>Cruce de un punto: se corta a los dos padres por el mismo sitio y el hijo toma el principio de uno y el final del otro. Después, una mutación cambia un gen al azar (en rojo).</figcaption></figure>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Gen y cromosoma</span></div>
+      <p><strong>Qué son:</strong> un gen es una de las decisiones que forman una solución; el cromosoma es la lista entera de genes. <strong>Ejemplo:</strong> en la mochila, el cromosoma <code>1 1 0 0 0 0</code> tiene seis genes y significa «tienda y saco, nada más». <strong>Por qué importa aquí:</strong> el algoritmo no sabe nada de mochilas: solo mezcla y cambia listas de genes.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Cruce</span></div>
+      <p><strong>Qué es:</strong> crear un hijo combinando los genes de dos padres. <strong>Ejemplo:</strong> padres <code>1 1 0 | 0 0 0</code> y <code>1 0 0 | 0 1 1</code>, cortados tras el tercer gen, dan el hijo <code>1 1 0 0 1 1</code>. <strong>Por qué importa aquí:</strong> permite juntar en un hijo lo bueno de dos soluciones distintas.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Elitismo</span></div>
+      <p><strong>Qué es:</strong> copiar al mejor individuo (o a los mejores) tal cual a la generación siguiente. <strong>Ejemplo:</strong> si el mejor de esta generación vale 14, la siguiente empieza con ese 14 asegurado, aunque todos los hijos salgan peores. <strong>Por qué importa aquí:</strong> la Wikipedia explica que así la calidad de la mejor solución no baja de una generación a otra.</p></div>
+  </section>
+
+  <section class="etapa" id="paso-a-paso" data-corto="Paso a paso"><h2>Paso a paso</h2>
+    <h3 id="s31">3.1 Codificar y puntuar: el problema de la mochila</h3>
+    <p>Primero, escribimos el problema con precisión. Cada objeto $i$ tiene un peso $w_i$ y un valor $v_i$; la mochila aguanta $W$. Decidimos con $x_i = 1$ (lo llevo) o $x_i = 0$ (no).</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Problema de la mochila (0-1)</span></div>
+      <div class="ff-formula">$$\max \sum_{i=1}^{n} v_i x_i \quad \text{tal que} \quad \sum_{i=1}^{n} w_i x_i \le W, \qquad x_i \in \{0, 1\}$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>Elegir qué objetos llevar para que el valor total sea el mayor posible sin superar el peso máximo. Cada objeto se lleva entero o no se lleva.</dd>
+        <dt>Cada símbolo</dt><dd>$n$ es el número de objetos; $v_i$ el valor del objeto $i$; $w_i$ su peso; $W$ la capacidad; $x_i$ la decisión (1 lo llevo, 0 no); $\max$ significa «el mayor valor posible de»; «tal que» introduce la condición que hay que cumplir.</dd>
+        <dt>Cómo trabaja</dt><dd>Con los seis objetos inventados de la clase y $x = (1, 0, 1, 0, 0, 1)$: peso $5 + 3 + 2 = 10 \le 10$, valor $8 + 5 + 5 = 18$. Hay $2^n$ combinaciones: 64 con 6 objetos y 1 048 576 con 20. La Wikipedia lo cuenta entre los 21 problemas NP-completos de Karp (1972).</dd>
+        <dt>En Python</dt><dd><code>0 if genes @ pesos &gt; cap else genes @ valores</code> (el <code>@</code> es el producto escalar de <a href="../fase0/0-1-3.html">ia-0.1.3</a>)</dd>
+        <dt>Para qué la usamos aquí</dt><dd>Es el primer banco de pruebas del genético. Como aptitud usamos el valor si cabe y 0 si se pasa.</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Problema_de_la_mochila" target="_blank" rel="noopener">Problema de la mochila en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <p>Los seis objetos de la clase son inventados: tienda (5 kg, 8), saco (4 kg, 6), hornillo (3 kg, 5), cámara (2 kg, 6), libro (1 kg, 1) y botiquín (2 kg, 5).</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿qué aptitud tiene llevar cámara, libro y botiquín?</summary><div><p>Peso $2 + 1 + 2 = 5$ kg, cabe. Valor $6 + 1 + 5 = 12$.</p></div></details>
+
+    <h3 id="s32">3.2 Elegir padres: selección por torneo y por ruleta</h3>
+    <p>¿Quién se reproduce? Los buenos deben tener ventaja, sin excluir del todo a los demás. En el <strong>torneo</strong> se sacan $k$ individuos al azar y gana el de mayor aptitud, como elegir capitán entre unos pocos voluntarios.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Selección por torneo</span></div>
+      <div class="ff-formula">$$\text{padre} = \arg\max_{j \in S} f_j, \qquad S = k \text{ individuos al azar}, \qquad P(\text{el mejor gana}) = 1 - \left(1 - \tfrac{1}{N}\right)^{k}$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>Una forma de elegir un padre: se forma un grupo pequeño al azar y se elige al mejor del grupo.</dd>
+        <dt>Cada símbolo</dt><dd>$N$: tamaño de la población; $k$: tamaño del torneo; $S$: el grupo sorteado (con reemplazo); $f_j$: aptitud del individuo $j$; $\arg\max$: «el $j$ con el valor más alto». La probabilidad la deducimos: el mejor gana si sale en el sorteo, y no sale en ninguno de los $k$ con probabilidad $(1 - 1/N)^k$.</dd>
+        <dt>Cómo trabaja</dt><dd>Con $N = 4$ y $k = 2$, el mejor gana con probabilidad $1 - (3/4)^2 = 0.4375$ y el peor solo si sale dos veces, $(1/4)^2 = 0.0625$. Con $N = 50$ y $k = 3$, el mejor gana el 5.9 % de los torneos. Con $k = 1$ la selección es al azar; según la Wikipedia, un $k$ mayor aumenta la presión selectiva.</dd>
+        <dt>En Python</dt><dd><code>ids = rng.integers(N, size=k); padre = pob[ids[np.argmax(apt[ids])]]</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Es la selección por defecto de nuestro genético.</dd>
+        <dt>Saber más</dt><dd><a href="https://en.wikipedia.org/wiki/Tournament_selection" target="_blank" rel="noopener">Tournament selection en Wikipedia (en inglés)</a></dd>
+      </dl>
+    </div>
+    <p>En la <strong>ruleta</strong>, cada individuo recibe una porción de ruleta proporcional a su aptitud, y se gira.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Selección por ruleta (proporcional a la aptitud)</span></div>
+      <div class="ff-formula">$$p_i = \frac{f_i}{\sum_{j=1}^{N} f_j}$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>La probabilidad de que el individuo $i$ sea elegido como padre en un giro de la ruleta.</dd>
+        <dt>Cada símbolo</dt><dd>$f_i$ es la aptitud del individuo $i$ (debe ser positiva o cero); el denominador suma las aptitudes de los $N$ individuos; $p_i$ es su probabilidad.</dd>
+        <dt>Cómo trabaja</dt><dd>Con las aptitudes iniciales del bloque 2, [13, 14, 14, 6], la suma es 47 y las probabilidades, [0.277, 0.298, 0.298, 0.128]: el de aptitud 6 sale una de cada ocho veces. Si todas valen 0 se dividiría entre 0, y el código usa probabilidades iguales.</dd>
+        <dt>En Python</dt><dd><code>p = apt / apt.sum(); pob[rng.choice(N, p=p)]</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Como alternativa al torneo: <code>seleccion='ruleta'</code> en el genético del bloque 5.</dd>
+        <dt>Saber más</dt><dd><a href="https://en.wikipedia.org/wiki/Fitness_proportionate_selection" target="_blank" rel="noopener">Fitness proportionate selection en Wikipedia (en inglés)</a></dd>
+      </dl>
+    </div>
+    <details class="pista"><summary>Comprueba que lo has entendido: aptitudes [1, 2, 3, 4]. ¿Qué probabilidad tiene el último en la ruleta?</summary><div><p>$4 / 10 = 0.4$.</p></div></details>
+
+    <h3 id="s33">3.3 Mezclar: el cruce</h3>
+    <p>Con dos padres elegidos, el cruce fabrica un hijo. El más sencillo es el <strong>cruce de un punto</strong>: se elige al azar un punto de corte y el hijo toma los genes del primer padre hasta el corte y los del segundo desde ahí.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Cruce de un punto</span></div>
+      <div class="ff-formula">$$h = (a_1, \dots, a_c,\; b_{c+1}, \dots, b_n), \qquad c \in \{1, \dots, n-1\}$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>La regla para formar un hijo $h$ con el principio de un padre y el final del otro.</dd>
+        <dt>Cada símbolo</dt><dd>$a = (a_1, \dots, a_n)$ y $b = (b_1, \dots, b_n)$ son los padres, listas de $n$ genes; $c$ es el punto de corte, elegido al azar; $h$ es el hijo.</dd>
+        <dt>Cómo trabaja</dt><dd>$a = (1,1,0,0,0,0), b = (1,0,0,0,1,1)$ y $c = 2$: $h = (1,1,\,0,0,1,1)$, tienda, saco, libro y botiquín, 12 kg: se pasa. Con $c = 1$ el hijo es (1, 0,0,0,1,1), igual que $b$. Hay variantes: el cruce de dos puntos intercambia un tramo central, y el uniforme elige cada gen de un padre u otro con probabilidad 1/2. Para rutas hace falta otro cruce (3.6).</dd>
+        <dt>En Python</dt><dd><code>c = rng.integers(1, n); hijo = np.concatenate([a[:c], b[c:]])</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Es el cruce de la mochila.</dd>
+        <dt>Saber más</dt><dd><a href="https://en.wikipedia.org/wiki/Crossover_%28evolutionary_algorithm%29" target="_blank" rel="noopener">Crossover (evolutionary algorithm) en Wikipedia (en inglés)</a></dd>
+      </dl>
+    </div>
+    <details class="pista"><summary>Comprueba que lo has entendido: padres (0,0,0,0) y (1,1,1,1) con corte $c = 3$. ¿Qué hijo sale?</summary><div><p>(0,0,0,1): los tres primeros genes del primero y el último del segundo.</p></div></details>
+
+    <h3 id="s34">3.4 Cambiar un poco: la mutación y su probabilidad</h3>
+    <p>Después del cruce, cada gen del hijo cambia (de 0 a 1 o de 1 a 0) con una probabilidad pequeña $p_m$; con $n$ genes cambian de media $n \cdot p_m$. En la mochila de seis objetos usamos $p_m = 1/6$ (un cambio por hijo de media) y en la de veinte, $p_m = 1/20$. La mutación es la única pieza que trae genes <em>nuevos</em>: si ningún individuo lleva la cámara, ningún cruce la meterá en la mochila.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: con 20 genes y $p_m = 0.05$, ¿cuántos genes cambian de media?</summary><div><p>$20 \cdot 0.05 = 1$.</p></div></details>
+
+    <h3 id="s35">3.5 Todo junto: el algoritmo genético</h3>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Algoritmo genético</span></div>
+      <div class="ff-formula">$$P_{t+1} = \underbrace{\text{élite}(P_t)}_{\text{los } e \text{ mejores}} \;\cup\; \big\{\, \operatorname{mutar}_{p_m}\!\big(\operatorname{cruzar}_{p_c}(\operatorname{sel}(P_t), \operatorname{sel}(P_t))\big) \,\big\}_{N - e \text{ hijos}}$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>La receta completa de una generación: los mejores pasan tal cual y el resto de la población nueva son hijos de dos padres seleccionados, cruzados y mutados.</dd>
+        <dt>Cada símbolo</dt><dd>$P_t$ es la población de la generación $t$, con $N$ individuos; $e$ el número de élites; $\operatorname{sel}$ la selección (torneo o ruleta); $\operatorname{cruzar}_{p_c}$ cruza con probabilidad $p_c$ (si no, el hijo es copia del primer padre); $\operatorname{mutar}_{p_m}$ cambia cada gen con probabilidad $p_m$.</dd>
+        <dt>Cómo trabaja</dt><dd>Con $N = 4$ y $e = 1$: el mejor pasa directo y se fabrican 3 hijos. En la mochila de 20 objetos: $N = 50$, $e = 1$, $p_c = 0.9$, $k = 3$, $p_m = 0.05$ y 100 generaciones, $50 + 100 \cdot 50 = 5050$ evaluaciones. Con $p_m = 0$ y $p_c = 0$ la población solo copia y pierde la diversidad enseguida.</dd>
+        <dt>En Python</dt><dd><code>algoritmo_genetico(aptitud, crear, cruzar, mutar, rng)</code> del bloque 5</dd>
+        <dt>Para qué la usamos aquí</dt><dd>Una sola función que resuelve la mochila y el viajante cambiando solo las piezas que dependen del problema. Las clases <a href="../fase4/4-2-1.html">ia-4.2.1</a> y <a href="../fase5/5-4-4.html">ia-5.4.4</a> la copian.</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Algoritmo_genético" target="_blank" rel="noopener">Algoritmo genético en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <p>Según la Wikipedia, la idea la popularizó John Henry Holland con su libro <em>Adaptation in Natural and Artificial Systems</em> (1975). Entre los criterios de parada cita un número fijo de generaciones, que es el que usamos.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: con $N = 60, e = 1$ y 150 generaciones, ¿cuántas aptitudes se calculan en total?</summary><div><p>60 al principio y 60 por generación (la élite también se vuelve a evaluar en nuestro código): $60 + 150 \cdot 60 = 9060$.</p></div></details>
+
+    <h3 id="s36">3.6 Otra codificación: rutas entre ciudades</h3>
+    <p>En el problema del viajante la solución es un <strong>orden</strong>: por ejemplo, <code>[3, 6, 5, 7, 1, 4, 8, 0, 9, 2]</code> significa «empiezo en la 3, voy a la 6, …, y vuelvo a la 3». Es una <strong>permutación</strong>: cada número aparece una vez. Según la Wikipedia, con $N$ ciudades hay $(N-1)!/2$ rutas distintas. Con 10 ciudades, $9!/2 = 181\,440$.</p>
+    <p>Aquí el cruce de un punto falla: repite ciudades y se salta otras (bloque 11). Se usa el <strong>cruce de orden</strong> (OX): el hijo copia un tramo de un padre en su sitio y rellena los huecos con las ciudades que faltan, en el orden en que aparecen en el otro padre. Como mutación, <strong>invertimos un tramo</strong> de la ruta.</p>
+    <p>A mano: padre A = [0,1,2,3,4], padre B = [4,3,2,1,0], tramo de A en las posiciones 1 a 2: el hijo empieza [_, 1, 2, _, _]. Faltan 0, 3 y 4, que en B aparecen en el orden 4, 3, 0. Rellenamos los huecos de izquierda a derecha: [4, 1, 2, 3, 0].</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿cuántas rutas distintas hay con 5 ciudades?</summary><div><p>$(5-1)!/2 = 24/2 = 12$.</p></div></details>
+
+    <h3 id="s37">3.7 Convergencia prematura y diversidad</h3>
+    <p>Si la selección es muy dura y la mutación escasa, pronto todos son copias del mejor y la población deja de explorar: es la <strong>convergencia prematura</strong>. La Wikipedia advierte de que una tasa de recombinación demasiado alta puede provocarla y propone mantener la <strong>diversidad</strong>, por ejemplo reintroduciendo individuos al azar.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿qué pieza del algoritmo vuelve a crear diversidad cuando se ha perdido?</summary><div><p>La mutación. El cruce solo mezcla lo que ya existe; si todos son iguales, cruzarlos da otra copia igual.</p></div></details>
+  </section>
+
+  <section class="etapa" id="python" data-corto="Python"><h2>Hazlo en Python</h2>
+    <p>El código completo de la clase está en <a href="../codigo/4-1-2.py" download>4-1-2.py</a>. La función <code>algoritmo_genetico</code> del bloque 5 está pensada para copiarla en otras clases.</p>
+    <div class="bloque-py" data-bloque="1" data-titulo="Una mochila pequeña (inventada)">
+      <p>Los seis objetos inventados como arrays de NumPy y la aptitud de la ficha de 3.1. Probamos dos mochilas: una que cabe y otra que se pasa.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import numpy as np
+
+# Seis objetos inventados para el ejemplo: nombre, peso (kg) y valor (puntos)
+NOMBRES = ['tienda', 'saco', 'hornillo', 'cámara', 'libro', 'botiquín']
+PESOS   = np.array([5, 4, 3, 2, 1, 2])          # forma: (6,)
+VALORES = np.array([8, 6, 5, 6, 1, 5])          # forma: (6,)
+CAPACIDAD = 10                                   # la mochila aguanta 10 kg
+
+def aptitud_mochila(genes, pesos=PESOS, valores=VALORES, cap=CAPACIDAD):
+    # genes: array de 0 y 1 (1 = el objeto va en la mochila)
+    if genes @ pesos &gt; cap:                      # se pasa de peso: no vale
+        return 0
+    return int(genes @ valores)                  # si cabe: suma de valores
+
+x = np.array([1, 0, 1, 0, 0, 1])                 # tienda, hornillo y botiquín
+print('peso:', x @ PESOS, 'kg | valor:', x @ VALORES, '| aptitud:', aptitud_mochila(x))
+y = np.array([1, 1, 1, 0, 0, 0])
+print('peso:', y @ PESOS, 'kg | valor:', y @ VALORES, '| aptitud:', aptitud_mochila(y))</code></pre>
+<pre class="salida">peso: 10 kg | valor: 18 | aptitud: 18
+peso: 12 kg | valor: 19 | aptitud: 0</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> tienda, hornillo y botiquín pesan justo 10 kg y valen 18. Tienda, saco y hornillo pesan 12 kg: su valor sería 19, pero se pasa y su aptitud es 0.</p>
+    </div>
+    <div class="bloque-py" data-bloque="2" data-titulo="Las cuatro piezas: selección por torneo, cruce, mutación y elitismo">
+      <p>Programamos el torneo con $k = 2$, el cruce de un punto y la mutación con $p_m = 1/6$. Cada función devuelve también lo sorteado, para seguirlo a mano. Después creamos una población de cuatro mochilas al azar.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def torneo(pob, apt, rng, k=2):
+    # elige k individuos al azar y devuelve una copia del mejor
+    ids = rng.integers(len(pob), size=k)
+    return pob[ids[np.argmax(apt[ids])]].copy(), ids
+
+def cruce_un_punto(p1, p2, rng):
+    c = rng.integers(1, len(p1))                 # punto de corte entre 1 y n-1
+    return np.concatenate([p1[:c], p2[c:]]), c
+
+def mutar_bits(genes, rng, p=1/6):
+    cambia = rng.random(len(genes)) &lt; p          # cada gen cambia con prob. p
+    hijo = genes.copy()
+    hijo[cambia] = 1 - hijo[cambia]              # 0 -&gt; 1 y 1 -&gt; 0
+    return hijo, np.flatnonzero(cambia)
+
+rng = np.random.default_rng(3)
+pob = [rng.integers(0, 2, size=6) for _ in range(4)]   # población de 4
+apt = np.array([aptitud_mochila(g) for g in pob])
+for i, (g, a) in enumerate(zip(pob, apt)):
+    print(f'individuo {i}: {g}  peso {g @ PESOS:2d}  aptitud {a}')</code></pre>
+<pre class="salida">individuo 0: [1 0 0 0 0 1]  peso  7  aptitud 13
+individuo 1: [1 1 0 0 0 0]  peso  9  aptitud 14
+individuo 2: [1 0 0 0 1 1]  peso  8  aptitud 14
+individuo 3: [0 0 0 0 1 1]  peso  3  aptitud 6</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la población inicial tiene aptitudes 13, 14, 14 y 6. Ninguna se pasa de peso.</p>
+    </div>
+    <div class="bloque-py" data-bloque="3" data-titulo="Dos generaciones a mano (el ordenador enseña cada paso)">
+      <p>Hacemos dos generaciones imprimiendo cada sorteo. Debajo del bloque las repasamos a mano.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>for gen in [1, 2]:
+    print(f'--- generación {gen} ---')
+    elite = pob[int(np.argmax(apt))].copy()       # elitismo: el mejor pasa tal cual
+    nueva = [elite]
+    print('élite:', elite, 'aptitud', aptitud_mochila(elite))
+    while len(nueva) &lt; 4:
+        p1, t1 = torneo(pob, apt, rng)
+        p2, t2 = torneo(pob, apt, rng)
+        hijo, c = cruce_un_punto(p1, p2, rng)
+        hijo_m, cambios = mutar_bits(hijo, rng)
+        print(f'torneos {t1.tolist()} y {t2.tolist()} -&gt; padres {p1} {p2} | corte {c} -&gt; {hijo}'
+              f' | muta {cambios.tolist()} -&gt; {hijo_m} aptitud {aptitud_mochila(hijo_m)}')
+        nueva.append(hijo_m)
+    pob = nueva
+    apt = np.array([aptitud_mochila(g) for g in pob])
+    print('aptitudes:', apt.tolist(), '| mejor:', apt.max())</code></pre>
+<pre class="salida">--- generación 1 ---
+élite: [1 1 0 0 0 0] aptitud 14
+torneos [1, 1] y [2, 2] -&gt; padres [1 1 0 0 0 0] [1 0 0 0 1 1] | corte 1 -&gt; [1 0 0 0 1 1] | muta [5] -&gt; [1 0 0 0 1 0] aptitud 9
+torneos [2, 0] y [3, 3] -&gt; padres [1 0 0 0 1 1] [0 0 0 0 1 1] | corte 2 -&gt; [1 0 0 0 1 1] | muta [5] -&gt; [1 0 0 0 1 0] aptitud 9
+torneos [1, 2] y [2, 1] -&gt; padres [1 1 0 0 0 0] [1 0 0 0 1 1] | corte 2 -&gt; [1 1 0 0 1 1] | muta [] -&gt; [1 1 0 0 1 1] aptitud 0
+aptitudes: [14, 9, 9, 0] | mejor: 14
+--- generación 2 ---
+élite: [1 1 0 0 0 0] aptitud 14
+torneos [0, 1] y [2, 2] -&gt; padres [1 1 0 0 0 0] [1 0 0 0 1 0] | corte 2 -&gt; [1 1 0 0 1 0] | muta [] -&gt; [1 1 0 0 1 0] aptitud 15
+torneos [1, 3] y [1, 0] -&gt; padres [1 0 0 0 1 0] [1 1 0 0 0 0] | corte 3 -&gt; [1 0 0 0 0 0] | muta [2] -&gt; [1 0 1 0 0 0] aptitud 13
+torneos [3, 0] y [1, 2] -&gt; padres [1 1 0 0 0 0] [1 0 0 0 1 0] | corte 3 -&gt; [1 1 0 0 1 0] | muta [] -&gt; [1 1 0 0 1 0] aptitud 15
+aptitudes: [14, 15, 13, 15] | mejor: 15</pre>
+<!-- py:fin -->
+      <p><strong>Lectura, generación 1.</strong> La élite es el individuo 1 (aptitud 14). En el primer hijo, la mutación quita el botiquín (gen 5) y queda tienda y libro, aptitud 9; el tercero pesa 12 kg: aptitud 0. Sin elitismo, el mejor valor habría caído de 14 a 9.</p>
+      <p><strong>Lectura, generación 2.</strong> Primer hijo: la élite <code>[1 1 0 0 0 0]</code> y <code>[1 0 0 0 1 0]</code>, corte en 2: <code>[1 1 0 0 1 0]</code>, tienda, saco y libro, aptitud 15. Une el saco de un padre con el libro del otro: un hijo mejor que sus dos padres. La mejor aptitud sube de 14 a 15.</p>
+    </div>
+    <div class="bloque-py" data-bloque="4" data-titulo="El óptimo por fuerza bruta (2^6 = 64 combinaciones)">
+      <p>Con seis objetos podemos probarlo todo. <code>(n &gt;&gt; i) &amp; 1</code> extrae el bit $i$ del número $n$, así que los números de 0 a 63 recorren todas las mochilas.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>todas = np.array([[(n &gt;&gt; i) &amp; 1 for i in range(6)] for n in range(2**6)])  # forma: (64, 6)
+aptitudes = np.array([aptitud_mochila(g) for g in todas])
+mejor = todas[np.argmax(aptitudes)]
+print('mejor aptitud posible:', aptitudes.max())
+print('objetos:', [NOMBRES[i] for i in np.flatnonzero(mejor)], '| peso', mejor @ PESOS)</code></pre>
+<pre class="salida">mejor aptitud posible: 20
+objetos: ['tienda', 'cámara', 'libro', 'botiquín'] | peso 10</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> lo mejor posible es 20 puntos: tienda, cámara, libro y botiquín, 10 kg justos. Tras dos generaciones con cuatro individuos íbamos por 15; harían falta más generaciones.</p>
+    </div>
+    <div class="bloque-py" data-bloque="5" data-titulo="Un algoritmo genético genérico y reutilizable">
+      <p>La ficha de 3.5 en código. Añadimos la ruleta de 3.2. La función guarda en <code>historia</code>, para cada generación, la mejor aptitud, la media y cuántos individuos distintos hay.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def ruleta(pob, apt, rng):
+    # probabilidad de cada individuo proporcional a su aptitud
+    p = apt / apt.sum() if apt.sum() &gt; 0 else np.full(len(apt), 1 / len(apt))
+    return pob[rng.choice(len(pob), p=p)].copy()
+
+def algoritmo_genetico(aptitud, crear, cruzar, mutar, rng, n_pob=50, n_gen=100,
+                       p_cruce=0.9, k=3, elite=1, seleccion='torneo'):
+    pob = [crear(rng) for _ in range(n_pob)]
+    apt = np.array([aptitud(x) for x in pob], dtype=float)
+    historia = []                                     # (mejor, media, distintos)
+    for g in range(n_gen):
+        orden = np.argsort(-apt)
+        nueva = [pob[i].copy() for i in orden[:elite]]          # elitismo
+        while len(nueva) &lt; n_pob:
+            if seleccion == 'torneo':
+                p1, p2 = torneo(pob, apt, rng, k)[0], torneo(pob, apt, rng, k)[0]
+            else:
+                p1, p2 = ruleta(pob, apt, rng), ruleta(pob, apt, rng)
+            hijo = cruzar(p1, p2, rng) if rng.random() &lt; p_cruce else p1
+            nueva.append(mutar(hijo, rng))
+        pob = nueva
+        apt = np.array([aptitud(x) for x in pob], dtype=float)
+        historia.append((apt.max(), apt.mean(), len({tuple(x) for x in pob})))
+    i = int(np.argmax(apt))
+    return pob[i], apt[i], np.array(historia)
+
+print('listo: algoritmo_genetico(aptitud, crear, cruzar, mutar, rng, ...)')</code></pre>
+<pre class="salida">listo: algoritmo_genetico(aptitud, crear, cruzar, mutar, rng, ...)</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> el bloque solo define la función. <code>crear</code>, <code>cruzar</code> y <code>mutar</code> son funciones que le pasamos; para otro problema basta con cambiarlas.</p>
+    </div>
+    <div class="bloque-py" data-bloque="6" data-titulo="Una mochila de 20 objetos: genético frente a fuerza bruta">
+      <p>Inventamos 20 objetos con pesos de 1 a 15 kg y valores de 1 a 30, y una capacidad del 40 % del peso total. Calculamos el óptimo exacto probando las $2^{20}$ combinaciones de golpe con NumPy (una matriz de un millón de filas) y lanzamos el genético.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>rng = np.random.default_rng(42)
+N = 20
+P20 = rng.integers(1, 16, size=N)                  # pesos inventados, 1 a 15 kg
+V20 = rng.integers(1, 31, size=N)                  # valores inventados, 1 a 30
+C20 = int(0.4 * P20.sum())                         # capacidad: 40 % del peso total
+print('capacidad:', C20, 'kg | peso de todo:', P20.sum(), 'kg')
+
+# fuerza bruta: las 2^20 = 1 048 576 combinaciones, de golpe con NumPy
+todas = ((np.arange(2**N)[:, None] &gt;&gt; np.arange(N)) &amp; 1).astype(np.int8)  # forma: (1048576, 20)
+peso_t, valor_t = todas @ P20, todas @ V20
+optimo = valor_t[peso_t &lt;= C20].max()
+print('óptimo por fuerza bruta:', optimo)
+
+apt20 = lambda g: aptitud_mochila(g, P20, V20, C20)
+crear20 = lambda rng: (rng.random(N) &lt; 0.3).astype(int)   # mochilas poco llenas al empezar
+cruzar20 = lambda a, b, rng: cruce_un_punto(a, b, rng)[0]
+mutar20 = lambda g, rng: mutar_bits(g, rng, p=1 / N)[0]
+rng = np.random.default_rng(0)
+mejor, apt_mejor, hist = algoritmo_genetico(apt20, crear20, cruzar20, mutar20, rng)
+print('genético: aptitud', int(apt_mejor), '| evaluaciones', 50 * 101,
+      '| ¿encuentra el óptimo?', apt_mejor == optimo)
+print('generación en que llega a su mejor valor:', int(np.argmax(hist[:, 0])) + 1)</code></pre>
+<pre class="salida">capacidad: 68 kg | peso de todo: 170 kg
+óptimo por fuerza bruta: 234
+genético: aptitud 234 | evaluaciones 5050 | ¿encuentra el óptimo? True
+generación en que llega a su mejor valor: 27</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la fuerza bruta dice que lo mejor posible es 234. El genético llega a 234 en la generación 27, con 5 050 evaluaciones de aptitud: sí encuentra el óptimo. Con 50 objetos ($2^{50} \approx 10^{15}$) la fuerza bruta ya no sería posible.</p>
+    </div>
+    <div class="bloque-py" data-bloque="7" data-titulo="Curvas: mejor, media y diversidad">
+      <p>A la izquierda, la mejor aptitud y la media de la población; a la derecha, cuántos individuos distintos hay en cada generación.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import matplotlib.pyplot as plt
+
+fig, ejes = plt.subplots(1, 2, figsize=(9, 3.4))
+ejes[0].plot(hist[:, 0], label='mejor')
+ejes[0].plot(hist[:, 1], label='media de la población')
+ejes[0].axhline(optimo, color='gray', linestyle='--', label='óptimo')
+ejes[0].set_xlabel('generación'); ejes[0].set_ylabel('aptitud'); ejes[0].legend()
+ejes[1].plot(hist[:, 2])
+ejes[1].set_xlabel('generación'); ejes[1].set_ylabel('individuos distintos (de 50)')
+plt.tight_layout()
+plt.show()</code></pre>
+<figure class="salida-fig"><img src="../img/4-1-2-b7-1.png" alt="Gráfica que produce el bloque 7: Curvas: mejor, media y diversidad" width="990" height="374" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la mejor aptitud sube a saltos hasta el óptimo y no baja nunca (elitismo). La media va muy por debajo, entre 100 y 170: los que se pasan de peso valen 0. La diversidad oscila entre 33 y 50 individuos distintos.</p>
+    </div>
+    <div class="bloque-py" data-bloque="8" data-titulo="Efecto de la mutación y del tamaño de la población">
+      <p>Cuatro probabilidades de mutación y dos poblaciones, cinco semillas cada una. Todas gastan unas 5 000 evaluaciones: la población de 10 hace 500 generaciones y la de 50, 100.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>for n_pob in [10, 50]:
+    for p_mut in [0.0, 0.01, 0.05, 0.2]:
+        aciertos, valores = 0, []
+        for semilla in range(5):
+            rng = np.random.default_rng(semilla)
+            mut = lambda g, rng: mutar_bits(g, rng, p=p_mut)[0]
+            _, a, _ = algoritmo_genetico(apt20, crear20, cruzar20, mut, rng,
+                                         n_pob=n_pob, n_gen=5000 // n_pob)
+            valores.append(a); aciertos += (a == optimo)
+        print(f'población {n_pob:2d}, mutación {p_mut:4}: media {np.mean(valores):6.1f}'
+              f'  óptimo en {aciertos}/5')</code></pre>
+<pre class="salida">población 10, mutación  0.0: media  156.0  óptimo en 0/5
+población 10, mutación 0.01: media  217.2  óptimo en 0/5
+población 10, mutación 0.05: media  234.0  óptimo en 5/5
+población 10, mutación  0.2: media  232.8  óptimo en 3/5
+población 50, mutación  0.0: media  216.2  óptimo en 1/5
+población 50, mutación 0.01: media  233.0  óptimo en 4/5
+población 50, mutación 0.05: media  234.0  óptimo en 5/5
+población 50, mutación  0.2: media  226.2  óptimo en 0/5</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> sin mutación el genético se estanca (media 156 con población 10 y 216 con 50): es la convergencia prematura de 3.7. Con 0.05 (un gen por hijo) llega al óptimo las 10 veces. Con 0.2 (cuatro genes por hijo) se estropea lo bueno: con población 50 no llega ninguna vez. Hay un punto medio, como en <a href="4-1-1.html">ia-4.1.1</a>.</p>
+    </div>
+    <div class="bloque-py" data-bloque="9" data-titulo="El viajante: diez ciudades inventadas">
+      <p>Diez ciudades inventadas (con semilla) en un cuadrado de 100 km. <code>D[i, j]</code> es la distancia entre $i$ y $j$. La aptitud es la longitud de la ruta <em>con signo menos</em>, porque el genético maximiza. Usamos el cruce de orden y la inversión de 3.6.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>rng = np.random.default_rng(7)
+CIUDADES = rng.uniform(0, 100, size=(10, 2))       # forma: (10, 2), coordenadas en km
+D = np.linalg.norm(CIUDADES[:, None] - CIUDADES[None, :], axis=2)   # forma: (10, 10)
+
+def longitud(ruta):
+    return D[ruta, np.roll(ruta, -1)].sum()        # suma de tramos, volviendo al inicio
+
+def cruce_orden(p1, p2, rng):
+    # OX: copia un tramo de p1 y rellena el resto en el orden en que aparece en p2
+    a, b = sorted(rng.choice(len(p1), size=2, replace=False))
+    hijo = -np.ones(len(p1), dtype=int)
+    hijo[a:b + 1] = p1[a:b + 1]
+    resto = [c for c in p2 if c not in hijo[a:b + 1]]
+    hijo[[i for i in range(len(p1)) if hijo[i] &lt; 0]] = resto
+    return hijo
+
+def mutar_ruta(ruta, rng, p=0.3):
+    ruta = ruta.copy()
+    if rng.random() &lt; p:                           # invierte un tramo de la ruta
+        a, b = sorted(rng.choice(len(ruta), size=2, replace=False))
+        ruta[a:b + 1] = ruta[a:b + 1][::-1]
+    return ruta
+
+rng = np.random.default_rng(1)
+ruta_ga, apt_ga, hist_tsp = algoritmo_genetico(
+    lambda r: -longitud(r), lambda rng: rng.permutation(10), cruce_orden, mutar_ruta,
+    rng, n_pob=60, n_gen=150)
+print('ruta del genético:', ruta_ga.tolist(), '| longitud', round(-apt_ga, 2), 'km')</code></pre>
+<pre class="salida">ruta del genético: [3, 6, 5, 7, 1, 4, 8, 0, 9, 2] | longitud 313.41 km</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> el genético propone una ruta de 313.41 km. ¿Es la mejor? Lo comprobamos en el bloque siguiente.</p>
+    </div>
+    <div class="bloque-py" data-bloque="10" data-titulo="Comprobación: las 9! = 362 880 rutas que empiezan en la ciudad 0">
+      <p>Fijamos la ciudad 0 como salida y probamos todos los órdenes de las otras nueve con <code>itertools.permutations</code>, que genera todas las ordenaciones de una lista. Cada ruta aparece dos veces (una en cada sentido).</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>from itertools import permutations
+perms = np.array(list(permutations(range(1, 10))))               # forma: (362880, 9)
+rutas = np.hstack([np.zeros((len(perms), 1), dtype=int), perms])  # forma: (362880, 10)
+largos = D[rutas, np.roll(rutas, -1, axis=1)].sum(axis=1)
+print('rutas distintas (sin contar el sentido):', len(rutas) // 2)
+print('ruta más corta posible:', round(largos.min(), 2), 'km')
+print('¿la encontró el genético?', bool(np.isclose(-apt_ga, largos.min())))
+print('evaluaciones del genético:', 60 * 151)</code></pre>
+<pre class="salida">rutas distintas (sin contar el sentido): 181440
+ruta más corta posible: 313.41 km
+¿la encontró el genético? True
+evaluaciones del genético: 9060</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> hay 181 440 rutas distintas, como dice la Wikipedia, y la más corta mide 313.41 km: la misma que encontró el genético, con 9 060 evaluaciones.</p>
+    </div>
+    <div class="caja aplicacion"><div class="caja-titulo">Cambia esto y observa</div><ul>
+      <li>En el bloque 6, pon <code>elite=0</code> en la llamada al genético: la mejor aptitud de la curva puede bajar de una generación a otra.</li>
+      <li>En el bloque 8, añade <code>k=10</code> a la llamada: torneos más grandes, más presión selectiva, menos diversidad.</li>
+      <li>En el bloque 9, cambia <code>mutar_ruta</code> para que nunca mute (<code>p=0</code>) y mira la longitud final.</li>
+    </ul></div>
+  </section>
+
+  <section class="etapa" id="laboratorio" data-corto="Laboratorio"><h2>Laboratorio interactivo</h2>
+    <div class="lab" id="lab-mochila">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 1</span><span class="lab-titulo">Llena la mochila a mano</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-mochila-lienzo"></div><div class="lab-panel" id="lab-mochila-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> los seis objetos de la clase. Marca y desmarca para ver el cromosoma, el peso y la aptitud.</p><ul>
+        <li>Busca el óptimo de 20 puntos sin mirar el bloque 4.</li>
+        <li>Prueba la idea «primero lo que más vale por kilo»: cámara (3 puntos/kg), botiquín (2.5), tienda (1.6)… ¿Llegas a 20?</li>
+      </ul></div>
+    </div>
+    <div class="lab" id="lab-tsp">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 2</span><span class="lab-titulo">Evoluciona una ruta</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-tsp-lienzo"></div><div class="lab-panel" id="lab-tsp-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> el genético de los bloques 9 y 10 (torneo de 3, cruce de orden, inversión de un tramo y un élite), en el navegador. Las ciudades las sortea el navegador: las cifras no son las de la clase.</p><ul>
+        <li>Con 10 ciudades, la ruta deja de mejorar en pocas decenas de generaciones.</li>
+        <li>Baja la probabilidad de mutación a 0 y reinicia: la población se estanca antes.</li>
+      </ul></div>
+    </div>
+  </section>
+
+  <section class="etapa" id="ejemplos" data-corto="Ejemplos"><h2>Ejemplos resueltos</h2>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 1 <span class="nombre">Directo: una generación con otros números</span></span></div>
+      <div class="enunciado"><p>Con los seis objetos de la clase, cruza los padres <code>[0 0 0 1 1 1]</code> y <code>[1 0 1 0 0 0]</code> con corte en $c = 3$ y después muta el gen 1 (el saco). ¿Qué aptitud tiene el hijo antes y después de mutar?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Cruce.</strong> Tres primeros genes del primer padre y tres últimos del segundo: <code>[0 0 0 0 0 0]</code>. ¡La mochila vacía! Aptitud 0.</p></div>
+        <div class="paso"><p><strong>Mutación.</strong> El gen 1 pasa de 0 a 1: <code>[0 1 0 0 0 0]</code>, solo el saco: 4 kg, 6 puntos.</p></div>
+        <div class="paso"><p><span class="resultado">Antes: 0. Después: 6.</span> Cruzar padres buenos no garantiza un hijo bueno.</p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 2 <span class="nombre">Aplicado: ¿cuánto ahorra el genético?</span></span></div>
+      <div class="enunciado"><p>En la mochila de 20 objetos, el genético encontró el óptimo con 5 050 evaluaciones. La fuerza bruta necesita $2^{20}$. ¿Qué fracción del espacio ha mirado el genético? ¿Y en el viajante?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Mochila.</strong> $5050 / 1\,048\,576 \approx 0.0048$: menos del 0.5 %.</p></div>
+        <div class="paso"><p><strong>Viajante.</strong> $9060 / 181\,440 \approx 0.05$: un 5 %. El ahorro es menor porque el problema es pequeño.</p></div>
+        <div class="paso"><p><span class="resultado">≈ 0.5 % y ≈ 5 %.</span> Pero el genético no garantiza el óptimo: aquí lo sabemos porque pudimos comprobarlo.</p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 3 <span class="nombre">Al límite: la ruleta con aptitudes parecidas</span></span></div>
+      <div class="enunciado"><p>Cuatro individuos con aptitudes 1000, 1001, 1002 y 1010. ¿Qué probabilidad tiene el mejor en la ruleta? ¿Y en un torneo de $k = 2$?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Ruleta.</strong> Suma 4013; el mejor tiene $1010 / 4013 \approx 0.252$, casi lo mismo que el peor ($1000/4013 \approx 0.249$). La selección casi no distingue.</p></div>
+        <div class="paso"><p><strong>Torneo.</strong> Solo importa el orden: $1 - (3/4)^2 = 0.4375$, como con cualquier otra aptitud.</p></div>
+        <div class="paso"><p><span class="resultado">Ruleta: 0.252. Torneo: 0.4375.</span> Al torneo no le afecta sumar una constante a todas las aptitudes; a la ruleta, sí.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="etapa" id="errores" data-corto="Errores"><h2>Errores frecuentes y cómo depurarlos</h2>
+    <div class="bloque-py" data-bloque="11" data-titulo="Un error frecuente: cruzar rutas con un solo punto">
+      <p>Aplicamos el cruce de un punto a dos rutas. Una comprobación con <code>assert</code> (que lanza un error si la condición es falsa) vigila que el hijo tenga las diez ciudades.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>p1, p2 = rng.permutation(10), rng.permutation(10)
+hijo = np.concatenate([p1[:5], p2[5:]])            # cruce de un punto en una permutación
+print('hijo:', hijo)
+assert len(set(hijo)) == 10, 'la ruta repite ciudades y se salta otras'</code></pre>
+<pre class="salida error">hijo: [6 7 4 0 5 3 6 1 4 5]
+Traceback (most recent call last):
+  File "4-1-2.py", line 194, in &lt;module&gt;
+    assert len(set(hijo)) == 10, 'la ruta repite ciudades y se salta otras'
+           ^^^^^^^^^^^^^^^^^^^^
+AssertionError: la ruta repite ciudades y se salta otras</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> el hijo repite ciudades y le faltan otras, así que no es una ruta válida. El <code>assert</code> lo detecta. El arreglo es usar un cruce para permutaciones, como el OX del bloque 9.</p>
+    </div>
+    <div class="tabla-scroll"><table class="tabla-datos tabla-errores"><thead><tr><th>Síntoma</th><th>Causa probable</th><th>Cómo comprobarlo</th><th>Arreglo</th></tr></thead><tbody>
+      <tr><td><code>AssertionError</code> o rutas con ciudades repetidas</td><td>Cruce de un punto aplicado a permutaciones</td><td><code>len(set(hijo)) == n</code></td><td>Cruce de orden (OX) o PMX</td></tr>
+      <tr><td>Todos los padres acaban siendo el mismo individuo</td><td>Se modifica el padre en lugar de una copia: los arrays de NumPy se comparten</td><td>Cambia un hijo y mira si cambia su padre</td><td>Usar <code>.copy()</code> antes de mutar</td></tr>
+      <tr><td>El genético se estanca enseguida y la diversidad cae a 1</td><td>Convergencia prematura: sin mutación o con torneos enormes</td><td>Dibuja los individuos distintos por generación</td><td>Subir $p_m$, bajar $k$, población mayor</td></tr>
+      <tr><td>El genético devuelve mochilas que se pasan de peso</td><td>La aptitud no penaliza el exceso</td><td>Calcula <code>mejor @ pesos</code></td><td>Aptitud 0 (o una penalización) si se pasa</td></tr>
+    </tbody></table></div>
+  </section>
+
+  <section class="etapa" id="ejercicios" data-corto="Ejercicios"><h2>Ejercicios</h2>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 1</span><span class="nivel nivel-1">básico</span></div>
+      <p>Con los seis objetos de la clase (tienda, saco, hornillo, cámara, libro, botiquín), ¿qué aptitud tiene <code>[0 1 1 1 0 0]</code>?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Saco, hornillo y cámara. Suma pesos y comprueba que no pasa de 10.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="17" data-tol="0.001" data-etiqueta="aptitud $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>Peso $4 + 3 + 2 = 9$ kg, cabe. Valor $6 + 5 + 6 = 17$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 2</span><span class="nivel nivel-1">básico</span></div>
+      <p>Población de $N = 10$ y torneo de $k = 2$ con reemplazo. ¿Qué probabilidad tiene el mejor individuo de ganar un torneo?</p>
+      <details class="pista"><summary>Pista</summary><div><p>$1 - (1 - 1/N)^k$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="0.19" data-tol="0.001" data-etiqueta="$P=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$1 - 0.9^2 = 1 - 0.81 = 0.19$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 3</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Predice la salida de <code>print(np.concatenate([np.array([1,1,1,1])[:1], np.array([0,0,0,0])[1:]]).sum())</code>.</p>
+      <details class="pista"><summary>Pista</summary><div><p>Es un cruce de un punto con $c = 1$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="1" data-tol="0.001" data-etiqueta="salida $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>El hijo es <code>[1 0 0 0]</code> y su suma es 1.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 4</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Cruce de orden: padre A = [0,1,2,3,4,5], padre B = [5,4,3,2,1,0]. El hijo copia de A las posiciones 2 a 4 ([2,3,4]). ¿Qué ciudad queda en la posición 0 del hijo?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Faltan 0, 1 y 5. ¿En qué orden aparecen en B?</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="5" data-tol="0.001" data-etiqueta="posición 0 $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>En B aparecen en el orden 5, 1, 0. Huecos: posiciones 0, 1 y 5. Hijo: [5, 1, 2, 3, 4, 0].</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 5</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>¿Cuántas rutas distintas hay con 8 ciudades, sin contar el sentido ni la ciudad de salida?</p>
+      <details class="pista"><summary>Pista</summary><div><p>$(N-1)!/2$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="2520" data-tol="0.001" data-etiqueta="rutas $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$7!/2 = 5040/2 = 2520$.</p></div></details>
+    </div>
+    </section>
+
+  <section class="etapa" id="evaluacion" data-corto="Cuestionario"><h2>Cuestionario</h2>
+    <p>Con un 70 % la clase queda aprobada.</p>
+    <div class="quiz" data-quiz="ia-4.1.2"></div>
+  </section>
+
+  <section id="resumen"><h2>Resumen y siguiente paso</h2>
+    <ul>
+      <li>Un algoritmo genético codifica cada solución como una lista de genes y evoluciona una población entera.</li>
+      <li>Selección (torneo o ruleta), cruce, mutación y elitismo son sus cuatro piezas.</li>
+      <li>La codificación manda: bits para la mochila; permutaciones, con cruce de orden e inversión, para rutas.</li>
+      <li>Sin mutación aparece la convergencia prematura; con demasiada, se destruye lo bueno.</li>
+      <li>En nuestros dos problemas el genético encontró el óptimo comprobado por fuerza bruta mirando una pequeña fracción del espacio.</li>
+    </ul>
+    <div class="caja definicion"><div class="caja-titulo">Chuleta</div>
+      <p>mochila: $\max \sum v_i x_i$ con $\sum w_i x_i \le W$ · torneo: $P(\text{mejor}) = 1 - (1 - 1/N)^k$ · ruleta: $p_i = f_i / \sum f_j$ · cruce: $h = (a_1..a_c, b_{c+1}..b_n)$ · rutas: $(N-1)!/2$</p>
+      <p><code>ids = rng.integers(N, size=k)</code> · <code>np.concatenate([a[:c], b[c:]])</code> · <code>hijo[rng.random(n) &lt; p] ^= 1</code> · <code>algoritmo_genetico(aptitud, crear, cruzar, mutar, rng)</code></p></div>
+    <p><strong>Volvemos al problema inicial:</strong> en la mochila de 10 kg conviene llevar tienda, cámara, libro y botiquín: 20 puntos, lo mejor de las 64 combinaciones. En la de 20, el genético dio el óptimo (234) con 5 050 evaluaciones. El repartidor debe seguir la ruta de 313.41 km del bloque 9, la más corta de las 181 440.</p>
+    <p><strong>Lo que viene:</strong> los pesos de una red neuronal son números reales. En <a href="4-1-3.html">ia-4.1.3</a> vemos las <strong>estrategias evolutivas</strong>, pensadas para evolucionar listas de números reales sumándoles ruido.</p>
+  </section>
+
+  <section id="fuentes"><h2>Fuentes</h2>
+    <ul class="referencias">
+      <li><a href="https://es.wikipedia.org/wiki/Algoritmo_genético" target="_blank" rel="noopener">Wikipedia: Algoritmo genético</a> — Holland (1975); cromosomas, selección, cruce, mutación, elitismo, convergencia prematura, criterios de parada.</li>
+      <li><a href="https://en.wikipedia.org/wiki/Tournament_selection" target="_blank" rel="noopener">Wikipedia (en inglés): Tournament selection</a> — el mejor del torneo gana; un $k$ mayor aumenta la presión selectiva.</li>
+      <li><a href="https://en.wikipedia.org/wiki/Fitness_proportionate_selection" target="_blank" rel="noopener">Wikipedia (en inglés): Fitness proportionate selection</a> — la ruleta, $p_i = f_i / \sum_j f_j$.</li>
+      <li><a href="https://en.wikipedia.org/wiki/Crossover_%28evolutionary_algorithm%29" target="_blank" rel="noopener">Wikipedia (en inglés): Crossover (evolutionary algorithm)</a> — cruces de uno y dos puntos, uniforme, PMX y de orden (OX1).</li>
+      <li><a href="https://es.wikipedia.org/wiki/Problema_de_la_mochila" target="_blank" rel="noopener">Wikipedia: Problema de la mochila</a> — formulación 0-1; NP-completo (Karp, 1972).</li>
+      <li><a href="https://es.wikipedia.org/wiki/Problema_del_viajante" target="_blank" rel="noopener">Wikipedia: Problema del viajante</a> — $(N-1)!/2$ rutas posibles.</li>
+    </ul>
+  </section>
+</article>
+</main>
+<script>
+Curso.alCargar(function () {
+  'use strict';
+  const NOMBRES = ['tienda', 'saco', 'hornillo', 'cámara', 'libro', 'botiquín'], PESOS = [5, 4, 3, 2, 1, 2], VALORES = [8, 6, 5, 6, 1, 5], CAP = 10;
+
+  function genes(q, x, y, g, colores, titulo) {
+    q.text(titulo, x - 0.2, y + 0.25, { size: 12, align: 'right' });
+    g.forEach(function (v, i) {
+      const c = colores[i];
+      q.rect(x + i * 0.8, y, 0.7, 0.5, { color: c, fill: c, fillAlpha: 0.18, width: 1.5 });
+      q.text(String(v), x + i * 0.8 + 0.35, y + 0.25, { size: 13, bold: true });
+    });
+  }
+  (function () { // figura: cruce de un punto y mutación
+    const p = new Viz.Plot2D('#fig-cruce', { xmin: 0, xmax: 9, ymin: 0, ymax: 4.2, height: 230, axes: false, grid: false, ticks: false });
+    p.draw = function (q) {
+      const A = [1, 1, 0, 0, 0, 0], B = [1, 0, 0, 0, 1, 1], H = [1, 1, 0, 0, 1, 1], M = [1, 1, 0, 0, 1, 0];
+      const az = A.map(function () { return 'azul'; }), na = B.map(function () { return 'naranja'; });
+      genes(q, 3, 3.4, A, az, 'padre A');
+      genes(q, 3, 2.5, B, na, 'padre B');
+      q.line(3 + 2 * 0.8 - 0.05, 2.3, 3 + 2 * 0.8 - 0.05, 4.05, { color: 'rojo', width: 2, dash: [5, 4] });
+      q.text('corte c = 2', 3 + 1.55, 4.15, { size: 11, color: 'rojo', align: 'left' });
+      genes(q, 3, 1.3, H, ['azul', 'azul', 'naranja', 'naranja', 'naranja', 'naranja'], 'hijo');
+      genes(q, 3, 0.2, M, ['azul', 'azul', 'naranja', 'naranja', 'naranja', 'rojo'], 'tras mutar');
+      q.text('12 kg → aptitud 0', 8, 1.55, { size: 11, color: 'gris', align: 'left' });
+      q.text('10 kg → aptitud 15', 8, 0.45, { size: 11, color: 'verde', align: 'left' });
+    };
+  })();
+
+  (function () { // Lab 1: mochila a mano
+    const x = [1, 0, 1, 0, 0, 1];
+    const p = new Viz.Plot2D('#lab-mochila-lienzo', { xmin: 0, xmax: 12, ymin: 0, ymax: 26, height: 260, xlabel: 'peso (kg)', ylabel: 'valor', xticks: 2 });
+    const panel = Viz.panel('#lab-mochila-panel');
+    NOMBRES.forEach(function (n, i) {
+      panel.checkbox({ label: n + ' (' + PESOS[i] + ' kg, ' + VALORES[i] + ')', value: !!x[i], onChange: function (v) { x[i] = v ? 1 : 0; pintar(); } });
+    });
+    const lec = panel.readouts([['c', 'Cromosoma'], ['w', 'Peso'], ['v', 'Valor'], ['f', 'Aptitud']]);
+    let w = 0, v = 0;
+    function pintar() {
+      w = 0; v = 0; x.forEach(function (g, i) { w += g * PESOS[i]; v += g * VALORES[i]; });
+      lec.set('c', '<code>[' + x.join(' ') + ']</code>'); lec.set('w', w + ' kg'); lec.set('v', String(v)); lec.set('f', String(w > CAP ? 0 : v)); p.redraw();
+    }
+    p.draw = function (q) {
+      q.fillBetween(function () { return 26; }, function () { return 0; }, CAP, 12, { color: 'rojo', fillAlpha: 0.08 });
+      q.vline(CAP, { color: 'rojo', dash: [5, 4] });
+      q.point(10, 20, { r: 5, color: 'verde', hueco: true, label: 'óptimo' });
+      q.point(w, v, { r: 6, color: w > CAP ? 'rojo' : 'azul' });
+    };
+    pintar();
+  })();
+
+  (function () { // Lab 2: viajante con algoritmo genético
+    let n = 10, pm = 0.3, N = 60, r = Num.rng(11), C = [], pob = [], apt = [], gen = 0, mejor = null;
+    function largo(ru) { let s = 0; for (let i = 0; i < ru.length; i++) { const a = C[ru[i]], b = C[ru[(i + 1) % ru.length]]; s += Math.hypot(a[0] - b[0], a[1] - b[1]); } return s; }
+    function perm() { const a = []; for (let i = 0; i < n; i++) a.push(i); return r.shuffle(a); }
+    function dos() { let a = r.int(0, n - 1), b = r.int(0, n - 1); while (b === a) b = r.int(0, n - 1); return a < b ? [a, b] : [b, a]; }
+    function ox(p1, p2) {
+      const ab = dos(), h = new Array(n).fill(-1), usado = {};
+      for (let i = ab[0]; i <= ab[1]; i++) { h[i] = p1[i]; usado[p1[i]] = true; }
+      const resto = p2.filter(function (c) { return !usado[c]; }); let k = 0;
+      for (let i = 0; i < n; i++) if (h[i] < 0) h[i] = resto[k++];
+      return h;
+    }
+    function mut(ru) { ru = ru.slice(); if (r() < pm) { const ab = dos(); const t = ru.slice(ab[0], ab[1] + 1).reverse(); for (let i = 0; i < t.length; i++) ru[ab[0] + i] = t[i]; } return ru; }
+    function torneo() { let b = -1; for (let j = 0; j < 3; j++) { const i = r.int(0, N - 1); if (b < 0 || apt[i] < apt[b]) b = i; } return pob[b]; }
+    function nuevas() { C = []; for (let i = 0; i < n; i++) C.push([r.uniform(0, 100), r.uniform(0, 100)]); reiniciar(); }
+    function reiniciar() { pob = []; for (let i = 0; i < N; i++) pob.push(perm()); apt = pob.map(largo); gen = 0; elegir(); pintar(); }
+    function elegir() { let b = 0; for (let i = 1; i < N; i++) if (apt[i] < apt[b]) b = i; mejor = pob[b]; }
+    function paso() {
+      const nueva = [mejor.slice()];
+      while (nueva.length < N) nueva.push(mut(r() < 0.9 ? ox(torneo(), torneo()) : torneo().slice()));
+      pob = nueva; apt = pob.map(largo); gen++; elegir();
+    }
+    const p = new Viz.Plot2D('#lab-tsp-lienzo', { xmin: -5, xmax: 105, ymin: -5, ymax: 105, equal: true, height: 320, xlabel: 'x (km)', ylabel: 'y (km)' });
+    const panel = Viz.panel('#lab-tsp-panel');
+    panel.slider({ label: 'Número de ciudades', min: 5, max: 40, step: 1, value: n, onChange: function (v) { n = v; anim.pause(); nuevas(); } });
+    panel.slider({ label: 'Probabilidad de mutación', min: 0, max: 1, step: 0.05, value: pm, onInput: function (v) { pm = v; } });
+    panel.slider({ label: 'Tamaño de la población', min: 10, max: 200, step: 10, value: N, onChange: function (v) { N = v; anim.pause(); reiniciar(); } });
+    panel.buttons([{ label: 'Evolucionar / pausa', primary: true, onClick: function () { anim.toggle(); } }, { label: 'Reiniciar población', onClick: function () { anim.pause(); reiniciar(); } }, { label: 'Ciudades nuevas', onClick: function () { anim.pause(); nuevas(); } }]);
+    const lec = panel.readouts([['g', 'Generación'], ['l', 'Mejor longitud'], ['e', 'Evaluaciones']]);
+    function pintar() { lec.set('g', String(gen)); lec.set('l', largo(mejor).toFixed(1) + ' km'); lec.set('e', String(N * (gen + 1))); p.redraw(); }
+    const anim = Viz.anim(function () { paso(); pintar(); if (gen >= 2000) anim.pause(); }, { el: '#lab-tsp' });
+    p.draw = function (q) {
+      if (!mejor) return;
+      q.path(mejor.concat([mejor[0]]).map(function (i) { return C[i]; }), { color: 0, width: 2 });
+      C.forEach(function (c, i) { q.point(c[0], c[1], { r: 4, color: i === mejor[0] ? 'rojo' : 'texto' }); });
+    };
+    nuevas();
+  })();
+});
+</script>
+</body>
+</html>

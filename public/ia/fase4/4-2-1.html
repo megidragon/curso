@@ -1,0 +1,665 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ia-4.2.1 Evolucionar los pesos de una red fija · Redes neuronales e IA</title>
+<link rel="stylesheet" href="../../assets/css/curso.css">
+<script src="../../assets/js/cursos/ia-data.js"></script>
+<script src="../../assets/js/core.js"></script>
+<script src="../../assets/js/num.js"></script>
+<script src="../../assets/js/viz.js"></script>
+<script src="../../assets/js/quiz.js"></script>
+<script src="../../assets/quiz/ia/4-2-1.js"></script>
+</head>
+<body data-id="ia-4.2.1" data-root="../..">
+<main class="contenido">
+<article class="ancho leccion">
+  <header class="leccion-cabecera">
+    <h1>Evolucionar los pesos de una red fija</h1>
+    <p class="subtitulo">En una frase: entrenar una red sin retropropagación, tratando todos sus pesos como los genes de un individuo y dejando que un algoritmo genético se quede con las redes que mejor actúan.</p>
+    <div class="chips"><span class="chip">⏱ 2–3 h</span><span class="chip">Nivel: intermedio</span><span class="chip">Necesitas: <a href="../fase2/2-1-4.html">ia-2.1.4</a> (perceptrón multicapa), <a href="4-1-2.html">ia-4.1.2</a> (algoritmo genético)</span></div>
+  </header>
+  <section class="objetivos"><h2>Al terminar sabrás</h2><ul>
+    <li>Convertir todos los pesos y sesgos de una red en un único vector de genes, y deshacer la conversión.</li>
+    <li>Medir la aptitud de una red haciéndola actuar, sin necesitar la respuesta correcta de cada paso.</li>
+    <li>Programar el bucle completo de neuroevolución con NumPy y un algoritmo genético.</li>
+    <li>Resolver el XOR y el carrito con el palo (<code>CartPole-v1</code>) sin derivadas, y leer sus curvas.</li>
+    <li>Explicar por qué la evolución puede quedarse atascada y cómo comprobarlo con varias semillas.</li>
+  </ul></section>
+
+  <section class="etapa" id="para-que" data-corto="¿Para qué?"><h2>¿Para qué sirve?</h2>
+    <p>Un carrito se mueve por un raíl. Encima lleva un palo sujeto por una bisagra, de pie, que tiende a caerse. En cada instante solo puedes hacer una cosa: empujar el carrito a la izquierda o a la derecha. Si el palo se inclina más de 12 grados, o el carrito se sale del raíl, has perdido. Es el problema <code>CartPole-v1</code> de la biblioteca Gymnasium, y según su documentación se considera superado al aguantar 500 pasos.</p>
+    <p>Queremos que lo controle una red neuronal. El problema es que nadie sabe cuál es «la acción correcta» en cada instante: no hay una tabla de ejemplos con su respuesta, así que no hay un error que retropropagar como en <a href="../fase2/2-2-2.html">ia-2.2.2</a>. Lo único que podemos medir es el resultado: cuántos pasos aguanta el palo. <strong>¿Se puede entrenar una red sabiendo solo cuánto ha durado?</strong> Al final de la clase tendrás una red que aguanta los 500 pasos en carritos que no ha visto nunca.</p>
+  </section>
+
+  <section class="etapa" id="idea" data-corto="La idea"><h2>La idea, sin fórmulas</h2>
+    <p>Piensa en un criador de perros pastores. No sabe qué genes hacen a un perro buen pastor ni puede «corregir» a un perro concreto. Pero puede mirar a todos trabajar con el rebaño, quedarse con los mejores para criar y repetirlo durante muchas generaciones. Al cabo del tiempo, los perros son mejores pastores, sin que nadie haya entendido nunca qué cambiaba por dentro.</p>
+    <p>Con una red neuronal hacemos lo mismo. Fijamos su forma (cuántas capas y cuántas neuronas) y solo dejamos que cambien los números: los pesos y los sesgos. Cada red de la población es un perro; su «trabajo» es actuar en el problema; su nota es lo bien que lo hace. Las mejores tienen hijos, que son copias mezcladas y un poco alteradas. Esto se llama <strong>neuroevolución</strong>.</p>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Neuroevolución</span></div>
+      <p><strong>Qué es:</strong> entrenar redes neuronales con algoritmos evolutivos en lugar de con descenso de gradiente. <strong>Ejemplo:</strong> 30 redes juegan al CartPole; las que más aguantan se cruzan y mutan para formar las 30 siguientes. <strong>Por qué importa aquí:</strong> según Wikipedia, la neuroevolución solo necesita una medida del rendimiento de la red en la tarea, no pares de entrada y respuesta correcta.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Vector de genes</span></div>
+      <p><strong>Qué es:</strong> la lista de todos los números ajustables de la red puestos uno detrás de otro. <strong>Ejemplo:</strong> una red con 2 entradas, 2 neuronas ocultas y 1 salida tiene 9 números (6 en la primera capa y 3 en la segunda), así que su genoma es una lista de 9 números. <strong>Por qué importa aquí:</strong> el algoritmo genético de <a href="4-1-2.html">ia-4.1.2</a> trabaja con listas; si la red es una lista, el algoritmo sirve tal cual.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Problema de control</span></div>
+      <p><strong>Qué es:</strong> un problema en el que hay que decidir una acción tras otra, y cada decisión cambia la situación siguiente. <strong>Ejemplo:</strong> mantener el palo en equilibrio, conducir un coche, mover un brazo robot. <strong>Por qué importa aquí:</strong> en estos problemas casi nunca hay una «respuesta correcta» por paso, solo un resultado al final.</p></div>
+    <figure class="figura"><div id="fig-bucle"></div><figcaption>El bucle de la neuroevolución. Cada vector de genes se convierte en una red, la red actúa y su resultado es la aptitud. El algoritmo genético solo ve vectores y aptitudes: no sabe que dentro hay una red.</figcaption></figure>
+    <h3>Un ejemplo diminuto, a mano</h3>
+    <p>Una «red» mínima: una sola neurona con dos pesos, $w_1$ y $w_2$, que empuja a la derecha si $w_1 \cdot \text{ángulo} + w_2 \cdot \text{velocidad del palo} \gt 0$. Probamos dos individuos. El primero, con genes $(1, 0)$, empuja hacia donde cae el palo y lo sostiene, por ejemplo, 40 pasos. El segundo, con genes $(-1, 0)$, empuja al revés y el palo cae en 10. El primero tiene más aptitud, así que será el padre. Su hijo podría ser $(1, 0.3)$: una pequeña mutación en el segundo gen. Si el hijo aguanta 60 pasos, lo hemos mejorado sin calcular ninguna derivada. (Los pasos de este ejemplo son inventados; los reales salen en la sección de Python.)</p>
+  </section>
+
+  <section class="etapa" id="paso-a-paso" data-corto="Paso a paso"><h2>Paso a paso</h2>
+    <h3 id="s31">3.1 Aplanar la red en un vector</h3>
+    <p><strong>La pregunta:</strong> ¿cómo convertimos una red en un individuo? Recuerda de <a href="../fase2/2-1-4.html">ia-2.1.4</a> que un perceptrón multicapa calcula cada capa como $\mathbf{h} = f(\mathbf{x} W + \mathbf{b})$: una matriz de pesos $W$ y un vector de sesgos $\mathbf{b}$ por capa. Para la red 2-2-1 del XOR son cuatro piezas: $W_1$ de forma (2, 2), $\mathbf{b}_1$ de forma (2,), $W_2$ de forma (2, 1) y $b_2$ de forma (1,).</p>
+    <p>Aplanar es leer esas piezas en un orden fijo y escribir sus números en fila: primero los 4 de $W_1$, luego los 2 de $\mathbf{b}_1$, los 2 de $W_2$ y el de $b_2$. Desplegar es lo contrario: cortar la fila en trozos del tamaño de cada pieza y darles su forma con <code>reshape</code>. Lo único importante es usar <em>siempre el mismo orden</em>, para que el gen número 6 sea siempre el mismo peso.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Número de genes de un perceptrón multicapa</span></div>
+      <div class="ff-formula">$$n_{\text{genes}} = \sum_{k=1}^{L} \big(n_{k-1}\, n_k + n_k\big)$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>Cuántos números hay que evolucionar en una red de forma fija: los pesos y los sesgos de todas las capas.</dd>
+        <dt>Cada símbolo</dt><dd>$L$ es el número de capas con pesos; $n_0$ es el número de entradas y $n_k$ el número de neuronas de la capa $k$. El producto $n_{k-1} n_k$ cuenta los pesos de la capa $k$ (uno por cada pareja entrada-neurona) y el $+\,n_k$, sus sesgos.</dd>
+        <dt>Cómo trabaja</dt><dd>Red 2-2-1: $(2 \cdot 2 + 2) + (2 \cdot 1 + 1) = 6 + 3 = 9$. Red 4-4-1 del CartPole: $(4 \cdot 4 + 4) + (4 \cdot 1 + 1) = 20 + 5 = 25$. Con una capa oculta de 100 neuronas y 784 entradas, solo la primera capa ya da $784 \cdot 100 + 100 = 78\,500$ genes: el genoma crece muy deprisa.</dd>
+        <dt>En Python</dt><dd><code>sum(int(np.prod(f)) for f in FORMAS)</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para saber la longitud del vector de genes y comprobar que coincide con lo que pide la red.</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Perceptrón_multicapa" target="_blank" rel="noopener">Perceptrón multicapa en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <p><strong>Cálculo a mano.</strong> Si los genes son $0, 1, 2, \dots, 8$, la primera matriz recibe los cuatro primeros, $W_1 = \begin{pmatrix} 0 &amp; 1 \\ 2 &amp; 3 \end{pmatrix}$, el sesgo $\mathbf{b}_1 = (4, 5)$, la segunda matriz $W_2 = (6, 7)^T$ y el último sesgo $b_2 = 8$. Lo comprueba el bloque 1.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿cuántos genes tiene una red 3-5-2?</summary><div><p>$(3 \cdot 5 + 5) + (5 \cdot 2 + 2) = 20 + 12 = 32$.</p></div></details>
+
+    <h3 id="s32">3.2 La aptitud sale de hacer actuar a la red</h3>
+    <p><strong>La pregunta:</strong> ¿qué nota le ponemos a una red? En el XOR es fácil, porque conocemos las cuatro respuestas: le pasamos las cuatro entradas y medimos cuánto se equivoca. Usamos $4 - \sum (y - t)^2$, donde $y$ es la salida de la red y $t$ la respuesta correcta: vale 4 si acierta todo y baja con cada error. Fíjate en que el algoritmo genético solo ve ese número; no ve qué entradas falla ni en qué dirección habría que mover cada peso.</p>
+    <p>En el CartPole no hay respuestas correctas. La red recibe en cada paso las cuatro lecturas del entorno (posición y velocidad del carrito, ángulo y velocidad de giro del palo), decide empujar a un lado o a otro, y así hasta que el palo cae o se llega a 500 pasos. Gymnasium da una recompensa de +1 por cada paso, así que la suma es simplemente el número de pasos aguantados. Esa suma es la aptitud.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Neuroevolución: la aptitud de una red</span></div>
+      <div class="ff-formula">$$F(\boldsymbol{\theta}) = \frac{1}{E} \sum_{e=1}^{E} R_e(\boldsymbol{\theta}), \qquad \boldsymbol{\theta}^{*} \approx \arg\max_{\boldsymbol{\theta}} F(\boldsymbol{\theta})$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>La nota de una red: la media de lo que consigue en varios intentos. La neuroevolución busca, sin derivadas, los genes que la hacen máxima.</dd>
+        <dt>Cada símbolo</dt><dd>$\boldsymbol{\theta}$ («theta») es el vector de genes: todos los pesos y sesgos. $E$ es el número de episodios de prueba; $R_e(\boldsymbol{\theta})$ es la recompensa total que la red consigue en el episodio $e$ (en el CartPole, los pasos aguantados). $F$ es la aptitud y $\arg\max$ significa «el valor de $\boldsymbol{\theta}$ que hace máximo». El símbolo $\approx$ recuerda que la evolución encuentra una buena solución, no necesariamente la mejor.</dd>
+        <dt>Cómo trabaja</dt><dd>Si una red aguanta 300, 500 y 220 pasos en tres episodios, $F = (300 + 500 + 220)/3 = 340$. Si aguanta 500 en los tres, $F = 500$, el máximo posible en <code>CartPole-v1</code>. Con $E = 1$ la nota depende mucho de la posición inicial de ese único episodio; con $E$ mayor es más fiable pero cuesta más evaluarla.</dd>
+        <dt>En Python</dt><dd><code>np.mean([jugar(genes, s) for s in (0, 1, 2)])</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Es la función que el algoritmo genético maximiza en el CartPole.</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Neuroevolución" target="_blank" rel="noopener">Neuroevolución en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <p><strong>Cálculo a mano.</strong> Una red del XOR da las salidas $0.1,\ 0.8,\ 0.7,\ 0.2$ para las entradas $(0,0), (0,1), (1,0), (1,1)$. Errores al cuadrado: $0.01 + 0.04 + 0.09 + 0.04 = 0.18$. Aptitud: $4 - 0.18 = 3.82$.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: una red que siempre responde 0.5, ¿qué aptitud tiene en el XOR?</summary><div><p>Cada error al cuadrado vale $0.25$; los cuatro suman $1$; aptitud $4 - 1 = 3$.</p></div></details>
+
+    <h3 id="s33">3.3 El bucle completo</h3>
+    <p><strong>La pregunta:</strong> ¿qué hace el algoritmo genético con los vectores? Lo mismo que en <a href="4-1-2.html">ia-4.1.2</a>, con genes que son números reales. En cada generación:</p>
+    <ol>
+      <li><strong>Evaluar:</strong> convertir cada vector en una red, hacerla actuar y anotar su aptitud.</li>
+      <li><strong>Elitismo:</strong> copiar sin cambios a los 2 mejores, para no perderlos nunca.</li>
+      <li><strong>Selección por torneo:</strong> para elegir cada padre, sacar 3 individuos al azar y quedarse con el mejor de los tres.</li>
+      <li><strong>Cruce uniforme:</strong> el hijo toma cada gen del padre o de la madre a cara o cruz.</li>
+      <li><strong>Mutación:</strong> cada gen, con probabilidad 0.1, recibe un ruido gaussiano de desviación 0.5.</li>
+    </ol>
+    <p>El código del bloque 3 es una versión compacta y propia de esta clase, escrita para que el archivo funcione solo; la versión explicada pieza a pieza es la de <a href="4-1-2.html">ia-4.1.2</a>.</p>
+    <p><strong>Cálculo a mano.</strong> Padres $(0.5, -1.0, 2.0)$ y $(0.1, 0.3, -0.4)$. Con las monedas «padre, madre, padre», el hijo es $(0.5, 0.3, 2.0)$. Si solo muta el segundo gen y el ruido vale $-0.2$, el hijo final es $(0.5, 0.1, 2.0)$.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: con 25 genes y probabilidad de mutación 0.1, ¿cuántos genes muta un hijo de media?</summary><div><p>$25 \cdot 0.1 = 2.5$ genes.</p></div></details>
+
+    <h3 id="s34">3.4 Por qué encaja tan bien con el control</h3>
+    <p><strong>La pregunta:</strong> si ya sabemos retropropagar, ¿por qué evolucionar? Porque la retropropagación necesita, en cada paso, saber cuánto se equivocó la salida. En el CartPole la red toma cientos de decisiones y solo al final sabemos si salió bien. Además, la decisión «empujar si la salida es mayor que 0» es un salto: su derivada vale 0 en casi todas partes, así que el gradiente no daría pistas (el problema de la función a saltos de <a href="4-1-4.html">ia-4.1.4</a>).</p>
+    <p>A la evolución nada de esto le importa: solo necesita poder <em>evaluar</em> a cada individuo. El precio es el número de evaluaciones: cada individuo de cada generación juega episodios completos. En la Fase 5, <a href="../fase5/5-3-1.html">ia-5.3.1</a> resuelve el mismo carrito con aprendizaje por refuerzo, que aprende de las recompensas paso a paso; aquí no usamos nada de eso.</p>
+    <p><strong>Cálculo a mano.</strong> Con 30 individuos, 3 episodios por individuo y 15 generaciones, el algoritmo juega $30 \cdot 3 \cdot 15 = 1350$ episodios. Si cada uno durara 500 pasos, serían $675\,000$ pasos de simulación.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿qué necesita la evolución que no necesita la retropropagación, y al revés?</summary><div><p>La evolución necesita muchas evaluaciones del resultado final. La retropropagación necesita un error derivable en cada salida, pero aprovecha mucho mejor cada ejemplo.</p></div></details>
+  </section>
+
+  <section class="etapa" id="python" data-corto="Python"><h2>Hazlo en Python</h2>
+    <p>El código completo de la clase está en <a href="../codigo/4-2-1.py" download>4-2-1.py</a>. Los bloques comparten variables: ejecútalos en orden. Usamos NumPy para la red y el algoritmo genético, y Gymnasium para el CartPole.</p>
+    <div class="bloque-py" data-bloque="1" data-titulo="Todos los pesos en un solo vector">
+      <p><code>desplegar</code> recorre la lista de formas y corta el vector en trozos. Probamos con los genes $0, 1, \dots, 8$: deberían salir las matrices de la sección 3.1.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import numpy as np
+
+FORMAS = [(2, 2), (2,), (2, 1), (1,)]        # W1, b1, W2, b2 de una red 2-2-1
+
+def desplegar(genes, formas):
+    """Corta el vector de genes en las matrices de la red, en orden."""
+    piezas, inicio = [], 0
+    for forma in formas:
+        n = int(np.prod(forma))
+        piezas.append(genes[inicio:inicio + n].reshape(forma))
+        inicio += n
+    return piezas
+
+n_genes = sum(int(np.prod(f)) for f in FORMAS)
+print('genes de la red 2-2-1:', n_genes)
+W1, b1, W2, b2 = desplegar(np.arange(n_genes, dtype=float), FORMAS)
+print('W1 =', W1.tolist(), ' b1 =', b1.tolist())
+print('W2 =', W2.tolist(), ' b2 =', b2.tolist())</code></pre>
+<pre class="salida">genes de la red 2-2-1: 9
+W1 = [[0.0, 1.0], [2.0, 3.0]]  b1 = [4.0, 5.0]
+W2 = [[6.0], [7.0]]  b2 = [8.0]</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la red 2-2-1 tiene 9 genes y el reparto coincide con el cálculo a mano: $W_1$ se lleva 0, 1, 2 y 3, y $b_2$ el 8.</p>
+    </div>
+    <div class="bloque-py" data-bloque="2" data-titulo="La red actúa y recibe una nota">
+      <p>La red usa tangente hiperbólica en la capa oculta (<a href="../fase2/2-1-3.html">ia-2.1.3</a>) y una sigmoide en la salida, para que esté entre 0 y 1. Evaluamos una red con genes al azar.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>X = np.array([[0, 0], [0, 1], [1, 0], [1, 1]], dtype=float)   # forma: (4, 2)
+T = np.array([0, 1, 1, 0], dtype=float)                         # forma: (4,)
+
+def red(genes, X, formas=FORMAS):
+    W1, b1, W2, b2 = desplegar(genes, formas)
+    h = np.tanh(X @ W1 + b1)                      # capa oculta, forma: (4, 2)
+    return 1 / (1 + np.exp(-(h @ W2 + b2)))[:, 0]  # salida entre 0 y 1, forma: (4,)
+
+def aptitud_xor(genes):
+    """4 menos la suma de errores al cuadrado: 4 sería perfecto."""
+    return 4 - np.sum((red(genes, X) - T) ** 2)
+
+rng = np.random.default_rng(1)
+al_azar = rng.normal(0, 1, n_genes)
+print('salidas de una red al azar:', np.round(red(al_azar, X), 3))
+print('su aptitud:', round(aptitud_xor(al_azar), 4))</code></pre>
+<pre class="salida">salidas de una red al azar: [0.555 0.379 0.6   0.463]
+su aptitud: 2.9322</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la red al azar responde cerca de 0.5 en todo y su aptitud es 2.9322, por debajo de los 3 de la red que siempre dice 0.5.</p>
+    </div>
+    <div class="bloque-py" data-bloque="3" data-titulo="El algoritmo genético de ia-4.1.2, versión compacta">
+      <p>Población de 50 redes y 100 generaciones. La función recibe la aptitud como parámetro, así que sirve igual para el XOR y para el CartPole.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def algoritmo_genetico(aptitud, n_genes, tam_pob=50, generaciones=100, p_mut=0.1,
+                       sigma=0.5, elite=2, torneo=3, semilla=0):
+    """Maximiza aptitud(genes). Devuelve el mejor de cada generación y la historia."""
+    rng = np.random.default_rng(semilla)
+    pob = rng.normal(0, 1, (tam_pob, n_genes))        # forma: (tam_pob, n_genes)
+    mejores, historia = [], []
+    for g in range(generaciones):
+        apt = np.array([aptitud(ind) for ind in pob])
+        orden = np.argsort(-apt)                        # de mejor a peor
+        mejores.append(pob[orden[0]].copy())
+        historia.append((apt.max(), apt.mean()))
+        nueva = [pob[i].copy() for i in orden[:elite]]  # elitismo
+        while len(nueva) &lt; tam_pob:
+            c1 = rng.choice(tam_pob, torneo, replace=False)
+            c2 = rng.choice(tam_pob, torneo, replace=False)
+            p1, p2 = pob[c1[np.argmax(apt[c1])]], pob[c2[np.argmax(apt[c2])]]
+            hijo = np.where(rng.random(n_genes) &lt; 0.5, p1, p2)     # cruce uniforme
+            muta = rng.random(n_genes) &lt; p_mut
+            nueva.append(hijo + muta * rng.normal(0, sigma, n_genes))  # mutación
+        pob = np.array(nueva)
+    return mejores, np.array(historia)
+
+mejores_xor, hist_xor = algoritmo_genetico(aptitud_xor, n_genes, semilla=1)
+for g in [0, 10, 25, 50, 99]:
+    print(f'generación {g:3d}: mejor aptitud {hist_xor[g, 0]:.4f}')
+print('salidas del mejor final:', np.round(red(mejores_xor[-1], X), 3))</code></pre>
+<pre class="salida">generación   0: mejor aptitud 3.1268
+generación  10: mejor aptitud 3.6325
+generación  25: mejor aptitud 3.9481
+generación  50: mejor aptitud 3.9978
+generación  99: mejor aptitud 4.0000
+salidas del mejor final: [0.    1.    0.999 0.   ]</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la mejor aptitud sube de 3.1268 a 4.0000 y las salidas del campeón, redondeadas, son 0, 1, 0.999 y 0: el XOR resuelto sin calcular una sola derivada.</p>
+    </div>
+    <div class="bloque-py" data-bloque="4" data-titulo="La curva de aptitud del XOR">
+      <p>Dibujamos la mejor aptitud y la media de cada generación.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import matplotlib.pyplot as plt
+
+plt.figure(figsize=(6, 3))
+plt.plot(hist_xor[:, 0], label='mejor')
+plt.plot(hist_xor[:, 1], label='media de la población')
+plt.axhline(4, color='gray', ls='--', lw=1)
+plt.xlabel('generación'); plt.ylabel('aptitud (máximo 4)')
+plt.legend(); plt.show()
+print('primera generación con aptitud &gt; 3.9:', int(np.argmax(hist_xor[:, 0] &gt; 3.9)))</code></pre>
+<pre class="salida">primera generación con aptitud &gt; 3.9: 20</pre>
+<figure class="salida-fig"><img src="../img/4-2-1-b4-1.png" alt="Gráfica que produce el bloque 4: La curva de aptitud del XOR" width="660" height="330" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la mejor sube a escalones, porque una buena mutación aparece de vez en cuando, y nunca baja gracias al elitismo; pasa de 3.9 en la generación 20. La media va muy por debajo: muchos hijos mutados son peores que sus padres.</p>
+    </div>
+    <div class="bloque-py" data-bloque="5" data-titulo="¿Funciona siempre? Diez semillas">
+      <p>Repetimos la evolución del XOR con diez semillas distintas y miramos la mejor aptitud final de cada una.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>finales = []
+for semilla in range(10):
+    m, h = algoritmo_genetico(aptitud_xor, n_genes, semilla=semilla)
+    finales.append(round(float(h[-1, 0]), 3))
+print('mejor aptitud final con cada semilla:', finales)
+print('resuelven el XOR (aptitud &gt; 3.9):', sum(f &gt; 3.9 for f in finales), 'de 10')</code></pre>
+<pre class="salida">mejor aptitud final con cada semilla: [3.5, 4.0, 4.0, 4.0, 3.5, 3.5, 3.5, 4.0, 3.5, 3.5]
+resuelven el XOR (aptitud &gt; 3.9): 4 de 10</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> solo 4 de las 10 resuelven el XOR. Las otras 6 se quedan exactamente en 3.5. Es una trampa: una red que acierta dos casos y responde 0.5 en los otros dos tiene $4 - 2 \cdot 0.25 = 3.5$, y desde ahí los cambios pequeños empeoran la nota. La población entera converge a esa solución y ya no la abandona. Por eso, con evolución, un solo experimento no dice nada: hay que repetir con varias semillas.</p>
+    </div>
+    <div class="bloque-py" data-bloque="6" data-titulo="El carrito con el palo: CartPole-v1">
+      <p>Creamos el entorno y lo jugamos 10 veces empujando al azar. <code>reset(seed=…)</code> fija la posición inicial y <code>step</code> devuelve la observación, la recompensa, si el episodio ha terminado (el palo cayó) y si se ha truncado (se llegó a 500 pasos).</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import gymnasium as gym
+
+env = gym.make('CartPole-v1')
+print('observación:', env.observation_space.shape, ' acciones:', env.action_space.n)
+rng = np.random.default_rng(0)
+pasos_azar = []
+for ep in range(10):
+    obs, info = env.reset(seed=ep)
+    pasos, fin = 0, False
+    while not fin:
+        obs, r, terminado, truncado, info = env.step(int(rng.integers(2)))
+        pasos, fin = pasos + 1, terminado or truncado
+    pasos_azar.append(pasos)
+print('pasos con acciones al azar:', pasos_azar)
+print('media:', np.mean(pasos_azar))</code></pre>
+<pre class="salida">observación: (4,)  acciones: 2
+pasos con acciones al azar: [18, 14, 12, 18, 23, 60, 15, 37, 44, 15]
+media: 25.6</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la observación tiene 4 números y hay 2 acciones. Al azar, el palo aguanta entre 12 y 60 pasos, 25.6 de media: muy lejos de 500.</p>
+    </div>
+    <div class="bloque-py" data-bloque="7" data-titulo="Una red que decide hacia dónde empujar">
+      <p>Red 4-4-1: empuja a la derecha si la salida es positiva. La aptitud es la media de pasos en 3 episodios con las semillas 0, 1 y 2, iguales para todos los individuos para que la comparación sea justa. Población de 30 y 15 generaciones.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>FORMAS_CP = [(4, 4), (4,), (4, 1), (1,)]            # red 4-4-1
+n_genes_cp = sum(int(np.prod(f)) for f in FORMAS_CP)
+
+def accion(genes, obs):
+    W1, b1, W2, b2 = desplegar(genes, FORMAS_CP)
+    h = np.tanh(obs @ W1 + b1)
+    return int((h @ W2 + b2)[0] &gt; 0)                # 1: derecha, 0: izquierda
+
+def jugar(genes, semilla, env=env):
+    obs, info = env.reset(seed=semilla)
+    pasos, fin = 0, False
+    while not fin:
+        obs, r, terminado, truncado, info = env.step(accion(genes, obs))
+        pasos, fin = pasos + 1, terminado or truncado
+    return pasos
+
+def aptitud_cp(genes):
+    return np.mean([jugar(genes, s) for s in (0, 1, 2)])   # media de 3 episodios
+
+print('genes de la red 4-4-1:', n_genes_cp)
+mejores_cp, hist_cp = algoritmo_genetico(aptitud_cp, n_genes_cp, tam_pob=30,
+                                         generaciones=15, semilla=0)
+for g in range(15):
+    print(f'generación {g:2d}: mejor {hist_cp[g, 0]:6.1f}   media {hist_cp[g, 1]:6.1f}')</code></pre>
+<pre class="salida">genes de la red 4-4-1: 25
+generación  0: mejor  260.0   media   21.9
+generación  1: mejor  260.0   media   31.9
+generación  2: mejor  500.0   media   55.6
+generación  3: mejor  500.0   media   55.6
+generación  4: mejor  500.0   media   62.9
+generación  5: mejor  500.0   media   76.3
+generación  6: mejor  500.0   media   86.3
+generación  7: mejor  500.0   media  113.9
+generación  8: mejor  500.0   media   83.5
+generación  9: mejor  500.0   media   67.0
+generación 10: mejor  500.0   media   70.8
+generación 11: mejor  500.0   media   88.3
+generación 12: mejor  500.0   media   90.1
+generación 13: mejor  500.0   media  114.1
+generación 14: mejor  500.0   media  134.2</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> en la generación 0, sin evolución, la mejor de 30 redes al azar ya aguanta 260 pasos de media: a veces el azar acierta. En la generación 2 aparece una red que llega a 500 en los tres episodios. La media de la población sube mucho más despacio (de 21.9 a 134.2), porque los hijos mutados a menudo pierden el equilibrio.</p>
+    </div>
+    <div class="bloque-py" data-bloque="8" data-titulo="El mejor de cada generación, en acción">
+      <p>Primero miramos qué generaciones tienen como mejor al mismo individuo que la anterior. Después ponemos al mejor de las generaciones 0 y 2 en un episodio nuevo (semilla 100) y dibujamos, paso a paso, la posición del carrito y el ángulo del palo. Las líneas discontinuas son los límites en los que el episodio termina: ±2.4 y ±12 grados.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def recorrido(genes, semilla):
+    """Juega un episodio y guarda la posición del carrito y el ángulo del palo."""
+    obs, info = env.reset(seed=semilla)
+    lista, fin = [obs], False
+    while not fin:
+        obs, r, terminado, truncado, info = env.step(accion(genes, obs))
+        lista.append(obs); fin = terminado or truncado
+    return np.array(lista)                          # forma: (pasos + 1, 4)
+
+iguales = [g for g in range(1, 15) if np.array_equal(mejores_cp[g], mejores_cp[g - 1])]
+print('generaciones cuyo mejor es el mismo que el de la anterior:', iguales)
+fig, (e1, e2) = plt.subplots(1, 2, figsize=(10, 3))
+for g in [0, 2]:
+    r = recorrido(mejores_cp[g], semilla=100)
+    e1.plot(r[:, 0], label=f'generación {g} ({len(r) - 1} pasos)')
+    e2.plot(np.degrees(r[:, 2]))
+    print(f'generación {g}: {len(r) - 1} pasos, posición final {r[-1, 0]:.2f}, ángulo final {np.degrees(r[-1, 2]):.1f}°')
+for lim in (2.4, -2.4): e1.axhline(lim, color='gray', ls='--', lw=1)
+for lim in (12, -12): e2.axhline(lim, color='gray', ls='--', lw=1)
+e1.set_xlabel('paso'); e1.set_ylabel('posición del carrito'); e1.legend(fontsize=8)
+e2.set_xlabel('paso'); e2.set_ylabel('ángulo del palo (grados)')
+plt.show()</code></pre>
+<pre class="salida">generaciones cuyo mejor es el mismo que el de la anterior: [1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
+generación 0: 247 pasos, posición final 2.43, ángulo final 6.4°
+generación 2: 500 pasos, posición final 0.95, ángulo final 5.1°</pre>
+<figure class="salida-fig"><img src="../img/4-2-1-b8-1.png" alt="Gráfica que produce el bloque 8: El mejor de cada generación, en acción" width="1100" height="330" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> desde la generación 2, el mejor es siempre el mismo individuo: el elitismo lo conserva y ningún hijo puede superar los 500 pasos. Por eso basta comparar dos campeones. El de la generación 0 aguanta 247 pasos y no pierde por el palo, que acaba a 6.4°, sino porque el carrito se escapa hasta 2.43 y se sale del raíl. El de la generación 2 llega a 500 pasos: mantiene el ángulo dentro de ±5° con pequeños empujones y el carrito no pasa de 1.2.</p>
+    </div>
+    <div class="bloque-py" data-bloque="9" data-titulo="Fotogramas del campeón">
+      <p>Con <code>render_mode='rgb_array'</code>, cada llamada a <code>render()</code> devuelve una imagen del entorno como array. Guardamos todas y enseñamos cinco repartidas a lo largo del episodio.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>env_img = gym.make('CartPole-v1', render_mode='rgb_array')
+obs, info = env_img.reset(seed=100)
+fotos, fin = [env_img.render()], False
+while not fin:
+    obs, r, terminado, truncado, info = env_img.step(accion(mejores_cp[-1], obs))
+    fotos.append(env_img.render()); fin = terminado or truncado
+env_img.close()
+print('pasos aguantados:', len(fotos) - 1)
+elegidos = np.linspace(0, len(fotos) - 1, 5).astype(int)
+fig, ejes = plt.subplots(1, 5, figsize=(12, 2))
+for eje, i in zip(ejes, elegidos):
+    eje.imshow(fotos[i][120:330]); eje.set_title(f'paso {i}'); eje.axis('off')
+plt.show()</code></pre>
+<pre class="salida">pasos aguantados: 500</pre>
+<figure class="salida-fig"><img src="../img/4-2-1-b9-1.png" alt="Gráfica que produce el bloque 9: Fotogramas del campeón" width="1320" height="220" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> el palo sigue de pie en el último fotograma, el del paso 500, y el carrito no se ha salido del raíl.</p>
+    </div>
+    <div class="bloque-py" data-bloque="10" data-titulo="¿Sirve con carritos que no ha visto?">
+      <p>El campeón solo ha sido evaluado con las semillas 0, 1 y 2. Lo probamos con 20 semillas nuevas.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>nuevos = [jugar(mejores_cp[-1], s) for s in range(1000, 1020)]
+print('pasos en 20 episodios nuevos:', nuevos)
+print('media:', np.mean(nuevos), ' episodios de 500:', sum(p == 500 for p in nuevos))</code></pre>
+<pre class="salida">pasos en 20 episodios nuevos: [500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500]
+media: 500.0  episodios de 500: 20</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> 500 pasos en los 20 episodios nuevos. La red no se ha aprendido tres posiciones de memoria: ha encontrado una regla que equilibra el palo desde cualquier inicio parecido.</p>
+    </div>
+    <div class="caja aplicacion"><div class="caja-titulo">Cambia esto y observa</div><ul>
+      <li>En el bloque 5, pon <code>tam_pob=100</code>: resuelven el XOR 7 de las 10 semillas, en lugar de 4. Más individuos, más diversidad.</li>
+      <li>En el bloque 5, pon <code>p_mut=0.3, sigma=1.0</code>: resuelven 6 de 10. Mutar más ayuda a escapar de la trampa del 3.5.</li>
+      <li>En el bloque 5, pon <code>generaciones=300</code>: siguen siendo 4 de 10. Esperar más no rescata a una población que ya ha convergido.</li>
+      <li>En el bloque 5, pon <code>elite=0</code>: bajan a 3 de 10.</li>
+      <li>En el bloque 7, evalúa con un solo episodio (<code>jugar(genes, 0)</code>): el mejor llega a 500 en la generación 2 y también aguanta los 500 pasos en los 20 episodios nuevos. El CartPole es un problema fácil para la evolución.</li>
+    </ul></div>
+  </section>
+
+  <section class="etapa" id="laboratorio" data-corto="Laboratorio"><h2>Laboratorio interactivo</h2>
+    <p>Los dos laboratorios repiten en el navegador el algoritmo genético de esta clase. Usan su propio generador de números al azar, así que sus cifras no son las del generador de Python: lo que veas es lo que salga en ese momento.</p>
+    <div class="lab" id="lab-xor">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 1</span><span class="lab-titulo">Evoluciona el XOR</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-xor-lienzo"></div><div class="lab-panel" id="lab-xor-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong></p><ul>
+        <li>Pulsa «100 generaciones» con varias semillas. ¿Cuántas acaban en 4 y cuántas se quedan en 3.5?</li>
+        <li>Cuando se queda en 3.5, mira las salidas: dos de ellas valen 0.5.</li>
+        <li>Sube la probabilidad de mutación a 0.3 y $\sigma$ a 1, y repite con las mismas semillas.</li>
+        <li>Con población 10, ¿se resuelve alguna vez?</li>
+      </ul></div>
+    </div>
+    <div class="lab" id="lab-cp">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 2</span><span class="lab-titulo">El carrito con el palo, evolucionado en directo</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-cp-lienzo"></div><div class="lab-panel" id="lab-cp-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> la física es la de <code>CartPole-v1</code> (copiada de su código: gravedad 9.8, carrito de 1 kg, palo de 0.1 kg, fuerza de 10 N, pasos de 0.02 s) y la red es la 4-4-1 de la clase.</p><ul>
+        <li>Antes de evolucionar, pulsa «Ver al mejor»: es la mejor de 30 redes al azar.</li>
+        <li>Evoluciona generación a generación y vuelve a mirarlo. ¿En qué generación llega a 500?</li>
+        <li>Fíjate en el carrito: el campeón no lo deja quieto; lo mueve a pequeños empujones.</li>
+      </ul></div>
+    </div>
+  </section>
+
+  <section class="etapa" id="ejemplos" data-corto="Ejemplos"><h2>Ejemplos resueltos</h2>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 1 <span class="nombre">Directo: desplegar un vector</span></span></div>
+      <div class="enunciado"><p>Una red 1-2-1 tiene las piezas $W_1$ (1, 2), $\mathbf{b}_1$ (2,), $W_2$ (2, 1) y $b_2$ (1,). Sus genes son $(0.5, -1, 0, 2, 3, 4, 1)$. ¿Cuánto vale la salida para la entrada $x = 1$ si ambas capas son lineales (sin función de activación)?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> Repartir: $W_1 = (0.5, -1)$, $\mathbf{b}_1 = (0, 2)$, $W_2 = (3, 4)^T$, $b_2 = 1$. Son 7 genes: $(2 + 2) + (2 + 1)$.</p></div>
+        <div class="paso"><p>Capa oculta: $\mathbf{h} = 1 \cdot (0.5, -1) + (0, 2) = (0.5, 1)$.</p></div>
+        <div class="paso"><p>Salida: $0.5 \cdot 3 + 1 \cdot 4 + 1 = 6.5$. <span class="resultado">$y = 6.5$</span></p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 2 <span class="nombre">Aplicado: el presupuesto de evaluaciones</span></span></div>
+      <div class="enunciado"><p>Quieres evolucionar un controlador para el CartPole con 50 individuos, 5 episodios por individuo y 40 generaciones. Cada paso de simulación más la red tardan unos 20 microsegundos (un tiempo de ejemplo). En el peor caso, con todos los episodios de 500 pasos, ¿cuánto tardaría?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> Episodios por pasos por tiempo de un paso.</p></div>
+        <div class="paso"><p>Episodios: $50 \cdot 5 \cdot 40 = 10\,000$. Pasos: $10\,000 \cdot 500 = 5\,000\,000$.</p></div>
+        <div class="paso"><p>Tiempo: $5 \cdot 10^6 \cdot 20 \cdot 10^{-6}\ \text{s} = 100\ \text{s}$. <span class="resultado">unos 100 s</span></p></div>
+        <div class="paso"><p><strong>Comentario.</strong> Cada individuo se evalúa por separado, así que el trabajo se puede repartir entre varios procesadores; lo veremos a gran escala en <a href="4-2-5.html">ia-4.2.5</a>.</p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 3 <span class="nombre">Al límite: la trampa del 3.5</span></span></div>
+      <div class="enunciado"><p>En el bloque 5, seis de cada diez evoluciones del XOR se quedan en una aptitud de exactamente 3.5. Explica de dónde sale ese número y por qué el algoritmo no sale de ahí.</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> Buscar salidas que den esa aptitud.</p></div>
+        <div class="paso"><p>Si la red acierta dos casos (error 0) y responde 0.5 en los otros dos (error al cuadrado 0.25 cada uno), la suma de errores es 0.5 y la aptitud $4 - 0.5 = 3.5$. Una red que acierta $(0,0)$ y $(1,0)$ y no sabe decidir en $(0,1)$ ni en $(1,1)$ está justo en ese caso.</p></div>
+        <div class="paso"><p>Para pasar de ahí, una neurona oculta tiene que cambiar su papel por completo. Un cambio pequeño de pesos estropea primero los aciertos que ya tiene, así que sus hijos puntúan menos de 3.5 y la selección los descarta. <span class="resultado">un óptimo local</span></p></div>
+        <div class="paso"><p><strong>Comentario.</strong> Es el mismo fenómeno de convergencia prematura de <a href="4-1-2.html">ia-4.1.2</a>. Remedios: más población, más mutación o volver a empezar con otra semilla. En <a href="4-2-3.html">ia-4.2.3</a>, NEAT protege la diversidad con especies.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="etapa" id="errores" data-corto="Errores"><h2>Errores frecuentes y cómo depurarlos</h2>
+    <div class="bloque-py" data-bloque="11" data-titulo="Un error típico: el vector no tiene los genes que pide la red">
+      <p>Si el vector de genes es más corto que lo que pide la red, el último trozo sale vacío y <code>reshape</code> no puede darle forma. El bloque falla a propósito.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>genes_cortos = np.zeros(24)                 # ¡falta uno!
+accion(genes_cortos, np.zeros(4))</code></pre>
+<pre class="salida error">Traceback (most recent call last):
+  File "4-2-1.py", line 177, in &lt;module&gt;
+    accion(genes_cortos, np.zeros(4))
+    ~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "4-2-1.py", line 110, in accion
+    W1, b1, W2, b2 = desplegar(genes, FORMAS_CP)
+                     ~~~~~~~~~^^^^^^^^^^^^^^^^^^
+  File "4-2-1.py", line 13, in desplegar
+    piezas.append(genes[inicio:inicio + n].reshape(forma))
+                  ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^
+ValueError: cannot reshape array of size 0 into shape (1,)</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la última línea dice que un array de tamaño 0 no cabe en la forma <code>(1,)</code>: es el sesgo final, que se ha quedado sin gen. La documentación de NumPy pide que la forma nueva sea compatible con la original, es decir, con el mismo número de elementos.</p>
+    </div>
+    <div class="tabla-scroll"><table class="tabla-datos tabla-errores"><thead><tr><th>Síntoma</th><th>Causa probable</th><th>Cómo comprobarlo</th><th>Arreglo</th></tr></thead><tbody>
+      <tr><td><code>ValueError: cannot reshape array of size …</code></td><td>El vector de genes no tiene la longitud que pide la red</td><td><code>print(len(genes), n_genes)</code></td><td>Calcular <code>n_genes</code> a partir de las formas y crear la población con ese tamaño</td></tr>
+      <tr><td>Todas las ejecuciones se quedan en la misma aptitud (3.5 en el XOR)</td><td>Convergencia prematura a un óptimo local</td><td>Repetir con 10 semillas y contar cuántas llegan</td><td>Más población, más mutación, o reiniciar</td></tr>
+      <tr><td>El campeón aguanta 500 pasos al evolucionar pero cae enseguida con otras semillas</td><td>Se evaluó siempre en el mismo episodio y la red se ha especializado</td><td>Probar con semillas que no usó la aptitud</td><td>Evaluar con varios episodios, o con episodios distintos en cada generación</td></tr>
+      <tr><td>La aptitud del mismo individuo cambia de una vez a otra</td><td><code>env.reset()</code> sin semilla: cada episodio empieza distinto</td><td>Evaluar dos veces al mismo individuo</td><td><code>env.reset(seed=s)</code> con semillas fijas</td></tr>
+      <tr><td>La mejor aptitud baja de una generación a otra</td><td>No hay elitismo y el mejor se pierde al mutar</td><td>Mirar <code>hist[:, 0]</code></td><td><code>elite=2</code></td></tr>
+      <tr><td>La evolución tarda muchísimo</td><td>Demasiados episodios por individuo o red demasiado grande</td><td>Medir el tiempo de una evaluación</td><td>Menos episodios al principio, red más pequeña</td></tr>
+    </tbody></table></div>
+  </section>
+
+  <section class="etapa" id="ejercicios" data-corto="Ejercicios"><h2>Ejercicios</h2>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 1</span><span class="nivel nivel-1">básico</span></div>
+      <p>¿Cuántos genes tiene una red 4-8-2?</p>
+      <details class="pista"><summary>Pista</summary><div><p>$(n_0 n_1 + n_1) + (n_1 n_2 + n_2)$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="58" data-tol="0.001" data-etiqueta="genes $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$(4 \cdot 8 + 8) + (8 \cdot 2 + 2) = 40 + 18 = 58$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 2</span><span class="nivel nivel-1">básico</span></div>
+      <p>Una red del XOR responde $0.2,\ 0.9,\ 0.6,\ 0.1$. ¿Qué aptitud tiene con la fórmula $4 - \sum (y - t)^2$?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Las respuestas correctas son 0, 1, 1, 0.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="3.78" data-tol="0.001" data-etiqueta="aptitud $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$0.04 + 0.01 + 0.16 + 0.01 = 0.22$; $4 - 0.22 = 3.78$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 3</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>En el vector de genes de la red 4-4-1 del CartPole (formas <code>(4, 4), (4,), (4, 1), (1,)</code>), ¿qué posición ocupa el sesgo de la neurona de salida? Predice la salida de <code>print(n_genes_cp - 1)</code>.</p>
+      <details class="pista"><summary>Pista</summary><div><p>Es el último gen y Python cuenta desde 0.</p></div></details>
+      <div class="comprobar" data-tipo="texto" data-respuesta="24" data-aceptar="24" data-etiqueta="salida:"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>Hay 25 genes, numerados de 0 a 24; el sesgo de salida es el último: 24.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 4</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Una red aguanta 500, 120 y 380 pasos en tres episodios. ¿Cuál es su aptitud con la ficha de la sección 3.2?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Es una media.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="333.333" data-tol="0.001" data-etiqueta="$F=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$(500 + 120 + 380)/3 = 1000/3 \approx 333.33$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 5</span><span class="nivel nivel-3">avanzado</span></div>
+      <p>Con elitismo de 2, población 30 y torneos de 3, ¿cuántos torneos se celebran por generación? (Cada hijo necesita dos padres y cada padre sale de un torneo.)</p>
+      <details class="pista"><summary>Pista</summary><div><p>Los 2 de élite no necesitan padres.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="56" data-tol="0.001" data-etiqueta="torneos $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>Hay que crear $30 - 2 = 28$ hijos, con 2 torneos cada uno: $56$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 6</span><span class="nivel nivel-3">abierto</span></div>
+      <p>Cambia la red del CartPole por una sola neurona sin capa oculta (formas <code>(4, 1), (1,)</code>, 5 genes). ¿Crees que la evolución lo resolverá? Pruébalo y compara con la red 4-4-1.</p>
+      <details class="pista"><summary>Pista</summary><div><p>Solo hay que cambiar <code>FORMAS_CP</code> y la función <code>accion</code>, que debe usar las dos piezas.</p></div></details>
+      <details class="solucion"><summary>Una respuesta posible</summary><div><p>Una regla lineal «empuja hacia donde cae el palo, con algo de peso para su velocidad» ya puede equilibrarlo, así que es razonable esperar que funcione con menos genes. Compruébalo con 20 semillas nuevas, como en el bloque 10, antes de concluir nada.</p></div></details>
+    </div>
+  </section>
+
+  <section class="etapa" id="evaluacion" data-corto="Cuestionario"><h2>Cuestionario</h2>
+    <p>Con un 70 % la clase queda aprobada.</p>
+    <div class="quiz" data-quiz="ia-4.2.1"></div>
+  </section>
+
+  <section id="resumen"><h2>Resumen y siguiente paso</h2>
+    <ul>
+      <li>Una red de forma fija es una lista de números: aplanada, es el genoma de un individuo.</li>
+      <li>La aptitud sale de hacer actuar a la red; no hace falta la respuesta correcta de cada paso.</li>
+      <li>El algoritmo genético evalúa, conserva a la élite, elige padres por torneo, cruza y muta.</li>
+      <li>El XOR se resuelve en algunas semillas y en otras se atasca en 3.5: hay que repetir los experimentos.</li>
+      <li>El CartPole se resuelve en pocas generaciones y el campeón generaliza a episodios nuevos.</li>
+    </ul>
+    <div class="caja definicion"><div class="caja-titulo">Chuleta</div>
+      <p>$n_{\text{genes}} = \sum_k (n_{k-1} n_k + n_k)$ · $F(\boldsymbol{\theta}) = \frac{1}{E}\sum_e R_e(\boldsymbol{\theta})$</p>
+      <p><code>genes[inicio:inicio + n].reshape(forma)</code> · <code>env.reset(seed=s)</code> · <code>obs, r, terminado, truncado, info = env.step(a)</code> · <code>hijo = np.where(rng.random(n) &lt; 0.5, p1, p2)</code></p></div>
+    <p><strong>Volvemos al problema inicial:</strong> sí. Sabiendo solo cuántos pasos aguantaba cada red, 15 generaciones de 30 redes bastaron para encontrar una red 4-4-1 que aguanta los 500 pasos en los 3 episodios de entrenamiento y en 20 episodios nuevos (bloque 10).</p>
+    <p><strong>Lo que viene:</strong> aquí elegimos nosotros la forma de la red (4-4-1). En <a href="4-2-2.html">ia-4.2.2</a> dejamos que la evolución decida también cuántas neuronas y conexiones necesita, con el método NEAT.</p>
+  </section>
+
+  <section id="fuentes"><h2>Fuentes</h2>
+    <ul class="referencias">
+      <li><a href="https://gymnasium.farama.org/environments/classic_control/cart_pole/" target="_blank" rel="noopener">Gymnasium: Cart Pole</a>: observación de 4 números, 2 acciones (0 izquierda, 1 derecha), +1 por paso, inicio al azar entre −0.05 y 0.05, fin si el palo pasa de ±12° o el carrito de ±2.4, truncado a 500 pasos en <code>v1</code>, umbral de 500; versión del problema de Barto, Sutton y Anderson.</li>
+      <li><a href="https://gymnasium.farama.org/introduction/basic_usage/" target="_blank" rel="noopener">Gymnasium: Basic Usage</a>: <code>reset</code> con semilla, los cinco valores de <code>step</code>, diferencia entre <code>terminated</code> y <code>truncated</code>, modo <code>rgb_array</code>.</li>
+      <li><a href="https://es.wikipedia.org/wiki/Neuroevolución" target="_blank" rel="noopener">Wikipedia: Neuroevolución</a>: definición; solo requiere una medida del rendimiento de la red; codificación directa e indirecta; aplicaciones en juegos y robótica.</li>
+      <li><a href="https://es.wikipedia.org/wiki/Perceptrón_multicapa" target="_blank" rel="noopener">Wikipedia: Perceptrón multicapa</a>: capas, pesos y conexiones entre capas consecutivas.</li>
+      <li><a href="https://numpy.org/doc/stable/reference/generated/numpy.reshape.html" target="_blank" rel="noopener">Documentación de NumPy: numpy.reshape</a>: la nueva forma debe ser compatible con la original.</li>
+      <li>Código fuente de Gymnasium 1.2 instalado (<code>gymnasium/envs/classic_control/cartpole.py</code>): constantes físicas y ecuaciones que copia el Lab 2.</li>
+    </ul>
+  </section>
+</article>
+</main>
+<script>
+Curso.alCargar(function () {
+  'use strict';
+
+  (function () { // figura de la sección 2: el bucle
+    const p = new Viz.Plot2D('#fig-bucle', { xmin: 0, xmax: 10, ymin: 0, ymax: 4, height: 200, axes: false, grid: false });
+    p.draw = function (q) {
+      const cajas = [[0.2, 'vector de genes', 'θ = (0.3, −1.2, …)'], [2.7, 'red neuronal', 'desplegar'], [5.2, 'actuar', 'XOR o CartPole'], [7.7, 'aptitud', 'un número']];
+      cajas.forEach(function (c, i) {
+        q.rect(c[0], 2, 2.1, 1.3, { color: i, width: 2, fill: i, fillAlpha: 0.12 });
+        q.text(c[1], c[0] + 1.05, 2.85, { size: 13, bold: true });
+        q.text(c[2], c[0] + 1.05, 2.4, { size: 11 });
+        if (i < 3) q.arrow(c[0] + 2.1, 2.65, c[0] + 2.5, 2.65, { color: 'texto', width: 1.5 });
+      });
+      q.path([[8.75, 2], [8.75, 0.7], [1.25, 0.7], [1.25, 1.95]], { color: 'texto', width: 1.5 });
+      q.arrow(1.25, 1.2, 1.25, 1.95, { color: 'texto', width: 1.5 });
+      q.text('algoritmo genético: selección, cruce y mutación → nueva generación', 5, 0.35, { size: 12 });
+    };
+  })();
+
+  // Algoritmo genético en JavaScript (mismo esquema que el bloque 3)
+  function crearAG(nGenes, tam, rng) {
+    const pob = [];
+    for (let i = 0; i < tam; i++) { const g = []; for (let k = 0; k < nGenes; k++) g.push(rng.gauss()); pob.push(g); }
+    return pob;
+  }
+  function siguiente(pob, apt, pMut, sigma, rng) {
+    const n = pob.length, nGenes = pob[0].length;
+    const orden = apt.map(function (a, i) { return i; }).sort(function (a, b) { return apt[b] - apt[a]; });
+    const nueva = [pob[orden[0]].slice(), pob[orden[1]].slice()];
+    function torneo() {
+      let mejor = -1;
+      for (let k = 0; k < 3; k++) { const i = Math.floor(rng() * n); if (mejor < 0 || apt[i] > apt[mejor]) mejor = i; }
+      return pob[mejor];
+    }
+    while (nueva.length < n) {
+      const p1 = torneo(), p2 = torneo(), h = [];
+      for (let k = 0; k < nGenes; k++) { let v = rng() < 0.5 ? p1[k] : p2[k]; if (rng() < pMut) v += sigma * rng.gauss(); h.push(v); }
+      nueva.push(h);
+    }
+    return nueva;
+  }
+
+  (function () { // Lab 1: XOR
+    const X = [[0, 0], [0, 1], [1, 0], [1, 1]], T = [0, 1, 1, 0];
+    function red(g, x) {
+      const h0 = Math.tanh(x[0] * g[0] + x[1] * g[2] + g[4]), h1 = Math.tanh(x[0] * g[1] + x[1] * g[3] + g[5]);
+      return 1 / (1 + Math.exp(-(h0 * g[6] + h1 * g[7] + g[8])));
+    }
+    function aptitud(g) { let s = 0; for (let i = 0; i < 4; i++) { const e = red(g, X[i]) - T[i]; s += e * e; } return 4 - s; }
+    let tam = 50, pMut = 0.1, sigma = 0.5, semilla = 1, rng, pob, apt, hist;
+    function evaluar() { apt = pob.map(aptitud); }
+    function reiniciar() { rng = Num.rng(semilla); pob = crearAG(9, tam, rng); evaluar(); hist = [[Math.max.apply(null, apt), Num.mean(apt)]]; pintar(); }
+    function generaciones(k) { for (let i = 0; i < k; i++) { pob = siguiente(pob, apt, pMut, sigma, rng); evaluar(); hist.push([Math.max.apply(null, apt), Num.mean(apt)]); } pintar(); }
+    const p = new Viz.Plot2D('#lab-xor-lienzo', { xmin: 0, xmax: 100, ymin: 2, ymax: 4.1, height: 280, xlabel: 'generación', ylabel: 'aptitud' });
+    const panel = Viz.panel('#lab-xor-panel');
+    panel.slider({ label: 'población', min: 10, max: 200, step: 10, value: tam, onChange: function (v) { tam = v; reiniciar(); } });
+    panel.slider({ label: 'prob. de mutación', min: 0, max: 1, step: 0.05, value: pMut, onInput: function (v) { pMut = v; } });
+    panel.slider({ label: 'ruido $\\sigma$', min: 0.1, max: 2, step: 0.1, value: sigma, onInput: function (v) { sigma = v; } });
+    panel.slider({ label: 'semilla', min: 0, max: 30, step: 1, value: semilla, onChange: function (v) { semilla = v; reiniciar(); } });
+    panel.buttons([{ label: '1 generación', onClick: function () { generaciones(1); } }, { label: '100 generaciones', primary: true, onClick: function () { generaciones(100); } }, { label: 'Reiniciar', onClick: reiniciar }]);
+    const lec = panel.readouts([['g', 'Generación'], ['m', 'Mejor aptitud'], ['s', 'Salidas del mejor']]);
+    function pintar() {
+      let mejor = 0; apt.forEach(function (a, i) { if (a > apt[mejor]) mejor = i; });
+      lec.set('g', String(hist.length - 1)); lec.set('m', apt[mejor].toFixed(4));
+      lec.set('s', X.map(function (x) { return red(pob[mejor], x).toFixed(3); }).join(' · '));
+      p.setView({ xmin: 0, xmax: Math.max(100, hist.length), ymin: 2, ymax: 4.1 });
+      p.redraw();
+    }
+    p.draw = function (q) {
+      q.hline(4, { color: 'gris', dash: [5, 4] }); q.hline(3.5, { color: 'rojo', dash: [2, 4], width: 1 });
+      q.path(hist.map(function (h, i) { return [i, h[0]]; }), { color: 0, width: 2 });
+      q.path(hist.map(function (h, i) { return [i, h[1]]; }), { color: 1, width: 1.5 });
+      q.legend([{ label: 'mejor', color: 0 }, { label: 'media', color: 1 }, { label: 'trampa 3.5', color: 'rojo', dash: [2, 4] }]);
+    };
+    reiniciar();
+  })();
+
+  (function () { // Lab 2: CartPole con la física de Gymnasium
+    const G = 9.8, MC = 1.0, MP = 0.1, MT = 1.1, L = 0.5, PML = 0.05, F = 10, TAU = 0.02, TH = 12 * 2 * Math.PI / 360, XT = 2.4;
+    function paso(s, a) {
+      const x = s[0], xd = s[1], th = s[2], thd = s[3], f = a === 1 ? F : -F, c = Math.cos(th), sn = Math.sin(th);
+      const temp = (f + PML * thd * thd * sn) / MT;
+      const thacc = (G * sn - c * temp) / (L * (4 / 3 - MP * c * c / MT));
+      const xacc = temp - PML * thacc * c / MT;
+      return [x + TAU * xd, xd + TAU * xacc, th + TAU * thd, thd + TAU * thacc];
+    }
+    function fuera(s) { return s[0] < -XT || s[0] > XT || s[2] < -TH || s[2] > TH; }
+    function accion(g, s) {
+      let y = g[24];
+      for (let j = 0; j < 4; j++) { let z = g[16 + j]; for (let i = 0; i < 4; i++) z += s[i] * g[4 * i + j]; y += Math.tanh(z) * g[20 + j]; }
+      return y > 0 ? 1 : 0;
+    }
+    function jugar(g, s0) { let s = s0.slice(), n = 0; while (n < 500) { s = paso(s, accion(g, s)); n++; if (fuera(s)) break; } return n; }
+    let rng, inicios, pob, apt, gen, hist, ver = null, s, pasos;
+    function inicio() { const v = []; for (let k = 0; k < 4; k++) v.push(-0.05 + 0.1 * rng()); return v; }
+    function evaluar() { apt = pob.map(function (g) { return (jugar(g, inicios[0]) + jugar(g, inicios[1]) + jugar(g, inicios[2])) / 3; }); }
+    function mejor() { let m = 0; apt.forEach(function (a, i) { if (a > apt[m]) m = i; }); return m; }
+    function reiniciar() { anim.pause(); rng = Num.rng(7); inicios = [inicio(), inicio(), inicio()]; pob = crearAG(25, 30, rng); gen = 0; evaluar(); hist = [apt[mejor()]]; ver = null; s = [0, 0, 0, 0]; pasos = 0; pintar(); }
+    function evolucionar(k) { anim.pause(); for (let i = 0; i < k; i++) { pob = siguiente(pob, apt, 0.1, 0.5, rng); evaluar(); gen++; hist.push(apt[mejor()]); } pintar(); }
+    const p = new Viz.Plot2D('#lab-cp-lienzo', { xmin: -2.6, xmax: 2.6, ymin: -0.4, ymax: 1.5, height: 260, equal: true, axes: false, grid: false });
+    const panel = Viz.panel('#lab-cp-panel');
+    const anim = Viz.anim(function () {
+      if (!ver) return;
+      for (let k = 0; k < 2; k++) {
+        if (pasos >= 500 || fuera(s)) { anim.pause(); break; }
+        s = paso(s, accion(ver, s)); pasos++;
+      }
+      pintar();
+    }, { el: '#lab-cp' });
+    panel.buttons([{ label: 'Evolucionar 1 generación', primary: true, onClick: function () { evolucionar(1); } }, { label: 'Evolucionar 5', onClick: function () { evolucionar(5); } },
+      { label: 'Ver al mejor', onClick: function () { ver = pob[mejor()].slice(); s = inicio(); pasos = 0; anim.play(); } }, { label: 'Reiniciar', onClick: reiniciar }]);
+    const lec = panel.readouts([['g', 'Generación'], ['a', 'Aptitud del mejor (3 episodios)'], ['p', 'Pasos en la demostración'], ['t', 'Ángulo del palo']]);
+    function pintar() {
+      lec.set('g', String(gen)); lec.set('a', apt[mejor()].toFixed(1));
+      lec.set('p', ver ? String(pasos) + (fuera(s) ? ' (cayó)' : (pasos >= 500 ? ' (¡500!)' : '')) : '—');
+      lec.set('t', (s[2] * 180 / Math.PI).toFixed(2) + '°');
+      p.redraw();
+    }
+    p.draw = function (q) {
+      q.line(-2.4, 0, 2.4, 0, { color: 'eje', width: 2 });
+      q.vline(-2.4, { color: 'rojo', dash: [3, 3], width: 1 }); q.vline(2.4, { color: 'rojo', dash: [3, 3], width: 1 });
+      const x = s[0], th = s[2];
+      q.rect(x - 0.25, 0, 0.5, 0.25, { color: 0, width: 2, fill: 0, fillAlpha: 0.3 });
+      q.line(x, 0.25, x + Math.sin(th), 0.25 + Math.cos(th), { color: fuera(s) ? 'rojo' : 'naranja', width: 5 });
+      q.text('aptitud del mejor por generación: ' + hist.map(function (h) { return Math.round(h); }).slice(-8).join(', '), 0, 1.4, { size: 11 });
+    };
+    reiniciar();
+  })();
+});
+</script>
+</body>
+</html>

@@ -1,0 +1,651 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ia-4.2.5 Neuroevolución moderna: gran escala, novedad y diversidad · Redes neuronales e IA</title>
+<link rel="stylesheet" href="../../assets/css/curso.css">
+<script src="../../assets/js/cursos/ia-data.js"></script>
+<script src="../../assets/js/core.js"></script>
+<script src="../../assets/js/num.js"></script>
+<script src="../../assets/js/viz.js"></script>
+<script src="../../assets/js/quiz.js"></script>
+<script src="../../assets/quiz/ia/4-2-5.js"></script>
+</head>
+<body data-id="ia-4.2.5" data-root="../..">
+<main class="contenido">
+<article class="ancho leccion">
+  <header class="leccion-cabecera">
+    <h1>Neuroevolución moderna: gran escala, novedad y diversidad</h1>
+    <p class="subtitulo">En una frase: estimar hacia dónde mejorar probando perturbaciones al azar, y, cuando la aptitud engaña, buscar lo nuevo o lo diverso en lugar de lo mejor.</p>
+    <div class="chips"><span class="chip">⏱ 2–3 h</span><span class="chip">Nivel: intermedio-avanzado</span><span class="chip">Necesitas: <a href="4-2-1.html">ia-4.2.1</a> (neuroevolución), <a href="4-2-4.html">ia-4.2.4</a> (la aptitud que hace trampa)</span></div>
+  </header>
+  <section class="objetivos"><h2>Al terminar sabrás</h2><ul>
+    <li>Estimar el gradiente de una función solo evaluándola en puntos perturbados, y usarlo en una estrategia evolutiva.</li>
+    <li>Explicar por qué las estrategias evolutivas se reparten tan bien entre muchos ordenadores.</li>
+    <li>Reconocer un objetivo engañoso y programar la búsqueda de novedad.</li>
+    <li>Programar MAP-Elites y leer su mapa de soluciones.</li>
+  </ul></section>
+
+  <section class="etapa" id="para-que" data-corto="¿Para qué?"><h2>¿Para qué sirve?</h2>
+    <p>Hasta ahora, nuestros algoritmos evolutivos usaban la aptitud solo para ordenar: los mejores se reproducen. Pero si probamos muchas versiones perturbadas de una red y vemos cuáles mejoran, podemos sacar algo más útil: <strong>una dirección</strong> hacia la que mover los pesos, como hace el descenso de gradiente, sin calcular ninguna derivada. Salimans y sus coautores (OpenAI, 2017) entrenaron así redes para el robot simulado Humanoid en unos 10 minutos usando 1440 núcleos de CPU.</p>
+    <p>Segundo problema. En <a href="4-2-4.html">ia-4.2.4</a> la evolución cumplió el criterio que le dimos con la imagen más aburrida posible. A veces es peor: el criterio lleva directo a un callejón sin salida. <strong>¿Qué hacemos cuando acercarse a la meta no es el camino hacia la meta?</strong></p>
+  </section>
+
+  <section class="etapa" id="idea" data-corto="La idea"><h2>La idea, sin fórmulas</h2>
+    <p>Estás en un monte con niebla y quieres subir. No ves la pendiente, pero puedes mandar a 20 amigos a dar un paso en direcciones al azar y gritar a qué altura han llegado. Los que suben te indican hacia dónde ir; los que bajan, hacia dónde no. Haces la media de sus direcciones, pesada por lo que han subido, y das un paso. Eso es una <strong>estrategia evolutiva</strong> (ES, por sus siglas en inglés).</p>
+    <p>Ahora imagina una casa: la salida está justo detrás de la pared del fondo de una habitación sin ventanas. Si solo vas «hacia donde la salida está más cerca», te pegas a esa pared y no sales nunca. Para salir tienes que alejarte primero: cruzar la puerta, que está en el lado opuesto. La <strong>búsqueda de novedad</strong> ignora la meta y premia ir a sitios donde nadie ha estado aún. Explorando todo, tarde o temprano alguien sale por la puerta y rodea la habitación.</p>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Estrategia evolutiva (ES)</span></div>
+      <p><strong>Qué es:</strong> un algoritmo que perturba los parámetros con ruido, evalúa cada versión y mueve los parámetros hacia las perturbaciones que mejoraron. <strong>Ejemplo:</strong> 20 perturbaciones de los 4 pesos de una política del CartPole. <strong>Por qué importa aquí:</strong> sólo necesita evaluar la aptitud, nunca derivarla, y cada evaluación puede ir a un ordenador distinto.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Objetivo engañoso</span></div>
+      <p><strong>Qué es:</strong> una aptitud que premia pasos que alejan de la solución de verdad. <strong>Ejemplo:</strong> «distancia a la meta» en un laberinto con un callejón sin salida junto a la meta. <strong>Por qué importa aquí:</strong> la evolución se queda atascada en el callejón.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Calidad y diversidad</span></div>
+      <p><strong>Qué es:</strong> algoritmos que no buscan una solución, sino un catálogo de soluciones buenas y distintas entre sí. <strong>Ejemplo:</strong> MAP-Elites guarda el mejor brazo robótico para cada zona a la que puede llegar su punta. <strong>Por qué importa aquí:</strong> la diversidad sirve de escalón para llegar a soluciones que la presión directa no encuentra.</p></div>
+    <figure class="figura"><div id="fig-laberinto"></div><figcaption>Nuestro laberinto engañoso. El robot sale del punto verde, dentro de una «U» invertida; la meta (estrella) está justo encima del techo. Ir hacia la meta lleva al techo (flecha discontinua); el camino real (flecha continua) sale por abajo y rodea la pared.</figcaption></figure>
+    <h3>Un ejemplo diminuto, a mano</h3>
+    <p>Queremos subir por $F(\theta) = -\theta^2$ desde $\theta = 1$. Probamos dos perturbaciones simétricas con $\sigma = 0.1$ y $\varepsilon = 1$: $F(1.1) = -1.21$ y $F(0.9) = -0.81$. La diferencia, $-1.21 - (-0.81) = -0.40$, dividida entre $2\sigma = 0.2$, da $-2$: la pendiente exacta en $\theta = 1$. Moverse hacia $\varepsilon$ empeora, así que el paso va hacia $-\varepsilon$: hacia el 0, donde está el máximo.</p>
+  </section>
+
+  <section class="etapa" id="paso-a-paso" data-corto="Paso a paso"><h2>Paso a paso</h2>
+    <h3 id="s31">3.1 La dirección de mejora a partir de perturbaciones</h3>
+    <p><strong>La pregunta:</strong> ¿cómo sacamos un gradiente de evaluaciones sueltas? En lugar de mejorar $F(\theta)$, mejoramos la aptitud media de una «nube» de puntos alrededor de $\theta$. La derivada de esa media sí se puede estimar con muestras.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Estimación del gradiente de una estrategia evolutiva</span></div>
+      <div class="ff-formula">$$\nabla_\theta\, \mathbb{E}_{\varepsilon}\big[F(\theta + \sigma\varepsilon)\big] \approx \frac{1}{n\sigma}\sum_{i=1}^{n} F(\theta + \sigma\varepsilon_i)\,\varepsilon_i$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>Una estimación de hacia dónde sube, en media, la aptitud alrededor de $\theta$, hecha solo con evaluaciones de $F$.</dd>
+        <dt>Cada símbolo</dt><dd>$\theta$ («zeta») son los parámetros (por ejemplo, los pesos de una red). $\varepsilon_i$ es un vector de ruido normal estándar, uno por perturbación; $\sigma$, el tamaño de la perturbación; $n$, el número de perturbaciones. $\mathbb{E}$ es la media sobre el ruido. El paso del algoritmo 1 de Salimans et al. es $\theta \leftarrow \theta + \alpha \cdot$ (estimación), con $\alpha$ la tasa de aprendizaje.</dd>
+        <dt>Cómo trabaja</dt><dd>Sale del «gradiente de búsqueda» de las estrategias evolutivas naturales (NES), donde $\nabla J = \mathbb{E}[F(x)\,\nabla_\theta \log \pi(x \mid \theta)]$. Si $x = \theta + \sigma\varepsilon$ es normal, $\nabla_\theta \log \pi = (x - \theta)/\sigma^2 = \varepsilon/\sigma$, y sale la fórmula. Con pares simétricos $+\varepsilon_i$ y $-\varepsilon_i$ (lo que el artículo llama muestreo especular) se usa la diferencia $F(\theta + \sigma\varepsilon_i) - F(\theta - \sigma\varepsilon_i)$, como en el ejemplo a mano.</dd>
+        <dt>En Python</dt><dd><code>(dif[:, None] * eps).sum(axis=0) / (2 * n * sigma)</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para subir por una función de dos parámetros y para entrenar una política del CartPole (bloques 1 a 3).</dd>
+        <dt>Saber más</dt><dd><a href="https://en.wikipedia.org/wiki/Natural_evolution_strategy" target="_blank" rel="noopener">Natural evolution strategy en Wikipedia (en inglés)</a></dd>
+      </dl>
+    </div>
+    <p>¿Por qué escala tan bien? Según el artículo, cada trabajador comparte con los demás las semillas aleatorias desde el principio, así que puede reconstruir el ruido de los otros. Basta con que cada uno envíe <em>un solo número</em>: la aptitud que ha obtenido. Con 1440 trabajadores en 80 máquinas resolvieron el Humanoid 3D de MuJoCo en unos 10 minutos. En 51 juegos de Atari, con 720 CPU y alrededor de una hora por juego, quedaron por encima de A3C (entrenado un día) en 23 juegos y por debajo en 28. Además, el artículo transforma las aptitudes en rangos antes de usarlas (lo hacemos en el bloque 3), para que un valor extremo no domine el paso.</p>
+    <p><strong>Cálculo a mano.</strong> $F(\theta) = -(\theta_1^2 + 10\,\theta_2^2)$ en $\theta = (2, 1)$. El gradiente exacto es $(-2\theta_1, -20\theta_2) = (-4, -20)$. Con una perturbación $\varepsilon = (0, 1)$, $\sigma = 0.1$: $F(2, 1.1) = -16.1$, $F(2, 0.9) = -12.1$; $(-16.1 + 12.1)/(2 \cdot 0.1) = -20$, la componente $\theta_2$ exacta.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: con la misma $\theta$ y $\varepsilon = (1, 0)$, ¿qué componente estimas?</summary><div><p>$F(2.1, 1) = -14.41$, $F(1.9, 1) = -13.61$; $(-14.41 + 13.61)/0.2 = -4$: la componente $\theta_1$.</p></div></details>
+
+    <h3 id="s32">3.2 Objetivos engañosos y búsqueda de novedad</h3>
+    <p><strong>La pregunta:</strong> ¿qué premiamos si la aptitud engaña? Lehman y Stanley (2011) proponen premiar el <em>comportamiento nuevo</em>. Para cada individuo se mide algo de lo que hace (en un laberinto, dónde acaba) y se calcula lo lejos que está de lo que ya se ha visto: los demás de la población y un archivo de comportamientos pasados.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Novedad de un comportamiento</span></div>
+      <div class="ff-formula">$$\rho(x) = \frac{1}{k}\sum_{i=1}^{k} \operatorname{dist}(x, \mu_i)$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>La puntuación de novedad: la distancia media de un comportamiento a sus $k$ vecinos más cercanos.</dd>
+        <dt>Cada símbolo</dt><dd>$x$ es el comportamiento del individuo (aquí, su posición final). $\mu_i$ es su $i$-ésimo vecino más cercano entre la población actual y el archivo. $k$ es el número de vecinos; el artículo usa $k = 15$ en el laberinto. $\rho$ («ro») es la novedad.</dd>
+        <dt>Cómo trabaja</dt><dd>Si un robot acaba donde ya han acabado muchos, sus vecinos están cerca y $\rho$ es pequeña. Si acaba en un sitio nuevo, $\rho$ es grande y se reproduce. En el artículo, un comportamiento entra en el archivo si su novedad supera un umbral; nosotros, para simplificar, añadimos 3 al azar en cada generación.</dd>
+        <dt>En Python</dt><dd><code>np.partition(d, k, axis=1)[:, :k + 1].sum(axis=1) / k</code> (la distancia de cada uno a sí mismo es 0 y no suma).</dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para resolver el laberinto engañoso sin mirar la meta (bloques 5 y 6).</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Computaci%C3%B3n_evolutiva" target="_blank" rel="noopener">Computación evolutiva en Wikipedia</a> (el campo del que forman parte los algoritmos genéticos y las estrategias evolutivas)</dd>
+      </dl>
+    </div>
+    <p>En el artículo, el robot del laberinto difícil lo controla una red evolucionada con NEAT. Buscando acercarse a la meta, lo resolvió en 3 de 40 ejecuciones; con selección al azar, en 4 de 40; con búsqueda de novedad, en 39 de 40 (con un límite de 250 000 evaluaciones). Nuestro laberinto es propio y más sencillo, inspirado en esa idea.</p>
+    <p><strong>Cálculo a mano.</strong> Con $k = 2$: tres robots acaban en $A = (0, 0)$, $B = (1, 0)$ y $C = (5, 0)$. Novedad de $A$: vecinos $B$ (1) y $C$ (5), $\rho = 3$. De $B$: $A$ (1) y $C$ (4), $\rho = 2.5$. De $C$: $B$ (4) y $A$ (5), $\rho = 4.5$. El más novedoso es $C$, el que está lejos de los demás.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: si un cuarto robot acaba también en $(5, 0)$, ¿qué pasa con la novedad de $C$?</summary><div><p>Su vecino más cercano está a 0: $\rho(C) = (0 + 4)/2 = 2$. Ya no es tan novedoso, porque alguien ha llegado al mismo sitio.</p></div></details>
+
+    <h3 id="s33">3.3 Calidad y diversidad: MAP-Elites</h3>
+    <p><strong>La pregunta:</strong> ¿y si queremos a la vez soluciones buenas y variadas? Mouret y Clune (2015) llaman a MAP-Elites un algoritmo de «iluminación»: en lugar de devolver la mejor solución, ilumina qué calidad se puede conseguir en cada zona de un espacio de características que elegimos nosotros. Su pseudocódigo, en palabras:</p>
+    <ol>
+      <li>Se divide el espacio de características en celdas (una rejilla).</li>
+      <li>Se generan unas cuantas soluciones al azar.</li>
+      <li>Después, se repite: elegir al azar una solución del mapa, variarla (mutarla), calcular su característica (en qué celda cae) y su calidad.</li>
+      <li>Si la celda está vacía, o la nueva es mejor que la que había, la nueva ocupa la celda.</li>
+    </ol>
+    <p>Nuestro problema (propio): un brazo plano de 5 tramos de 0.2. Sus genes son los 5 ángulos. La característica es dónde queda la punta, en una rejilla de 20 × 20 celdas sobre $[-1, 1]^2$. La calidad: que los ángulos sean parecidos entre sí (brazos suaves), medida como menos su desviación típica.</p>
+    <p><strong>Cálculo a mano.</strong> Ángulos $(0, 0, 0, 0, 0)$: el brazo está recto y la punta en $(1, 0)$; desviación típica 0, calidad 0, la mejor posible. La punta en $(1, 0)$ cae en la celda $(\lfloor 2/2 \cdot 20 \rfloor, \lfloor 1/2 \cdot 20 \rfloor) = (20, 10)$, que se recorta a $(19, 10)$.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: si llega un brazo a una celda ocupada por otro de calidad −0.3, y el nuevo tiene −0.4, ¿qué pasa?</summary><div><p>Nada: el nuevo es peor y se descarta. Si tuviera −0.2, sustituiría al viejo.</p></div></details>
+  </section>
+
+  <section class="etapa" id="python" data-corto="Python"><h2>Hazlo en Python</h2>
+    <p>El código completo de la clase está en <a href="../codigo/4-2-5.py" download>4-2-5.py</a>. Usamos NumPy, Matplotlib y Gymnasium.</p>
+    <div class="bloque-py" data-bloque="1" data-titulo="Estimar la dirección de mejora con perturbaciones al azar">
+      <p>Comparamos la estimación con el gradiente exacto para 5, 50 y 500 pares de perturbaciones. El coseno entre dos vectores vale 1 si apuntan en la misma dirección.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import numpy as np
+import matplotlib.pyplot as plt
+
+def F(theta):                                   # aptitud: máxima (0) en el origen
+    return -(theta[..., 0] ** 2 + 10 * theta[..., 1] ** 2)
+
+def gradiente_es(F, theta, n, sigma, rng):
+    """Estimación de Salimans et al. (2017) con muestreo simétrico (+eps y -eps)."""
+    eps = rng.normal(size=(n, theta.size))
+    dif = F(theta + sigma * eps) - F(theta - sigma * eps)
+    return (dif[:, None] * eps).sum(axis=0) / (2 * n * sigma)
+
+theta = np.array([2.0, 1.0])
+verdad = np.array([-2 * theta[0], -20 * theta[1]])
+print('gradiente exacto:', verdad)
+rng = np.random.default_rng(0)
+for n in (5, 50, 500):
+    g = gradiente_es(F, theta, n, 0.1, rng)
+    coseno = g @ verdad / np.linalg.norm(g) / np.linalg.norm(verdad)
+    print(f'n = {n:3d}: estimación {np.round(g, 2)}, coseno con el exacto {coseno:.3f}')</code></pre>
+<pre class="salida">gradiente exacto: [ -4. -20.]
+n =   5: estimación [-10.26 -12.22], coseno con el exacto 0.877
+n =  50: estimación [ -5.34 -21.08], coseno con el exacto 0.999
+n = 500: estimación [ -4.16 -19.28], coseno con el exacto 1.000</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> con 5 pares, la estimación $(-10.26, -12.22)$ está lejos del valor exacto, pero ya apunta casi bien (coseno 0.877). Con 50 pares, el coseno es 0.999. Para dar un paso cuesta arriba no hace falta un gradiente exacto: basta con que apunte más o menos bien.</p>
+    </div>
+    <div class="bloque-py" data-bloque="2" data-titulo="Una estrategia evolutiva completa">
+      <p>Repetimos: estimar con 10 pares y dar un paso de tamaño $\alpha = 0.04$.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def es(F, theta, iteraciones, n=10, sigma=0.1, alfa=0.04, semilla=0):
+    rng = np.random.default_rng(semilla)
+    camino = [theta.copy()]
+    for t in range(iteraciones):
+        theta = theta + alfa * gradiente_es(F, theta, n, sigma, rng)
+        camino.append(theta.copy())
+    return np.array(camino)
+
+camino = es(F, np.array([2.0, 1.0]), 60)
+print('aptitud en las iteraciones 0, 10, 30 y 60:', [round(float(F(camino[t])), 4) for t in (0, 10, 30, 60)])
+a, b = np.meshgrid(np.linspace(-2.5, 2.5, 200), np.linspace(-1.5, 1.5, 200))
+plt.figure(figsize=(6, 3.4))
+plt.contour(a, b, F(np.dstack([a, b])), levels=15, cmap='viridis')
+plt.plot(camino[:, 0], camino[:, 1], 'o-', ms=3, color='tab:red')
+plt.xlabel(r'$\theta_1$'); plt.ylabel(r'$\theta_2$'); plt.show()</code></pre>
+<pre class="salida">aptitud en las iteraciones 0, 10, 30 y 60: [-14.0, -0.4164, -0.01, -0.0001]</pre>
+<figure class="salida-fig"><img src="../img/4-2-5-b2-1.png" alt="Gráfica que produce el bloque 2: Una estrategia evolutiva completa" width="660" height="374" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la aptitud sube de −14 a −0.0001 en 60 iteraciones. El camino baja primero por la dirección empinada ($\theta_2$) y luego recorre el valle hacia el máximo, como haría un descenso de gradiente.</p>
+    </div>
+    <div class="bloque-py" data-bloque="3" data-titulo="ES con una política lineal en el CartPole">
+      <p>La política empuja a la derecha si $\text{obs} \cdot \theta \gt 0$: solo 4 parámetros, que empiezan a cero. Cada iteración evalúa 10 pares simétricos en 3 episodios, convierte las aptitudes en rangos centrados (entre −0.5 y 0.5) y da el paso. Es lo mismo que hace el artículo, a escala de un portátil.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import gymnasium as gym
+
+env = gym.make('CartPole-v1')
+
+def episodio(theta, semilla):
+    obs, info = env.reset(seed=semilla)
+    pasos, fin = 0, False
+    while not fin:
+        obs, r, terminado, truncado, info = env.step(int(obs @ theta &gt; 0))
+        pasos, fin = pasos + 1, terminado or truncado
+    return pasos
+
+def rangos_centrados(x):                         # transforma aptitudes en rangos entre -0.5 y 0.5
+    r = np.empty(len(x)); r[np.argsort(x)] = np.arange(len(x))
+    return r / (len(x) - 1) - 0.5
+
+rng = np.random.default_rng(1)
+theta, sigma, alfa, n = np.zeros(4), 0.1, 0.05, 10
+for t in range(16):
+    eps = rng.normal(size=(n, 4))
+    eps = np.vstack([eps, -eps])                 # pares simétricos
+    apt = np.array([np.mean([episodio(theta + sigma * e, s) for s in (0, 1, 2)]) for e in eps])
+    theta = theta + alfa / (2 * n * sigma) * rangos_centrados(apt) @ eps
+    if t % 3 == 0 or t == 15:
+        print(f'iteración {t:2d}: aptitud media de las perturbaciones {apt.mean():6.1f}, '
+              f'política ya actualizada {np.mean([episodio(theta, s) for s in (0, 1, 2)]):5.1f}')
+print('pesos de la política:', np.round(theta, 3))
+print('pasos en 10 episodios nuevos:', [episodio(theta, s) for s in range(1000, 1010)])</code></pre>
+<pre class="salida">iteración  0: aptitud media de las perturbaciones   68.4, política ya actualizada  92.3
+iteración  3: aptitud media de las perturbaciones  241.4, política ya actualizada 433.3
+iteración  6: aptitud media de las perturbaciones  356.5, política ya actualizada 500.0
+iteración  9: aptitud media de las perturbaciones  353.6, política ya actualizada 500.0
+iteración 12: aptitud media de las perturbaciones  447.9, política ya actualizada 500.0
+iteración 15: aptitud media de las perturbaciones  431.9, política ya actualizada 500.0
+pesos de la política: [0.032 0.223 0.597 0.43 ]
+pasos en 10 episodios nuevos: [500, 500, 500, 500, 500, 500, 500, 500, 500, 500]</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> tras la primera actualización (iteración 0) la política aguanta 92.3 pasos; en la iteración 6 ya llega a 500. La aptitud media de las perturbaciones queda por debajo (431.9 al final) porque el ruido $\sigma$ estropea a algunas. En 10 episodios nuevos, la política llega a 500 en todos. Una red lineal de 4 pesos basta para el CartPole.</p>
+    </div>
+    <div class="bloque-py" data-bloque="4" data-titulo="Un laberinto engañoso">
+      <p>Nuestro laberinto: un cuadrado de 10 × 10 con una «U» invertida de paredes. El robot empieza en $(5, 3)$, dentro de la U, y la meta está en $(5, 9)$, encima del techo. Un controlador es una red 2-8-2 (42 genes) que recibe la posición y da la velocidad; si un paso cruza una pared, el robot no se mueve. Simulamos 60 pasos a toda la población a la vez.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>MUROS = np.array([[1, 6.5, 9, 6.5], [1, 6.5, 1, 2], [9, 6.5, 9, 2]])   # (x1, y1, x2, y2)
+INICIO, META = np.array([5.0, 3.0]), np.array([5.0, 9.0])
+FORMAS = [(2, 8), (8,), (8, 2), (2,)]           # red 2-8-2: de la posición a la velocidad
+N_GENES = sum(int(np.prod(f)) for f in FORMAS)
+
+def cruza(p, q, a, b):
+    """¿Corta el paso p -&gt; q (uno por fila) al muro a -&gt; b?"""
+    r, s, ap = q - p, b - a, a - p
+    den = r[:, 0] * s[1] - r[:, 1] * s[0]
+    with np.errstate(divide='ignore', invalid='ignore'):
+        t = (ap[:, 0] * s[1] - ap[:, 1] * s[0]) / den
+        u = (ap[:, 0] * r[:, 1] - ap[:, 1] * r[:, 0]) / den
+    return (den != 0) &amp; (t &gt;= 0) &amp; (t &lt;= 1) &amp; (u &gt;= 0) &amp; (u &lt;= 1)
+
+def recorrer(G, pasos=60):
+    """Mueve a toda la población a la vez; devuelve las trayectorias (pasos+1, N, 2)."""
+    N, i, partes = len(G), 0, []
+    for f in FORMAS:
+        k = int(np.prod(f)); partes.append(G[:, i:i + k].reshape((N,) + f)); i += k
+    W1, b1, W2, b2 = partes
+    pos = np.tile(INICIO, (N, 1)); tray = [pos]
+    for _ in range(pasos):
+        h = np.tanh(np.einsum('ni,nij-&gt;nj', (pos - 5) / 5, W1) + b1)
+        nueva = np.clip(pos + 0.4 * np.tanh(np.einsum('ni,nij-&gt;nj', h, W2) + b2), 0, 10)
+        choca = np.zeros(N, bool)
+        for m in MUROS:
+            choca |= cruza(pos, nueva, m[:2], m[2:])
+        pos = np.where(choca[:, None], pos, nueva)           # si choca, se queda quieto
+        tray.append(pos)
+    return np.array(tray)
+
+def dibujar_laberinto(eje):
+    for m in MUROS: eje.plot(m[[0, 2]], m[[1, 3]], color='black', lw=3)
+    eje.plot(*INICIO, 'o', color='tab:green', ms=9); eje.plot(*META, '*', color='tab:red', ms=14)
+    eje.set_xlim(0, 10); eje.set_ylim(0, 10); eje.set_aspect('equal')
+
+tray = recorrer(np.random.default_rng(0).normal(size=(30, N_GENES)))
+fig, eje = plt.subplots(figsize=(4, 4))
+dibujar_laberinto(eje)
+for j in range(30): eje.plot(tray[:, j, 0], tray[:, j, 1], lw=0.8, alpha=0.7)
+plt.show()
+final = tray[-1]
+print('distancia a la meta de los 30 al azar: mínima', round(float(np.linalg.norm(final - META, axis=1).min()), 2))</code></pre>
+<pre class="salida">distancia a la meta de los 30 al azar: mínima 2.56</pre>
+<figure class="salida-fig"><img src="../img/4-2-5-b4-1.png" alt="Gráfica que produce el bloque 4: Un laberinto engañoso" width="440" height="440" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> ninguno de 30 controladores al azar llega: el mejor se queda a 2.56 de la meta. Muchas trayectorias acaban contra el techo de la U, el sitio que la aptitud «distancia a la meta» premia.</p>
+    </div>
+    <div class="bloque-py" data-bloque="5" data-titulo="Buscar la meta o buscar la novedad">
+      <p>El mismo algoritmo genético en los dos casos (población 100; los 20 mejores son padres; mutación gaussiana). Solo cambia lo que se premia: la cercanía a la meta o la novedad de la posición final, con $k = 15$.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def novedad(B, archivo, k=15):
+    """Distancia media a los k comportamientos más cercanos (población + archivo)."""
+    ref = np.vstack([B] + archivo)
+    d = np.linalg.norm(B[:, None] - ref[None], axis=2)
+    return np.partition(d, k, axis=1)[:, :k + 1].sum(axis=1) / k    # el propio (0) no suma
+
+def evolucionar(modo, semilla, tam=100, gens=150, sigma=0.3):
+    rng = np.random.default_rng(semilla)
+    G, archivo = rng.normal(size=(tam, N_GENES)), []
+    for gen in range(gens):
+        B = recorrer(G)[-1]                                   # comportamiento: posición final
+        dist = np.linalg.norm(B - META, axis=1)
+        if dist.min() &lt; 0.5:
+            return gen, B
+        if modo == 'aptitud':
+            puntos = -dist
+        else:
+            puntos = novedad(B, archivo)
+            archivo += [B[j:j + 1] for j in rng.choice(tam, 3, replace=False)]
+        padres = G[np.argsort(puntos)[::-1][:20]]                # los 20 mejores
+        hijos = padres[rng.integers(20, size=tam - 20)] + sigma * rng.normal(size=(tam - 20, N_GENES))
+        G = np.vstack([padres, hijos])
+    return None, B
+
+fig, ejes = plt.subplots(1, 2, figsize=(7.5, 3.8))
+for eje, modo in zip(ejes, ('aptitud', 'novedad')):
+    gen, B = evolucionar(modo, semilla=0)
+    dibujar_laberinto(eje); eje.scatter(B[:, 0], B[:, 1], s=8)
+    eje.set_title(f'{modo}: ' + ('sin resolver en 150 gen.' if gen is None else f'meta en la gen. {gen}'), fontsize=9)
+    print(f'{modo}: generación en que se llega a la meta = {gen}, '
+          f'distancia mínima final = {np.linalg.norm(B - META, axis=1).min():.2f}')
+plt.show()</code></pre>
+<pre class="salida">aptitud: generación en que se llega a la meta = None, distancia mínima final = 2.50
+novedad: generación en que se llega a la meta = 16, distancia mínima final = 0.39</pre>
+<figure class="salida-fig"><img src="../img/4-2-5-b5-1.png" alt="Gráfica que produce el bloque 5: Buscar la meta o buscar la novedad" width="825" height="418" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> buscando la meta, toda la población se apiña contra el techo, a 2.50 de la meta, y no sale en 150 generaciones. Buscando novedad, la población se reparte por todo el laberinto, también fuera de la U, y un robot llega a la meta en la generación 16, sin que el algoritmo sepa dónde está la meta.</p>
+    </div>
+    <div class="bloque-py" data-bloque="6" data-titulo="Diez semillas de cada">
+      <p>Una ejecución no prueba nada. Repetimos con 10 semillas; <code>None</code> quiere decir que no se resolvió en 150 generaciones.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>for modo in ('aptitud', 'novedad'):
+    gens = [evolucionar(modo, s)[0] for s in range(10)]
+    resueltos = [g for g in gens if g is not None]
+    print(f'{modo:8s}: {gens}  -&gt;  {len(resueltos)}/10 resueltos')</code></pre>
+<pre class="salida">aptitud : [None, 20, 71, None, None, None, 50, None, None, None]  -&gt;  3/10 resueltos
+novedad : [16, 25, 20, 3, 24, 27, 23, 16, 25, 11]  -&gt;  10/10 resueltos</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> buscando la meta se resolvió en 3 de 10 ejecuciones (en las generaciones 20, 71 y 50); buscando novedad, en las 10, entre la generación 3 y la 27. Es la misma tendencia que en el artículo, aunque nuestro laberinto y nuestro algoritmo son otros.</p>
+    </div>
+    <div class="bloque-py" data-bloque="7" data-titulo="MAP-Elites: un catálogo de brazos">
+      <p>10 000 evaluaciones: 200 al azar y el resto mutando élites del mapa. Comparamos con 10 000 brazos al azar, guardando también el mejor de cada celda.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>L = np.full(5, 0.2)                                          # brazo de 5 tramos, largo total 1
+
+def punta(angulos):
+    """Posición de la punta del brazo (ángulos relativos, uno por fila)."""
+    acum = np.cumsum(angulos, axis=-1)
+    return np.stack([(L * np.cos(acum)).sum(-1), (L * np.sin(acum)).sum(-1)], axis=-1)
+
+def celda(p, n=20):
+    return tuple(np.clip(((p + 1) / 2 * n).astype(int), 0, n - 1))
+
+def calidad(a):
+    return -np.std(a)                                         # mejor cuanto más parejos los ángulos
+
+def map_elites(evaluaciones, rng, n=20):
+    rendimiento = np.full((n, n), np.nan); elite = {}
+    for e in range(evaluaciones):
+        if e &lt; 200:                                           # al principio, al azar
+            a = rng.uniform(-np.pi / 2, np.pi / 2, 5)
+        else:                                                 # después, mutar una élite al azar
+            claves = list(elite)
+            a = elite[claves[rng.integers(len(claves))]] + 0.2 * rng.normal(size=5)
+            a = np.clip(a, -np.pi / 2, np.pi / 2)
+        c, q = celda(punta(a)), calidad(a)
+        if c not in elite or q &gt; rendimiento[c]:
+            elite[c], rendimiento[c] = a, q
+    return rendimiento, elite
+
+rend, elite = map_elites(10000, np.random.default_rng(0))
+azar = np.random.default_rng(0).uniform(-np.pi / 2, np.pi / 2, (10000, 5))
+mejor_azar = {}                                              # el mejor brazo al azar de cada celda
+for a, p in zip(azar, punta(azar)):
+    c = celda(p)
+    mejor_azar[c] = max(mejor_azar.get(c, -np.inf), calidad(a))
+comunes = set(elite) &amp; set(mejor_azar)
+print('celdas ocupadas con MAP-Elites:', len(elite), 'de 400')
+print('celdas ocupadas con 10000 brazos al azar:', len(mejor_azar), 'de 400')
+print(f'calidad media en las {len(comunes)} celdas comunes: MAP-Elites '
+      f'{np.mean([rend[c] for c in comunes]):.3f}, al azar {np.mean([mejor_azar[c] for c in comunes]):.3f}')
+fig, ejes = plt.subplots(1, 2, figsize=(8, 3.6))
+im = ejes[0].imshow(rend, origin='lower', extent=(-1, 1, -1, 1), cmap='viridis')
+ejes[0].set_title('MAP-Elites: calidad de cada celda', fontsize=9); plt.colorbar(im, ax=ejes[0])
+for c in list(elite)[::12]:                                    # algunos brazos del catálogo
+    acum = np.cumsum(elite[c])
+    xs = np.concatenate([[0], np.cumsum(L * np.cos(acum))]); ys = np.concatenate([[0], np.cumsum(L * np.sin(acum))])
+    ejes[1].plot(xs, ys, lw=1)
+ejes[1].set_aspect('equal'); ejes[1].set_xlim(-1, 1); ejes[1].set_ylim(-1, 1)
+ejes[1].set_title('algunos brazos del catálogo', fontsize=9)
+plt.show()</code></pre>
+<pre class="salida">celdas ocupadas con MAP-Elites: 312 de 400
+celdas ocupadas con 10000 brazos al azar: 303 de 400
+calidad media en las 302 celdas comunes: MAP-Elites -0.251, al azar -0.387</pre>
+<figure class="salida-fig"><img src="../img/4-2-5-b7-1.png" alt="Gráfica que produce el bloque 7: MAP-Elites: un catálogo de brazos" width="880" height="396" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> en este problema, el azar ya llena casi tantas celdas (303) como MAP-Elites (312): con 5 ángulos al azar la punta llega a casi todas partes. La diferencia está en la calidad: en las 302 celdas que ocupan los dos, los brazos de MAP-Elites tienen de media −0.251, frente a −0.387 los del azar. El mapa muestra lo que el artículo llama iluminar: qué calidad se puede conseguir en cada zona. Las celdas más cercanas a la base son peores: para llevar la punta cerca de la base hay que doblar mucho el brazo.</p>
+    </div>
+    <div class="caja aplicacion"><div class="caja-titulo">Cambia esto y observa</div><ul>
+      <li>En el bloque 1, cambia $\sigma$ de 0.1 a 1. En esta función cuadrática la estimación media no cambia (el ruido simétrico se cancela), pero en una con ondas sí lo haría.</li>
+      <li>En el bloque 5, sube los pasos de 60 a 100 o mueve la meta a $(5, 7)$: ¿sigue siendo engañoso el laberinto?</li>
+      <li>En el bloque 7, cambia la rejilla a 40 × 40 (en <code>celda</code> y <code>map_elites</code>): hay más celdas y la diferencia de cobertura con el azar puede cambiar.</li>
+    </ul></div>
+  </section>
+
+  <section class="etapa" id="laboratorio" data-corto="Laboratorio"><h2>Laboratorio interactivo</h2>
+    <div class="lab" id="lab-es">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 1</span><span class="lab-titulo">Subir con perturbaciones</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-es-lienzo"></div><div class="lab-panel" id="lab-es-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> el punto grande es $\theta$; los pequeños, las perturbaciones $\theta \pm \sigma\varepsilon_i$ (más claras las que suben). La flecha es la dirección estimada y la discontinua, la exacta. Haz clic en el mapa para mover $\theta$.</p><ul>
+        <li>Con $n = 1$, la flecha estimada baila mucho; con $n = 30$, casi coincide con la exacta.</li>
+        <li>En la función con ondas, un $\sigma$ grande «ve» la forma general y salta los máximos pequeños; uno pequeño se queda en el máximo local más cercano.</li>
+        <li>Sube $\alpha$ hasta que el camino oscile en la función alargada.</li>
+      </ul></div>
+    </div>
+    <div class="lab" id="lab-nov">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 2</span><span class="lab-titulo">Meta frente a novedad en el laberinto</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-nov-lienzo"></div><div class="lab-panel" id="lab-nov-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> el mismo laberinto y el mismo algoritmo que en Python (con población de 60). Los puntos son las posiciones finales de la generación actual; los grises, el archivo de novedad.</p><ul>
+        <li>Con «meta», mira cómo los puntos se apiñan bajo el techo.</li>
+        <li>Con «novedad», los puntos se dispersan y el archivo va cubriendo el laberinto.</li>
+        <li>Cambia la semilla varias veces y cuenta cuántas veces resuelve cada uno.</li>
+      </ul></div>
+    </div>
+  </section>
+
+  <section class="etapa" id="ejemplos" data-corto="Ejemplos"><h2>Ejemplos resueltos</h2>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 1 <span class="nombre">Directo: un paso de ES</span></span></div>
+      <div class="enunciado"><p>$F(\theta) = -\theta^2$, $\theta = 2$, $\sigma = 0.5$, un par simétrico con $\varepsilon = 1$ y $\alpha = 0.1$. ¿Cuál es la nueva $\theta$?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p>$F(2.5) = -6.25$, $F(1.5) = -2.25$. Estimación: $(-6.25 + 2.25) \cdot 1/(2 \cdot 0.5) = -4$.</p></div>
+        <div class="paso"><p>$\theta \leftarrow 2 + 0.1 \cdot (-4) = 1.6$. <span class="resultado">$\theta = 1.6$</span></p></div>
+        <div class="paso"><p><strong>Comentario.</strong> $-4$ es la derivada exacta $-2\theta$: en una función cuadrática, el par simétrico da la pendiente exacta en la dirección de $\varepsilon$.</p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 2 <span class="nombre">Aplicado: por qué escala</span></span></div>
+      <div class="enunciado"><p>Una red de un millón de pesos, 1000 trabajadores. Si cada trabajador enviara su vector de ruido completo en números de 4 bytes, ¿cuántos bytes viajarían por iteración? ¿Y con semillas compartidas?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p>Vectores: $1000 \cdot 10^6 \cdot 4 = 4 \cdot 10^9$ bytes (4 GB).</p></div>
+        <div class="paso"><p>Con semillas compartidas, cada uno envía una aptitud: $1000 \cdot 4 = 4000$ bytes. <span class="resultado">4 GB frente a 4 kB</span></p></div>
+        <div class="paso"><p><strong>Comentario.</strong> Es la idea del artículo de Salimans et al.: cada trabajador reconstruye el ruido de los demás a partir de su semilla.</p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 3 <span class="nombre">Al límite: novedad sin límites</span></span></div>
+      <div class="enunciado"><p>Usas búsqueda de novedad en un laberinto sin paredes exteriores: el robot puede irse tan lejos como quiera. ¿Qué esperas?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> La novedad premia ir donde nadie ha ido.</p></div>
+        <div class="paso"><p>Si el espacio es infinito, siempre hay sitios nuevos lejos, y la búsqueda puede alejarse indefinidamente sin pasar nunca por la meta. <span class="resultado">la novedad funciona cuando el espacio de comportamientos está acotado</span></p></div>
+        <div class="paso"><p><strong>Comentario.</strong> El artículo de Lehman y Stanley estudia una versión del laberinto difícil sin dos de sus paredes exteriores, que agranda el espacio de comportamientos; allí la búsqueda de novedad resuelve menos veces (11 de 40), aunque sigue por delante de buscar la meta.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="etapa" id="errores" data-corto="Errores"><h2>Errores frecuentes y cómo depurarlos</h2>
+    <div class="bloque-py" data-bloque="8" data-titulo="Un error típico: más vecinos que puntos">
+      <p>Calculamos la novedad de 10 comportamientos con $k = 5$ y luego con $k = 15$, sin archivo. La segunda falla a propósito.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>B = np.random.default_rng(0).uniform(0, 10, (10, 2))
+print(novedad(B, [], k=5).round(2))
+novedad(B, [], k=15)</code></pre>
+<pre class="salida error">[3.   6.86 4.6  3.41 4.46 3.55 3.51 2.8  3.89 4.7 ]
+Traceback (most recent call last):
+  File "4-2-5.py", line 210, in &lt;module&gt;
+    novedad(B, [], k=15)
+    ~~~~~~~^^^^^^^^^^^^^
+  File "4-2-5.py", line 122, in novedad
+    return np.partition(d, k, axis=1)[:, :k + 1].sum(axis=1) / k    # el propio (0) no suma
+           ~~~~~~~~~~~~^^^^^^^^^^^^^^
+  File "C:\Users\Agustin\anaconda3\Lib\site-packages\numpy\_core\fromnumeric.py", line 867, in partition
+    a.partition(kth, axis=axis, kind=kind, order=order)
+    ~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ValueError: kth(=15) out of bounds (10)</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> <code>np.partition</code> no puede buscar el elemento número 15 en filas de 10: al principio de la búsqueda, cuando el archivo está vacío, la población debe tener más de $k$ individuos.</p>
+    </div>
+    <div class="tabla-scroll"><table class="tabla-datos tabla-errores"><thead><tr><th>Síntoma</th><th>Causa probable</th><th>Cómo comprobarlo</th><th>Arreglo</th></tr></thead><tbody>
+      <tr><td><code>ValueError: kth(=15) out of bounds (10)</code></td><td>Menos puntos de referencia que $k + 1$</td><td><code>len(B) + len(archivo)</code></td><td>Población mayor que $k$, o $k$ menor</td></tr>
+      <tr><td>La ES no mejora nada</td><td>$\sigma$ tan pequeño que todas las perturbaciones dan la misma aptitud (pasos enteros del CartPole)</td><td>Imprimir <code>apt.std()</code></td><td>Subir $\sigma$ o promediar más episodios</td></tr>
+      <tr><td>La ES oscila o diverge</td><td>$\alpha$ demasiado grande</td><td>Dibujar el camino</td><td>Bajar $\alpha$ o usar rangos centrados</td></tr>
+      <tr><td>La población se apiña en un sitio que no es la meta</td><td>Objetivo engañoso</td><td>Dibujar las posiciones finales</td><td>Búsqueda de novedad o calidad y diversidad</td></tr>
+      <tr><td>MAP-Elites llena muy pocas celdas</td><td>Mutación muy pequeña o rejilla mal escalada</td><td>Comparar con muestras al azar</td><td>Más mutación; revisar los límites de <code>celda</code></td></tr>
+    </tbody></table></div>
+  </section>
+
+  <section class="etapa" id="ejercicios" data-corto="Ejercicios"><h2>Ejercicios</h2>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 1</span><span class="nivel nivel-1">básico</span></div>
+      <p>$F(\theta) = -\theta^2$, $\theta = 3$, $\sigma = 0.1$, un par simétrico con $\varepsilon = 1$. ¿Cuánto vale la estimación?</p>
+      <details class="pista"><summary>Pista</summary><div><p>$(F(3.1) - F(2.9))/(2 \cdot 0.1)$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="-6" data-tol="0.001" data-etiqueta="estimación $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$(-9.61 + 8.41)/0.2 = -6$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 2</span><span class="nivel nivel-1">básico</span></div>
+      <p>Con $k = 2$, comportamientos en la recta: $0$, $2$, $3$ y $10$. ¿Cuál es la novedad del que está en $3$?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Sus dos vecinos más cercanos son 2 y 0.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="2" data-tol="0.001" data-etiqueta="$\rho=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$(1 + 3)/2 = 2$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 3</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>En el artículo de Salimans et al., 1440 trabajadores resuelven el Humanoid en unos 10 minutos. ¿Cuántos trabajadores-minuto son?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Multiplica.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="14400" data-tol="0.001" data-etiqueta="trabajadores·min $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$14\,400$. El artículo también informa de unos 657 minutos con 18 núcleos.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 4</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Rangos centrados del bloque 3 con 5 aptitudes $(10, 50, 30, 20, 40)$. ¿Qué valor recibe la aptitud 30?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Rango (desde 0) dividido entre $n - 1$, menos 0.5.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="0" data-tol="0.001" data-etiqueta="valor $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>30 es la tercera menor (rango 2): $2/4 - 0.5 = 0$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 5</span><span class="nivel nivel-3">avanzado</span></div>
+      <p>En el código, ¿qué imprime <code>print(celda(np.array([0.0, -1.0])))</code>?</p>
+      <details class="pista"><summary>Pista</summary><div><p>$((p + 1)/2 \cdot 20)$ y parte entera, recortado entre 0 y 19.</p></div></details>
+      <div class="comprobar" data-tipo="texto" data-respuesta="(10, 0)" data-aceptar="(10, 0)|(10,0)|(np.int64(10), np.int64(0))" data-etiqueta="salida:"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$x$: $(0 + 1)/2 \cdot 20 = 10$; $y$: $0$. Una tupla con 10 y 0. Según la versión de NumPy, se imprime <code>(10, 0)</code> o <code>(np.int64(10), np.int64(0))</code>.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 6</span><span class="nivel nivel-3">abierto</span></div>
+      <p>Combina las dos ideas: en el bloque 5, premia <code>novedad + 0.5 * (-dist)</code>. ¿Resuelve más o menos que cada una por separado en 10 semillas?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Las dos escalas son distintas: mira los valores típicos de novedad y de distancia antes de elegir el peso.</p></div></details>
+      <details class="solucion"><summary>Una respuesta posible</summary><div><p>No hay una respuesta única: depende del peso. Con poco peso en la distancia se comporta como la novedad; con mucho, vuelve a quedarse bajo el techo. Ejecuta las 10 semillas con dos o tres pesos y compara.</p></div></details>
+    </div>
+  </section>
+
+  <section class="etapa" id="evaluacion" data-corto="Cuestionario"><h2>Cuestionario</h2>
+    <p>Con un 70 % la clase queda aprobada.</p>
+    <div class="quiz" data-quiz="ia-4.2.5"></div>
+  </section>
+
+  <section id="resumen"><h2>Resumen y siguiente paso</h2>
+    <ul>
+      <li>Una estrategia evolutiva estima la dirección de mejora con $\frac{1}{n\sigma}\sum F(\theta + \sigma\varepsilon_i)\varepsilon_i$, sin derivar $F$.</li>
+      <li>Escala bien porque los trabajadores comparten semillas y solo intercambian aptitudes.</li>
+      <li>Un objetivo engañoso lleva a la población a un callejón; premiar la novedad del comportamiento puede sacarla.</li>
+      <li>MAP-Elites devuelve un mapa con la mejor solución de cada zona del espacio de características.</li>
+      <li>En nuestros experimentos: la ES equilibró el CartPole con 4 pesos; en el laberinto, la meta resolvió 3 de 10 y la novedad 10 de 10.</li>
+    </ul>
+    <div class="caja definicion"><div class="caja-titulo">Chuleta</div>
+      <p>$\theta \leftarrow \theta + \frac{\alpha}{n\sigma}\sum_i F(\theta + \sigma\varepsilon_i)\,\varepsilon_i$ · $\rho(x) = \frac{1}{k}\sum_{i=1}^k \operatorname{dist}(x, \mu_i)$ · MAP-Elites: elegir élite, mutar, colocar en su celda si es mejor</p>
+      <p><code>eps = rng.normal(size=(n, d))</code> · <code>np.partition(d, k, axis=1)</code> · <code>rendimiento = np.full((n, n), np.nan)</code></p></div>
+    <p><strong>Volvemos al problema inicial:</strong> las perturbaciones al azar dieron una dirección casi exacta (coseno 0.999 con 50 pares) y una política del CartPole que llega a 500 en todos los episodios nuevos. Y cuando acercarse a la meta no llevaba a la meta, buscar lo nuevo resolvió nuestro laberinto en las 10 ejecuciones, frente a 3 de 10.</p>
+    <p><strong>Lo que viene:</strong> con esto termina el módulo de neuroevolución. En <a href="4-3-1.html">ia-4.3.1</a> empieza el siguiente módulo de la fase.</p>
+  </section>
+
+  <section id="fuentes"><h2>Fuentes</h2>
+    <ul class="referencias">
+      <li><a href="https://arxiv.org/abs/1703.03864" target="_blank" rel="noopener">T. Salimans, J. Ho, X. Chen, S. Sidor e I. Sutskever (2017), «Evolution Strategies as a Scalable Alternative to Reinforcement Learning», arXiv:1703.03864</a>: la estimación y el paso (algoritmo 1), muestreo especular, transformación en rangos, semillas compartidas; Humanoid en unos 10 minutos con 1440 núcleos en 80 máquinas (657 minutos con 18 núcleos); Atari con 720 CPU, mejor que A3C en 23 de 51 juegos y peor en 28.</li>
+      <li><a href="https://www.cs.swarthmore.edu/~meeden/DevelopmentalRobotics/lehman_ecj11.pdf" target="_blank" rel="noopener">J. Lehman y K. O. Stanley (2011), «Abandoning Objectives: Evolution Through the Search for Novelty Alone», <em>Evolutionary Computation</em> 19(2)</a>: la novedad $\rho(x)$ con $k$ vecinos de población y archivo, $k = 15$, comportamiento = posición final; laberinto difícil: 3 de 40 buscando la meta, 4 de 40 al azar, 39 de 40 con novedad, límite de 250 000 evaluaciones; versión sin paredes exteriores, 11 de 40.</li>
+      <li><a href="https://arxiv.org/abs/1504.04909" target="_blank" rel="noopener">J.-B. Mouret y J. Clune (2015), «Illuminating search spaces by mapping elites», arXiv:1504.04909</a>: MAP-Elites como algoritmo de iluminación y su pseudocódigo.</li>
+      <li><a href="https://en.wikipedia.org/wiki/Natural_evolution_strategy" target="_blank" rel="noopener">Wikipedia (en inglés): Natural evolution strategy</a>: $\nabla J = \mathbb{E}[F(x)\nabla \log \pi(x \mid \theta)]$, su estimación con muestras y la conformación de la aptitud por rangos.</li>
+      <li><a href="https://es.wikipedia.org/wiki/Computaci%C3%B3n_evolutiva" target="_blank" rel="noopener">Wikipedia: Computación evolutiva</a>: el campo que agrupa algoritmos genéticos, estrategias evolutivas y programación evolutiva.</li>
+      <li><a href="https://gymnasium.farama.org/environments/classic_control/cart_pole/" target="_blank" rel="noopener">Gymnasium: Cart Pole</a>: el entorno del bloque 3.</li>
+    </ul>
+  </section>
+</article>
+</main>
+<script>
+Curso.alCargar(function () {
+  'use strict';
+  const MUROS = [[1, 6.5, 9, 6.5], [1, 6.5, 1, 2], [9, 6.5, 9, 2]], INI = [5, 3], META = [5, 9];
+  function muros(q) { MUROS.forEach(function (m) { q.line(m[0], m[1], m[2], m[3], { color: 'texto', width: 4 }); }); q.point(INI[0], INI[1], { r: 7, color: 2 }); q.point(META[0], META[1], { r: 8, color: 1 }); }
+
+  (function () { // figura: el laberinto
+    const p = new Viz.Plot2D('#fig-laberinto', { xmin: 0, xmax: 10, ymin: 0, ymax: 10, height: 300, equal: true, grid: false });
+    p.draw = function (q) {
+      muros(q);
+      q.arrow(5, 3.3, 5, 6.2, { color: 1, dash: true });
+      q.path([[5, 3], [5, 1], [0.4, 1], [0.4, 8.5], [4.6, 8.9]], { color: 2, width: 2 });
+      q.text('meta', 5.8, 9.3, { size: 12 }); q.text('inicio', 6, 3, { size: 12 });
+    };
+  })();
+
+  (function () { // Lab 1: ES en 2D
+    const FUN = {
+      alargada: { f: function (a, b) { return -(a * a + 10 * b * b); }, g: function (a, b) { return [-2 * a, -20 * b]; } },
+      ondas: { f: function (a, b) { return -(a * a + b * b) + 1.5 * Math.cos(4 * a) + 1.5 * Math.cos(4 * b); }, g: function (a, b) { return [-2 * a - 6 * Math.sin(4 * a), -2 * b - 6 * Math.sin(4 * b)]; } }
+    };
+    let fun = 'alargada', n = 5, sigma = 0.3, alfa = 0.03, th = [2, 1], pert = [], est = [0, 0], camino = [[2, 1]], rng = Num.rng(1);
+    function estimar() {
+      const F = FUN[fun].f; pert = []; est = [0, 0];
+      for (let i = 0; i < n; i++) {
+        const e = [rng.gauss(), rng.gauss()];
+        const fp = F(th[0] + sigma * e[0], th[1] + sigma * e[1]), fm = F(th[0] - sigma * e[0], th[1] - sigma * e[1]);
+        pert.push([th[0] + sigma * e[0], th[1] + sigma * e[1], fp > fm], [th[0] - sigma * e[0], th[1] - sigma * e[1], fm > fp]);
+        est[0] += (fp - fm) * e[0] / (2 * n * sigma); est[1] += (fp - fm) * e[1] / (2 * n * sigma);
+      }
+      const g = FUN[fun].g(th[0], th[1]);
+      const cos = (est[0] * g[0] + est[1] * g[1]) / (Math.hypot(est[0], est[1]) * Math.hypot(g[0], g[1]) || 1);
+      lec.set('f', FUN[fun].f(th[0], th[1]).toFixed(3)); lec.set('c', cos.toFixed(3)); lec.set('t', String(camino.length - 1));
+      p.redraw();
+    }
+    function paso() { th = [th[0] + alfa * est[0], th[1] + alfa * est[1]]; camino.push(th.slice()); estimar(); }
+    const p = new Viz.Plot2D('#lab-es-lienzo', { xmin: -3, xmax: 3, ymin: -2, ymax: 2, height: 340, xlabel: 'θ₁', ylabel: 'θ₂' });
+    const panel = Viz.panel('#lab-es-panel');
+    panel.select({ label: 'función', options: [['alargada', 'alargada: −(θ₁² + 10θ₂²)'], ['ondas', 'con ondas']], value: fun, onChange: function (v) { fun = v; camino = [th.slice()]; estimar(); } });
+    panel.slider({ label: 'pares $n$', min: 1, max: 30, step: 1, value: n, onInput: function (v) { n = v; estimar(); } });
+    panel.slider({ label: '$\\sigma$', min: 0.02, max: 1.5, step: 0.02, value: sigma, onInput: function (v) { sigma = v; estimar(); } });
+    panel.slider({ label: '$\\alpha$', min: 0.005, max: 0.12, step: 0.005, value: alfa, onInput: function (v) { alfa = v; } });
+    let acum = 0;
+    const anim = Viz.anim(function (t, dt) { acum += dt; if (acum > 0.12) { acum = 0; paso(); } }, { el: p.wrap });
+    panel.buttons([{ label: 'Un paso', onClick: function () { paso(); } }, { label: '▶ / ❚❚', onClick: function () { anim.toggle(); }, primary: true }, { label: 'Volver a (2, 1)', onClick: function () { anim.pause(); th = [2, 1]; camino = [[2, 1]]; estimar(); } }]);
+    const lec = panel.readouts([['f', '$F(\\theta)$'], ['c', 'Coseno con el gradiente exacto'], ['t', 'Pasos']]);
+    p.onClick(function (x, y) { th = [x, y]; camino = [[x, y]]; estimar(); });
+    p.draw = function (q) {
+      const F = FUN[fun].f;
+      q.heatmap(function (a, b) { return F(a, b); }, { colormap: 'viridis', res: 5, transform: function (t) { return Math.pow(t, 3); } });
+      q.path(camino, { color: 1, width: 2 });
+      pert.forEach(function (pp) { q.point(pp[0], pp[1], { r: 3, color: pp[2] ? 'fondo' : 'texto' }); });
+      const g = FUN[fun].g(th[0], th[1]), ng = Math.hypot(g[0], g[1]) || 1, ne = Math.hypot(est[0], est[1]) || 1;
+      q.arrow(th[0], th[1], th[0] + 0.8 * g[0] / ng, th[1] + 0.8 * g[1] / ng, { color: 'fondo', dash: true });
+      q.arrow(th[0], th[1], th[0] + 0.8 * est[0] / ne, th[1] + 0.8 * est[1] / ne, { color: 1, width: 2.5 });
+      q.point(th[0], th[1], { r: 6, color: 1 });
+    };
+    estimar();
+  })();
+
+  (function () { // Lab 2: laberinto, meta frente a novedad
+    const NG = 2 * 8 + 8 + 8 * 2 + 2, TAM = 60;
+    let modo = 'novedad', semilla = 1, rng, G, archivo, gen, B, resuelto;
+    function cruza(p, q, m) {
+      const r0 = q[0] - p[0], r1 = q[1] - p[1], s0 = m[2] - m[0], s1 = m[3] - m[1];
+      const den = r0 * s1 - r1 * s0; if (den === 0) return false;
+      const a0 = m[0] - p[0], a1 = m[1] - p[1];
+      const t = (a0 * s1 - a1 * s0) / den, u = (a0 * r1 - a1 * r0) / den;
+      return t >= 0 && t <= 1 && u >= 0 && u <= 1;
+    }
+    function recorrer(g) {
+      let x = INI[0], y = INI[1];
+      for (let paso = 0; paso < 60; paso++) {
+        const e0 = (x - 5) / 5, e1 = (y - 5) / 5, h = [];
+        for (let j = 0; j < 8; j++) h.push(Math.tanh(e0 * g[j] + e1 * g[8 + j] + g[16 + j]));
+        const v = [0, 0];
+        for (let o = 0; o < 2; o++) { let z = g[40 + o]; for (let j = 0; j < 8; j++) z += h[j] * g[24 + 2 * j + o]; v[o] = 0.4 * Math.tanh(z); }
+        const nx = Math.min(10, Math.max(0, x + v[0])), ny = Math.min(10, Math.max(0, y + v[1]));
+        if (!MUROS.some(function (m) { return cruza([x, y], [nx, ny], m); })) { x = nx; y = ny; }
+      }
+      return [x, y];
+    }
+    function nuevo() {
+      rng = Num.rng(semilla); G = []; archivo = []; gen = 0; resuelto = null;
+      for (let i = 0; i < TAM; i++) { const g = []; for (let k = 0; k < NG; k++) g.push(rng.gauss()); G.push(g); }
+      B = G.map(recorrer); informar(); p.redraw();
+    }
+    function generacion() {
+      if (resuelto !== null) { anim.pause(); return; }
+      const dist = B.map(function (b) { return Math.hypot(b[0] - META[0], b[1] - META[1]); });
+      let puntos;
+      if (modo === 'meta') puntos = dist.map(function (d) { return -d; });
+      else {
+        const ref = B.concat(archivo), k = Math.min(15, ref.length - 1);
+        puntos = B.map(function (b) { const d = ref.map(function (r) { return Math.hypot(b[0] - r[0], b[1] - r[1]); }).sort(function (u, v) { return u - v; }); let s = 0; for (let i = 1; i <= k; i++) s += d[i]; return s / k; });
+        for (let i = 0; i < 3; i++) archivo.push(B[rng.int(0, TAM - 1)]);
+      }
+      const orden = puntos.map(function (v, i) { return i; }).sort(function (a, b) { return puntos[b] - puntos[a]; });
+      const padres = orden.slice(0, 12).map(function (i) { return G[i]; });
+      G = padres.slice();
+      while (G.length < TAM) { const m = padres[rng.int(0, 11)]; G.push(m.map(function (w) { return w + 0.3 * rng.gauss(); })); }
+      B = G.map(recorrer); gen++;
+      if (B.some(function (b) { return Math.hypot(b[0] - META[0], b[1] - META[1]) < 0.5; })) resuelto = gen;
+      informar(); p.redraw();
+    }
+    function informar() {
+      const dmin = Math.min.apply(null, B.map(function (b) { return Math.hypot(b[0] - META[0], b[1] - META[1]); }));
+      lec.set('g', String(gen)); lec.set('d', dmin.toFixed(2)); lec.set('a', String(archivo.length));
+      lec.set('r', resuelto === null ? 'todavía no' : 'sí, en la generación ' + resuelto);
+    }
+    const p = new Viz.Plot2D('#lab-nov-lienzo', { xmin: 0, xmax: 10, ymin: 0, ymax: 10, height: 340, equal: true, grid: false });
+    const panel = Viz.panel('#lab-nov-panel');
+    panel.radio({ label: 'Se premia', options: [['meta', 'acercarse a la meta'], ['novedad', 'la novedad']], value: modo, onChange: function (v) { modo = v; anim.pause(); nuevo(); } });
+    panel.slider({ label: 'semilla', min: 1, max: 20, step: 1, value: semilla, onChange: function (v) { semilla = v; anim.pause(); nuevo(); } });
+    let acum = 0;
+    const anim = Viz.anim(function (t, dt) { acum += dt; if (acum < 0.12) return; acum = 0; if (gen < 150) generacion(); else anim.pause(); }, { el: p.wrap });
+    panel.buttons([{ label: '▶ / ❚❚', onClick: function () { anim.toggle(); }, primary: true }, { label: 'Una generación', onClick: function () { generacion(); } }, { label: 'Reiniciar', onClick: function () { anim.pause(); nuevo(); } }]);
+    const lec = panel.readouts([['g', 'Generación'], ['d', 'Distancia mínima a la meta'], ['a', 'Comportamientos en el archivo'], ['r', '¿Resuelto?']]);
+    p.draw = function (q) {
+      archivo.forEach(function (b) { q.point(b[0], b[1], { r: 2, color: 'tenue', borde: false }); });
+      muros(q);
+      B.forEach(function (b) { q.point(b[0], b[1], { r: 3.5, color: 0 }); });
+    };
+    nuevo();
+  })();
+});
+</script>
+</body>
+</html>

@@ -13,7 +13,7 @@
 | 1 | Escrita y publicada (23-11-2026): 11 clases, sin revisión independiente |
 | 2 | Escrita y publicada (24-11-2026): 17 clases, sin revisión independiente |
 | 3 | Escrita y publicada (24-11-2026): 20 clases, sin revisión independiente |
-| 4 | Diseñada, sin escribir |
+| 4 | Escrita y publicada (04-12-2026): 11 clases, sin revisión independiente |
 | 5 | Escrita y publicada (04-12-2026): 16 clases, sin revisión independiente |
 | 6 | Escrita y publicada (04-12-2026): 13 clases, sin revisión independiente |
 | 7–8 | Diseñadas, sin escribir |

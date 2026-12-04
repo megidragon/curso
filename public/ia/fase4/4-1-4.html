@@ -1,0 +1,528 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ia-4.1.4 ¿Evolución o gradiente? Cuándo usar cada uno · Redes neuronales e IA</title>
+<link rel="stylesheet" href="../../assets/css/curso.css">
+<script src="../../assets/js/cursos/ia-data.js"></script>
+<script src="../../assets/js/core.js"></script>
+<script src="../../assets/js/num.js"></script>
+<script src="../../assets/js/viz.js"></script>
+<script src="../../assets/js/quiz.js"></script>
+<script src="../../assets/quiz/ia/4-1-4.js"></script>
+</head>
+<body data-id="ia-4.1.4" data-root="../..">
+<main class="contenido">
+<article class="ancho leccion">
+  <header class="leccion-cabecera">
+    <h1>¿Evolución o gradiente? Cuándo usar cada uno</h1>
+    <p class="subtitulo">En una frase: el gradiente es rápido pero necesita derivadas útiles; la evolución solo necesita poder evaluar, a cambio de muchas más evaluaciones.</p>
+    <div class="chips"><span class="chip">⏱ 2–3 h</span><span class="chip">Nivel: intermedio</span><span class="chip">Necesitas: <a href="4-1-3.html">ia-4.1.3</a> (estrategias evolutivas), <a href="../fase2/2-2-2.html">ia-2.2.2</a> (retropropagación) y <a href="../fase1/1-1-2.html">ia-1.1.2</a> (descenso de gradiente)</span></div>
+  </header>
+  <section class="objetivos"><h2>Al terminar sabrás</h2><ul>
+    <li>Decir qué necesita cada método: el gradiente, poder derivar; la evolución, solo poder evaluar.</li>
+    <li>Comparar los dos con justicia, contando evaluaciones (pasadas hacia delante y hacia atrás) y no solo el resultado final.</li>
+    <li>Reconocer los problemas donde el gradiente no sirve: funciones a saltos y recompensas escasas o engañosas.</li>
+    <li>Explicar por qué la evolución se reparte con facilidad entre muchos procesadores y cómo se combinan los dos métodos.</li>
+  </ul></section>
+
+  <section class="etapa" id="para-que" data-corto="¿Para qué?"><h2>¿Para qué sirve?</h2>
+    <p>Tienes que entrenar un modelo y dudas. ¿Usas el descenso de gradiente de siempre o una estrategia evolutiva como la de <a href="4-1-3.html">ia-4.1.3</a>? Los dos van a mejorar el modelo, pero no les cuesta lo mismo ni funcionan en los mismos problemas. Elegir mal significa esperar diez veces más o, peor, un método que no se mueve.</p>
+    <p>En esta clase hacemos tres experimentos reales: (1) ajustar la misma red neuronal pequeña con los dos métodos, contando cuánto cuesta cada uno; (2) entrenar un clasificador cuya salida es un escalón, donde el gradiente vale cero; (3) buscar un premio que solo aparece en un rincón diminuto. Al final tendremos una tabla para decidir, y la respuesta a la pregunta del título.</p>
+  </section>
+
+  <section class="etapa" id="idea" data-corto="La idea"><h2>La idea, sin fórmulas</h2>
+    <p>Imagina dos formas de encontrar el punto más bajo de un terreno. La primera persona lleva un <strong>nivel de burbuja</strong>: en cada sitio mide hacia dónde baja el suelo y da un paso en esa dirección. Es muy eficiente: cada medida le dice exactamente adónde ir. La segunda persona no tiene nivel, solo un <strong>altímetro</strong>: puede saber la altura de cualquier punto, pero no la pendiente. Lo que hace es mandar a un grupo de exploradores a puntos cercanos al azar, preguntarles la altura y moverse hacia los que están más bajos.</p>
+    <p>La del nivel es el descenso de gradiente; la del altímetro, la evolución. En un terreno liso, el nivel gana con mucho: cada medida vale por muchas consultas al altímetro. Pero si el terreno es una <strong>escalera</strong>, el nivel marca «plano» en cada peldaño y no sabe hacia dónde ir; el altímetro sigue funcionando, porque compara alturas de puntos distintos. Y si hay que buscar un agujero pequeño en una llanura, el nivel tampoco ayuda: todo es plano hasta que caes dentro.</p>
+    <figure class="figura"><div id="fig-escalera"></div><figcaption>Una función suave (línea fina) y su versión a saltos (escalera). En la escalera, la pendiente es cero en todo punto salvo en los bordes de los peldaños: el gradiente no dice hacia dónde ir. Comparar alturas de puntos alejados sí lo dice.</figcaption></figure>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Evaluación</span></div>
+      <p><strong>Qué es:</strong> calcular una vez lo bueno que es un candidato: en una red, una pasada hacia delante con todos los datos para obtener su error. <strong>Ejemplo:</strong> una estrategia $(10 + 50)$ hace 50 evaluaciones por generación, una por hijo. <strong>Por qué importa aquí:</strong> es la moneda con la que comparamos los métodos, porque en problemas reales (un simulador, un videojuego) evaluar es lo que más tiempo cuesta.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Pasada hacia atrás</span></div>
+      <p><strong>Qué es:</strong> el cálculo del gradiente por retropropagación (<a href="../fase2/2-2-2.html">ia-2.2.2</a>), que recorre la red de la salida a la entrada. <strong>Ejemplo:</strong> un paso de descenso de gradiente hace una pasada hacia delante y una hacia atrás. <strong>Por qué importa aquí:</strong> cuesta del mismo orden que una pasada hacia delante, así que la contamos aparte.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Recompensa escasa</span></div>
+      <p><strong>Qué es:</strong> una puntuación que vale 0 casi siempre y solo da algo en situaciones muy concretas. <strong>Ejemplo:</strong> un juego que solo puntúa al llegar a la meta: hasta entonces, todos los intentos valen lo mismo. <strong>Por qué importa aquí:</strong> ni el gradiente ni la selección reciben pista alguna hasta que alguien, por azar, consigue el premio. El aprendizaje por refuerzo de la <a href="../fase5/5-2-1.html">Fase 5</a> vive con este problema.</p></div>
+    <p><strong>Un ejemplo diminuto, a mano.</strong> Una escalera: $f(x) = \lfloor x \rfloor$ (la parte entera de $x$: $f(2.7) = 2$). Queremos el mínimo partiendo de $x = 2.7$. La pendiente en $2.7$ es 0: si comparas $f(2.7)$ con $f(2.7001)$, sale lo mismo, así que el gradiente dice «quédate». Ahora un explorador va a $x = 1.9$: $f = 1$, mejor. Otro a $x = 3.4$: $f = 3$, peor. Nos movemos a $1.9$. Comparar puntos <em>alejados</em> funciona donde la pendiente local no dice nada.</p>
+  </section>
+
+  <section class="etapa" id="paso-a-paso" data-corto="Paso a paso"><h2>Paso a paso</h2>
+    <h3 id="s31">3.1 Qué necesita cada método</h3>
+    <p>El paso de descenso de gradiente de <a href="../fase1/1-1-2.html">ia-1.1.2</a>, $\theta \leftarrow \theta - \eta \nabla f(\theta)$, necesita el gradiente $\nabla f$. Eso exige que $f$ sea <strong>derivable</strong> y que sepamos calcular su derivada: con una fórmula, con retropropagación o con derivación automática como la de PyTorch (<a href="../fase2/2-4-1.html">ia-2.4.1</a>). La mutación de una estrategia evolutiva, $x' = x + \sigma z$ (<a href="4-1-3.html">ia-4.1.3</a>), solo necesita calcular $f(x')$ y compararla. La $f$ puede ser un programa opaco: un simulador, una partida, un experimento.</p>
+    <p>La Wikipedia llama a esta segunda familia <strong>optimización sin derivadas</strong>: métodos que usan solo valores de la función, útiles cuando la derivada no existe, no es fiable o cuesta demasiado obtenerla, por ejemplo si la función no es suave, tarda mucho en evaluarse o tiene ruido. Entre ellos cita las estrategias evolutivas (con CMA-ES), los algoritmos genéticos, la búsqueda aleatoria y otros.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: la aptitud de un coche es «segundos que tarda en dar una vuelta a un circuito simulado». ¿Puedes usar el descenso de gradiente directamente?</summary><div><p>No de forma directa: el simulador es un programa que no te da la derivada del tiempo respecto a los pesos. La evolución sí puede usarlo tal cual. Es el proyecto de <a href="4-3-1.html">ia-4.3.1</a>.</p></div></details>
+
+    <h3 id="s32">3.2 Contar el coste: evaluaciones, no solo resultados</h3>
+    <p>Comparar el error final no basta: un método al que le das diez veces más trabajo puede ganar solo por eso. Hay que comparar <strong>a igualdad de presupuesto</strong> o mirar cuánto gasta cada uno para llegar a la misma calidad. Contaremos dos cosas: las pasadas hacia delante (evaluar el error de una red) y las pasadas hacia atrás (calcular un gradiente). Un paso de gradiente gasta una de cada; una generación de la $(10 + 50)$ gasta 50 hacia delante y ninguna hacia atrás.</p>
+    <p>A mano: 2000 pasos de gradiente son 2000 pasadas hacia delante y 2000 hacia atrás, unas 4000 «pasadas» en total. 400 generaciones de la $(10 + 50)$ son $10 + 400 \cdot 50 = 20\,010$ pasadas hacia delante. Hay un matiz a favor de la evolución: las 50 evaluaciones de una generación son <strong>independientes</strong> entre sí, y se pueden hacer a la vez. En nuestro código las hacemos de golpe con NumPy, en una sola operación sobre una matriz de 50 redes (bloque 1).</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: una estrategia $(5 + 20)$ durante 100 generaciones, ¿cuántas pasadas hacia delante gasta?</summary><div><p>$5 + 100 \cdot 20 = 2005$: las 5 iniciales y 20 por generación.</p></div></details>
+
+    <h3 id="s33">3.3 Cuando el gradiente vale cero: funciones a saltos</h3>
+    <p>El perceptrón de <a href="../fase2/2-1-1.html">ia-2.1.1</a> decide con un <strong>escalón</strong>: si $w_1 x_1 + w_2 x_2 + b &gt; 0$ dice «clase 1», si no, «clase 0». Si medimos la calidad como la <strong>fracción de errores</strong>, mover un poco los pesos casi nunca cambia ninguna predicción, así que la fracción de errores no cambia: su derivada es 0 en casi todas partes. El descenso de gradiente no se mueve. (Por eso en la Fase 1 se usaba la sigmoide y la entropía cruzada, que son suaves.)</p>
+    <p>La evolución no tiene ese problema: un hijo $w + \sigma z$ con $\sigma = 0.5$ cambia los pesos lo bastante como para que algunas predicciones cambien, y basta comparar la fracción de errores del hijo con la del padre.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: con 100 puntos, ¿cuál es el cambio más pequeño posible de la fracción de errores, distinto de cero?</summary><div><p>$1/100 = 0.01$: un punto que pasa de bien a mal o al revés. La función solo toma valores 0, 0.01, 0.02…, como una escalera.</p></div></details>
+
+    <h3 id="s34">3.4 Recompensas escasas o engañosas</h3>
+    <p>Si la puntuación es 0 en casi todo el espacio y 1 en un rincón pequeño, el gradiente es 0 en todas partes salvo en el borde del rincón. La evolución tampoco recibe pistas: hasta que algún hijo cae en el premio, todos empatan y la búsqueda es puro azar. Su única ventaja es que <em>sigue buscando</em> en sitios distintos, mientras que el gradiente se queda quieto. El bloque 8 mide cuántas evaluaciones hacen falta para el primer premio.</p>
+    <p>Una recompensa <strong>engañosa</strong> es peor: da pistas, pero hacia el sitio equivocado, como los valles falsos de Rastrigin. Ahí la evolución con población tiene ventaja, como vimos en <a href="4-1-3.html">ia-4.1.3</a>, y existen ideas más radicales, como buscar la novedad en lugar del premio, que verás en <a href="4-2-5.html">ia-4.2.5</a>.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿qué devuelve el gradiente numérico de una función que vale 0 en todo un entorno del punto?</summary><div><p>Cero: $(f(x + h) - f(x))/h = (0 - 0)/h = 0$.</p></div></details>
+
+    <h3 id="s35">3.5 Repartir el trabajo entre muchos procesadores</h3>
+    <p>En el descenso de gradiente cada paso depende del anterior: no puedes calcular el paso 2 sin haber terminado el 1. En una estrategia evolutiva, los $\lambda$ hijos de una generación se evalúan cada uno por su cuenta: si tienes 50 procesadores, cada uno puede evaluar un hijo a la vez. Solo hace falta juntar sus puntuaciones al final de la generación.</p>
+    <p>Salimans, Ho, Chen, Sidor y Sutskever (OpenAI, 2017) aprovecharon esto a lo grande. Según el resumen de su artículo, las estrategias evolutivas escalan muy bien con el número de procesadores, llegando a más de mil trabajadores en paralelo; gracias a un truco con números aleatorios comunes, los trabajadores solo necesitan comunicarse números sueltos (escalares); y así resolvieron la marcha de un humanoide 3D en 10 minutos y obtuvieron resultados competitivos en la mayoría de juegos de Atari tras una hora de entrenamiento. El artículo añade que el método no se ve afectado por la frecuencia de las acciones ni por las recompensas retrasadas. Lo retomarás en <a href="4-2-5.html">ia-4.2.5</a> y en la comparación con DQN de <a href="../fase5/5-3-1.html">ia-5.3.1</a>.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: una generación con 200 hijos y 50 procesadores, si cada evaluación tarda 1 s, ¿cuánto tarda como mínimo?</summary><div><p>Cada procesador evalúa $200/50 = 4$ hijos: unos 4 s, frente a 200 s con uno solo (sin contar la comunicación).</p></div></details>
+
+    <h3 id="s36">3.6 Lo mejor de los dos: combinarlos</h3>
+    <p>No hay por qué elegir. Una combinación natural es usar la evolución para <strong>explorar</strong> (encontrar una zona buena, escapar de valles falsos) y el gradiente para <strong>explotar</strong> (afinar deprisa dentro de esa zona). La Wikipedia menciona los algoritmos meméticos entre las tendencias actuales de los algoritmos evolutivos, que mezclan la evolución con otras técnicas. El bloque 9 prueba la combinación más sencilla posible: unas pocas generaciones de evolución y luego gradiente.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿qué parte de la combinación se encarga de explorar y cuál de explotar?</summary><div><p>La evolución explora (población, mutaciones grandes); el gradiente explota (pasos precisos cuesta abajo).</p></div></details>
+  </section>
+
+  <section class="etapa" id="python" data-corto="Python"><h2>Hazlo en Python</h2>
+    <p>El código completo de la clase está en <a href="../codigo/4-1-4.py" download>4-1-4.py</a>. La estrategia evolutiva es una copia compacta de la $(\mu + \lambda)$ con autoadaptación de <a href="4-1-3.html">ia-4.1.3</a>, para que el archivo funcione solo. Todo con NumPy.</p>
+    <div class="bloque-py" data-bloque="1" data-titulo="El problema de ajuste: una red pequeña y datos inventados">
+      <p>Cuarenta puntos inventados de un seno con algo de ruido, y una red de una entrada, 8 neuronas ocultas con tanh y una salida (<a href="../fase2/2-1-4.html">ia-2.1.4</a>): 25 parámetros en un solo vector. <code>ecm_lote</code> calcula el error cuadrático medio (<a href="../fase1/1-1-1.html">ia-1.1.1</a>) de <em>muchas</em> redes a la vez y lleva la cuenta de las pasadas hacia delante. <code>np.einsum('pnk,pk-&gt;pn', h, W2)</code> multiplica, para cada red $p$, sus activaciones por sus pesos de salida.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import numpy as np
+
+rng = np.random.default_rng(0)
+X = np.linspace(-3, 3, 40)                          # forma: (40,)
+Y = np.sin(X) + 0.1 * rng.standard_normal(40)       # datos inventados: un seno con ruido
+OCULTAS = 8
+N_PARAM = 3 * OCULTAS + 1                           # W1, b1, W2 (8 cada uno) y b2: 25
+
+contador = {'f': 0, 'grad': 0}      # pasadas hacia delante (f) y hacia atrás (grad) gastadas
+
+def ecm_lote(T, contar=True):
+    # T: forma (P, 25), P redes a la vez. Devuelve el ECM de cada una, forma (P,)
+    W1, b1, W2, b2 = T[:, :8], T[:, 8:16], T[:, 16:24], T[:, 24]
+    h = np.tanh(X[None, :, None] * W1[:, None, :] + b1[:, None, :])   # forma: (P, 40, 8)
+    pred = np.einsum('pnk,pk-&gt;pn', h, W2) + b2[:, None]              # forma: (P, 40)
+    if contar:                                      # mirar la curva no cuenta como gasto
+        contador['f'] += len(T)
+    return np.mean((pred - Y) ** 2, axis=1)
+
+theta0 = 0.5 * np.random.default_rng(1).standard_normal(N_PARAM)   # el mismo inicio para todos
+print('parámetros:', N_PARAM, '| ECM inicial:', round(float(ecm_lote(theta0[None])[0]), 4))</code></pre>
+<pre class="salida">parámetros: 25 | ECM inicial: 2.703</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> 25 parámetros y un ECM inicial de 2.703 con los pesos al azar. Los dos métodos parten de estos mismos pesos.</p>
+    </div>
+    <div class="bloque-py" data-bloque="2" data-titulo="Descenso de gradiente con retropropagación">
+      <p>El gradiente del ECM por retropropagación, escrito a mano como en <a href="../fase2/2-2-2.html">ia-2.2.2</a>, y 2000 pasos con tasa 0.05. Mirar la curva de error no cuenta como gasto. Después repetimos con 20 000 pasos.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def gradiente(t):
+    W1, b1, W2, b2 = t[:8], t[8:16], t[16:24], t[24]
+    h = np.tanh(X[:, None] * W1 + b1)               # forma: (40, 8)
+    d = 2 * (h @ W2 + b2 - Y) / len(X)              # dECM/dpred, forma: (40,)
+    dh = d[:, None] * W2 * (1 - h**2)               # hacia atrás por la tanh
+    contador['f'] += 1                              # una pasada hacia delante...
+    contador['grad'] += 1                           # ...y una hacia atrás
+    return np.concatenate([(dh * X[:, None]).sum(0), dh.sum(0), h.T @ d, [d.sum()]])
+
+def descenso(t, pasos, tasa=0.05):
+    curva = []
+    for _ in range(pasos):
+        t = t - tasa * gradiente(t)
+        curva.append((contador['f'], ecm_lote(t[None], contar=False)[0]))
+    return t, np.array(curva)
+
+contador.update(f=0, grad=0)
+theta_gd, curva_gd = descenso(theta0.copy(), 2000)
+res_gd = (curva_gd[-1, 1], contador['f'], contador['grad'])
+print('ECM final:', round(res_gd[0], 4), '| pasadas hacia delante:', res_gd[1],
+      '| hacia atrás:', res_gd[2])
+
+contador.update(f=0, grad=0)                        # lo mismo, diez veces más largo
+_, curva_gd10 = descenso(theta0.copy(), 20000)
+res_gd10 = (curva_gd10[-1, 1], contador['f'], contador['grad'])
+print('con 20000 pasos, ECM final:', round(res_gd10[0], 4))</code></pre>
+<pre class="salida">ECM final: 0.0101 | pasadas hacia delante: 2000 | hacia atrás: 2000
+con 20000 pasos, ECM final: 0.0037</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> con 2000 pasos (2000 pasadas hacia delante y 2000 hacia atrás) el ECM baja de 2.703 a 0.0101. Con diez veces más pasos llega a 0.0037.</p>
+    </div>
+    <div class="bloque-py" data-bloque="3" data-titulo="Estrategia evolutiva (10+50) sobre los 25 pesos">
+      <p>La $(10 + 50)$ con $\sigma$ inicial 0.3, durante 400 generaciones. Cada generación evalúa sus 50 hijos de una vez con <code>ecm_lote</code>.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code># Copia compacta de la estrategia con autoadaptación de ia-4.1.3, con la población evaluada en lote.
+def es_mas(t0, n_gen, mu=10, lam=50, sigma0=0.3, semilla=0):
+    r = np.random.default_rng(semilla)
+    P = t0 + sigma0 * r.standard_normal((mu, len(t0)))      # forma: (10, 25)
+    S, F = np.full(mu, sigma0), ecm_lote(P)
+    curva = []
+    for g in range(n_gen):
+        e = r.integers(mu, size=lam)
+        s = S[e] * np.exp(0.3 * r.standard_normal(lam))
+        H = P[e] + s[:, None] * r.standard_normal((lam, len(t0)))   # forma: (50, 25)
+        todos, St, Ft = np.vstack([P, H]), np.concatenate([S, s]), np.concatenate([F, ecm_lote(H)])
+        o = np.argsort(Ft)[:mu]
+        P, S, F = todos[o], St[o], Ft[o]
+        curva.append((contador['f'], F[0]))
+    return P[0], np.array(curva)
+
+contador.update(f=0, grad=0)
+theta_es, curva_es = es_mas(theta0, 400)
+res_es = (curva_es[-1, 1], contador['f'], contador['grad'])
+print('ECM final:', round(res_es[0], 4), '| pasadas hacia delante:', res_es[1],
+      '| hacia atrás:', res_es[2])</code></pre>
+<pre class="salida">ECM final: 0.0051 | pasadas hacia delante: 20010 | hacia atrás: 0</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la evolución llega a un ECM de 0.0051 sin calcular ni un gradiente, pero gastando 20 010 pasadas hacia delante.</p>
+    </div>
+    <div class="bloque-py" data-bloque="4" data-titulo="Tabla y curvas: calidad frente a evaluaciones">
+      <p>Juntamos los resultados. La última columna dice cuántas pasadas hacia delante hicieron falta para bajar de un ECM de 0.05. La gráfica pone en el eje horizontal las pasadas hacia delante y en el vertical el ECM, en escala logarítmica (cada marca es diez veces la anterior).</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import matplotlib.pyplot as plt
+
+def primera(curva, umbral):
+    i = np.flatnonzero(curva[:, 1] &lt; umbral)
+    return int(curva[i[0], 0]) if len(i) else None
+
+print(f'{"método":13s} {"ECM final":&gt;9s} {"delante":&gt;8s} {"atrás":&gt;6s} {"delante hasta ECM&lt;0.05":&gt;23s}')
+for nombre, r_, c in [('gradiente', res_gd, curva_gd), ('gradiente x10', res_gd10, curva_gd10),
+                      ('ES (10+50)', res_es, curva_es)]:
+    print(f'{nombre:13s} {r_[0]:9.4f} {r_[1]:8d} {r_[2]:6d} {str(primera(c, 0.05)):&gt;23s}')
+
+plt.figure(figsize=(6.4, 3.6))
+plt.semilogy(curva_gd[:, 0], curva_gd[:, 1], label='descenso de gradiente')
+plt.semilogy(curva_es[:, 0], curva_es[:, 1], label='estrategia (10+50)')
+plt.xlabel('pasadas hacia delante'); plt.ylabel('ECM'); plt.legend()
+plt.show()</code></pre>
+<pre class="salida">método        ECM final  delante  atrás  delante hasta ECM&lt;0.05
+gradiente        0.0101     2000   2000                     157
+gradiente x10    0.0037    20000  20000                     157
+ES (10+50)       0.0051    20010      0                     410</pre>
+<figure class="salida-fig"><img src="../img/4-1-4-b4-1.png" alt="Gráfica que produce el bloque 4: Tabla y curvas: calidad frente a evaluaciones" width="704" height="396" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> para bajar de 0.05, el gradiente necesita 157 pasadas hacia delante (y otras tantas hacia atrás); la evolución, 410. A igualdad de pasadas hacia delante, unas 20 000, el gradiente queda mejor (0.0037 frente a 0.0051), aunque además gasta 20 000 pasadas hacia atrás. Con 2000 pasos el gradiente queda peor que la evolución con 20 010 evaluaciones: por eso hay que contar el presupuesto. En un problema derivable y con solo 25 parámetros, el gradiente es más eficiente, pero la diferencia no es abismal.</p>
+    </div>
+    <div class="bloque-py" data-bloque="5" data-titulo="Tiempo de cada método (cambia en cada ordenador)">
+      <p>Medimos el tiempo de reloj de las versiones de 2000 pasos y de 400 generaciones con <code>time.perf_counter()</code>. Este bloque está marcado como variable: su salida cambia en cada ejecución y en cada ordenador, así que la comprobación automática no la compara, y el texto no cita sus cifras.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import time
+for nombre, fn in [('gradiente', lambda: descenso(theta0.copy(), 2000)),
+                   ('ES (10+50)', lambda: es_mas(theta0, 400))]:
+    t0 = time.perf_counter(); fn(); dt = time.perf_counter() - t0
+    print(f'{nombre:12s} {dt:.2f} s')</code></pre>
+<pre class="salida">gradiente    0.19 s
+ES (10+50)   0.15 s</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> en este problema los dos tardan una fracción de segundo y del mismo orden, aunque la evolución hace diez veces más evaluaciones: evaluar las 50 redes de una generación de golpe con NumPy es casi tan barato como evaluar una. Es la idea de 3.5 a pequeña escala.</p>
+    </div>
+    <div class="bloque-py" data-bloque="6" data-titulo="Una función a saltos: el clasificador con escalón">
+      <p>Cien puntos inventados en 2D, de dos clases. El clasificador predice con un escalón y medimos la fracción de errores. Calculamos su gradiente numérico, $(f(w + h\,e_i) - f(w))/h$ con $h = 10^{-4}$, que aproxima la pendiente en cada dirección.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>rng = np.random.default_rng(3)
+A_ = rng.normal([-1, -1], 1.0, size=(50, 2))        # clase 0 (inventada)
+B_ = rng.normal([1.5, 1.0], 1.0, size=(50, 2))      # clase 1 (inventada)
+Xc = np.vstack([A_, B_]); yc = np.array([0] * 50 + [1] * 50)   # forma: (100, 2) y (100,)
+
+def errores(w):
+    # w = (w1, w2, b). Predice 1 si w1*x1 + w2*x2 + b &gt; 0 (un escalón)
+    pred = (Xc @ w[:2] + w[2] &gt; 0).astype(int)
+    return np.mean(pred != yc)                       # fracción de errores
+
+w = np.array([0.5, -1.0, 0.2])
+h = 1e-4
+grad_num = np.array([(errores(w + h * np.eye(3)[i]) - errores(w)) / h for i in range(3)])
+print('fracción de errores:', errores(w))
+print('gradiente numérico: ', grad_num)</code></pre>
+<pre class="salida">fracción de errores: 0.67
+gradiente numérico:  [0. 0. 0.]</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> con estos pesos se equivoca en el 67 % de los puntos, y el gradiente numérico es $(0, 0, 0)$: mover los pesos una diezmilésima no cambia ninguna predicción.</p>
+    </div>
+    <div class="bloque-py" data-bloque="7" data-titulo="El gradiente no se mueve; la evolución sí">
+      <p>100 pasos de descenso de gradiente con ese gradiente numérico, y 300 evaluaciones de una (1+1) con $\sigma = 0.5$ fija.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>w_gd = w.copy()
+for _ in range(100):
+    g = np.array([(errores(w_gd + h * np.eye(3)[i]) - errores(w_gd)) / h for i in range(3)])
+    w_gd = w_gd - 0.1 * g
+print('gradiente: errores', errores(w_gd), '| pesos', np.round(w_gd, 3))
+
+r = np.random.default_rng(0)
+padre, f_padre, sigma = w.copy(), errores(w), 0.5
+for _ in range(300):                                 # (1+1) con sigma fija, 300 evaluaciones
+    hijo = padre + sigma * r.standard_normal(3)
+    if errores(hijo) &lt;= f_padre:
+        padre, f_padre = hijo, errores(hijo)
+print('evolución: errores', f_padre, '| pesos', np.round(padre, 3))</code></pre>
+<pre class="salida">gradiente: errores 0.67 | pesos [ 0.5 -1.   0.2]
+evolución: errores 0.01 | pesos [ 3.337  5.674 -1.229]</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> el gradiente termina exactamente donde empezó, con los mismos pesos y el 67 % de errores. La evolución baja al 1 % de errores con 300 evaluaciones. Cuando la función es una escalera, comparar puntos sirve; la pendiente, no.</p>
+    </div>
+    <div class="bloque-py" data-bloque="8" data-titulo="Recompensa escasa: un premio en un sitio pequeño">
+      <p>Un premio de 1 punto solo si caes a menos de 0.5 de $(4, 4)$; en el resto, 0. Lanzamos generaciones de 20 puntos al azar alrededor del origen ($\sigma = 3$) hasta que alguno cobra el premio. Mientras nadie lo cobra, todos empatan a 0 y no hay nada que seleccionar.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>META = np.array([4.0, 4.0])
+def premio(x):
+    return float(np.linalg.norm(x - META) &lt; 0.5)     # 1 si caes a menos de 0.5 de la meta, 0 si no
+
+r = np.random.default_rng(0)
+evals = 0
+for gen in range(1, 201):                             # 20 puntos al azar por generación
+    hijos = np.zeros(2) + 3.0 * r.standard_normal((20, 2))   # alrededor del origen, sigma 3
+    evals += 20
+    if max(premio(x) for x in hijos) &gt; 0:
+        break
+print('primer premio tras', evals, 'evaluaciones (generación', gen, ')')
+print('gradiente en el origen:', [(premio(np.eye(2)[i] * 1e-4) - premio(np.zeros(2))) / 1e-4 for i in range(2)])</code></pre>
+<pre class="salida">primer premio tras 1160 evaluaciones (generación 58 )
+gradiente en el origen: [0.0, 0.0]</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> el primer premio llega tras 1 160 evaluaciones (generación 58). El gradiente en el origen es $(0, 0)$: un método basado en la pendiente no saldría de allí jamás. La búsqueda poblacional tampoco tiene una pista, pero al menos sigue probando sitios distintos.</p>
+    </div>
+    <div class="bloque-py" data-bloque="9" data-titulo="Combinar los dos: evolución para empezar, gradiente para afinar">
+      <p>Volvemos a la red del bloque 1: 40 generaciones de la $(10 + 50)$ y después 500 pasos de gradiente desde el mejor individuo.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>contador.update(f=0, grad=0)
+t_mix, c1 = es_mas(theta0, 40)                      # una evolución corta
+ecm_es_corta = c1[-1, 1]
+t_mix, c2 = descenso(t_mix, 500)                    # y después gradiente
+print('tras 40 generaciones de ES: ECM', round(ecm_es_corta, 4))
+print('tras 500 pasos de gradiente más: ECM', round(c2[-1, 1], 4),
+      '| pasadas hacia delante:', contador['f'], '| hacia atrás:', contador['grad'])</code></pre>
+<pre class="salida">tras 40 generaciones de ES: ECM 0.012
+tras 500 pasos de gradiente más: ECM 0.008 | pasadas hacia delante: 2510 | hacia atrás: 500</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> tras la evolución corta el ECM es 0.012; con 500 pasos de gradiente baja a 0.008. En total, 2 510 pasadas hacia delante y 500 hacia atrás: mejor que los 2000 pasos de gradiente solos del bloque 2 (0.0101) con menos de un tercio de las pasadas hacia atrás.</p>
+    </div>
+    <div class="caja aplicacion"><div class="caja-titulo">Cambia esto y observa</div><ul>
+      <li>En el bloque 2, sube la tasa a <code>tasa=0.2</code>: el gradiente baja de ECM 0.05 con solo 42 pasadas hacia delante y termina los 2000 pasos en 0.0091.</li>
+      <li>En el bloque 3, pon <code>sigma0=0.05</code>: la evolución explora menos al principio y necesita 1 010 pasadas hacia delante para bajar de 0.05, frente a 410; tras las 400 generaciones termina en 0.0059.</li>
+      <li>En el bloque 8, pon el premio en <code>META = np.array([8.0, 8.0])</code>: con $\sigma = 3$, la probabilidad de caer tan lejos es mucho menor; sube el máximo de generaciones y mide.</li>
+    </ul></div>
+  </section>
+
+  <section class="etapa" id="laboratorio" data-corto="Laboratorio"><h2>Laboratorio interactivo</h2>
+    <div class="lab" id="lab-saltos">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 1</span><span class="lab-titulo">Gradiente y evolución en una escalera</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-saltos-lienzo"></div><div class="lab-panel" id="lab-saltos-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> la función es $(x - 2)^2$ redondeada a escalones. El punto rojo baja por descenso de gradiente con gradiente numérico; los puntos azules son una población $(5 + 20)$ con $\sigma$ fija. Ambos parten de $x = -4$. El azar es el del navegador.</p><ul>
+        <li>Con 0 escalones (función suave), los dos llegan al mínimo en $x = 2$.</li>
+        <li>Con escalones, el gradiente no se mueve: en cada peldaño la pendiente es 0.</li>
+        <li>Con $\sigma$ muy pequeña, la población también se atasca: sus hijos no salen del peldaño.</li>
+      </ul></div>
+    </div>
+    <div class="lab" id="lab-escasa">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 2</span><span class="lab-titulo">Buscar un premio escondido</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-escasa-lienzo"></div><div class="lab-panel" id="lab-escasa-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> como en el bloque 8: generaciones de 20 puntos normales alrededor del origen hasta que uno cae en el círculo verde. Pulsa «Buscar» varias veces: el número de evaluaciones cambia mucho de una búsqueda a otra.</p><ul>
+        <li>Haz el círculo más pequeño o aléjalo: las evaluaciones necesarias se disparan.</li>
+        <li>Prueba $\sigma$ pequeña con el premio lejos: puede no encontrarlo nunca dentro del límite.</li>
+        <li>Prueba $\sigma$ enorme: los puntos se esparcen por todas partes y el premio también cuesta.</li>
+      </ul></div>
+    </div>
+  </section>
+
+  <section class="etapa" id="ejemplos" data-corto="Ejemplos"><h2>Ejemplos resueltos</h2>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 1 <span class="nombre">Directo: contar el presupuesto</span></span></div>
+      <div class="enunciado"><p>Un método A hace 3000 pasos de gradiente. Un método B es una $(20 + 100)$ durante 50 generaciones. Si una pasada hacia atrás cuesta lo mismo que una hacia delante, ¿cuál gasta más?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>A.</strong> $3000$ hacia delante $+ 3000$ hacia atrás $= 6000$ pasadas.</p></div>
+        <div class="paso"><p><strong>B.</strong> $20 + 50 \cdot 100 = 5020$ pasadas hacia delante.</p></div>
+        <div class="paso"><p><span class="resultado">A gasta 6000 y B 5020: A gasta algo más.</span> Pero B puede repartir sus 100 evaluaciones de cada generación entre 100 procesadores; A no puede repartir sus pasos.</p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 2 <span class="nombre">Aplicado: ¿qué método elegirías?</span></span></div>
+      <div class="enunciado"><p>Tres situaciones. (a) Clasificar imágenes con una red de millones de pesos y una función de error derivable. (b) Ajustar 10 parámetros de un controlador cuya calidad se mide en un simulador que no da derivadas. (c) Una red pequeña cuya salida pasa por un redondeo a enteros.</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>(a)</strong> Gradiente. Con millones de parámetros y derivadas disponibles, el gradiente da en cada paso una dirección precisa; la evolución tendría que adivinarla con muchísimas evaluaciones.</p></div>
+        <div class="paso"><p><strong>(b)</strong> Evolución (una estrategia o CMA-ES). Sin derivadas, el gradiente directo no es posible, y con 10 parámetros la búsqueda evolutiva es viable.</p></div>
+        <div class="paso"><p><span class="resultado">(a) gradiente, (b) evolución, (c) evolución</span>: el redondeo es una escalera como la del bloque 6, con gradiente 0 casi en todas partes (o bien reformular el problema con una versión suave, como la sigmoide en lugar del escalón).</p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 3 <span class="nombre">Al límite: ¿cuánto se tarda en encontrar el premio?</span></span></div>
+      <div class="enunciado"><p>En el bloque 8, cada punto se sortea con una normal de $\sigma = 3$ alrededor del origen, y el premio es un círculo de radio 0.5 alrededor de $(4, 4)$. Estima la probabilidad de que un punto caiga dentro y cuántas evaluaciones harían falta de media.</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> El círculo es pequeño, así que aproximamos: probabilidad ≈ densidad de la normal en $(4, 4)$ × área del círculo. La densidad de una normal de dos dimensiones independientes con desviación $\sigma$ en un punto a distancia $d$ del centro es $\frac{1}{2\pi\sigma^2} e^{-d^2/(2\sigma^2)}$ (el producto de dos normales de <a href="../fase0/0-2-5.html">ia-0.2.5</a>).</p></div>
+        <div class="paso"><p>$d^2 = 16 + 16 = 32$; densidad $= \frac{1}{2\pi \cdot 9} e^{-32/18} \approx 0.0177 \cdot 0.169 \approx 0.0030$. Área $= \pi \cdot 0.5^2 \approx 0.785$. Probabilidad $\approx 0.0023$.</p></div>
+        <div class="paso"><p><span class="resultado">Unas $1/0.0023 \approx 430$ evaluaciones de media.</span> En el bloque 8 hicieron falta 1 160: una sola búsqueda varía mucho, como verás en el Lab 2. Si el premio estuviera en $(8, 8)$, $d^2 = 128$ y el factor $e^{-128/18}$ haría la probabilidad unas 200 veces menor: se multiplica por $e^{-96/18}$, que es aproximadamente $1/207$.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="etapa" id="errores" data-corto="Errores"><h2>Errores frecuentes y cómo depurarlos</h2>
+    <div class="bloque-py" data-bloque="10" data-titulo="Un error frecuente: pesos enteros">
+      <p>Creamos los pesos con <code>np.zeros(..., dtype=int)</code> y les restamos un paso de gradiente, que es un número real.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>theta_mal = np.zeros(N_PARAM, dtype=int)            # ¡enteros!
+theta_mal -= 0.05 * gradiente(theta_mal)</code></pre>
+<pre class="salida error">Traceback (most recent call last):
+  File "4-1-4.py", line 161, in &lt;module&gt;
+    theta_mal -= 0.05 * gradiente(theta_mal)
+numpy._core._exceptions._UFuncOutputCastingError: Cannot cast ufunc 'subtract' output from dtype('float64') to dtype('int64') with casting rule 'same_kind'</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> NumPy se niega a guardar números reales en un array de enteros con <code>-=</code>, porque perdería los decimales. Los pesos de una red, y los individuos de una estrategia evolutiva, deben ser reales: <code>np.zeros(n)</code> ya los crea como <code>float64</code>.</p>
+    </div>
+    <div class="tabla-scroll"><table class="tabla-datos tabla-errores"><thead><tr><th>Síntoma</th><th>Causa probable</th><th>Cómo comprobarlo</th><th>Arreglo</th></tr></thead><tbody>
+      <tr><td><code>UFuncOutputCastingError: Cannot cast ufunc 'subtract' output</code></td><td>Pesos guardados como enteros</td><td><code>print(theta.dtype)</code></td><td>Crear los pesos con <code>dtype=float</code> (lo que hace <code>np.zeros</code> por defecto)</td></tr>
+      <tr><td>El gradiente sale <code>[0. 0. 0.]</code> y nada se mueve</td><td>La función es a saltos (escalón, redondeo, conteo de aciertos)</td><td>Evalúa $f$ en $w$ y en $w + 10^{-4}$: si coinciden, es plana ahí</td><td>Usar evolución, o una versión suave de la función (sigmoide, entropía cruzada)</td></tr>
+      <tr><td>«La evolución gana» en tu comparación</td><td>Le has dado mucho más presupuesto</td><td>Cuenta pasadas hacia delante y hacia atrás de cada método</td><td>Comparar a igual presupuesto o con evaluaciones hasta un umbral</td></tr>
+      <tr><td>El contador de evaluaciones sale el doble de lo esperado</td><td>Se cuentan también las evaluaciones hechas solo para dibujar la curva</td><td>Mira dónde se incrementa el contador</td><td>No contar las evaluaciones de seguimiento (<code>contar=False</code>)</td></tr>
+      <tr><td>La búsqueda con recompensa escasa no termina nunca</td><td>Nadie cae en el premio: $\sigma$ demasiado pequeña o premio demasiado lejos</td><td>Estima la probabilidad como en el Ejemplo 3</td><td>Subir $\sigma$, más evaluaciones, o dar recompensas intermedias</td></tr>
+    </tbody></table></div>
+  </section>
+
+  <section class="etapa" id="ejercicios" data-corto="Ejercicios"><h2>Ejercicios</h2>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 1</span><span class="nivel nivel-1">básico</span></div>
+      <p>¿Cuántas pasadas hacia delante gasta una estrategia $(10 + 50)$ durante 100 generaciones (contando las 10 iniciales)?</p>
+      <details class="pista"><summary>Pista</summary><div><p>$\mu + \text{generaciones} \cdot \lambda$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="5010" data-tol="0.001" data-etiqueta="pasadas $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$10 + 100 \cdot 50 = 5010$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 2</span><span class="nivel nivel-1">básico</span></div>
+      <p>Una generación tiene 120 hijos y dispones de 40 procesadores. Cada evaluación tarda 2 s. ¿Cuántos segundos tarda la generación como mínimo, sin contar la comunicación?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Cada procesador evalúa $120/40$ hijos.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="6" data-tol="0.001" data-etiqueta="tiempo $=$" data-unidad="s"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$3$ hijos por procesador $\times 2$ s $= 6$ s (frente a 240 s con un solo procesador).</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 3</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Predice la salida de <code>print((np.floor(2.70001) - np.floor(2.7)) / 0.00001)</code>.</p>
+      <details class="pista"><summary>Pista</summary><div><p>Los dos números tienen la misma parte entera.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="0" data-tol-abs="0.0001" data-etiqueta="salida $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$(2 - 2)/0.00001 = 0$: la pendiente numérica de una escalera dentro de un peldaño es cero.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 4</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Según el bloque 4, ¿cuántas veces más pasadas hacia delante necesitó la evolución que el gradiente para bajar de ECM 0.05? Da dos decimales.</p>
+      <details class="pista"><summary>Pista</summary><div><p>410 frente a 157.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="2.61" data-tol="0.01" data-etiqueta="cociente $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$410 / 157 \approx 2.61$. Si contamos también las pasadas hacia atrás del gradiente ($157 + 157 = 314$), el cociente baja a $410/314 \approx 1.31$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 5</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Completa la línea que crea un vector de 25 pesos reales a cero (para que el error del bloque 10 no ocurra):</p>
+      <pre class="codigo" data-lenguaje="texto"><code>theta = ______________</code></pre>
+      <details class="pista"><summary>Pista</summary><div><p><code>np.zeros</code> sin indicar tipo crea reales.</p></div></details>
+      <div class="comprobar" data-tipo="texto" data-respuesta="np.zeros(25)" data-aceptar="np.zeros(25)|np.zeros(N_PARAM)|np.zeros(25, dtype=float)|np.zeros(N_PARAM, dtype=float)|np.zeros(25,dtype=float)" data-etiqueta="código:"></div>
+      <details class="solucion"><summary>Solución</summary><div><p><code>np.zeros(25)</code> (o <code>np.zeros(N_PARAM)</code>), que crea <code>float64</code>.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 6</span><span class="nivel nivel-3">abierto</span></div>
+      <p>Repite el bloque 4 con una red de 32 neuronas ocultas (97 parámetros). ¿Crece más el coste de la evolución o el del gradiente para llegar a ECM 0.05?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Cambia <code>OCULTAS</code> y los cortes de <code>T[:, :8]</code>… por cortes que dependan de <code>OCULTAS</code>.</p></div></details>
+      <details class="solucion"><summary>Una respuesta posible</summary><div><p>El paso de gradiente cuesta lo mismo en pasadas aunque haya más pesos; la evolución tiene que «adivinar» una dirección buena en un espacio de más dimensiones, y se espera que necesite más evaluaciones. Mídelo con varias semillas antes de concluir: el resultado real manda.</p></div></details>
+    </div>
+  </section>
+
+  <section class="etapa" id="evaluacion" data-corto="Cuestionario"><h2>Cuestionario</h2>
+    <p>Con un 70 % la clase queda aprobada.</p>
+    <div class="quiz" data-quiz="ia-4.1.4"></div>
+  </section>
+
+  <section id="resumen"><h2>Resumen y siguiente paso</h2>
+    <ul>
+      <li>El gradiente necesita derivadas; la evolución solo necesita evaluar y comparar.</li>
+      <li>Para comparar con justicia hay que contar evaluaciones: en nuestra red derivable el gradiente bajó de ECM 0.05 con 157 pasadas hacia delante; la evolución, con 410.</li>
+      <li>Con funciones a saltos (escalón, redondeo) el gradiente vale cero y no se mueve; la evolución bajó del 67 % al 1 % de errores.</li>
+      <li>Con recompensas escasas nadie tiene pistas hasta el primer premio; la evolución al menos sigue buscando.</li>
+      <li>Las evaluaciones de una generación son independientes y se reparten entre procesadores; y los dos métodos se pueden combinar.</li>
+    </ul>
+    <div class="caja definicion"><div class="caja-titulo">Chuleta</div>
+      <p>Gradiente: $\theta \leftarrow \theta - \eta \nabla f$ (1 hacia delante + 1 hacia atrás por paso) · Evolución $(\mu + \lambda)$: $\mu + G \lambda$ pasadas hacia delante en $G$ generaciones · gradiente numérico: $(f(w + h e_i) - f(w))/h$</p>
+      <p><code>ecm_lote(P)</code> evalúa una población entera de una vez · <code>if np.allclose(grad, 0): ...</code> · <code>np.zeros(n)</code> crea reales</p>
+      <div class="tabla-scroll"><table class="tabla-datos"><thead><tr><th>Situación</th><th>Mejor opción</th></tr></thead><tbody>
+        <tr><td>Función derivable, muchos parámetros</td><td>Gradiente</td></tr>
+        <tr><td>Sin derivadas (simulador, juego, programa opaco)</td><td>Evolución</td></tr>
+        <tr><td>Función a saltos o con valles falsos</td><td>Evolución (o suavizar la función)</td></tr>
+        <tr><td>Muchos procesadores y evaluaciones caras</td><td>Evolución, que se reparte bien</td></tr>
+        <tr><td>Explorar y luego afinar</td><td>Combinar los dos</td></tr>
+      </tbody></table></div></div>
+    <p><strong>Volvemos al problema inicial:</strong> para la red derivable, el gradiente fue más eficiente; la evolución llegó a la misma calidad con unas 2.6 veces más pasadas hacia delante y sin calcular derivadas. Para el clasificador con escalón el gradiente no sirvió y la evolución sí. Y para el premio escondido, ninguno tenía pistas, pero solo la búsqueda poblacional lo encontró. La respuesta al título es: <strong>gradiente cuando puedas derivar y la derivada sea útil; evolución cuando no</strong>, o los dos juntos.</p>
+    <p><strong>Lo que viene:</strong> hasta ahora hemos evolucionado listas de números. En el módulo siguiente las convertimos en los pesos de una red neuronal que controla algo: en <a href="4-2-1.html">ia-4.2.1</a> la evolución aprende a equilibrar un palo sobre un carrito.</p>
+  </section>
+
+  <section id="fuentes"><h2>Fuentes</h2>
+    <ul class="referencias">
+      <li><a href="https://en.wikipedia.org/wiki/Derivative-free_optimization" target="_blank" rel="noopener">Wikipedia (en inglés): Derivative-free optimization</a> — optimización que usa solo valores de la función; útil cuando la derivada no existe, no es fiable o es costosa (funciones no suaves, lentas o con ruido); lista de métodos con estrategias evolutivas, CMA-ES, algoritmos genéticos y búsqueda aleatoria.</li>
+      <li><a href="https://arxiv.org/abs/1703.03864" target="_blank" rel="noopener">T. Salimans, J. Ho, X. Chen, S. Sidor e I. Sutskever (2017), <em>Evolution Strategies as a Scalable Alternative to Reinforcement Learning</em>, arXiv:1703.03864</a> — escalado con el número de procesadores, más de mil trabajadores en paralelo, comunicación de escalares con números aleatorios comunes, humanoide 3D en 10 minutos, Atari en una hora, invariancia a la frecuencia de acciones y a las recompensas retrasadas.</li>
+      <li><a href="https://es.wikipedia.org/wiki/Algoritmo_evolutivo" target="_blank" rel="noopener">Wikipedia: Algoritmo evolutivo</a> — algoritmos meméticos entre las tendencias actuales de los algoritmos evolutivos.</li>
+      <li><a href="https://en.wikipedia.org/wiki/Heaviside_step_function" target="_blank" rel="noopener">Wikipedia (en inglés): Heaviside step function</a> — la función escalón vale 0 para argumentos negativos y 1 para positivos; su derivada solo existe en sentido de distribuciones (la delta de Dirac).</li>
+      <li><a href="https://en.wikipedia.org/wiki/CMA-ES" target="_blank" rel="noopener">Wikipedia (en inglés): CMA-ES</a> — método estocástico sin derivadas; solo usa el orden de los candidatos.</li>
+    </ul>
+  </section>
+</article>
+</main>
+<script>
+Curso.alCargar(function () {
+  'use strict';
+  function suave(x) { return (x - 2) * (x - 2); }
+
+  (function () { // figura: función suave y escalera
+    const p = new Viz.Plot2D('#fig-escalera', { xmin: -4, xmax: 6, ymin: 0, ymax: 36, height: 230, xlabel: 'x', ylabel: 'f(x)' });
+    p.draw = function (q) {
+      q.fn(suave, { color: 'gris', width: 1.2 });
+      q.fn(function (x) { return 6 * Math.round(suave(x) / 6); }, { color: 0, width: 2.5, samples: 1200 });
+    };
+  })();
+
+  (function () { // Lab 1: escalera
+    let esc = 6, sigma = 1, r = Num.rng(4), xg = -4, pob = [], gen = 0;
+    function f(x) { return esc > 0 ? esc * Math.round(suave(x) / esc) : suave(x); }
+    function reiniciar() { xg = -4; pob = []; for (let i = 0; i < 5; i++) pob.push(-4 + 0.3 * r.gauss()); gen = 0; pintar(); }
+    function paso() {
+      const g = (f(xg + 1e-4) - f(xg)) / 1e-4; xg = Math.max(-4, Math.min(6, xg - 0.05 * g));
+      let todos = pob.slice();
+      for (let k = 0; k < 20; k++) todos.push(pob[r.int(0, 4)] + sigma * r.gauss());
+      todos.sort(function (a, b) { return f(a) - f(b); }); pob = todos.slice(0, 5); gen++;
+    }
+    const p = new Viz.Plot2D('#lab-saltos-lienzo', { xmin: -4.5, xmax: 6.5, ymin: 0, ymax: 40, height: 280, xlabel: 'x', ylabel: 'f(x)' });
+    const panel = Viz.panel('#lab-saltos-panel');
+    panel.slider({ label: 'Altura de los escalones (0 = suave)', min: 0, max: 12, step: 1, value: esc, onInput: function (v) { esc = v; anim.pause(); reiniciar(); } });
+    panel.slider({ label: '$\\sigma$ de la población', min: 0.01, max: 3, step: 0.01, value: sigma, onInput: function (v) { sigma = v; } });
+    panel.buttons([{ label: 'Avanzar / pausa', primary: true, onClick: function () { anim.toggle(); } }, { label: 'Reiniciar', onClick: function () { anim.pause(); reiniciar(); } }]);
+    const lec = panel.readouts([['g', 'Generación (= paso)'], ['d', '$x$ del gradiente'], ['e', 'Mejor $x$ de la población']]);
+    function pintar() { lec.set('g', String(gen)); lec.set('d', xg.toFixed(3)); lec.set('e', pob[0].toFixed(3)); p.redraw(); }
+    let acum = 0;
+    const anim = Viz.anim(function (t, dt) { acum += dt; if (acum > 0.15) { acum = 0; paso(); pintar(); } if (gen >= 200) anim.pause(); }, { el: '#lab-saltos' });
+    p.draw = function (q) {
+      q.fn(f, { color: 'gris', width: 2, samples: 1200 });
+      pob.forEach(function (x) { q.point(x, f(x), { r: 5, color: 'azul' }); });
+      q.point(xg, f(xg), { r: 6, color: 'rojo' });
+    };
+    reiniciar();
+  })();
+
+  (function () { // Lab 2: recompensa escasa
+    let mx = 4, my = 4, rad = 0.5, sigma = 3, r = Num.rng(8), pts = [], encontrado = null, evals = 0;
+    const p = new Viz.Plot2D('#lab-escasa-lienzo', { xmin: -10, xmax: 10, ymin: -10, ymax: 10, equal: true, height: 320, xlabel: 'x', ylabel: 'y' });
+    const panel = Viz.panel('#lab-escasa-panel');
+    panel.slider({ label: 'Premio: coordenada x', min: 0, max: 9, step: 0.5, value: mx, onInput: function (v) { mx = v; limpiar(); } });
+    panel.slider({ label: 'Premio: coordenada y', min: 0, max: 9, step: 0.5, value: my, onInput: function (v) { my = v; limpiar(); } });
+    panel.slider({ label: 'Radio del premio', min: 0.1, max: 2, step: 0.1, value: rad, onInput: function (v) { rad = v; limpiar(); } });
+    panel.slider({ label: '$\\sigma$ de la búsqueda', min: 0.5, max: 10, step: 0.5, value: sigma, onInput: function (v) { sigma = v; limpiar(); } });
+    panel.buttons([{ label: 'Buscar', primary: true, onClick: buscar }]);
+    const lec = panel.readouts([['e', 'Evaluaciones hasta el premio'], ['g', 'Generaciones (de 20)']]);
+    function limpiar() { pts = []; encontrado = null; lec.set('e', '—'); lec.set('g', '—'); p.redraw(); }
+    function buscar() {
+      pts = []; encontrado = null; evals = 0;
+      for (let g = 1; g <= 2000 && !encontrado; g++) {
+        for (let k = 0; k < 20; k++) {
+          const x = sigma * r.gauss(), y = sigma * r.gauss(); evals++;
+          if (pts.length < 3000) pts.push([x, y]);
+          if (Math.hypot(x - mx, y - my) < rad) { encontrado = [x, y]; break; }
+        }
+      }
+      lec.set('e', encontrado ? String(evals) : 'no encontrado en ' + evals);
+      lec.set('g', encontrado ? String(Math.ceil(evals / 20)) : '—'); p.redraw();
+    }
+    p.draw = function (q) {
+      pts.forEach(function (u) { q.point(u[0], u[1], { r: 1.5, color: 'gris' }); });
+      q.circle(mx, my, rad, { color: 'verde', fill: 'verde', fillAlpha: 0.3 });
+      if (encontrado) q.point(encontrado[0], encontrado[1], { r: 6, color: 'rojo' });
+      q.point(0, 0, { r: 4, color: 'texto' });
+    };
+    limpiar();
+  })();
+});
+</script>
+</body>
+</html>

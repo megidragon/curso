@@ -1,0 +1,599 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ia-4.1.3 Estrategias evolutivas: evolucionar números reales · Redes neuronales e IA</title>
+<link rel="stylesheet" href="../../assets/css/curso.css">
+<script src="../../assets/js/cursos/ia-data.js"></script>
+<script src="../../assets/js/core.js"></script>
+<script src="../../assets/js/num.js"></script>
+<script src="../../assets/js/viz.js"></script>
+<script src="../../assets/js/quiz.js"></script>
+<script src="../../assets/quiz/ia/4-1-3.js"></script>
+</head>
+<body data-id="ia-4.1.3" data-root="../..">
+<main class="contenido">
+<article class="ancho leccion">
+  <header class="leccion-cabecera">
+    <h1>Estrategias evolutivas: evolucionar números reales</h1>
+    <p class="subtitulo">En una frase: buscar el mejor valor de una lista de números reales sumándoles ruido al azar, quedándose con los mejores y ajustando el tamaño del ruido sobre la marcha.</p>
+    <div class="chips"><span class="chip">⏱ 3 h</span><span class="chip">Nivel: intermedio</span><span class="chip">Necesitas: <a href="4-1-2.html">ia-4.1.2</a> (algoritmo genético), <a href="../fase0/0-2-5.html">ia-0.2.5</a> (distribución normal) y <a href="../fase1/1-1-2.html">ia-1.1.2</a> (descenso de gradiente)</span></div>
+  </header>
+  <section class="objetivos"><h2>Al terminar sabrás</h2><ul>
+    <li>Mutar una lista de números reales sumando ruido gaussiano y explicar qué controla $\sigma$.</li>
+    <li>Distinguir los esquemas (1+1), $(\mu, \lambda)$ y $(\mu + \lambda)$ y programarlos con NumPy.</li>
+    <li>Adaptar el tamaño de la mutación con la regla de 1/5 y con autoadaptación.</li>
+    <li>Explicar la idea de CMA-ES: aprender en qué direcciones conviene mutar.</li>
+    <li>Comparar, desde el mismo punto, una estrategia evolutiva con el descenso de gradiente en una función llena de valles falsos.</li>
+  </ul></section>
+
+  <section class="etapa" id="para-que" data-corto="¿Para qué?"><h2>¿Para qué sirve?</h2>
+    <p>Los pesos de una red neuronal son números reales: 0.37, −1.2, 2.05… El algoritmo genético de <a href="4-1-2.html">ia-4.1.2</a> trabajaba con ceros y unos o con órdenes de ciudades; voltear un bit no tiene sentido cuando el gen es 0.37. Necesitamos una forma de evolucionar <strong>números reales</strong>, porque en el módulo siguiente (<a href="4-2-1.html">ia-4.2.1</a>) evolucionaremos los pesos de una red.</p>
+    <p>Además, en el descenso de gradiente hay una trampa conocida: si la función tiene muchos valles, el gradiente baja al más cercano y se queda allí. El problema de esta clase es encontrar el punto más bajo de la <strong>función de Rastrigin</strong>, un paisaje con un valle verdadero rodeado de decenas de valles falsos. Saldremos todos del mismo punto, (3.2, −2.7), y veremos dónde acaba cada método.</p>
+  </section>
+
+  <section class="etapa" id="idea" data-corto="La idea"><h2>La idea, sin fórmulas</h2>
+    <p>Imagina que buscas el punto más bajo de un valle de noche, con una linterna que solo te deja ver la altura del lugar donde pisas. Una estrategia: lanzar unas cuantas piedras alrededor de ti, a distancias al azar, ir a mirar la altura de donde ha caído cada una, y trasladarte a donde cayó la mejor. Si muchas piedras caen más abajo, quizá estás lanzando demasiado corto y puedes lanzarlas más lejos; si casi ninguna mejora, lanza más cerca. Y si tienes amigos, cada uno puede lanzar sus piedras desde un sitio distinto.</p>
+    <p>Eso es una <strong>estrategia evolutiva</strong>. Las piedras son las mutaciones: el hijo es el padre más un desplazamiento al azar. La distancia típica de lanzamiento se llama $\sigma$ (sigma), y ajustarla sobre la marcha es la clave del método.</p>
+    <figure class="figura"><div id="fig-mutacion"></div><figcaption>Mutación gaussiana en dos dimensiones. El padre (estrella) genera hijos sumando ruido normal; con $\sigma$ pequeña los hijos caen cerca (izquierda), con $\sigma$ grande se dispersan (derecha). Puntos dibujados con el generador del navegador.</figcaption></figure>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Ruido gaussiano</span></div>
+      <p><strong>Qué es:</strong> números al azar que siguen la distribución normal de <a href="../fase0/0-2-5.html">ia-0.2.5</a>: casi todos cerca de 0, pocos lejos. Con desviación típica $\sigma$, unos dos de cada tres caen entre $-\sigma$ y $+\sigma$. <strong>Ejemplo:</strong> con $\sigma = 0.5$, un padre en $x = 3$ tendrá casi siempre hijos entre 2 y 4. <strong>Por qué importa aquí:</strong> es la mutación de las estrategias evolutivas. Ya lo usamos en <a href="../fase3/3-4-2.html">ia-3.4.2</a> para estropear imágenes.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Tamaño de paso</span></div>
+      <p><strong>Qué es:</strong> la $\sigma$ de la mutación, es decir, lo lejos que suelen caer los hijos. <strong>Ejemplo:</strong> lejos del mínimo conviene $\sigma$ grande para avanzar deprisa; cerca, pequeña para afinar. <strong>Por qué importa aquí:</strong> una $\sigma$ fija sirve mal en las dos situaciones, así que la cambiaremos sobre la marcha.</p></div>
+    <p><strong>Un ejemplo diminuto, a mano.</strong> Queremos el mínimo de $f(x) = x^2$ empezando en $x = 3 (f = 9$), con $\sigma = 1$. Sacamos tres números normales: 0.5, −1.2, 0.3. Los hijos son 3.5, 1.8 y 3.3, con $f = 12.25, 3.24$ y 10.89. El mejor es 1.8: lo tomamos como nuevo padre. Siguiente generación con ruidos −0.9, 0.4, −2.1: hijos 0.9, 2.2, −0.3, con $f = 0.81, 4.84, 0.09$. Nos quedamos con −0.3. En dos generaciones hemos pasado de $f = 9$ a $f = 0.09$ sin calcular ninguna derivada.</p>
+  </section>
+
+  <section class="etapa" id="paso-a-paso" data-corto="Paso a paso"><h2>Paso a paso</h2>
+    <h3 id="s31">3.1 Mutar sumando ruido gaussiano</h3>
+    <p>Las estrategias evolutivas nacieron en Berlín: según la Wikipedia, en la Universidad Técnica de Berlín en 1964, y las desarrollaron Ingo Rechenberg y Hans-Paul Schwefel con sus colaboradores en los años sesenta y setenta. Su operador principal es la mutación con una distribución normal.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Mutación de una estrategia evolutiva</span></div>
+      <div class="ff-formula">$$x' = x + \sigma\, z, \qquad z \sim \mathcal{N}(0, I)$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>La forma de crear un hijo: el padre más un desplazamiento al azar, igual de probable en todas las direcciones.</dd>
+        <dt>Cada símbolo</dt><dd>$x$ es el padre, una lista de $n$ números reales; $z$ es una lista de $n$ números normales independientes de media 0 y desviación 1 (eso significa $\mathcal{N}(0, I)$; la $I$ es la matriz identidad, «cada dirección por separado y con la misma escala»); $\sigma$ es el tamaño de paso; $x'$ es el hijo.</dd>
+        <dt>Cómo trabaja</dt><dd>Con $x = (3.2, -2.7), \sigma = 0.5$ y $z = (1.0, -0.4)$: $x' = (3.2 + 0.5,\; -2.7 - 0.2) = (3.7, -2.9)$. Con $\sigma = 0$ el hijo es una copia; con $\sigma$ enorme es un punto cualquiera, como la búsqueda aleatoria de <a href="4-1-1.html">ia-4.1.1</a>.</dd>
+        <dt>En Python</dt><dd><code>hijo = x + sigma * rng.standard_normal(len(x))</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Es la mutación de todas las estrategias de la clase.</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Estrategia_evolutiva" target="_blank" rel="noopener">Estrategia evolutiva en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <details class="pista"><summary>Comprueba que lo has entendido: padre (1, 1), $\sigma = 2, z = (0.5, -1)$. ¿Cuál es el hijo?</summary><div><p>$(1 + 1, 1 - 2) = (2, -1)$.</p></div></details>
+
+    <h3 id="s32">3.2 Una función llena de trampas: Rastrigin</h3>
+    <p>Para ver la diferencia entre métodos necesitamos un problema difícil. Los investigadores usan <strong>funciones de prueba</strong>: funciones inventadas cuyo mínimo se conoce y que tienen trampas a propósito. Una de las más usadas es la de Rastrigin.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Función de Rastrigin</span></div>
+      <div class="ff-formula">$$f(\mathbf{x}) = A\,n + \sum_{i=1}^{n} \left[ x_i^2 - A \cos(2\pi x_i) \right], \qquad A = 10$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>Un cuenco (la parte $x_i^2$) con la superficie llena de ondulaciones (la parte del coseno). Tiene un único mínimo global y muchísimos mínimos locales a su alrededor.</dd>
+        <dt>Cada símbolo</dt><dd>$\mathbf{x} = (x_1, \dots, x_n)$ es el punto, con $n$ coordenadas, normalmente en [−5.12, 5.12]; $A = 10$ fija la altura de las ondulaciones; $\cos(2\pi x_i)$ vale 1 cuando $x_i$ es entero y −1 en los medios; $A n$ desplaza la función para que el mínimo valga 0.</dd>
+        <dt>Cómo trabaja</dt><dd>En 2D ($n = 2$): $f(0, 0) = 20 + (0 - 10) + (0 - 10) = 0$, el mínimo global. $f(1, 0) = 1, f(1, 1) = 2$ y $f(3, -3) = 18$: cerca de cada punto con coordenadas enteras hay un valle. $f(0.5, 0.5) = 40.5$: entre valles hay crestas. Según la Wikipedia, la propuso Rastrigin en 1974 en dos dimensiones y advierte de que los algoritmos de optimización local suelen quedarse atascados en un mínimo local.</dd>
+        <dt>En Python</dt><dd><code>A * n + np.sum(x**2 - A * np.cos(2 * np.pi * x), axis=-1)</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Es el campo de pruebas de la clase: el gradiente contra las estrategias evolutivas.</dd>
+        <dt>Saber más</dt><dd><a href="https://en.wikipedia.org/wiki/Rastrigin_function" target="_blank" rel="noopener">Rastrigin function en Wikipedia (en inglés)</a></dd>
+      </dl>
+    </div>
+    <p>Su gradiente (<a href="../fase0/0-2-4.html">ia-0.2.4</a>) se calcula término a término: la derivada de $x_i^2$ es $2x_i$, y la de $-A\cos(2\pi x_i)$ es $2\pi A \sin(2\pi x_i)$. En el fondo de cualquier valle, falso o verdadero, el gradiente vale cero, y el descenso de gradiente se detiene.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿cuánto vale la Rastrigin en 2D en el punto (2, 0)?</summary><div><p>$20 + (4 - 10) + (0 - 10) = 4$.</p></div></details>
+
+    <h3 id="s33">3.3 Los esquemas: (1+1), $(\mu, \lambda)$ y $(\mu + \lambda)$</h3>
+    <p>Las estrategias evolutivas se nombran con una notación compacta que dice cuántos padres hay, cuántos hijos se crean y quién compite para sobrevivir:</p>
+    <ul>
+      <li><strong>(1+1):</strong> un padre, un hijo; sobrevive el mejor de los dos. Es la más antigua y sencilla, según la Wikipedia: una población de dos, el punto actual y su mutación.</li>
+      <li><strong>$(\mu, \lambda)$</strong> («mu coma lambda»): $\mu$ padres crean $\lambda$ hijos y los $\mu$ mejores <em>hijos</em> forman la generación siguiente. Los padres se descartan siempre, aunque sean mejores.</li>
+      <li><strong>$(\mu + \lambda)$</strong> («mu más lambda»): igual, pero los $\mu$ supervivientes se eligen entre padres <em>e</em> hijos juntos. Es elitista: lo mejor nunca se pierde.</li>
+    </ul>
+    <p>A mano, con $\mu = 2$ y $\lambda = 4$: padres con $f = 3$ y $f = 5$; hijos con $f = 4, 6, 7, 9$. En (2, 4) sobreviven los hijos de 4 y 6: la mejor aptitud <em>empeora</em> de 3 a 4. En $(2 + 4)$ sobreviven el padre de 3 y el hijo de 4. ¿Para qué quiere nadie la versión coma? Porque olvidar a los padres permite salir de un valle: la población no queda anclada a un punto viejo. El bloque 7 compara las dos.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: en (10, 50), ¿cuántas evaluaciones de $f$ se hacen por generación?</summary><div><p>50, una por hijo. Los padres ya estaban evaluados.</p></div></details>
+
+    <h3 id="s34">3.4 Adaptar el tamaño de la mutación: la regla de 1/5</h3>
+    <p>Si $\sigma$ es demasiado grande, casi ningún hijo mejora al padre (se pasa de largo). Si es demasiado pequeña, muchos mejoran, pero muy poco. La <strong>regla de 1/5</strong> mira cuántos hijos tienen éxito y corrige $\sigma$.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Regla del éxito de 1/5</span></div>
+      <div class="ff-formula">$$\sigma \leftarrow \begin{cases} \sigma \cdot a & \text{si } p_{\text{éxito}} &gt; 1/5 \\ \sigma / a & \text{si } p_{\text{éxito}} \le 1/5 \end{cases}, \qquad a &gt; 1$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>Una regla para ajustar $\sigma$: si más de uno de cada cinco hijos mejora al padre, se agranda el paso; si menos, se achica. Según Doerr y Doerr (2015), la descubrieron de forma independiente Rechenberg (1973), Devroye (1972) y Schumer y Steiglitz (1968).</dd>
+        <dt>Cada símbolo</dt><dd>$p_{\text{éxito}}$ es la fracción de hijos que mejoran (o igualan) al padre, medida en un grupo de intentos; $a$ es el factor de cambio. Nosotros medimos cada 20 intentos y usamos $a = 1.5$; son elecciones nuestras, no valores de la regla.</dd>
+        <dt>Cómo trabaja</dt><dd>Con $\sigma = 1$: si en 20 intentos hay 8 éxitos ($0.4 &gt; 0.2), \sigma$ pasa a 1.5. Si hay 2 (0.1), pasa a $1/1.5 \approx 0.667$. Cerca del fondo de un valle casi nada mejora, y $\sigma$ se encoge una y otra vez: en el bloque 4 acaba en $1.4 \times 10^{-16}$, prácticamente cero. Es la debilidad de la regla en Rastrigin: si el valle es falso, $\sigma$ se encoge hasta que ya no puede salir.</dd>
+        <dt>En Python</dt><dd><code>sigma = sigma * 1.5 if np.mean(exitos) &gt; 0.2 else sigma / 1.5</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para la estrategia (1+1) del bloque 4.</dd>
+        <dt>Saber más</dt><dd><a href="https://en.wikipedia.org/wiki/Evolution_window" target="_blank" rel="noopener">Evolution window en Wikipedia (en inglés)</a>, que la cita entre los métodos para adaptar el paso, y el artículo de <a href="https://arxiv.org/abs/1504.03212" target="_blank" rel="noopener">Doerr y Doerr (2015)</a></dd>
+      </dl>
+    </div>
+    <p>En las estrategias con población se usa otra idea, la <strong>autoadaptación</strong>, que la Wikipedia en inglés destaca como rasgo propio del método: cada individuo lleva su propia $\sigma$ como un gen más. Al crear un hijo, primero se muta su $\sigma$ (multiplicándola por un número al azar cercano a 1) y después se muta $x$ con esa $\sigma$. Los hijos con una $\sigma$ adecuada producen mejores descendientes y sobreviven, y con ellos sobrevive su $\sigma$. En nuestro código, $\sigma' = \sigma \cdot e^{0.3 z}$ con $z$ normal; el 0.3 es elección nuestra.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: con $\sigma = 0.9, a = 1.5$ y 3 éxitos de 20, ¿cuánto vale la nueva $\sigma$?</summary><div><p>$3/20 = 0.15 \le 0.2$, así que se divide: $0.9 / 1.5 = 0.6$.</p></div></details>
+
+    <h3 id="s35">3.5 La idea de CMA-ES: aprender en qué direcciones mutar</h3>
+    <p>Nuestra mutación lanza las piedras en un círculo: todas las direcciones son igual de probables. Pero imagina un valle largo y estrecho en diagonal. La mayoría de las piedras caen en las paredes y suben; solo las que van a lo largo del valle bajan. Lo ideal sería lanzar en una elipse alargada en la dirección del valle.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">CMA-ES (muestreo)</span></div>
+      <div class="ff-formula">$$x_k \sim m + \sigma\, \mathcal{N}(0, C), \qquad k = 1, \dots, \lambda$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>La forma en que CMA-ES («estrategia evolutiva con adaptación de la matriz de covarianza») crea sus $\lambda$ hijos: ruido normal con una forma $C$ que el algoritmo aprende. Tras evaluar a los hijos, mueve $m$ hacia los mejores y actualiza $\sigma$ y $C$ para que las direcciones que dieron buenos hijos sean más probables.</dd>
+        <dt>Cada símbolo</dt><dd>$m$ es la media, el centro de la nube de hijos; $\sigma$ el tamaño de paso; $C$ la matriz de covarianza, una tabla de $n \times n$ números que da la forma y la orientación de la nube (con $C = I$ la nube es redonda); $\mathcal{N}(0, C)$ es ruido normal con esa forma; $x_k$ el hijo $k$.</dd>
+        <dt>Cómo trabaja</dt><dd>En el valle diagonal del bloque 8, con $C = \begin{pmatrix} 0.505 &amp; 0.495 \\ 0.495 &amp; 0.505 \end{pmatrix}$ (una elipse alargada a 45°), el 48.2 % de los hijos mejora al padre, frente al 9.9 % con la nube redonda del mismo $\sigma$. La Wikipedia explica que adaptar $C$ equivale a aprender un modelo de segundo orden de la función, parecido a lo que hacen los métodos cuasi-Newton, y que CMA-ES no usa derivadas: solo el orden de los hijos según su aptitud.</dd>
+        <dt>En Python</dt><dd><code>m + sigma * z @ np.linalg.cholesky(C).T</code> (con <code>z</code> normal estándar); el algoritmo completo lo trae, por ejemplo, el tutorial de Hansen.</dd>
+        <dt>Para qué la usamos aquí</dt><dd>Como idea: no lo programamos entero. Ilustramos su paso clave, mutar con una nube alargada.</dd>
+        <dt>Saber más</dt><dd><a href="https://en.wikipedia.org/wiki/CMA-ES" target="_blank" rel="noopener">CMA-ES en Wikipedia (en inglés)</a></dd>
+      </dl>
+    </div>
+    <p>CMA-ES se debe sobre todo a Nikolaus Hansen, que publicó en 2016 un tutorial completo, <em>The CMA Evolution Strategy: A Tutorial</em>. La Wikipedia añade un consejo práctico: en problemas que se resuelven con pocas evaluaciones (unas $10n$) otros métodos suelen ganarle, y destaca cuando hacen falta más de $100n$.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿qué forma tiene la nube de hijos si $C$ es la matriz identidad?</summary><div><p>Redonda: todas las direcciones igual de probables. Es nuestra mutación de 3.1.</p></div></details>
+  </section>
+
+  <section class="etapa" id="python" data-corto="Python"><h2>Hazlo en Python</h2>
+    <p>El código completo de la clase está en <a href="../codigo/4-1-3.py" download>4-1-3.py</a>. Todo con NumPy: <code>rng.standard_normal(forma)</code> da números normales de media 0 y desviación 1 con la forma que pidas. El gradiente de Rastrigin lo escribimos a mano, así que no hace falta PyTorch.</p>
+    <div class="bloque-py" data-bloque="1" data-titulo="La función de Rastrigin">
+      <p>La ficha de 3.2, escrita para que acepte un punto o muchos a la vez (la última dimensión son las coordenadas). La evaluamos en los puntos de la ficha.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import numpy as np
+
+A = 10
+def rastrigin(x):
+    # x: array de forma (..., n). Devuelve un número por cada punto.
+    x = np.asarray(x, dtype=float)
+    n = x.shape[-1]
+    return A * n + np.sum(x**2 - A * np.cos(2 * np.pi * x), axis=-1)
+
+for punto in [(0, 0), (1, 0), (1, 1), (3, -3), (0.5, 0.5)]:
+    print(punto, '-&gt;', round(float(rastrigin(punto)), 3))</code></pre>
+<pre class="salida">(0, 0) -&gt; 0.0
+(1, 0) -&gt; 1.0
+(1, 1) -&gt; 2.0
+(3, -3) -&gt; 18.0
+(0.5, 0.5) -&gt; 40.5</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> 0 en el origen, 1 y 2 en los valles vecinos, 18 en (3, −3) y 40.5 en una cresta: los números de la ficha.</p>
+    </div>
+    <div class="bloque-py" data-bloque="2" data-titulo="El mapa: un valle verdadero y muchos falsos">
+      <p>Calculamos la función en una rejilla de 301 × 301 puntos y la pintamos con colores (oscuro = bajo). La estrella roja es el punto de partida común, (3.2, −2.7).</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import matplotlib.pyplot as plt
+
+g = np.linspace(-5.12, 5.12, 301)
+X, Y = np.meshgrid(g, g)                         # forma: (301, 301) cada una
+Z = rastrigin(np.stack([X, Y], axis=-1))         # forma: (301, 301)
+INICIO = np.array([3.2, -2.7])                   # el mismo punto de partida para todos
+
+plt.figure(figsize=(5, 4.3))
+plt.contourf(X, Y, Z, levels=30, cmap='viridis')
+plt.colorbar(label='f(x, y)')
+plt.plot(*INICIO, 'r*', markersize=14, label='inicio')
+plt.plot(0, 0, 'wo', label='mínimo global')
+plt.legend(loc='upper left')
+plt.xlabel('x'); plt.ylabel('y')
+plt.show()</code></pre>
+<figure class="salida-fig"><img src="../img/4-1-3-b2-1.png" alt="Gráfica que produce el bloque 2: El mapa: un valle verdadero y muchos falsos" width="550" height="473" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> se ve una cuadrícula de hoyos, uno cerca de cada punto de coordenadas enteras, dentro de un cuenco que baja hacia el centro. El punto de inicio está en una ladera alejada del mínimo global.</p>
+    </div>
+    <div class="bloque-py" data-bloque="3" data-titulo="Descenso de gradiente desde el punto de inicio">
+      <p>El paso de <a href="../fase1/1-1-2.html">ia-1.1.2</a>, $x \leftarrow x - \eta \nabla f(x)$, con tasa $\eta = 0.001$ y 1000 pasos. Usamos una tasa pequeña porque las paredes de los hoyos son muy empinadas.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def grad_rastrigin(x):
+    return 2 * x + 2 * np.pi * A * np.sin(2 * np.pi * x)   # derivada de cada término
+
+x = INICIO.copy()
+tasa = 0.001
+for paso in range(1000):
+    x = x - tasa * grad_rastrigin(x)
+print('el gradiente termina en', np.round(x, 3), 'con f =', round(float(rastrigin(x)), 3))
+print('gradiente allí:', np.round(grad_rastrigin(x), 4))</code></pre>
+<pre class="salida">el gradiente termina en [ 2.985 -2.985] con f = 17.909
+gradiente allí: [0. 0.]</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> el gradiente baja al hoyo más cercano, en (2.985, −2.985), con $f = 17.909$, y allí el gradiente vale (0, 0): para él, ese es el final. Se ha quedado atrapado en un valle falso.</p>
+    </div>
+    <div class="bloque-py" data-bloque="4" data-titulo="Estrategia (1+1) con la regla de 1/5">
+      <p>Un padre, un hijo por intento, y la regla de 1/5 cada 20 intentos. Le damos 3 000 evaluaciones y empezamos con $\sigma = 1$.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def es_1mas1(f, x0, sigma=1.0, n_eval=3000, rng=None):
+    x, fx = x0.copy(), f(x0)
+    exitos, historia = [], [(fx, sigma)]
+    for t in range(n_eval):
+        hijo = x + sigma * rng.standard_normal(len(x))   # mutación gaussiana
+        fh = f(hijo)
+        exito = fh &lt;= fx
+        if exito:                                       # (1+1): gana el mejor de los dos
+            x, fx = hijo, fh
+        exitos.append(exito)
+        if len(exitos) == 20:                           # cada 20 intentos, regla de 1/5
+            tasa_exito = np.mean(exitos)
+            sigma = sigma * 1.5 if tasa_exito &gt; 0.2 else sigma / 1.5
+            exitos = []
+        historia.append((fx, sigma))
+    return x, fx, np.array(historia)
+
+rng = np.random.default_rng(0)
+x11, f11, h11 = es_1mas1(rastrigin, INICIO, rng=rng)
+print('(1+1) termina en', np.round(x11, 3), 'con f =', round(float(f11), 4))
+print('sigma final:', f'{h11[-1, 1]:.2e}')</code></pre>
+<pre class="salida">(1+1) termina en [ 0.995 -0.995] con f = 1.9899
+sigma final: 1.42e-16</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> mucho mejor que el gradiente: acaba en (0.995, −0.995) con $f = 1.99$, a un hoyo en diagonal del mínimo global. Pero tampoco llega: la $\sigma$ final es $1.4 \times 10^{-16}$. En cuanto cayó en ese hoyo, ningún hijo mejoraba, la regla encogió $\sigma$ sin parar y ya no pudo saltar.</p>
+    </div>
+    <div class="bloque-py" data-bloque="5" data-titulo="Estrategia (mu, lambda) con autoadaptación de sigma">
+      <p>$\mu = 10$ padres, $\lambda = 50$ hijos, $\sigma$ inicial 2 y 60 generaciones (unas 3 000 evaluaciones, como la (1+1)). Cada hijo elige un padre al azar, muta su $\sigma$ y luego su posición. El parámetro <code>plus</code> convierte la estrategia en $(\mu + \lambda)$. Guardamos la población de algunas generaciones para dibujarla.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def es_mu_lambda(f, x0, mu=10, lam=50, sigma0=2.0, n_gen=60, plus=False, rng=None, guardar=()):
+    n = len(x0)
+    padres = x0 + sigma0 * rng.standard_normal((mu, n))     # forma: (mu, n)
+    sigmas = np.full(mu, sigma0)                             # cada padre lleva su sigma
+    fp = f(padres)
+    fotos = {}
+    for gen in range(n_gen + 1):
+        if gen in guardar:
+            fotos[gen] = padres.copy()
+        elegidos = rng.integers(mu, size=lam)                # un padre al azar por hijo
+        s_hijos = sigmas[elegidos] * np.exp(0.3 * rng.standard_normal(lam))  # primero muta sigma
+        hijos = padres[elegidos] + s_hijos[:, None] * rng.standard_normal((lam, n))
+        fh = f(hijos)
+        if plus:                                             # (mu + lambda): padres e hijos compiten
+            hijos = np.vstack([padres, hijos]); s_hijos = np.concatenate([sigmas, s_hijos])
+            fh = np.concatenate([fp, fh])
+        orden = np.argsort(fh)[:mu]                          # (mu, lambda): solo los hijos
+        padres, sigmas, fp = hijos[orden], s_hijos[orden], fh[orden]
+    return padres[0], fp[0], fotos
+
+rng = np.random.default_rng(0)
+xml, fml, fotos = es_mu_lambda(rastrigin, INICIO, rng=rng, guardar=(0, 5, 15, 40))
+print('(10,50) termina en', np.round(xml, 4), 'con f =', round(float(fml), 6))
+print('evaluaciones:', 10 + 50 * 61)</code></pre>
+<pre class="salida">(10,50) termina en [-0. -0.] con f = 0.0
+evaluaciones: 3060</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> desde el mismo punto, la (10, 50) llega al mínimo global: (0, 0) con $f = 0$ (el <code>-0.</code> es un cero con signo, un detalle de cómo se guardan los números reales). Ha gastado 3 060 evaluaciones.</p>
+    </div>
+    <div class="bloque-py" data-bloque="6" data-titulo="La población moviéndose sobre el mapa">
+      <p>Los diez padres en las generaciones 0, 5, 15 y 40.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>fig, ejes = plt.subplots(1, 4, figsize=(12, 3.2))
+for eje, gen in zip(ejes, [0, 5, 15, 40]):
+    eje.contourf(X, Y, Z, levels=30, cmap='viridis')
+    eje.plot(fotos[gen][:, 0], fotos[gen][:, 1], 'wo', markersize=5, markeredgecolor='k')
+    eje.plot(*INICIO, 'r*', markersize=10)
+    eje.set_title(f'generación {gen}')
+    eje.set_xticks([-4, 0, 4]); eje.set_yticks([-4, 0, 4])
+    eje.set_xlim(-6, 6); eje.set_ylim(-6, 6)                 # los mismos límites en las cuatro
+plt.tight_layout()
+plt.show()</code></pre>
+<figure class="salida-fig"><img src="../img/4-1-3-b6-1.png" alt="Gráfica que produce el bloque 6: La población moviéndose sobre el mapa" width="1320" height="352" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> en la generación 0 la población está repartida alrededor del inicio (con $\sigma = 2$ cubre varios hoyos, y algún padre cae incluso fuera del mapa). En la generación 5 ya se ha desplazado hacia el centro del cuenco; en la 15 está casi entera en el hoyo del origen, y en la 40 los diez padres coinciden allí. Ninguno ha calculado una pendiente: se han movido porque los hijos más cercanos al centro tenían mejor aptitud.</p>
+    </div>
+    <div class="bloque-py" data-bloque="7" data-titulo="Veinte puntos de partida: gradiente frente a estrategias">
+      <p>Un solo punto de partida puede engañar. Repetimos con 20 inicios al azar y contamos cuántas veces cada método termina en el hoyo del mínimo global (las dos coordenadas entre −0.5 y 0.5). Las tres estrategias gastan unas 3 000 evaluaciones; el gradiente, 1 000 pasos.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>rng = np.random.default_rng(123)
+inicios = rng.uniform(-5.12, 5.12, size=(20, 2))      # forma: (20, 2)
+res = {'gradiente': [], '(1+1)': [], '(10,50)': [], '(10+50)': []}   # puntos finales
+for i, x0 in enumerate(inicios):
+    x = x0.copy()
+    for paso in range(1000):
+        x = x - 0.001 * grad_rastrigin(x)
+    res['gradiente'].append(x)
+    r = np.random.default_rng(i)
+    res['(1+1)'].append(es_1mas1(rastrigin, x0, rng=r)[0])
+    res['(10,50)'].append(es_mu_lambda(rastrigin, x0, rng=r)[0])
+    res['(10+50)'].append(es_mu_lambda(rastrigin, x0, plus=True, rng=r)[0])
+for nombre, finales in res.items():
+    finales = np.array(finales)                          # forma: (20, 2)
+    en_valle = np.all(np.abs(finales) &lt; 0.5, axis=1)     # dentro del valle del mínimo global
+    print(f'{nombre:10s} acaba en el valle global: {en_valle.sum():2d}/20'
+          f'   mediana de f final: {np.median(rastrigin(finales)):.3f}')</code></pre>
+<pre class="salida">gradiente  acaba en el valle global:  0/20   mediana de f final: 17.909
+(1+1)      acaba en el valle global:  0/20   mediana de f final: 2.985
+(10,50)    acaba en el valle global:  5/20   mediana de f final: 0.995
+(10+50)    acaba en el valle global: 19/20   mediana de f final: 0.015</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> el gradiente no llega nunca (0 de 20): siempre se queda en el primer hoyo. La (1+1) tampoco (0 de 20), aunque baja mucho más (mediana 2.985). La (10, 50) llega 5 de 20 veces. La $(10 + 50)$ llega 19 de 20: en este problema, guardar a los mejores padres ayudó más que olvidarlos. Su mediana, 0.015, no es 0 porque en 60 generaciones no termina de afinar dentro del hoyo correcto. Así que el resultado real no confirma la ventaja de la versión coma que esperábamos en 3.3: con estos parámetros, la versión más gana.</p>
+    </div>
+    <div class="bloque-py" data-bloque="8" data-titulo="La idea de CMA-ES: mutar en las direcciones buenas">
+      <p>Un valle inventado, estrecho y en diagonal: $f = u^2 + 100 v^2$, donde $u$ mide a lo largo de la diagonal y $v$ a través. Desde un punto del fondo, $m = (2, 2)$, generamos 2 000 hijos con una nube redonda y 2 000 con una nube alargada en la dirección del valle, ambas con $\sigma = 0.5$, y contamos cuántos mejoran.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def valle(x):
+    # un valle estrecho y en diagonal (función inventada para el ejemplo)
+    u = (x[..., 0] + x[..., 1]) / np.sqrt(2)          # dirección a lo largo del valle
+    v = (x[..., 0] - x[..., 1]) / np.sqrt(2)          # dirección a través del valle
+    return u**2 + 100 * v**2
+
+m = np.array([2.0, 2.0])                              # un punto en el fondo del valle
+rng = np.random.default_rng(1)
+z = rng.standard_normal((2000, 2))                    # forma: (2000, 2)
+redonda = m + 0.5 * z                                 # sigma^2 * I
+R = np.array([[1, 1], [-1, 1]]) / np.sqrt(2)          # gira 45 grados
+C = R.T @ np.diag([1.0, 0.01]) @ R                    # covarianza alargada a lo largo del valle
+alargada = m + 0.5 * z @ np.linalg.cholesky(C).T      # sigma^2 * C
+print('C =', np.round(C, 3).tolist())
+print('mejoran con mutación redonda:  ', np.mean(valle(redonda) &lt; valle(m)))
+print('mejoran con mutación alargada: ', np.mean(valle(alargada) &lt; valle(m)))</code></pre>
+<pre class="salida">C = [[0.505, 0.495], [0.495, 0.505]]
+mejoran con mutación redonda:   0.099
+mejoran con mutación alargada:  0.482</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> con la nube redonda solo mejora el 9.9 % de los hijos; con la alargada, el 48.2 %, casi cinco veces más. CMA-ES aprende esa $C$ por sí sola a partir de los hijos que tuvieron éxito; aquí se la hemos dado hecha.</p>
+    </div>
+    <div class="bloque-py" data-bloque="9" data-titulo="Las dos nubes de mutaciones sobre el valle">
+      <p>En verde, los hijos que mejoran; en rojo claro, los que empeoran. Las líneas grises son curvas de nivel del valle.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>gv = np.linspace(-0.5, 4.5, 200)
+VX, VY = np.meshgrid(gv, gv)
+VZ = valle(np.stack([VX, VY], axis=-1))
+fig, ejes = plt.subplots(1, 2, figsize=(8, 3.8))
+for eje, nube, titulo in zip(ejes, [redonda, alargada], ['N(m, σ²I)', 'N(m, σ²C)']):
+    eje.contour(VX, VY, VZ, levels=[1, 4, 9, 25, 100], colors='gray')
+    mejor = valle(nube) &lt; valle(m)
+    eje.plot(nube[~mejor, 0], nube[~mejor, 1], '.', color='lightcoral', markersize=2)
+    eje.plot(nube[mejor, 0], nube[mejor, 1], '.', color='green', markersize=2)
+    eje.plot(*m, 'k*', markersize=10)
+    eje.set_title(titulo); eje.set_aspect('equal')
+plt.tight_layout()
+plt.show()</code></pre>
+<figure class="salida-fig"><img src="../img/4-1-3-b9-1.png" alt="Gráfica que produce el bloque 9: Las dos nubes de mutaciones sobre el valle" width="880" height="418" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la nube redonda se sale por las paredes del valle casi entera; la alargada se extiende a lo largo del fondo, donde la mitad de sus puntos bajan.</p>
+    </div>
+    <div class="caja aplicacion"><div class="caja-titulo">Cambia esto y observa</div><ul>
+      <li>En el bloque 3, pon <code>tasa = 0.01</code>: con paredes tan empinadas el gradiente rebota de una pared a otra y no se asienta. Tras 1000 pasos está en (3.22, −2.55) con $f = 44.8$, lejos del fondo de cualquier hoyo.</li>
+      <li>En el bloque 5 (con <code>rng = np.random.default_rng(0)</code>), pon <code>sigma0=0.3</code>: con poca exploración inicial la población acaba en (0.995, −1.990) con $f = 4.97$. Mejora al gradiente, pero no llega al centro.</li>
+      <li>Prueba la Rastrigin en 10 dimensiones: <code>es_mu_lambda(rastrigin, np.full(10, 3.0), rng=np.random.default_rng(0), n_gen=300)</code>. Tras 15 060 evaluaciones termina con $f = 47.8$, lejos del 0: con más dimensiones hay muchísimos más hoyos.</li>
+    </ul></div>
+  </section>
+
+  <section class="etapa" id="laboratorio" data-corto="Laboratorio"><h2>Laboratorio interactivo</h2>
+    <div class="lab" id="lab-es">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 1</span><span class="lab-titulo">Una población sobre Rastrigin, contra el gradiente</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-es-lienzo"></div><div class="lab-panel" id="lab-es-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> los puntos blancos son los $\mu$ padres de la estrategia; la línea roja, el camino del descenso de gradiente desde el mismo punto. Arrastra la estrella para cambiar el inicio. El azar es el del navegador, así que los resultados no son los del bloque 7 y cambian en cada reinicio.</p><ul>
+        <li>Desde (3.2, −2.7), el gradiente se queda en el hoyo de (3, −3). Mira dónde termina la población.</li>
+        <li>Baja $\sigma$ inicial a 0.2: la población se comporta casi como el gradiente.</li>
+        <li>Cambia entre coma y más varias veces desde el mismo inicio y cuenta cuántas veces llega cada una al centro.</li>
+      </ul></div>
+    </div>
+    <div class="lab" id="lab-cma">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 2</span><span class="lab-titulo">Dale forma a la nube de mutaciones</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-cma-lienzo"></div><div class="lab-panel" id="lab-cma-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> el valle diagonal del bloque 8 y una nube de 1 000 mutaciones desde $m = (2, 2)$. Tú haces de CMA-ES: elige el ángulo y el alargamiento de la nube.</p><ul>
+        <li>Con alargamiento 1 (nube redonda) la fracción de éxito ronda el 10 %, como en el bloque 8.</li>
+        <li>Alarga la nube y gírala a 45°: la fracción sube hacia el 50 %.</li>
+        <li>Gírala a −45° (a través del valle): la fracción cae casi a cero.</li>
+      </ul></div>
+    </div>
+  </section>
+
+  <section class="etapa" id="ejemplos" data-corto="Ejemplos"><h2>Ejemplos resueltos</h2>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 1 <span class="nombre">Directo: una generación de (1, 3)</span></span></div>
+      <div class="enunciado"><p>Minimizar $f(x, y) = x^2 + y^2$ desde el padre (2, 1) con $\sigma = 1$. Los ruidos sorteados son $z_1 = (-1, 0.5), z_2 = (-0.5, -1)$ y $z_3 = (1, 1)$. ¿Qué hijo sobrevive en (1, 3)? ¿Y en $(1 + 3)$?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Hijos.</strong> (1, 1.5) con $f = 3.25$; (1.5, 0) con $f = 2.25$; (3, 2) con $f = 13$. El padre tiene $f = 5$.</p></div>
+        <div class="paso"><p>En las dos versiones gana (1.5, 0), porque es mejor que el padre. <span class="resultado">Sobrevive (1.5, 0), $f = 2.25$.</span> Las versiones solo difieren cuando todos los hijos son peores que el padre.</p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 2 <span class="nombre">Aplicado: la regla de 1/5 en acción</span></span></div>
+      <div class="enunciado"><p>Una (1+1) empieza con $\sigma = 1$ y usa $a = 1.5$. En los tres primeros grupos de 20 intentos tiene 9, 5 y 3 éxitos. ¿Cuánto vale $\sigma$ después de cada grupo?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p>Grupo 1: $9/20 = 0.45 &gt; 0.2$ → $\sigma = 1.5$.</p></div>
+        <div class="paso"><p>Grupo 2: $5/20 = 0.25 &gt; 0.2$ → $\sigma = 2.25$. Grupo 3: $3/20 = 0.15$ → $\sigma = 2.25/1.5 = 1.5$.</p></div>
+        <div class="paso"><p><span class="resultado">1.5, 2.25, 1.5.</span> La regla busca una $\sigma$ con la que más o menos uno de cada cinco intentos salga bien.</p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 3 <span class="nombre">Al límite: ¿por qué se atascó la (1+1)?</span></span></div>
+      <div class="enunciado"><p>En el bloque 4, la (1+1) acabó en el hoyo de (1, −1) con $f \approx 1.99$ y $\sigma \approx 10^{-16}$. El mínimo global, $f = 0$, está a una distancia de $\sqrt{2} \approx 1.41$. ¿Qué $\sigma$ haría falta para saltar, y por qué la regla no la elige?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> Para caer en el hoyo del origen, un hijo tiene que desplazarse algo más de 1 en cada coordenada. Con $\sigma \approx 1$ eso pasa con frecuencia razonable; con $\sigma = 10^{-16}$, nunca.</p></div>
+        <div class="paso"><p>Pero con $\sigma = 1$, casi todos los hijos caen en crestas o en hoyos peores: la tasa de éxito es muy baja, por debajo de 1/5, y la regla <em>encoge</em> $\sigma$. La regla está pensada para un solo valle; en Rastrigin, «pocos éxitos» no significa «estoy cerca del fondo».</p></div>
+        <div class="paso"><p><span class="resultado">Haría falta $\sigma \approx 1$, y la regla la lleva a cero.</span> Por eso las versiones con población, que mantienen varios puntos y varias $\sigma$ a la vez, escaparon más a menudo en el bloque 7.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="etapa" id="errores" data-corto="Errores"><h2>Errores frecuentes y cómo depurarlos</h2>
+    <div class="bloque-py" data-bloque="10" data-titulo="Un error frecuente: ruido con la forma equivocada">
+      <p>Tenemos 30 hijos en 2D, forma <code>(30, 2)</code>, y les sumamos un ruido de forma <code>(30,)</code>: un número por hijo en lugar de uno por coordenada.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>padres = rng.standard_normal((30, 2))               # forma: (30, 2): 30 puntos en 2D
+ruido = rng.standard_normal(30)                     # forma: (30,): ¡falta la dimensión!
+hijos = padres + 0.5 * ruido</code></pre>
+<pre class="salida error">Traceback (most recent call last):
+  File "4-1-3.py", line 161, in &lt;module&gt;
+    hijos = padres + 0.5 * ruido
+            ~~~~~~~^~~~~~~~~~~~~
+ValueError: operands could not be broadcast together with shapes (30,2) (30,)</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> NumPy no sabe cómo sumar <code>(30, 2)</code> y <code>(30,)</code>: las reglas de difusión comparan las formas por la derecha, y 2 no casa con 30. El arreglo es pedir el ruido con la forma completa, <code>rng.standard_normal((30, 2))</code>, o, si de verdad quieres un número por fila, <code>ruido[:, None]</code>, como hacemos con las $\sigma$ en el bloque 5.</p>
+    </div>
+    <div class="tabla-scroll"><table class="tabla-datos tabla-errores"><thead><tr><th>Síntoma</th><th>Causa probable</th><th>Cómo comprobarlo</th><th>Arreglo</th></tr></thead><tbody>
+      <tr><td><code>ValueError: operands could not be broadcast together</code></td><td>El ruido no tiene la forma de la población</td><td><code>print(padres.shape, ruido.shape)</code></td><td><code>rng.standard_normal(padres.shape)</code></td></tr>
+      <tr><td>$\sigma$ cae a valores como $10^{-16}$ y la búsqueda se congela</td><td>La regla de 1/5 en un mínimo local</td><td>Imprime $\sigma$ cada cierto número de pasos</td><td>Población, reinicios desde otro punto, o un $\sigma$ mínimo</td></tr>
+      <tr><td>La población se dispersa y no mejora</td><td>$\sigma$ demasiado grande o selección demasiado floja ($\mu$ cerca de $\lambda$)</td><td>Mira la mejor $f$ por generación</td><td>Bajar $\sigma$ o usar $\lambda$ varias veces mayor que $\mu$</td></tr>
+      <tr><td>El descenso de gradiente da <code>nan</code> o números enormes</td><td>Tasa demasiado grande para unas paredes tan empinadas</td><td>Imprime $x$ en los primeros pasos</td><td>Bajar la tasa (en Rastrigin, del orden de 0.001)</td></tr>
+      <tr><td>Con <code>(mu, lambda)</code> la mejor aptitud empeora a veces</td><td>Es lo esperado: los padres se descartan</td><td>Compara con <code>plus=True</code></td><td>Guardar aparte el mejor visto hasta ahora</td></tr>
+      <tr><td>Resultados distintos en cada ejecución</td><td>Falta la semilla, o se reutiliza un generador ya usado</td><td>Ejecuta dos veces</td><td><code>rng = np.random.default_rng(semilla)</code> justo antes de cada experimento</td></tr>
+    </tbody></table></div>
+  </section>
+
+  <section class="etapa" id="ejercicios" data-corto="Ejercicios"><h2>Ejercicios</h2>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 1</span><span class="nivel nivel-1">básico</span></div>
+      <p>¿Cuánto vale la función de Rastrigin en 2D en el punto (1, −2)?</p>
+      <details class="pista"><summary>Pista</summary><div><p>En coordenadas enteras, $\cos(2\pi x_i) = 1$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="5" data-tol="0.001" data-etiqueta="$f=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$20 + (1 - 10) + (4 - 10) = 5$. Es la suma de los cuadrados, $1 + 4$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 2</span><span class="nivel nivel-1">básico</span></div>
+      <p>Padre $x = (0.5, 2), \sigma = 0.4, z = (-1, 2.5)$. ¿Cuál es la segunda coordenada del hijo?</p>
+      <details class="pista"><summary>Pista</summary><div><p>$x_2 + \sigma z_2$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="3" data-tol="0.001" data-etiqueta="$x'_2=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$2 + 0.4 \cdot 2.5 = 3$. El hijo es (0.1, 3).</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 3</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Una (1+1) con $\sigma = 0.8$ y $a = 1.5$ tiene 6 éxitos en 20 intentos. ¿Qué $\sigma$ usará después?</p>
+      <details class="pista"><summary>Pista</summary><div><p>$6/20 = 0.3$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="1.2" data-tol="0.001" data-etiqueta="$\sigma=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$0.3 &gt; 0.2$: se agranda, $0.8 \cdot 1.5 = 1.2$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 4</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Con $\mu = 3$ y $\lambda = 5$: padres con $f = 2, 4, 9$; hijos con $f = 3, 5, 6, 8, 10$ (minimizamos). En $(3 + 5)$, ¿cuánto suma la $f$ de los supervivientes?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Junta los ocho valores y quédate con los tres más pequeños.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="9" data-tol="0.001" data-etiqueta="suma $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>Los tres menores de $\{2, 4, 9, 3, 5, 6, 8, 10\}$ son 2, 3 y 4: suman 9. En (3, 5) serían 3, 5 y 6: suman 14.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 5</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Completa la línea que crea 50 hijos a partir de un único padre <code>x</code> de forma <code>(2,)</code>, con tamaño de paso <code>sigma</code>:</p>
+      <pre class="codigo" data-lenguaje="texto"><code>hijos = x + sigma * rng.standard_normal(________)</code></pre>
+      <details class="pista"><summary>Pista</summary><div><p>Queremos una matriz de 50 filas y 2 columnas.</p></div></details>
+      <div class="comprobar" data-tipo="texto" data-respuesta="(50, 2)" data-aceptar="(50, 2)|(50,2)|(50, len(x))|(50,len(x))" data-etiqueta="forma:"></div>
+      <details class="solucion"><summary>Solución</summary><div><p><code>(50, 2)</code>. NumPy suma <code>x</code> (forma <code>(2,)</code>) a cada fila por difusión.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 6</span><span class="nivel nivel-3">abierto</span></div>
+      <p>Añade a la (1+1) del bloque 4 un <strong>reinicio</strong>: si $\sigma$ baja de $10^{-6}$, vuelve a $\sigma = 1$ desde el mejor punto visto. Repite el bloque 7 con esta versión. ¿Cuántas veces llega ahora al valle global?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Dentro del bucle: <code>if sigma &lt; 1e-6: sigma = 1.0</code>.</p></div></details>
+      <details class="solucion"><summary>Una respuesta posible</summary><div><p>Con el reinicio, la (1+1) vuelve a explorar cada vez que se atasca, como la escalada con reinicios de <a href="4-1-1.html">ia-4.1.1</a>. Mide el número de llegadas con las mismas 20 semillas y el mismo presupuesto de 3 000 evaluaciones antes de comparar con la $(10 + 50)$.</p></div></details>
+    </div>
+  </section>
+
+  <section class="etapa" id="evaluacion" data-corto="Cuestionario"><h2>Cuestionario</h2>
+    <p>Con un 70 % la clase queda aprobada.</p>
+    <div class="quiz" data-quiz="ia-4.1.3"></div>
+  </section>
+
+  <section id="resumen"><h2>Resumen y siguiente paso</h2>
+    <ul>
+      <li>Una estrategia evolutiva muta números reales sumando ruido normal: $x' = x + \sigma z$.</li>
+      <li>(1+1), $(\mu, \lambda)$ y $(\mu + \lambda)$ dicen cuántos padres e hijos hay y quién compite para sobrevivir.</li>
+      <li>El tamaño de paso $\sigma$ se adapta sobre la marcha: con la regla de 1/5 o llevándolo como un gen más (autoadaptación).</li>
+      <li>CMA-ES aprende además la forma de la nube de mutaciones, la matriz $C$, para mutar en las direcciones que funcionan.</li>
+      <li>En Rastrigin, el gradiente se queda siempre en el primer valle; las poblaciones escapan a menudo (19 de 20 veces la $(10 + 50)$).</li>
+    </ul>
+    <div class="caja definicion"><div class="caja-titulo">Chuleta</div>
+      <p>$x' = x + \sigma z$ · Rastrigin: $f = An + \sum (x_i^2 - A\cos 2\pi x_i)$ · 1/5: $\sigma \cdot a$ si éxito $&gt; 1/5$, si no $\sigma / a$ · CMA-ES: $x \sim m + \sigma \mathcal{N}(0, C)$</p>
+      <p><code>hijos = padres[elegidos] + s[:, None] * rng.standard_normal((lam, n))</code> · <code>orden = np.argsort(fh)[:mu]</code> · <code>s = s * np.exp(0.3 * rng.standard_normal(lam))</code></p></div>
+    <p><strong>Volvemos al problema inicial:</strong> desde (3.2, −2.7), el descenso de gradiente se queda en un valle falso con $f = 17.9$; la (1+1) llega a $f = 1.99$ y se congela; la (10, 50) encuentra el mínimo global, $f = 0$, con unas 3 000 evaluaciones. Con 20 inicios distintos, la que mejor funcionó fue la $(10 + 50)$, que llegó al valle global 19 veces.</p>
+    <p><strong>Lo que viene:</strong> ya tienes dos familias de algoritmos evolutivos. En <a href="4-1-4.html">ia-4.1.4</a> los ponemos frente al descenso de gradiente en problemas de ajuste, contando evaluaciones y tiempo, para saber cuándo conviene cada uno.</p>
+  </section>
+
+  <section id="fuentes"><h2>Fuentes</h2>
+    <ul class="referencias">
+      <li><a href="https://es.wikipedia.org/wiki/Estrategia_evolutiva" target="_blank" rel="noopener">Wikipedia: Estrategia evolutiva</a> — creadas en la Universidad Técnica de Berlín en 1964; mutación mediante una distribución normal multivariante; notación con $\mu, \rho$ y $\lambda$.</li>
+      <li><a href="https://en.wikipedia.org/wiki/Evolution_strategy" target="_blank" rel="noopener">Wikipedia (en inglés): Evolution strategy</a> — Rechenberg y Schwefel, desde los años sesenta; (1+1) como la variante más antigua; definiciones de $(\mu, \lambda)$ y $(\mu + \lambda)$; autoadaptación del tamaño de la mutación.</li>
+      <li><a href="https://arxiv.org/abs/1504.03212" target="_blank" rel="noopener">B. Doerr y C. Doerr (2015), <em>Optimal Parameter Choices Through Self-Adjustment: Applying the 1/5-th Rule in Discrete Settings</em>, arXiv:1504.03212</a> — enunciado de la regla de 1/5 (agrandar el paso si la probabilidad de éxito supera 1/5, achicarlo si no) y su descubrimiento independiente por Rechenberg (1973), Devroye (1972) y Schumer y Steiglitz (1968).</li>
+      <li><a href="https://en.wikipedia.org/wiki/CMA-ES" target="_blank" rel="noopener">Wikipedia (en inglés): CMA-ES</a> — muestreo $N(m, \sigma^2 C)$; actualización de media, paso y covarianza; modelo de segundo orden; no usa derivadas, solo el orden; rendimiento según el número de evaluaciones ($10n, 100n$).</li>
+      <li><a href="https://arxiv.org/abs/1604.00772" target="_blank" rel="noopener">N. Hansen (2016), <em>The CMA Evolution Strategy: A Tutorial</em>, arXiv:1604.00772</a> — tutorial de CMA-ES para optimización continua no lineal y no convexa.</li>
+      <li><a href="https://en.wikipedia.org/wiki/Rastrigin_function" target="_blank" rel="noopener">Wikipedia (en inglés): Rastrigin function</a> — fórmula con $A = 10$, dominio [−5.12, 5.12], mínimo global 0 en el origen; propuesta por Rastrigin en 1974; los optimizadores locales se atascan en mínimos locales.</li>
+    </ul>
+  </section>
+</article>
+</main>
+<script>
+Curso.alCargar(function () {
+  'use strict';
+  const A = 10;
+  function rast(x, y) { return 2 * A + x * x - A * Math.cos(2 * Math.PI * x) + y * y - A * Math.cos(2 * Math.PI * y); }
+
+  (function () { // figura: dos nubes de mutación
+    const r = Num.rng(5), pts = [];
+    for (let i = 0; i < 150; i++) pts.push([r.gauss(), r.gauss()]);
+    const p = new Viz.Plot2D('#fig-mutacion', { xmin: -4, xmax: 14, ymin: -4.2, ymax: 4.2, equal: true, height: 230, axes: false, grid: false, ticks: false });
+    p.draw = function (q) {
+      [[0, 0.5, 'σ = 0.5'], [9, 1.5, 'σ = 1.5']].forEach(function (c) {
+        pts.forEach(function (z) { q.point(c[0] + c[1] * z[0], c[1] * z[1], { r: 2, color: 'azul' }); });
+        q.point(c[0], 0, { r: 7, color: 'rojo' });
+        q.text(c[2], c[0], -3.9, { size: 13 });
+      });
+    };
+  })();
+
+  (function () { // Lab 1: población sobre Rastrigin
+    let ini = [3.2, -2.7], mu = 10, lam = 50, s0 = 2, plus = false, r = Num.rng(3);
+    let P = [], S = [], F = [], gen = 0, camino = [];
+    function gradDesc() {
+      let x = ini[0], y = ini[1]; camino = [[x, y]];
+      for (let k = 0; k < 1000; k++) {
+        x -= 0.001 * (2 * x + 2 * Math.PI * A * Math.sin(2 * Math.PI * x));
+        y -= 0.001 * (2 * y + 2 * Math.PI * A * Math.sin(2 * Math.PI * y));
+        if (k % 10 === 0) camino.push([x, y]);
+      }
+      camino.push([x, y]);
+    }
+    function reiniciar() {
+      P = []; S = []; F = []; gen = 0;
+      for (let i = 0; i < mu; i++) { const p = [ini[0] + s0 * r.gauss(), ini[1] + s0 * r.gauss()]; P.push(p); S.push(s0); F.push(rast(p[0], p[1])); }
+      gradDesc(); pintar();
+    }
+    function paso() {
+      let H = [], SH = [], FH = [];
+      for (let k = 0; k < lam; k++) {
+        const e = r.int(0, mu - 1), s = S[e] * Math.exp(0.3 * r.gauss());
+        const h = [P[e][0] + s * r.gauss(), P[e][1] + s * r.gauss()];
+        H.push(h); SH.push(s); FH.push(rast(h[0], h[1]));
+      }
+      if (plus) { H = H.concat(P); SH = SH.concat(S); FH = FH.concat(F); }
+      const idx = FH.map(function (v, i) { return i; }).sort(function (a, b) { return FH[a] - FH[b]; }).slice(0, mu);
+      P = idx.map(function (i) { return H[i]; }); S = idx.map(function (i) { return SH[i]; }); F = idx.map(function (i) { return FH[i]; });
+      gen++;
+    }
+    const p = new Viz.Plot2D('#lab-es-lienzo', { xmin: -5.12, xmax: 5.12, ymin: -5.12, ymax: 5.12, equal: true, height: 340, xlabel: 'x', ylabel: 'y' });
+    const panel = Viz.panel('#lab-es-panel');
+    panel.select({ label: 'Esquema', options: [['coma', '(μ, λ): solo hijos'], ['mas', '(μ + λ): padres e hijos']], value: 'coma', onChange: function (v) { plus = v === 'mas'; } });
+    panel.slider({ label: 'Padres $\\mu$', min: 1, max: 30, step: 1, value: mu, onChange: function (v) { mu = v; if (lam < mu) lam = mu; reiniciar(); } });
+    panel.slider({ label: 'Hijos $\\lambda$', min: 5, max: 200, step: 5, value: lam, onChange: function (v) { lam = Math.max(v, mu); reiniciar(); } });
+    panel.slider({ label: '$\\sigma$ inicial', min: 0.1, max: 4, step: 0.1, value: s0, onChange: function (v) { s0 = v; reiniciar(); } });
+    panel.buttons([{ label: 'Evolucionar / pausa', primary: true, onClick: function () { anim.toggle(); } }, { label: 'Una generación', onClick: function () { paso(); pintar(); } }, { label: 'Reiniciar', onClick: function () { anim.pause(); reiniciar(); } }]);
+    const lec = panel.readouts([['g', 'Generación'], ['f', 'Mejor $f$ de la población'], ['s', '$\\sigma$ media'], ['d', '$f$ final del gradiente']]);
+    function pintar() {
+      const sm = S.reduce(function (a, b) { return a + b; }, 0) / S.length;
+      lec.set('g', String(gen)); lec.set('f', Curso.fmt(Math.min.apply(null, F), 4)); lec.set('s', Curso.fmt(sm, 3));
+      const u = camino[camino.length - 1]; lec.set('d', Curso.fmt(rast(u[0], u[1]), 4)); p.redraw();
+    }
+    const anim = Viz.anim(function (t, dt) { paso(); pintar(); if (gen >= 300) anim.pause(); }, { el: '#lab-es' });
+    p.draw = function (q) {
+      q.heatmap(rast, { colormap: 'viridis', min: 0, max: 80, res: 3 });
+      q.path(camino, { color: 'rojo', width: 2.5 });
+      P.forEach(function (x) { q.point(x[0], x[1], { r: 4, color: 'texto' }); });
+      q.point(0, 0, { r: 5, color: 'verde', hueco: true });
+    };
+    p.handle({ x: ini[0], y: ini[1], color: 'rojo', label: 'inicio', onDrag: function (x, y) { ini = [x, y]; anim.pause(); reiniciar(); } });
+    reiniciar();
+  })();
+
+  (function () { // Lab 2: forma de la nube de mutaciones
+    const r = Num.rng(9), Z = [];
+    for (let i = 0; i < 1000; i++) Z.push([r.gauss(), r.gauss()]);
+    let ang = 0, alarg = 1, sigma = 0.5, exito = 0;
+    const m = [2, 2];
+    function valle(x, y) { const u = (x + y) / Math.SQRT2, v = (x - y) / Math.SQRT2; return u * u + 100 * v * v; }
+    function nube() {
+      const c = Math.cos(ang * Math.PI / 180), s = Math.sin(ang * Math.PI / 180), a = Math.sqrt(alarg), b = 1 / Math.sqrt(alarg);
+      return Z.map(function (z) { const x = a * z[0], y = b * z[1]; return [m[0] + sigma * (c * x - s * y), m[1] + sigma * (s * x + c * y)]; });
+    }
+    const p = new Viz.Plot2D('#lab-cma-lienzo', { xmin: -0.5, xmax: 4.5, ymin: -0.5, ymax: 4.5, equal: true, height: 320, xlabel: 'x', ylabel: 'y' });
+    const panel = Viz.panel('#lab-cma-panel');
+    panel.slider({ label: 'Ángulo de la nube (grados)', min: -90, max: 90, step: 5, value: ang, onInput: function (v) { ang = v; pintar(); } });
+    panel.slider({ label: 'Alargamiento', min: 1, max: 100, step: 1, value: alarg, log: true, onInput: function (v) { alarg = v; pintar(); } });
+    panel.slider({ label: '$\\sigma$', min: 0.05, max: 1.5, step: 0.05, value: sigma, onInput: function (v) { sigma = v; pintar(); } });
+    const lec = panel.readouts([['e', 'Hijos que mejoran']]);
+    let pts = [];
+    function pintar() { pts = nube(); const f0 = valle(m[0], m[1]); exito = pts.filter(function (q) { return valle(q[0], q[1]) < f0; }).length / pts.length; lec.set('e', (100 * exito).toFixed(1) + ' %'); p.redraw(); }
+    p.draw = function (q) {
+      q.contour(function (x, y) { return valle(x, y); }, [1, 4, 9, 25, 100], { color: 'gris' });
+      const f0 = valle(m[0], m[1]);
+      pts.forEach(function (u) { q.point(u[0], u[1], { r: 1.8, color: valle(u[0], u[1]) < f0 ? 'verde' : 'rojo' }); });
+      q.point(m[0], m[1], { r: 6, color: 'texto' });
+    };
+    pintar();
+  })();
+});
+</script>
+</body>
+</html>

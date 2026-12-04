@@ -1,0 +1,544 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ia-4.1.1 La evolución como método de búsqueda · Redes neuronales e IA</title>
+<link rel="stylesheet" href="../../assets/css/curso.css">
+<script src="../../assets/js/cursos/ia-data.js"></script>
+<script src="../../assets/js/core.js"></script>
+<script src="../../assets/js/num.js"></script>
+<script src="../../assets/js/viz.js"></script>
+<script src="../../assets/js/quiz.js"></script>
+<script src="../../assets/quiz/ia/4-1-1.js"></script>
+</head>
+<body data-id="ia-4.1.1" data-root="../..">
+<main class="contenido">
+<article class="ancho leccion">
+  <header class="leccion-cabecera">
+    <h1>La evolución como método de búsqueda</h1>
+    <p class="subtitulo">En una frase: encontrar buenas soluciones probando muchas, quedándote con las mejores y haciéndoles pequeños cambios, sin necesidad de derivadas.</p>
+    <div class="chips"><span class="chip">⏱ 2–3 h</span><span class="chip">Nivel: intermedio</span><span class="chip">Necesitas: <a href="../fase0/0-1-2.html">ia-0.1.2</a> (listas, bucles y funciones), <a href="../fase0/0-2-5.html">ia-0.2.5</a> (probabilidad) y <a href="../fase1/1-1-2.html">ia-1.1.2</a> (descenso de gradiente)</span></div>
+  </header>
+  <section class="objetivos"><h2>Al terminar sabrás</h2><ul>
+    <li>Explicar las tres piezas de la evolución (variación, selección y herencia) y cómo se convierten en un algoritmo.</li>
+    <li>Definir individuo, población, generación y función de aptitud con un ejemplo propio.</li>
+    <li>Calcular cuántos intentos haría falta para acertar algo por puro azar y compararlo con lo que necesita la evolución.</li>
+    <li>Programar en Python una evolución de frases, una búsqueda aleatoria y una escalada de colina, y comparar sus curvas.</li>
+    <li>Reconocer el equilibrio entre explorar y explotar en la tasa de mutación.</li>
+  </ul></section>
+
+  <section class="etapa" id="para-que" data-corto="¿Para qué?"><h2>¿Para qué sirve?</h2>
+    <p>Hasta ahora has entrenado modelos con el <a href="../fase1/1-1-2.html">descenso de gradiente</a>: calculas hacia dónde baja el error y das un paso en esa dirección. Eso exige poder <strong>derivar</strong> el error. Pero muchas veces no se puede: la puntuación de un videojuego, el tiempo que tarda un coche simulado en dar una vuelta o si una antena cumple sus especificaciones no tienen una fórmula que se pueda derivar. Solo puedes <em>probar</em> una solución y ver qué nota saca.</p>
+    <p>El problema de esta clase es de juguete, pero tiene esa misma forma. Queremos que el ordenador escriba la frase <strong>«PROBAR VARIAR ELEGIR»</strong> partiendo de letras al azar. La única ayuda es un juez que, para cada frase propuesta, dice cuántas letras están en su sitio. No dice cuáles. ¿Cuántas frases habrá que probar hasta dar con la buena? Veremos que a puro azar no bastaría la edad del universo, y que con evolución bastan unos pocos miles de intentos. Al final de la clase volveremos a esta pregunta con números reales.</p>
+  </section>
+
+  <section class="etapa" id="idea" data-corto="La idea"><h2>La idea, sin fórmulas</h2>
+    <p>Piensa en un criador de perros que quiere perros más rápidos. No sabe nada de genética ni puede «diseñar» un perro. Lo que sí puede hacer es medir: pone a correr a los cachorros, se queda con los más rápidos para criar, y sus hijos se parecen a los padres pero no son copias exactas. Generación tras generación, los perros son más rápidos. El criador no necesita saber <em>por qué</em> un perro es rápido; solo necesita poder <em>comparar</em>.</p>
+    <p>Esa receta tiene tres piezas, las mismas que Darwin vio en la naturaleza:</p>
+    <ul>
+      <li><strong>Variación:</strong> los hijos no son idénticos a los padres; aparecen pequeños cambios al azar.</li>
+      <li><strong>Selección:</strong> los que lo hacen mejor tienen más posibilidades de reproducirse.</li>
+      <li><strong>Herencia:</strong> lo bueno de los padres pasa a los hijos, así que lo conseguido no se pierde.</li>
+    </ul>
+    <p>Un <strong>algoritmo evolutivo</strong> copia esa receta en un ordenador. La Wikipedia los describe como métodos de búsqueda y optimización inspirados en la evolución biológica, que mantienen un conjunto de soluciones candidatas que se combinan y compiten, de modo que las más aptas tienden a prevalecer.</p>
+    <figure class="figura"><div id="fig-ciclo"></div><figcaption>El ciclo de un algoritmo evolutivo. Se parte de una población al azar y se repite: evaluar a cada individuo, seleccionar a los mejores y crear hijos con pequeños cambios. Cada vuelta es una generación.</figcaption></figure>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Individuo</span></div>
+      <p><strong>Qué es:</strong> una solución candidata concreta al problema. <strong>Ejemplo:</strong> la frase «PROBAR VARIAN ELEGIA» es un individuo; otro es «WQÑHIBCAEVRYÑP TQOOZ». <strong>Por qué importa aquí:</strong> la evolución no trabaja con fórmulas, sino con individuos que se prueban uno a uno.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Población y generación</span></div>
+      <p><strong>Qué son:</strong> la población es el grupo de individuos que existe a la vez; una generación es una vuelta del ciclo, en la que la población se evalúa, se selecciona y se renueva. <strong>Ejemplo:</strong> 100 frases distintas forman una población; tras elegir la mejor y copiarla con cambios, tenemos la generación siguiente. <strong>Por qué importa aquí:</strong> contaremos el esfuerzo en generaciones y en individuos evaluados.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Aptitud</span></div>
+      <p><strong>Qué es:</strong> la nota que recibe un individuo; cuanto más alta, mejor resuelve el problema. En inglés se dice <em>fitness</em>. <strong>Ejemplo:</strong> «PROBAR VARIAN ELEGIA» tiene 18 de 20 letras en su sitio, así que su aptitud es 18. <strong>Por qué importa aquí:</strong> es lo único que la evolución necesita saber del problema.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Mutación</span></div>
+      <p><strong>Qué es:</strong> un cambio pequeño y al azar en un individuo. <strong>Ejemplo:</strong> cambiar la última letra de «ELEGIA» por una al azar; si sale una R, mejora. <strong>Por qué importa aquí:</strong> es la fuente de la variación. Sin ella, los hijos serían copias exactas y no habría nada nuevo que seleccionar.</p></div>
+    <p><strong>Un ejemplo diminuto, a mano.</strong> Objetivo: la palabra «SOL», con un alfabeto de solo cuatro letras: L, O, S, A. Empezamos con un individuo: «SAA». Su aptitud es 1: solo la S coincide con «SOL». Hacemos tres copias y en cada una cambiamos una letra al azar: «SAL» (aptitud 2: la S y la L), «LAA» (aptitud 0) y «SAO» (aptitud 1). Nos quedamos con la mejor, «SAL». Segunda generación, tres copias de «SAL»: «SOL» (aptitud 3), «AAL» (1) y «SAS» (1). Nos quedamos con «SOL», que ya es el objetivo. Dos generaciones, seis palabras probadas. Fíjate en que la selección nunca supo qué letra estaba bien; solo comparó notas.</p>
+  </section>
+
+  <section class="etapa" id="paso-a-paso" data-corto="Paso a paso"><h2>Paso a paso</h2>
+    <h3 id="s31">3.1 Cuánto costaría acertar por puro azar</h3>
+    <p>Antes de evolucionar nada, midamos el reto. Nuestro alfabeto tiene 28 símbolos: las 27 letras del español (con Ñ) y el espacio. La frase tiene 20 símbolos. Si escribimos una frase totalmente al azar, cada posición acierta con probabilidad $1/28$, y las 20 posiciones son independientes: como en <a href="../fase0/0-2-5.html">ia-0.2.5</a>, las probabilidades de sucesos independientes se multiplican.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Probabilidad de acertar una frase por azar</span></div>
+      <div class="ff-formula">$$p = \left(\frac{1}{A}\right)^{L}, \qquad \text{intentos esperados} = \frac{1}{p} = A^{L}$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>La probabilidad de que una frase escrita al azar coincida entera con el objetivo, y cuántos intentos hacen falta de media hasta lograrlo.</dd>
+        <dt>Cada símbolo</dt><dd>$A$ es el número de símbolos del alfabeto (28 aquí); $L$ es la longitud de la frase (20); $p$ es la probabilidad de acertar en un intento.</dd>
+        <dt>Cómo trabaja</dt><dd>Con $A = 28$ y $L = 1$: $p = 1/28 \approx 0.0357$, hacen falta unos 28 intentos. Con $L = 2$: $p = 1/784 \approx 0.0013$. Con $L = 20$: $p = 28^{-20} \approx 1.14 \times 10^{-29}$, unos $8.77 \times 10^{28}$ intentos. Cada letra más multiplica el esfuerzo por 28. Con un alfabeto de dos símbolos y $L = 10$ bastarían $2^{10} = 1024$ intentos.</dd>
+        <dt>En Python</dt><dd><code>p = (1 / A) ** L</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para saber contra qué compite la evolución: el bloque 2 calcula estos números.</dd>
+        <dt>Saber más</dt><dd><a href="https://en.wikipedia.org/wiki/Weasel_program" target="_blank" rel="noopener">Weasel program en Wikipedia (en inglés)</a>, el experimento de Richard Dawkins que inspira esta clase</dd>
+      </dl>
+    </div>
+    <p>Para hacerse una idea: a mil millones de intentos por segundo, $8.77 \times 10^{28}$ intentos llevarían unos $2.8 \times 10^{12}$ años, cientos de veces la edad del universo. Probar al azar sin memoria es inútil.</p>
+    <p>El juego no es nuevo. Richard Dawkins lo propuso en el capítulo 3 de su libro <em>The Blind Watchmaker</em> (1986) con la frase inglesa «METHINKS IT IS LIKE A WEASEL»: 28 caracteres con un alfabeto de 27 símbolos. Según la Wikipedia, su programa llegó a la frase en 43 generaciones. Nosotros usamos otra frase y otro alfabeto, así que nuestros números serán otros.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: con el alfabeto de 28 símbolos, ¿cuántos intentos esperarías para acertar una palabra de 2 letras?</summary><div><p>$28^2 = 784$ intentos de media.</p></div></details>
+
+    <h3 id="s32">3.2 La nota: la función de aptitud</h3>
+    <p>El truco de la evolución es que no exige acertar de golpe. Basta con poder decir que una frase es <em>mejor</em> que otra. Para eso definimos una función que da una nota a cada frase.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Función de aptitud</span></div>
+      <div class="ff-formula">$$f(x) = \sum_{i=1}^{L} [\,x_i = o_i\,]$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>Una función que resume en un solo número lo cerca que está una solución candidata del objetivo. La Wikipedia la describe como un tipo particular de función de pérdida que mide lo cerca que está una solución de lograr los objetivos; aquí, cuanto más alta, mejor.</dd>
+        <dt>Cada símbolo</dt><dd>$x$ es la frase que evaluamos y $x_i$ su letra en la posición $i$; $o$ es el objetivo y $o_i$ su letra $i$; $[\,x_i = o_i\,]$ vale 1 si coinciden y 0 si no; $L$ es la longitud (20); $\sum$ suma las $L$ comparaciones.</dd>
+        <dt>Cómo trabaja</dt><dd>«PROBAR VARIAN ELEGIA» frente a «PROBAR VARIAR ELEGIR»: fallan solo la posición 13 (N en lugar de R) y la 20 (A en lugar de R), así que $f = 20 - 2 = 18$. Una frase al azar suele sacar 0 o 1. El objetivo saca 20, el máximo. La función no dice <em>qué</em> letras fallan, solo cuántas aciertan.</dd>
+        <dt>En Python</dt><dd><code>sum(1 for a, b in zip(frase, OBJETIVO) if a == b)</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Es el juez que decide qué frases sobreviven en cada generación.</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Función_de_aptitud" target="_blank" rel="noopener">Función de aptitud en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <p>Compárala con el error cuadrático medio de <a href="../fase1/1-1-1.html">ia-1.1.1</a>: allí bajábamos un error; aquí subimos una nota. Es la misma idea con el signo cambiado. Y una diferencia importante: esta $f$ salta de entero en entero, no tiene pendiente que calcular. El descenso de gradiente no sabría qué hacer con ella.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿qué aptitud tiene «ELEGIR VARIAR PROBAR»?</summary><div><p>10. Coinciden los dos espacios y la palabra central «VARIAR» (8 posiciones en total, de la 7 a la 14), más la R de la posición 6 y la R de la posición 20. El bloque de código lo comprueba si escribes <code>aptitud('ELEGIR VARIAR PROBAR')</code>.</p></div></details>
+
+    <h3 id="s33">3.3 Las tres piezas convertidas en algoritmo</h3>
+    <p>Ya tenemos todo para escribir la receta. Usaremos la versión más sencilla: un solo padre que tiene muchos hijos mutados, y el mejor de la familia (padre incluido) pasa a ser el padre siguiente.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Algoritmo evolutivo</span></div>
+      <div class="ff-formula">$$P_{t+1} = \operatorname{seleccionar}_f\!\big(P_t \cup \operatorname{variar}(P_t)\big)$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>El esquema común de todos los algoritmos evolutivos: de una población se generan variantes y, con la aptitud como juez, se eligen las que forman la población siguiente.</dd>
+        <dt>Cada símbolo</dt><dd>$P_t$ es la población en la generación $t$; $\operatorname{variar}$ crea hijos con mutaciones (y, como verás en <a href="4-1-2.html">ia-4.1.2</a>, mezclando padres); $\cup$ junta padres e hijos; $\operatorname{seleccionar}_f$ se queda con los mejores según la aptitud $f$; $P_{t+1}$ es la población siguiente.</dd>
+        <dt>Cómo trabaja</dt><dd>En nuestro programa, $P_t$ es un único padre. $\operatorname{variar}$ hace 100 copias en las que cada letra cambia con probabilidad 0.05: de media $20 \cdot 0.05 = 1$ letra por copia. $\operatorname{seleccionar}$ toma la de mayor aptitud entre las 101 frases. Como el padre participa, la mejor aptitud nunca baja de una generación a otra. Si la tasa fuera 0, no habría variación y nada cambiaría; si fuera 1, cada copia sería una frase al azar y volveríamos al problema de 3.1.</dd>
+        <dt>En Python</dt><dd><code>hijos = [mutar(padre, tasa) for _ in range(100)]</code><br><code>padre = max(hijos + [padre], key=aptitud)</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Es el bucle del bloque 3. Las clases siguientes del módulo lo amplían.</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Algoritmo_evolutivo" target="_blank" rel="noopener">Algoritmo evolutivo en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <p>¿Por qué funciona? Porque la selección <strong>acumula</strong>. Una letra acertada ya no se pierde (el padre siempre puede sobrevivir), y cada generación solo tiene que acertar <em>una letra más</em>, no veinte a la vez. Acertar una letra concreta en una copia es fácil: de las 100 copias, unas cuantas cambiarán justo una de las letras que fallan, y alguna, por azar, a la letra correcta.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: con tasa 0.05 y 20 letras, ¿qué probabilidad hay de que una copia salga idéntica al padre (ninguna letra elegida para cambiar)?</summary><div><p>Cada letra se queda igual con probabilidad 0.95, y son 20 independientes: $0.95^{20} \approx 0.358$. Más de un tercio de las copias no cambia nada.</p></div></details>
+
+    <h3 id="s34">3.4 Un solo candidato: la escalada de colina</h3>
+    <p>Hay una forma aún más sencilla de mejorar probando: tener <strong>un solo</strong> candidato, cambiarle una cosa, y quedarse con el cambio si no empeora. Es como subir una montaña con niebla: no ves la cima, pero notas con el pie si el siguiente paso sube.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Escalada de colina</span></div>
+      <div class="ff-formula">$$x' = \operatorname{mutar}(x), \qquad x \leftarrow \begin{cases} x' & \text{si } f(x') \ge f(x) \\ x & \text{si no} \end{cases}$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>Un método de búsqueda local: parte de una solución y le hace cambios pequeños, aceptándolos solo si mejoran (o no empeoran), hasta que ningún cambio mejora.</dd>
+        <dt>Cada símbolo</dt><dd>$x$ es la solución actual; $\operatorname{mutar}$ cambia una sola letra al azar; $x'$ es el vecino que resulta; $f$ es la aptitud; la flecha $\leftarrow$ significa «pasa a valer».</dd>
+        <dt>Cómo trabaja</dt><dd>Desde «PROBAR VARIAN ELEGIA» ($f = 18$), cambiamos la posición 13 por una letra al azar: si sale R, $f = 19$ y aceptamos; si sale otra, $f = 18$ y también aceptamos (no empeora); si cambiamos una letra que estaba bien, $f = 17$ y lo rechazamos. Su debilidad: en un problema con varias «cimas» puede quedarse en una que no es la más alta, porque desde ahí todo paso baja.</dd>
+        <dt>En Python</dt><dd><code>if aptitud(candidato) &gt;= aptitud(actual): actual = candidato</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Como rival de la evolución en el bloque 5.</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Algoritmo_hill_climbing" target="_blank" rel="noopener">Algoritmo hill climbing en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Óptimo local</span></div>
+      <p><strong>Qué es:</strong> una solución que ninguno de sus vecinos mejora, aunque haya otra mejor más lejos. <strong>Ejemplo:</strong> en una cordillera, un pico pequeño: desde él todo paso baja, pero no es la cumbre más alta. <strong>Por qué importa aquí:</strong> la Wikipedia advierte de que la escalada de colina no garantiza encontrar el óptimo global y puede quedarse en un pico más bajo.</p></div>
+    <p>La diferencia con la evolución es que esta mantiene <strong>muchos</strong> candidatos a la vez. Con muchos, unos pueden explorar otras zonas mientras otros afinan lo que ya funciona. En nuestra frase no hay óptimos locales (cada letra se acierta por separado), y eso tendrá consecuencias en el bloque 5.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿por qué en la frase objetivo no hay óptimos locales?</summary><div><p>Porque cada posición cuenta por separado. Mientras falte alguna letra, cambiar esa posición a la letra correcta sube la aptitud en 1. Siempre existe un vecino mejor hasta llegar a 20.</p></div></details>
+
+    <h3 id="s35">3.5 Explorar o explotar</h3>
+    <p>Toda búsqueda tiene que repartir su esfuerzo entre dos cosas. <strong>Explotar</strong> es usar lo que ya sabes: quedarte cerca de la mejor solución y afinarla. <strong>Explorar</strong> es probar cosas nuevas que quizá rindan más adelante, a costa de perder algo ahora. Un turista que siempre cena en el mismo restaurante explota; uno que prueba uno nuevo cada noche explora.</p>
+    <p>En nuestro algoritmo el mando que reparte entre los dos es la <strong>tasa de mutación</strong>. Con una tasa muy baja, los hijos casi no cambian: explotación pura, el progreso es lento porque casi nadie prueba nada nuevo. Con una tasa muy alta, los hijos cambian tanto que se estropean las letras ya acertadas: exploración pura, la búsqueda se parece a tirar dados. El bloque 7 mide el efecto real.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: con tasa 0.5, ¿cuántas letras cambia de media una copia de 20 letras?</summary><div><p>$20 \cdot 0.5 = 10$ letras elegidas para cambiar. De una frase con 19 aciertos destruiría la mitad: casi todos los hijos serían mucho peores que el padre.</p></div></details>
+  </section>
+
+  <section class="etapa" id="python" data-corto="Python"><h2>Hazlo en Python</h2>
+    <p>El código completo de la clase está en <a href="../codigo/4-1-1.py" download>4-1-1.py</a>. Solo usa NumPy y Matplotlib (<a href="../fase0/0-1-3.html">ia-0.1.3</a>, <a href="../fase0/0-1-4.html">ia-0.1.4</a>). Para el azar usamos <code>np.random.default_rng(semilla)</code>, que crea un generador de números aleatorios reproducible: con la misma semilla, los mismos resultados.</p>
+    <div class="bloque-py" data-bloque="1" data-titulo="El problema: una frase, un alfabeto y una aptitud">
+      <p>Definimos el alfabeto, la frase objetivo y la función de aptitud de la ficha. <code>zip</code> recorre dos cadenas a la vez, letra a letra. Después creamos una frase al azar con <code>rng.choice</code>, que elige elementos de una lista, y la puntuamos. Esperamos una aptitud muy baja.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import numpy as np
+
+ALFABETO = 'ABCDEFGHIJKLMNÑOPQRSTUVWXYZ '      # 27 letras y el espacio: 28 símbolos
+OBJETIVO = 'PROBAR VARIAR ELEGIR'               # la frase que queremos obtener
+L = len(OBJETIVO)
+
+def aptitud(frase):
+    # cuántas posiciones coinciden con el objetivo (de 0 a L)
+    return sum(1 for a, b in zip(frase, OBJETIVO) if a == b)
+
+rng = np.random.default_rng(0)
+def al_azar():
+    return ''.join(rng.choice(list(ALFABETO), size=L))
+
+x = al_azar()
+print('símbolos:', len(ALFABETO), '| longitud:', L)
+print('una frase al azar:', repr(x), '-&gt; aptitud', aptitud(x))
+print('el objetivo:      ', repr(OBJETIVO), '-&gt; aptitud', aptitud(OBJETIVO))</code></pre>
+<pre class="salida">símbolos: 28 | longitud: 20
+una frase al azar: 'WQÑHIBCAEVRYÑP TQOOZ' -&gt; aptitud 0
+el objetivo:       'PROBAR VARIAR ELEGIR' -&gt; aptitud 20</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la frase al azar no acierta ninguna posición (aptitud 0), como era de esperar; el objetivo saca 20, el máximo.</p>
+    </div>
+    <div class="bloque-py" data-bloque="2" data-titulo="Cuántos intentos haría falta por puro azar">
+      <p>Aplicamos la ficha de 3.1. No simulamos nada: con estos números no acabaríamos nunca.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>A = len(ALFABETO)
+p_letra = 1 / A                       # acertar un símbolo concreto
+p_frase = p_letra ** L                # acertar los 20 a la vez
+print('p(acertar una letra)  =', round(p_letra, 4))
+print('p(acertar la frase)   =', f'{p_frase:.2e}')
+print('intentos esperados    =', f'{A**L:.2e}')
+segundos = A**L / 1e9                 # a mil millones de intentos por segundo
+print('años a 1e9 intentos/s =', f'{segundos / (3600 * 24 * 365):.1e}')</code></pre>
+<pre class="salida">p(acertar una letra)  = 0.0357
+p(acertar la frase)   = 1.14e-29
+intentos esperados    = 8.77e+28
+años a 1e9 intentos/s = 2.8e+12</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la probabilidad de acertar la frase de golpe es $1.14 \times 10^{-29}$: harían falta de media $8.77 \times 10^{28}$ intentos, unos $2.8 \times 10^{12}$ años a mil millones de intentos por segundo.</p>
+    </div>
+    <div class="bloque-py" data-bloque="3" data-titulo="La evolución en veinte líneas">
+      <p>El algoritmo de la ficha de 3.3: <code>mutar</code> hace una copia con cambios; <code>evolucionar</code> repite variación, selección y herencia hasta que la aptitud llega a 20. Imprimimos el mejor cada 10 generaciones.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def mutar(frase, tasa):
+    # cada letra se cambia por una al azar con probabilidad «tasa»
+    return ''.join(rng.choice(list(ALFABETO)) if rng.random() &lt; tasa else c
+                   for c in frase)
+
+def evolucionar(n_copias=100, tasa=0.05, max_gen=1000, ver=True):
+    padre = al_azar()
+    historia = [aptitud(padre)]                      # mejor aptitud por generación
+    gen = 0
+    while aptitud(padre) &lt; L and gen &lt; max_gen:
+        gen += 1
+        hijos = [mutar(padre, tasa) for _ in range(n_copias)]   # variación
+        mejor = max(hijos + [padre], key=aptitud)                # selección
+        padre = mejor                                            # herencia
+        historia.append(aptitud(padre))
+        if ver and (gen % 10 == 0 or aptitud(padre) == L):
+            print(f'gen {gen:3d}  {padre}  aptitud {aptitud(padre)}')
+    return padre, gen, historia
+
+rng = np.random.default_rng(1)
+final, generaciones, hist_evo = evolucionar()
+print('generaciones:', generaciones, '| frases evaluadas:', generaciones * 100)</code></pre>
+<pre class="salida">gen  10  TRPBARWVARXRAWELRVCA  aptitud 9
+gen  20  YROBARWVARIAR ELFHFR  aptitud 15
+gen  30  PROBAR VARIAR ELEFIR  aptitud 19
+gen  37  PROBAR VARIAR ELEGIR  aptitud 20
+generaciones: 37 | frases evaluadas: 3700</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> en 37 generaciones aparece «PROBAR VARIAR ELEGIR». Se ve la acumulación: en la generación 10 hay 9 letras bien, en la 20 hay 15 y en la 30 hay 19. En total se han evaluado 3 700 frases, frente a los $8.77 \times 10^{28}$ intentos del azar.</p>
+    </div>
+    <div class="bloque-py" data-bloque="4" data-titulo="La curva de la mejor aptitud">
+      <p>Dibujamos la aptitud del padre en cada generación.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import matplotlib.pyplot as plt
+
+plt.figure(figsize=(6.4, 3.6))
+plt.plot(hist_evo, marker='.', markersize=4)
+plt.axhline(L, color='gray', linestyle='--', label='aptitud máxima (20)')
+plt.xlabel('generación')
+plt.ylabel('mejor aptitud')
+plt.title('La frase evoluciona')
+plt.legend()
+plt.show()</code></pre>
+<figure class="salida-fig"><img src="../img/4-1-1-b4-1.png" alt="Gráfica que produce el bloque 4: La curva de la mejor aptitud" width="704" height="396" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la curva nunca baja (el padre puede sobrevivir) y sube deprisa al principio, cuando faltan muchas letras y casi cualquier cambio en una posición fallida puede acertar. Al final se aplana: con una sola letra mal, solo los cambios en esa posición concreta ayudan.</p>
+    </div>
+    <div class="bloque-py" data-bloque="5" data-titulo="Búsqueda aleatoria y escalada de colina, con el mismo presupuesto">
+      <p>Para comparar con justicia damos a los rivales el mismo número de evaluaciones que gastó la evolución. La búsqueda aleatoria prueba frases nuevas sin memoria y recuerda la mejor. La escalada de colina (ficha de 3.4) cambia una letra cada vez.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>presupuesto = generaciones * 100                  # tantas evaluaciones como la evolución
+
+def busqueda_aleatoria(n_eval):
+    mejor, curva = 0, []
+    for _ in range(n_eval):
+        mejor = max(mejor, aptitud(al_azar()))    # cada intento empieza de cero
+        curva.append(mejor)
+    return curva
+
+def escalada(n_eval):
+    actual = al_azar()
+    curva = []
+    for _ in range(n_eval):
+        candidato = list(actual)
+        i = rng.integers(L)                       # cambiamos UNA letra al azar
+        candidato[i] = rng.choice(list(ALFABETO))
+        candidato = ''.join(candidato)
+        if aptitud(candidato) &gt;= aptitud(actual): # nos quedamos si no empeora
+            actual = candidato
+        curva.append(aptitud(actual))
+    return curva
+
+rng = np.random.default_rng(2)
+curva_azar = busqueda_aleatoria(presupuesto)
+curva_esc = escalada(presupuesto)
+print('presupuesto:', presupuesto, 'evaluaciones')
+print('búsqueda aleatoria, mejor aptitud:', curva_azar[-1])
+print('escalada de colina, mejor aptitud:', curva_esc[-1],
+      '| la alcanza en la evaluación', curva_esc.index(max(curva_esc)) + 1)</code></pre>
+<pre class="salida">presupuesto: 3700 evaluaciones
+búsqueda aleatoria, mejor aptitud: 5
+escalada de colina, mejor aptitud: 20 | la alcanza en la evaluación 2821</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> con 3 700 intentos, la búsqueda aleatoria solo consigue 5 letras. La escalada de colina, en cambio, llega a 20, ¡y lo hace en la evaluación 2 821, antes que la evolución! No es un error: en esta frase no hay óptimos locales, así que un solo escalador que cambia de una en una nunca se atasca. La evolución gasta 100 evaluaciones por generación, muchas en copias que no cambian nada o que estropean letras buenas.</p>
+    </div>
+    <div class="bloque-py" data-bloque="6" data-titulo="Las tres curvas juntas, por número de evaluaciones">
+      <p>Dibujamos las tres búsquedas sobre el mismo eje: frases evaluadas.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>evals_evo = np.arange(len(hist_evo)) * 100        # la generación g ha gastado g*100
+plt.figure(figsize=(6.4, 3.6))
+plt.plot(evals_evo, hist_evo, label='evolución (100 copias)')
+plt.plot(np.arange(1, presupuesto + 1), curva_esc, label='escalada de colina')
+plt.plot(np.arange(1, presupuesto + 1), curva_azar, label='búsqueda aleatoria')
+plt.xlabel('frases evaluadas')
+plt.ylabel('mejor aptitud')
+plt.legend()
+plt.show()</code></pre>
+<figure class="salida-fig"><img src="../img/4-1-1-b6-1.png" alt="Gráfica que produce el bloque 6: Las tres curvas juntas, por número de evaluaciones" width="704" height="396" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la búsqueda aleatoria se queda plana casi desde el principio: sin memoria, cada intento parte de cero. Las otras dos acumulan lo conseguido y suben. La lección no es «la evolución siempre gana», sino que <strong>la memoria (la herencia) es lo que importa</strong>. La población gana cuando el problema tiene trampas; lo verás con la función de Rastrigin en <a href="4-1-3.html">ia-4.1.3</a>.</p>
+    </div>
+    <div class="bloque-py" data-bloque="7" data-titulo="Exploración frente a explotación: la tasa de mutación">
+      <p>Repetimos la evolución con cinco tasas de mutación y cinco semillas cada una, con un máximo de 400 generaciones. Contamos cuántas veces se llega a la frase y cuántas generaciones hacen falta de media. Tarda alrededor de un minuto.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>for tasa in [0.005, 0.02, 0.05, 0.2, 0.5]:
+    gens = []
+    for semilla in range(5):                      # cinco repeticiones por tasa
+        rng = np.random.default_rng(100 + semilla)
+        _, g, h = evolucionar(tasa=tasa, max_gen=400, ver=False)
+        gens.append(g if h[-1] == L else None)
+    resueltas = [g for g in gens if g is not None]
+    media = round(np.mean(resueltas)) if resueltas else '-'
+    print(f'tasa {tasa:5}: resueltas {len(resueltas)}/5, generaciones medias {media}')</code></pre>
+<pre class="salida">tasa 0.005: resueltas 5/5, generaciones medias 184
+tasa  0.02: resueltas 5/5, generaciones medias 92
+tasa  0.05: resueltas 5/5, generaciones medias 48
+tasa   0.2: resueltas 4/5, generaciones medias 176
+tasa   0.5: resueltas 0/5, generaciones medias -</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la mejor tasa de las probadas es 0.05 (48 generaciones de media). Con 0.005 se explota demasiado: casi todas las copias son idénticas y hacen falta 184 generaciones. Con 0.2 se explora demasiado: una ejecución no termina en 400 generaciones. Con 0.5 ninguna termina: las mutaciones destruyen más de lo que construyen.</p>
+    </div>
+    <div class="caja aplicacion"><div class="caja-titulo">Cambia esto y observa</div><ul>
+      <li>Escribe otra frase en <code>OBJETIVO</code>, más larga. La evolución sigue resolviéndola: el número de generaciones crece mucho menos que $28^L$.</li>
+      <li>En <code>evolucionar</code>, cambia <code>max(hijos + [padre], ...)</code> por <code>max(hijos, ...)</code>: el padre ya no sobrevive, como en el programa de Dawkins. La curva puede bajar alguna vez.</li>
+      <li>Pon <code>n_copias=10</code>: cada generación es más barata, pero hacen falta más generaciones.</li>
+    </ul></div>
+  </section>
+
+  <section class="etapa" id="laboratorio" data-corto="Laboratorio"><h2>Laboratorio interactivo</h2>
+    <div class="lab" id="lab-frase">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 1</span><span class="lab-titulo">Evoluciona tu propia frase</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-frase-lienzo"></div><div class="lab-panel" id="lab-frase-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> el mismo algoritmo del bloque 3, en tu navegador. Escribe una frase en mayúsculas (letras, Ñ y espacios) y pulsa «Evolucionar». El azar del navegador no es el de Python, así que los números no coinciden con los de la clase; cada ejecución da lo que salga.</p><ul>
+        <li>Con la tasa en 0.05 y 100 copias, mira cuántas generaciones necesita tu frase.</li>
+        <li>Sube la tasa a 0.3: la curva sube rápido al principio y se estanca cerca del final, porque las copias estropean lo acertado.</li>
+        <li>Baja las copias a 5: cada generación cuesta poco, pero la curva avanza a trompicones.</li>
+        <li>Desmarca «el padre sobrevive»: la curva puede bajar.</li>
+      </ul></div>
+    </div>
+    <div class="lab" id="lab-azar">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 2</span><span class="lab-titulo">¿Cuánto costaría acertar por azar?</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-azar-lienzo"></div><div class="lab-panel" id="lab-azar-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> la ficha de 3.1 con tus propios números. La gráfica muestra, en escala logarítmica, los intentos esperados según la longitud.</p><ul>
+        <li>Con 28 símbolos y 20 letras salen los $8.77 \times 10^{28}$ intentos del bloque 2.</li>
+        <li>Con 2 símbolos y 10 letras: 1024 intentos. Así de rápido crece el problema al añadir letras.</li>
+        <li>Pon 27 símbolos y 28 letras: es el caso de Dawkins.</li>
+      </ul></div>
+    </div>
+  </section>
+
+  <section class="etapa" id="ejemplos" data-corto="Ejemplos"><h2>Ejemplos resueltos</h2>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 1 <span class="nombre">Directo: puntuar frases</span></span></div>
+      <div class="enunciado"><p>Con el objetivo «PROBAR VARIAR ELEGIR», ¿qué aptitud tienen «PROBAR VARIAN ELEGIA» y «BORRAR VARIAS REGIR »? ¿Cuál sobreviviría si fueran las dos únicas copias?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> Comparar posición a posición y contar coincidencias.</p></div>
+        <div class="paso"><p>La primera falla las posiciones 13 y 20: $f = 18$. La segunda: «BORRAR» frente a «PROBAR» acierta solo «AR» (2); el espacio (1); «VARIAS» frente a «VARIAR» acierta 5; el espacio de la posición 14 (1); « REGIR » está desplazado, no acierta nada. Total $2 + 1 + 5 + 1 = 9$.</p></div>
+        <div class="paso"><p><span class="resultado">$f = 18$ y $f = 9$: sobrevive la primera.</span> Con <code>aptitud('BORRAR VARIAS REGIR ')</code> el código devuelve 9.</p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 2 <span class="nombre">Aplicado: la comadreja de Dawkins</span></span></div>
+      <div class="enunciado"><p>Dawkins usó la frase «METHINKS IT IS LIKE A WEASEL» (28 caracteres) con 27 símbolos (las letras inglesas y el espacio). ¿Cuántos intentos esperarías por azar? Su programa necesitó 43 generaciones. Si cada generación hubiera tenido 100 copias, ¿cuántas frases habría evaluado?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> Ficha de 3.1 con $A = 27$ y $L = 28$.</p></div>
+        <div class="paso"><p>$27^{28} \approx 1.2 \times 10^{40}$ intentos, es decir, una probabilidad de $8.35 \times 10^{-41}$ por intento. La Wikipedia lo resume como «una entre $10^{40}$».</p></div>
+        <div class="paso"><p>Con 100 copias por generación, $43 \cdot 100 = 4300$ frases. <span class="resultado">$\approx 1.2 \times 10^{40}$ frente a unas 4300.</span> La Wikipedia no da el número de copias que usó Dawkins; el 100 es una suposición nuestra para el cálculo.</p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 3 <span class="nombre">Al límite: cuando la escalada de colina se atasca</span></span></div>
+      <div class="enunciado"><p>Un problema inventado: elegir un número entero $x$ de 0 a 10 con aptitudes $f = [1, 3, 5, 4, 2, 3, 6, 9, 7, 4, 2]$ (la de $x = 0$ es 1, la de $x = 1$ es 3, etc.). Un escalador empieza en $x = 0$ y solo puede moverse a $x - 1$ o $x + 1$. ¿Dónde termina? ¿Y una población de cuatro individuos en $x = 0, 3, 6, 9$?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Escalador.</strong> De 0 ($f = 1$) a 1 ($f = 3$), a 2 ($f = 5$). En 2, los vecinos valen 3 y 4, ambos peores. Se para en $x = 2$ con $f = 5$: un óptimo local.</p></div>
+        <div class="paso"><p><strong>Población.</strong> El individuo de $x = 6$ ($f = 6$) sube a 7 ($f = 9$); el de 9 ($f = 4$) también sube a 8 y luego a 7. La población encuentra el máximo global, $f = 9$ en $x = 7$.</p></div>
+        <div class="paso"><p><span class="resultado">Escalador: $x = 2$, $f = 5$. Población: $x = 7$, $f = 9$.</span> Por eso la Wikipedia menciona la escalada con reinicios aleatorios: empezar desde muchos puntos es una forma sencilla de explorar. Una población hace eso mismo de forma natural.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="etapa" id="errores" data-corto="Errores"><h2>Errores frecuentes y cómo depurarlos</h2>
+    <div class="bloque-py" data-bloque="8" data-titulo="Un error frecuente: las cadenas no se pueden modificar">
+      <p>Lo natural para mutar una letra sería asignarla directamente. En Python, las cadenas de texto no se pueden cambiar una vez creadas.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>frase = al_azar()
+frase[3] = 'X'                                    # cambiar una letra «en su sitio»</code></pre>
+<pre class="salida error">Traceback (most recent call last):
+  File "4-1-1.py", line 125, in &lt;module&gt;
+    frase[3] = 'X'                                    # cambiar una letra «en su sitio»
+    ~~~~~^^^
+TypeError: 'str' object does not support item assignment</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> el mensaje dice que un objeto <code>str</code> no admite asignar a una posición. El arreglo es el del bloque 5: convertir la cadena en lista con <code>list(frase)</code>, cambiar la posición y volver a unirla con <code>''.join(...)</code>.</p>
+    </div>
+    <div class="tabla-scroll"><table class="tabla-datos tabla-errores"><thead><tr><th>Síntoma</th><th>Causa probable</th><th>Cómo comprobarlo</th><th>Arreglo</th></tr></thead><tbody>
+      <tr><td><code>TypeError: 'str' object does not support item assignment</code></td><td>Se intenta cambiar una letra de una cadena en su sitio</td><td><code>type(frase)</code> es <code>str</code></td><td><code>l = list(frase); l[i] = c; frase = ''.join(l)</code></td></tr>
+      <tr><td>La mejor aptitud baja de una generación a otra</td><td>El padre no participa en la selección</td><td>Busca si <code>max</code> incluye al padre</td><td><code>max(hijos + [padre], key=aptitud)</code>, si quieres que nunca baje</td></tr>
+      <tr><td>La evolución no termina nunca</td><td>Tasa de mutación demasiado alta, o un símbolo del objetivo no está en el alfabeto</td><td><code>all(c in ALFABETO for c in OBJETIVO)</code></td><td>Bajar la tasa; usar mayúsculas y sin tildes; poner siempre un <code>max_gen</code></td></tr>
+      <tr><td>La aptitud de una frase corta sale alta</td><td><code>zip</code> se detiene en la cadena más corta y no penaliza lo que falta</td><td><code>aptitud('PROBAR')</code> da 6</td><td>Generar siempre frases de longitud <code>L</code>, o comprobar <code>len(frase) == L</code></td></tr>
+      <tr><td>Cada ejecución da resultados distintos</td><td>Falta la semilla</td><td>Ejecuta dos veces y compara</td><td><code>rng = np.random.default_rng(1)</code> antes de evolucionar</td></tr>
+      <tr><td>La comparación con otro método favorece a uno sin motivo</td><td>No se compara con el mismo número de evaluaciones</td><td>Cuenta las llamadas a <code>aptitud</code> de cada método</td><td>Dar a todos el mismo presupuesto, como en el bloque 5</td></tr>
+    </tbody></table></div>
+  </section>
+
+  <section class="etapa" id="ejercicios" data-corto="Ejercicios"><h2>Ejercicios</h2>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 1</span><span class="nivel nivel-1">básico</span></div>
+      <p>¿Qué aptitud tiene «PROBAD VARIAD ELEGID» con el objetivo de la clase?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Solo cambia la última letra de cada palabra.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="17" data-tol="0.001" data-etiqueta="$f=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>Fallan las posiciones 6, 13 y 20 (D en lugar de R). $20 - 3 = 17$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 2</span><span class="nivel nivel-1">básico</span></div>
+      <p>Un alfabeto de solo dos símbolos (0 y 1) y una «frase» de 10 símbolos. ¿Cuántos intentos esperarías para acertarla por azar?</p>
+      <details class="pista"><summary>Pista</summary><div><p>$A^L$ con $A = 2$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="1024" data-tol="0.001" data-etiqueta="intentos $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$2^{10} = 1024$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 3</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Predice la salida de <code>print(aptitud('PROBAR'))</code> con la función del bloque 1.</p>
+      <details class="pista"><summary>Pista</summary><div><p><code>zip</code> se detiene en cuanto se acaba la cadena más corta.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="6" data-tol="0.001" data-etiqueta="salida $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>Se comparan solo las 6 primeras posiciones, y todas coinciden: 6. Es un fallo silencioso; por eso aparece en la tabla de errores.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 4</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Con tasa de mutación 0.05 y frases de 20 letras, ¿qué probabilidad hay de que una copia tenga <em>al menos</em> una letra elegida para cambiar? Da tres decimales.</p>
+      <details class="pista"><summary>Pista</summary><div><p>Calcula primero la probabilidad de que no cambie ninguna y réstala de 1.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="0.642" data-tol="0.005" data-etiqueta="$p=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$1 - 0.95^{20} = 1 - 0.358 = 0.642$. (Una letra elegida puede además salir igual por azar, con probabilidad $1/28$, así que la probabilidad de un cambio visible es algo menor.)</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 5</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Completa la línea que falta en esta escalada de colina para que acepte el candidato solo si no empeora:</p>
+      <pre class="codigo" data-lenguaje="texto"><code>if ________________________:
+    actual = candidato</code></pre>
+      <details class="pista"><summary>Pista</summary><div><p>Compara las aptitudes con <code>&gt;=</code>.</p></div></details>
+      <div class="comprobar" data-tipo="texto" data-respuesta="aptitud(candidato) &gt;= aptitud(actual)" data-aceptar="aptitud(candidato) &gt;= aptitud(actual)|aptitud(candidato)&gt;=aptitud(actual)|aptitud(actual) &lt;= aptitud(candidato)|aptitud(actual)&lt;=aptitud(candidato)" data-etiqueta="condición:"></div>
+      <details class="solucion"><summary>Solución</summary><div><p><code>aptitud(candidato) &gt;= aptitud(actual)</code>. Con <code>&gt;</code> estricto también funciona, pero rechaza los cambios neutros, que ayudan a moverse por zonas llanas.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 6</span><span class="nivel nivel-3">abierto</span></div>
+      <p>Inventa un problema donde la escalada de colina se atasque y la evolución no: por ejemplo, una aptitud que da 20 puntos extra si la frase empieza por «ZZZ», pero que resta puntos por cada Z mal colocada. Programa ambas búsquedas con el mismo presupuesto y compara.</p>
+      <details class="pista"><summary>Pista</summary><div><p>Lo que buscas es un óptimo local: una frase desde la que todo cambio de una letra empeora, pero que no es la mejor.</p></div></details>
+      <details class="solucion"><summary>Una respuesta posible</summary><div><p>Con un premio que solo se cobra al tener las tres Z a la vez y un castigo por cada Z suelta, el escalador (que cambia una letra cada vez) nunca acepta la primera Z. La evolución, con tasas de mutación algo altas, puede producir de vez en cuando dos o tres cambios a la vez y saltar el valle. Mide cuántas veces lo logra cada método con varias semillas antes de sacar conclusiones.</p></div></details>
+    </div>
+  </section>
+
+  <section class="etapa" id="evaluacion" data-corto="Cuestionario"><h2>Cuestionario</h2>
+    <p>Con un 70 % la clase queda aprobada.</p>
+    <div class="quiz" data-quiz="ia-4.1.1"></div>
+  </section>
+
+  <section id="resumen"><h2>Resumen y siguiente paso</h2>
+    <ul>
+      <li>Un algoritmo evolutivo repite variación, selección y herencia sobre una población de soluciones candidatas.</li>
+      <li>Solo necesita una función de aptitud que puntúe a cada individuo: nada de derivadas.</li>
+      <li>Acertar por azar cuesta $A^L$ intentos; la selección acumulativa lo reduce a unos miles porque solo hay que acertar una cosa más cada vez.</li>
+      <li>La escalada de colina es la versión con un solo candidato: muy eficaz sin óptimos locales, pero se atasca cuando los hay.</li>
+      <li>La tasa de mutación reparte entre explotar (poca) y explorar (mucha); en nuestra frase, 0.05 fue la mejor de las probadas.</li>
+    </ul>
+    <div class="caja definicion"><div class="caja-titulo">Chuleta</div>
+      <p>$p = (1/A)^L$ · $f(x) = \sum_i [x_i = o_i]$ · $P_{t+1} = \operatorname{seleccionar}_f(P_t \cup \operatorname{variar}(P_t))$ · escalada: aceptar $x'$ si $f(x') \ge f(x)$</p>
+      <p><code>hijos = [mutar(padre, tasa) for _ in range(n)]</code> · <code>padre = max(hijos + [padre], key=aptitud)</code> · <code>l = list(frase); l[i] = c; ''.join(l)</code></p></div>
+    <p><strong>Volvemos al problema inicial:</strong> por puro azar harían falta de media $8.77 \times 10^{28}$ frases para escribir «PROBAR VARIAR ELEGIR». La evolución del bloque 3 lo logró en 37 generaciones, 3 700 frases evaluadas, sin saber nunca qué letras estaban bien. Y una escalada de colina, en este problema sin trampas, lo hizo en 2 821.</p>
+    <p><strong>Lo que viene:</strong> nuestro algoritmo tiene un solo padre. En <a href="4-1-2.html">ia-4.1.2</a> pasamos al <strong>algoritmo genético</strong> completo: una población entera que se reproduce mezclando padres (cruce), con selección por torneo o por ruleta y elitismo, aplicado al problema de la mochila y a una ruta entre diez ciudades.</p>
+  </section>
+
+  <section id="fuentes"><h2>Fuentes</h2>
+    <ul class="referencias">
+      <li><a href="https://es.wikipedia.org/wiki/Algoritmo_evolutivo" target="_blank" rel="noopener">Wikipedia: Algoritmo evolutivo</a> — definición como métodos de búsqueda y optimización inspirados en la evolución biológica; población de soluciones que compiten; selección, recombinación y mutación a lo largo de generaciones.</li>
+      <li><a href="https://es.wikipedia.org/wiki/Función_de_aptitud" target="_blank" rel="noopener">Wikipedia: Función de aptitud</a> — tipo de función de pérdida que resume en una cifra lo cerca que está una solución de los objetivos; pieza clave de los algoritmos evolutivos.</li>
+      <li><a href="https://es.wikipedia.org/wiki/Algoritmo_hill_climbing" target="_blank" rel="noopener">Wikipedia: Algoritmo hill climbing</a> — búsqueda local con cambios pequeños que se aceptan si mejoran; no garantiza el óptimo global; variante con reinicios aleatorios.</li>
+      <li><a href="https://en.wikipedia.org/wiki/Weasel_program" target="_blank" rel="noopener">Wikipedia (en inglés): Weasel program</a> — Richard Dawkins, <em>The Blind Watchmaker</em> (1986), capítulo 3; frase «METHINKS IT IS LIKE A WEASEL» de 28 caracteres y 27 símbolos; probabilidad de una entre $10^{40}$; 43 generaciones.</li>
+      <li><a href="https://en.wikipedia.org/wiki/Exploration%E2%80%93exploitation_dilemma" target="_blank" rel="noopener">Wikipedia (en inglés): Exploration–exploitation dilemma</a> — explotar es elegir lo mejor según lo que ya se sabe; explorar es probar opciones nuevas que pueden rendir más en el futuro.</li>
+    </ul>
+  </section>
+</article>
+</main>
+<script>
+Curso.alCargar(function () {
+  'use strict';
+  const ALFA = 'ABCDEFGHIJKLMNÑOPQRSTUVWXYZ ';
+
+  (function () { // figura: el ciclo evolutivo
+    const p = new Viz.Plot2D('#fig-ciclo', { xmin: 0, xmax: 10, ymin: 0, ymax: 4.4, height: 240, axes: false, grid: false, ticks: false });
+    p.draw = function (q) {
+      const cajas = [[1.4, 2.2, 'Población al azar'], [4.2, 3.6, 'Evaluar (aptitud)'], [7.6, 2.2, 'Seleccionar'], [4.2, 0.8, 'Variar (mutar)']];
+      cajas.forEach(function (c, i) {
+        q.rect(c[0] - 1.25, c[1] - 0.38, 2.5, 0.76, { color: i === 0 ? 'gris' : 'azul', fill: i === 0 ? 'gris' : 'azul', fillAlpha: 0.12, width: 1.5 });
+        q.text(c[2], c[0], c[1], { size: 13, bold: true });
+      });
+      q.arrow(2.4, 2.6, 3.2, 3.25, { color: 'gris', width: 2 });
+      q.arrow(5.5, 3.4, 6.8, 2.65, { color: 'verde', width: 2 });
+      q.arrow(6.8, 1.75, 5.5, 1.0, { color: 'verde', width: 2 });
+      q.arrow(3.4, 1.2, 3.9, 3.15, { color: 'verde', width: 2 });
+      q.text('herencia: los hijos', 2.3, 1.55, { size: 11, color: 'gris' });
+      q.text('vuelven a evaluarse', 2.3, 1.2, { size: 11, color: 'gris' });
+      q.text('una vuelta = una generación', 8.2, 0.5, { size: 11, color: 'verde' });
+    };
+  })();
+
+  (function () { // Lab 1: evolucionar una frase
+    let objetivo = 'PROBAR VARIAR ELEGIR', tasa = 0.05, copias = 100, conPadre = true;
+    let r = Num.rng(7), padre = '', gen = 0, hist = [], evals = 0;
+    function aptitud(s) { let n = 0; for (let i = 0; i < objetivo.length; i++) if (s[i] === objetivo[i]) n++; return n; }
+    function azar() { let s = ''; for (let i = 0; i < objetivo.length; i++) s += ALFA[r.int(0, ALFA.length - 1)]; return s; }
+    function mutar(s) { let t = ''; for (let i = 0; i < s.length; i++) t += r() < tasa ? ALFA[r.int(0, ALFA.length - 1)] : s[i]; return t; }
+    function reiniciar() { padre = azar(); gen = 0; evals = 1; hist = [aptitud(padre)]; pintar(); }
+    function paso() {
+      if (aptitud(padre) === objetivo.length || gen >= 3000) return false;
+      let mejor = conPadre ? padre : null, fm = conPadre ? aptitud(padre) : -1;
+      for (let k = 0; k < copias; k++) { const h = mutar(padre), fh = aptitud(h); evals++; if (fh > fm) { fm = fh; mejor = h; } }
+      padre = mejor; gen++; hist.push(fm); return true;
+    }
+    const p = new Viz.Plot2D('#lab-frase-lienzo', { xmin: 0, xmax: 50, ymin: 0, ymax: 21, height: 280, xlabel: 'generación', ylabel: 'mejor aptitud' });
+    const panel = Viz.panel('#lab-frase-panel');
+    panel.input({ label: 'Frase objetivo', value: objetivo, validate: function (t) { t = t.toUpperCase(); return t.length > 0 && t.length <= 40 && t.split('').every(function (c) { return ALFA.indexOf(c) >= 0; }); },
+      onChange: function (t, ok) { if (ok) { objetivo = t.toUpperCase(); anim.pause(); reiniciar(); } } });
+    panel.slider({ label: 'Tasa de mutación', min: 0.005, max: 0.5, step: 0.005, value: tasa, onInput: function (v) { tasa = v; } });
+    panel.slider({ label: 'Copias por generación', min: 5, max: 300, step: 5, value: copias, onInput: function (v) { copias = v; } });
+    panel.checkbox({ label: 'El padre sobrevive', value: true, onChange: function (v) { conPadre = v; } });
+    panel.buttons([{ label: 'Evolucionar / pausa', primary: true, onClick: function () { anim.toggle(); } }, { label: 'Reiniciar', onClick: function () { anim.pause(); r = Num.rng(Math.floor(Math.random() * 1e6)); reiniciar(); } }]);
+    const lec = panel.readouts([['g', 'Generación'], ['m', 'Mejor frase'], ['f', 'Aptitud'], ['e', 'Frases evaluadas']]);
+    function pintar() {
+      lec.set('g', String(gen)); lec.set('m', '<code>' + padre.replace(/ /g, '·') + '</code>'); lec.set('f', aptitud(padre) + ' de ' + objetivo.length); lec.set('e', String(evals));
+      p.setView(0, Math.max(50, hist.length + 5), 0, objetivo.length + 1);
+    }
+    const anim = Viz.anim(function () { let sigue = paso(); if (sigue) sigue = paso(); pintar(); if (!sigue) anim.pause(); }, { el: '#lab-frase' });
+    p.draw = function (q) {
+      q.hline(objetivo.length, { color: 'gris', dash: [5, 4] });
+      if (hist.length > 1) q.path(hist.map(function (v, i) { return [i, v]; }), { color: 0, width: 2 });
+    };
+    reiniciar();
+  })();
+
+  (function () { // Lab 2: probabilidad por azar
+    let A = 28, L = 20;
+    const p = new Viz.Plot2D('#lab-azar-lienzo', { xmin: 0, xmax: 40, ymin: 0, ymax: 60, height: 260, xlabel: 'longitud L', ylabel: 'log10(intentos)' });
+    const panel = Viz.panel('#lab-azar-panel');
+    panel.slider({ label: 'Símbolos del alfabeto $A$', min: 2, max: 60, step: 1, value: A, onInput: function (v) { A = v; pintar(); } });
+    panel.slider({ label: 'Longitud de la frase $L$', min: 1, max: 40, step: 1, value: L, onInput: function (v) { L = v; pintar(); } });
+    const lec = panel.readouts([['p', 'Probabilidad por intento'], ['n', 'Intentos esperados'], ['t', 'Años a 10⁹ intentos/s']]);
+    function pintar() {
+      const log = L * Math.log10(A);
+      lec.set('p', Curso.fmt(Math.pow(10, -log), 3)); lec.set('n', Curso.fmt(Math.pow(10, log), 3));
+      lec.set('t', Curso.fmt(Math.pow(10, log) / 1e9 / (3600 * 24 * 365), 2)); p.redraw();
+    }
+    p.draw = function (q) {
+      q.fn(function (x) { return x * Math.log10(A); }, { color: 0, width: 2, from: 0, to: 40 });
+      q.point(L, L * Math.log10(A), { r: 5, color: 'rojo' });
+    };
+    pintar();
+  })();
+});
+</script>
+</body>
+</html>
