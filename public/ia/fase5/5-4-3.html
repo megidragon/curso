@@ -1,0 +1,563 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ia-5.4.3 Información oculta y varios agentes · Redes neuronales e IA</title>
+<link rel="stylesheet" href="../../assets/css/curso.css">
+<script src="../../assets/js/cursos/ia-data.js"></script>
+<script src="../../assets/js/core.js"></script>
+<script src="../../assets/js/num.js"></script>
+<script src="../../assets/js/viz.js"></script>
+<script src="../../assets/js/quiz.js"></script>
+<script src="../../assets/quiz/ia/5-4-3.js"></script>
+</head>
+<body data-id="ia-5.4.3" data-root="../..">
+<main class="contenido">
+<article class="ancho leccion">
+  <header class="leccion-cabecera">
+    <h1>Información oculta y varios agentes</h1>
+    <p class="subtitulo">En una frase: cuando no ves las cartas del rival, la mejor estrategia mezcla jugadas al azar, y se puede encontrar sola acumulando lo que uno se arrepiente de no haber hecho.</p>
+    <div class="chips"><span class="chip">⏱ 3 h</span><span class="chip">Nivel: intermedio</span><span class="chip">Necesitas: <a href="5-1-1.html">ia-5.1.1</a> (juegos de suma cero y minimax) y <a href="../fase0/0-2-5.html">ia-0.2.5</a> (probabilidad)</span></div>
+  </header>
+  <section class="objetivos"><h2>Al terminar sabrás</h2><ul>
+    <li>Explicar por qué en el póker no basta con buscar en un árbol, como en el ajedrez.</li>
+    <li>Calcular la ganancia media de una estrategia mixta y comprobar si es un equilibrio de Nash.</li>
+    <li>Programar el ajuste por arrepentimiento en piedra, papel o tijera y verlo converger al equilibrio.</li>
+    <li>Programar la minimización del arrepentimiento contrafactual (CFR) en el póker de Kuhn y comparar su resultado con el valor conocido del juego, −1/18.</li>
+    <li>Situar los hitos en póker y videojuegos de estrategia con varios agentes.</li>
+  </ul></section>
+
+  <section class="etapa" id="para-que" data-corto="¿Para qué?"><h2>¿Para qué sirve?</h2>
+    <p>En el ajedrez, el go o Conecta 4 ves todo el tablero. En el póker no: no sabes qué cartas tiene el rival, y él puede <strong>farolear</strong> (apostar fuerte con una mano mala para que te retires). Un programa que siempre apueste con buenas cartas y nunca con malas es fácil de leer: en cuanto apuesta, te retiras.</p>
+    <p><strong>El problema de esta clase:</strong> en un póker de juguete con solo tres cartas (el póker de Kuhn), ¿cuál es la mejor forma de jugar, cuánto gana o pierde de media cada jugador con ella, y cómo puede un programa descubrirla sin que nadie se la diga? Al final compararemos lo que encuentre el código con lo que dicen las fuentes.</p>
+  </section>
+
+  <section class="etapa" id="idea" data-corto="La idea"><h2>La idea, sin fórmulas</h2>
+    <p>Piensa en un portero ante penaltis. Si se tira siempre a la izquierda, los lanzadores lo sabrán y tirarán a la derecha. Su mejor plan es tirarse a un lado u otro <em>al azar</em>, con unas proporciones tales que al lanzador le dé igual dónde tirar. Ser impredecible no es un capricho: es la defensa contra quien te estudia.</p>
+    <p>Lo mismo pasa en piedra, papel o tijera. Si tu rival saca piedra un poco más de la cuenta, te conviene sacar papel. Pero si tú juegas piedra, papel y tijera a partes iguales, nadie te puede sacar ventaja, haga lo que haga. Esa estrategia «inexplotable» es un <strong>equilibrio</strong>.</p>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Información oculta (imperfecta)</span></div>
+      <p><strong>Qué es:</strong> un juego en el que algún jugador no conoce todo el estado. <strong>Ejemplo:</strong> en el póker no ves las cartas del rival; en el ajedrez lo ves todo. <strong>Por qué importa aquí:</strong> no puedes valorar «la posición», porque no sabes en qué posición estás; solo sabes en qué grupo de posiciones posibles.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Estrategia mixta</span></div>
+      <p><strong>Qué es:</strong> una lista de probabilidades con las que eliges cada jugada. <strong>Ejemplo:</strong> $(1/3, 1/3, 1/3)$ en piedra, papel o tijera; $(1, 0, 0)$ es «siempre piedra», una estrategia <em>pura</em>. <strong>Por qué importa aquí:</strong> en juegos con información oculta, la mejor estrategia suele ser mixta.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Arrepentimiento</span></div>
+      <p><strong>Qué es:</strong> cuánto mejor te habría ido con otra jugada, visto a toro pasado. <strong>Ejemplo:</strong> sacas piedra, el rival saca papel y pierdes 1. Con tijera habrías ganado 1: te arrepientes $1 - (-1) = 2$ de no haber sacado tijera, y $0 - (-1) = 1$ de no haber sacado papel. <strong>Por qué importa aquí:</strong> los algoritmos de esta clase juegan más lo que más se arrepienten de no haber jugado.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Conjunto de información</span></div>
+      <p><strong>Qué es:</strong> todas las situaciones que un jugador no puede distinguir con lo que sabe. <strong>Ejemplo:</strong> en el póker de Kuhn, «tengo la Q y el rival ha apostado» incluye dos situaciones: que él tenga la J o la K. <strong>Por qué importa aquí:</strong> la estrategia se decide por conjunto de información, no por situación.</p></div>
+    <figure class="figura"><div id="fig-rps"></div><figcaption>Ganancia media de cada jugada pura contra un rival que saca piedra con probabilidad $q$ y reparte el resto a partes iguales. Solo con $q = 1/3$ las tres valen lo mismo (0): por eso el rival uniforme no se puede explotar.</figcaption></figure>
+    <p><strong>Un ejemplo diminuto, a mano.</strong> El rival juega piedra 40 %, papel 30 %, tijera 30 %. Si siempre sacas papel: ganas a la piedra (+1 · 0.4), empatas con el papel (0 · 0.3) y pierdes con la tijera (−1 · 0.3). Media: $0.4 - 0.3 = +0.1$ por partida. Si juegas a partes iguales, tu media es exactamente 0, haga lo que haga el rival.</p>
+  </section>
+
+  <section class="etapa" id="paso-a-paso" data-corto="Paso a paso"><h2>Paso a paso</h2>
+    <h3 id="s31">3.1 Por qué el póker es distinto del ajedrez</h3>
+    <p>El minimax (<a href="5-1-1.html">ia-5.1.1</a>) y la búsqueda de AlphaZero (<a href="5-4-1.html">ia-5.4.1</a>) dan un valor a cada <em>posición</em>. En el póker, la misma jugada («apostar») es buena o mala según las cartas del rival, que no ves. Y la estrategia de un jugador cambia lo que el otro puede deducir: si solo apuestas con cartas altas, tu apuesta revela tu carta. Por eso la estrategia óptima incluye faroles con cierta probabilidad, y no se puede calcular posición a posición.</p>
+
+    <h3 id="s32">3.2 La ganancia media de una estrategia mixta</h3>
+    <p>La teoría de juegos es la rama de las matemáticas que estudia las interacciones estratégicas. Un juego de dos jugadores y suma cero se puede escribir como una <strong>matriz de pagos</strong> $A$: la fila es tu jugada, la columna la del rival y el número es lo que ganas (lo que pierde el rival).</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Ganancia media con estrategias mixtas</span></div>
+      <div class="ff-formula">$$u(\sigma_1, \sigma_2) = \sigma_1^{\top} A\, \sigma_2 = \sum_i \sum_j \sigma_1(i)\, A_{ij}\, \sigma_2(j)$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>Lo que gana de media el jugador de las filas si cada uno elige su jugada al azar con sus probabilidades.</dd>
+        <dt>Cada símbolo</dt><dd>$\sigma_1$, $\sigma_2$: las estrategias mixtas (vectores de probabilidades que suman 1); $A_{ij}$: lo que gana la fila si ella juega $i$ y el rival $j$; $\sigma^{\top}$: el vector puesto en fila, para multiplicarlo por la matriz.</dd>
+        <dt>Cómo trabaja</dt><dd>En piedra, papel o tijera, con $\sigma_1 = (0, 1, 0)$ (siempre papel) y $\sigma_2 = (0.4, 0.3, 0.3)$: $A\sigma_2 = (0.0,\ 0.1,\ -0.1)$ y $\sigma_1^\top(A\sigma_2) = 0.1$. Con $\sigma_1$ uniforme: $(0 + 0.1 - 0.1)/3 = 0$.</dd>
+        <dt>En Python</dt><dd><code>s1 @ A @ s2</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para medir cuánto gana una estrategia contra otra y cuánto se arrepiente uno de cada jugada.</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Teoría_de_juegos" target="_blank" rel="noopener">Teoría de juegos en Wikipedia</a></dd>
+      </dl>
+    </div>
+
+    <h3 id="s33">3.3 El equilibrio de Nash</h3>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Equilibrio de Nash</span></div>
+      <div class="ff-formula">$$u_1(\sigma_1^*, \sigma_2^*) \geq u_1(\sigma_1, \sigma_2^*) \ \ \forall \sigma_1, \qquad u_2(\sigma_1^*, \sigma_2^*) \geq u_2(\sigma_1^*, \sigma_2) \ \ \forall \sigma_2$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>Una pareja de estrategias en la que ningún jugador gana nada cambiando la suya mientras el otro mantiene la suya.</dd>
+        <dt>Cada símbolo</dt><dd>$\sigma_1^*, \sigma_2^*$: las estrategias del equilibrio; $u_1$, $u_2$: la ganancia media de cada jugador; $\forall \sigma_1$: «para cualquier otra estrategia $\sigma_1$».</dd>
+        <dt>Cómo trabaja</dt><dd>En piedra, papel o tijera, con los dos uniformes, $u_1 = 0$. Si el jugador 1 cambia a «siempre papel», contra el uniforme gana $(1 + 0 - 1)/3 = 0$: no mejora. Ninguna estrategia gana más de 0 al uniforme, así que (uniforme, uniforme) es un equilibrio. En cambio, (siempre piedra, siempre piedra) no lo es: el jugador 1 ganaría 1 cambiando a papel.</dd>
+        <dt>En Python</dt><dd><code>max(A @ s2) &lt;= s1 @ A @ s2 + 1e-9</code> comprueba la condición del jugador 1</dd>
+        <dt>Para qué la usamos aquí</dt><dd>Es lo que buscan los algoritmos de esta clase: una estrategia que nadie puede explotar.</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Equilibrio_de_Nash" target="_blank" rel="noopener">Equilibrio de Nash en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <p>John Nash definió este equilibrio en su tesis doctoral de 1950 y demostró que todo juego finito tiene al menos uno en estrategias mixtas. En piedra, papel o tijera el único equilibrio es jugar cada opción con probabilidad 1/3. Lo que gana de media el jugador 1 cuando los dos juegan un equilibrio se llama <strong>valor del juego</strong>; en piedra, papel o tijera es 0.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: el rival juega (0.5, 0.5, 0) (nunca tijera). ¿Qué jugada pura te conviene y cuánto ganas de media?</summary><div><p>$A\sigma_2 = (0\cdot0.5 - 1\cdot 0.5,\ 1\cdot 0.5 + 0,\ -0.5 + 0.5) = (-0.5,\ 0.5,\ 0)$. Te conviene papel y ganas 0.5 por partida.</p></div></details>
+
+    <h3 id="s34">3.4 Aprender del arrepentimiento</h3>
+    <p>En 2000, Hart y Mas-Colell propusieron el <strong>ajuste por arrepentimiento</strong> (<em>regret matching</em>): llevar la cuenta de cuánto te arrepientes de no haber jugado cada acción y jugar cada una en proporción a su arrepentimiento acumulado positivo.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Ajuste por arrepentimiento</span></div>
+      <div class="ff-formula">$$R^T(a) = \sum_{t=1}^{T} \big[u(a, s_{-}^t) - u(s^t, s_{-}^t)\big], \qquad \sigma^{T+1}(a) = \frac{\max(R^T(a), 0)}{\sum_b \max(R^T(b), 0)}$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>Una regla para elegir la estrategia de la siguiente ronda a partir de los arrepentimientos acumulados.</dd>
+        <dt>Cada símbolo</dt><dd>$a$: una acción; $s^t$, lo que jugaste en la ronda $t$ y $s_{-}^t$, lo que jugó el rival; $u$: tu ganancia; $R^T(a)$: arrepentimiento acumulado de no haber jugado $a$ en $T$ rondas; $\max(R, 0)$: se quedan solo los positivos; $\sigma^{T+1}$: la estrategia de la ronda siguiente. Si ningún $R$ es positivo, se juega uniforme.</dd>
+        <dt>Cómo trabaja</dt><dd>Jugaste piedra contra papel: arrepentimientos $(0, 1, 2)$ y estrategia $(0, 1/3, 2/3)$. En la ronda siguiente juegas tijera contra piedra: sumas $(1, 2, 0)$, acumulado $(1, 3, 2)$ y estrategia $(1/6, 3/6, 2/6)$.</dd>
+        <dt>En Python</dt><dd><code>pos = np.maximum(R, 0); pos / pos.sum() if pos.sum() &gt; 0 else np.ones(n) / n</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Es el motor de los bloques 2 y 3, y de cada conjunto de información del CFR.</dd>
+        <dt>Saber más</dt><dd><a href="https://en.wikipedia.org/wiki/Regret_(decision_theory)" target="_blank" rel="noopener">Regret (decision theory) en Wikipedia (en inglés)</a></dd>
+      </dl>
+    </div>
+    <p>Un detalle importante, según el tutorial de Neller y Lanctot: lo que converge no es la estrategia de cada ronda, que oscila, sino la <strong>estrategia media</strong> de todas las rondas. Si los dos jugadores de un juego de suma cero usan el ajuste por arrepentimiento, sus estrategias medias convergen a un equilibrio de Nash.</p>
+
+    <h3 id="s35">3.5 El póker de Kuhn y el arrepentimiento contrafactual</h3>
+    <p>El póker de Kuhn lo publicó Harold W. Kuhn en 1950. Se juega con tres cartas (J, Q y K, de menor a mayor). Cada jugador pone 1 ficha y recibe una carta, que no enseña. El jugador 1 puede pasar o apostar 1. Si pasa, el jugador 2 puede pasar (se enseñan las cartas y la mayor gana el bote de 2) o apostar; entonces el jugador 1 se retira (el 2 se lleva el bote) o iguala (se enseñan las cartas, bote de 4). Si el jugador 1 apuesta, el 2 se retira o iguala. Escribimos las jugadas con letras: <code>p</code> es pasar o retirarse y <code>b</code> apostar o igualar. Así, «pbb» es: pasa, apuesta, iguala.</p>
+    <p>Como no ves la carta del rival, aplicamos el ajuste por arrepentimiento en cada <strong>conjunto de información</strong>: «tengo la Q y la historia es pb». Hay 12. El arrepentimiento de cada acción se pondera por la probabilidad de que el rival y el azar hayan llevado la partida hasta ahí; es el <strong>arrepentimiento contrafactual</strong> («contrafactual» porque se calcula como si tú hubieras querido llegar a ese punto).</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Arrepentimiento contrafactual (CFR)</span></div>
+      <div class="ff-formula">$$r(I, a) = \pi_{-i}(I)\,\big[v(I, a) - v(I)\big], \qquad v(I) = \sum_a \sigma(I, a)\, v(I, a)$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>Cuánto suma al arrepentimiento de la acción $a$ en el conjunto de información $I$ cada pasada del algoritmo.</dd>
+        <dt>Cada símbolo</dt><dd>$I$: el conjunto de información (carta propia más historia); $i$: el jugador que decide en $I$; $\pi_{-i}(I)$: probabilidad de llegar a $I$ por las jugadas del rival y del reparto, sin contar las propias; $v(I, a)$: lo que gana $i$ de media si juega $a$ y después sigue con la estrategia actual; $v(I)$: lo que gana con su estrategia actual $\sigma(I, \cdot)$.</dd>
+        <dt>Cómo trabaja</dt><dd>Si en $I$ la estrategia actual es $(0.5, 0.5)$, $v(I, p) = -1$, $v(I, b) = 1$ y el rival llega a $I$ con probabilidad 0.5: $v(I) = 0$; $r(I, p) = 0.5\cdot(-1 - 0) = -0.5$ y $r(I, b) = 0.5\cdot(1 - 0) = 0.5$. Apostar gana peso.</dd>
+        <dt>En Python</dt><dd><code>r += alcance[1 - yo] * (util - s @ util)</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para resolver el póker de Kuhn en el bloque 5.</dd>
+        <dt>Saber más</dt><dd><a href="https://en.wikipedia.org/wiki/Kuhn_poker" target="_blank" rel="noopener">Kuhn poker en Wikipedia (en inglés)</a></dd>
+      </dl>
+    </div>
+    <p>Según Wikipedia, con juego de equilibrio el jugador 1 pierde de media <strong>1/18 de ficha por mano</strong>. Hay toda una familia de equilibrios: el jugador 1 elige un número $\alpha$ entre 0 y 1/3, apuesta con la J con probabilidad $\alpha$, con la K con probabilidad $3\alpha$, y con la Q siempre pasa e iguala una apuesta con probabilidad $\alpha + 1/3$. El jugador 2 tiene una sola estrategia: con la K siempre apuesta o iguala; con la Q pasa si puede e iguala con probabilidad 1/3; con la J nunca iguala y, tras un pase, farolea con probabilidad 1/3.</p>
+
+    <h3 id="s36">3.6 Muchos agentes y los grandes hitos</h3>
+    <p>Cuando hay más de dos jugadores, o equipos, aparecen preguntas nuevas: unos agentes cooperan (los de un mismo equipo) y otros compiten. Entrenar contra copias de uno mismo sigue siendo la herramienta principal, pero hace falta variedad de rivales para no aprender una estrategia que solo gana a uno mismo.</p>
+    <ul>
+      <li><strong>Libratus</strong> (Carnegie Mellon; Tuomas Sandholm y Noam Brown), póker de dos jugadores sin límite: del 11 al 31 de enero de 2017 jugó 120 000 manos contra cuatro profesionales y terminó con 1 766 250 dólares en fichas de ventaja.</li>
+      <li><strong>Pluribus</strong> (Facebook AI y Carnegie Mellon), presentado en <em>Science</em> en julio de 2019: póker sin límite de seis jugadores, contra cinco profesionales a la vez.</li>
+      <li><strong>OpenAI Five</strong>: el 13 de abril de 2019 ganó a OG, el equipo campeón del mundo de Dota 2, tras 10 meses de entrenamiento por auto-juego.</li>
+      <li><strong>AlphaStar</strong> (DeepMind), StarCraft II: en el artículo de <em>Nature</em> de octubre de 2019 alcanzó el nivel de Gran Maestro; según Wikipedia, a finales de agosto de 2019 estaba entre el 0.2 % mejor de los jugadores humanos. Se entrenó con una liga de agentes, incluidos agentes «explotadores» dedicados a encontrar los puntos débiles de los principales.</li>
+    </ul>
+  </section>
+
+  <section class="etapa" id="python" data-corto="Python"><h2>Hazlo en Python</h2>
+    <p>El código completo está en <a href="../codigo/5-4-3.py" download>5-4-3.py</a>. Solo usa NumPy (y Matplotlib para las gráficas). El CFR sigue la estructura del tutorial de Neller y Lanctot, traducida a Python y recorriendo los 6 repartos posibles en cada iteración.</p>
+    <div class="bloque-py" data-bloque="1" data-titulo="Piedra, papel o tijera como matriz de pagos">
+      <p>La matriz $A$ y la ganancia media $\sigma_1^\top A \sigma_2$. Probamos el uniforme y las tres estrategias puras contra un rival que abusa de la piedra.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import numpy as np
+np.set_printoptions(suppress=True)  # sin notación científica al imprimir arrays
+NOMBRES = ['piedra', 'papel', 'tijera']
+A = np.array([[0, -1, 1],          # lo que gana la fila (yo) contra cada columna (rival)
+              [1, 0, -1],
+              [-1, 1, 0]])          # forma: (3, 3)
+
+def valor(s1, s2):                  # ganancia media de la fila: s1 · A · s2
+    return s1 @ A @ s2
+
+uniforme = np.ones(3) / 3
+rival = np.array([0.4, 0.3, 0.3])   # un rival que abusa un poco de la piedra
+print('uniforme contra rival     :', round(valor(uniforme, rival), 3))
+for a in range(3):
+    print(f'siempre {NOMBRES[a]:7s} contra rival:', round(valor(np.eye(3)[a], rival), 3))</code></pre>
+<pre class="salida">uniforme contra rival     : 0.0
+siempre piedra  contra rival: 0.0
+siempre papel   contra rival: 0.1
+siempre tijera  contra rival: -0.1</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> el uniforme gana 0; «siempre papel», 0.1; «siempre tijera» pierde 0.1. Contra un rival sesgado, la respuesta óptima es pura: papel.</p>
+    </div>
+    <div class="bloque-py" data-bloque="2" data-titulo="Ajuste por arrepentimiento contra un rival fijo">
+      <p>Mil rondas contra el rival sesgado. Aquí usamos los pagos esperados (sin sortear manos), así que el resultado no depende del azar.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def estrategia(arrep):              # jugar en proporción a los arrepentimientos positivos
+    pos = np.maximum(arrep, 0)
+    return pos / pos.sum() if pos.sum() &gt; 0 else np.ones(len(arrep)) / len(arrep)
+
+arrep, suma = np.zeros(3), np.zeros(3)
+for t in range(1000):
+    s = estrategia(arrep)
+    suma += s
+    ganancias = A @ rival           # lo que habría ganado cada acción pura, forma: (3,)
+    arrep += ganancias - s @ ganancias
+print('arrepentimientos acumulados:', np.round(arrep, 1))
+print('estrategia media:', np.round(suma / suma.sum(), 3))</code></pre>
+<pre class="salida">arrepentimientos acumulados: [ -99.9    0.1 -199.9]
+estrategia media: [0.    0.999 0.   ]</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> solo el arrepentimiento de papel queda positivo, y la estrategia media es prácticamente «siempre papel» (0.999). El ajuste por arrepentimiento ha encontrado la respuesta que explota al rival.</p>
+    </div>
+    <div class="bloque-py" data-bloque="3" data-titulo="Los dos aprenden a la vez: el equilibrio aparece solo">
+      <p>Ahora los dos jugadores ajustan por arrepentimiento y juegan manos sorteadas. El jugador 1 empieza con «manía» por la piedra. Guardamos su estrategia actual y su media.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import matplotlib.pyplot as plt
+rng = np.random.default_rng(0)
+arrep = [np.array([3.0, 0, 0]), np.zeros(3)]   # el jugador 1 empieza con manía por la piedra
+suma = [np.zeros(3), np.zeros(3)]
+historia, actual = [], []
+for t in range(1, 20001):
+    s = [estrategia(arrep[0]), estrategia(arrep[1])]
+    a = [rng.choice(3, p=s[0]), rng.choice(3, p=s[1])]           # cada uno juega una mano
+    for j in range(2):
+        suma[j] += s[j]
+        pagos = A[:, a[1 - j]]                                  # qué habría ganado con cada acción
+        arrep[j] += pagos - pagos[a[j]]
+    historia.append(suma[0] / suma[0].sum()); actual.append(s[0])
+historia, actual = np.array(historia), np.array(actual)           # formas: (20000, 3)
+for t in (10, 100, 1000, 20000):
+    print(f't={t:5d}  actual {np.round(actual[t - 1], 2)}  media {np.round(historia[t - 1], 3)}')
+fig, ejes = plt.subplots(1, 2, figsize=(10, 3.5), sharey=True)
+for k in range(3):
+    ejes[0].plot(actual[:3000, k], lw=0.8, label=NOMBRES[k]); ejes[1].plot(historia[:, k], label=NOMBRES[k])
+ejes[0].set_title('estrategia actual (primeras 3000)'); ejes[1].set_title('estrategia media')
+ejes[1].axhline(1 / 3, color='gray', ls='--'); ejes[1].set_xscale('log')
+for e in ejes: e.set_xlabel('ronda'); e.legend()
+plt.show()</code></pre>
+<pre class="salida">t=   10  actual [0.   0.67 0.33]  media [0.275 0.314 0.411]
+t=  100  actual [1. 0. 0.]  media [0.334 0.397 0.269]
+t= 1000  actual [0.   0.39 0.61]  media [0.318 0.382 0.299]
+t=20000  actual [0. 0. 1.]  media [0.334 0.334 0.332]</pre>
+<figure class="salida-fig"><img src="../img/5-4-3-b3-1.png" alt="Gráfica que produce el bloque 3: Los dos aprenden a la vez: el equilibrio aparece solo" width="1100" height="385" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la estrategia actual salta de un extremo a otro (a veces pura: $[1, 0, 0]$ o $[0, 0, 1]$), pero la media se acerca a $(1/3, 1/3, 1/3)$: tras 20 000 rondas es $(0.334, 0.334, 0.332)$. Nadie le ha dicho que el equilibrio es el uniforme.</p>
+    </div>
+    <div class="bloque-py" data-bloque="4" data-titulo="El póker de Kuhn: reglas y pagos">
+      <p><code>pago</code> devuelve lo que gana el jugador al que le tocaría mover cuando la partida ha terminado. <code>valor_juego</code> recorre el árbol con una estrategia para cada conjunto de información (clave: carta más historia).</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>CARTAS = 'JQK'                      # J &lt; Q &lt; K
+REPARTOS = [(a, b) for a in range(3) for b in range(3) if a != b]   # 6 repartos igual de probables
+
+def pago(cartas, h):                # pago para el jugador al que le tocaría mover; None si no ha terminado
+    if len(h) &lt; 2: return None
+    yo = len(h) % 2
+    mayor = cartas[yo] &gt; cartas[1 - yo]
+    if h[-1] == 'p':                                  # p = pasar (o retirarse si había apuesta)
+        return (1 if mayor else -1) if h == 'pp' else 1   # «bp», «pbp»: el otro se retiró
+    if h[-2:] == 'bb': return 2 if mayor else -2      # b = apostar (o igualar); se enseñan cartas
+    return None
+
+def valor_juego(estr, cartas, h=''):                   # ganancia media del jugador 1 con estas estrategias
+    u = pago(cartas, h)
+    yo = len(h) % 2
+    if u is not None: return u if yo == 0 else -u
+    s = estr[CARTAS[cartas[yo]] + h]
+    return s[0] * valor_juego(estr, cartas, h + 'p') + s[1] * valor_juego(estr, cartas, h + 'b')
+
+siempre_apuesta = {c + h: np.array([0.0, 1.0]) for c in CARTAS for h in ['', 'p', 'b', 'pb']}
+print('pago de «pbb» con J contra K:', pago((0, 2), 'pbb'), '(para quien movería: el jugador 2)')
+print('los dos apuestan siempre:', np.mean([valor_juego(siempre_apuesta, r) for r in REPARTOS]))</code></pre>
+<pre class="salida">pago de «pbb» con J contra K: 2 (para quien movería: el jugador 2)
+los dos apuestan siempre: 0.0</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> con «pbb» y J contra K, el jugador 2 (la K) gana 2. Si los dos apuestan siempre, el juego es simétrico y el valor medio es 0.</p>
+    </div>
+    <div class="bloque-py" data-bloque="5" data-titulo="Minimización del arrepentimiento contrafactual (CFR)">
+      <p>Cada llamada a <code>cfr</code> devuelve el valor para el jugador que mueve, actualiza los arrepentimientos de su conjunto de información y acumula su estrategia ponderada por su propio alcance. Hacemos 20 000 iteraciones.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>arrep_k, suma_k = {}, {}
+
+def cfr(cartas, h, alcance):        # alcance[j]: probabilidad de que j haya jugado hasta aquí
+    u = pago(cartas, h)
+    if u is not None: return u
+    yo = len(h) % 2
+    clave = CARTAS[cartas[yo]] + h                     # conjunto de información: mi carta y lo jugado
+    r = arrep_k.setdefault(clave, np.zeros(2)); sm = suma_k.setdefault(clave, np.zeros(2))
+    s = estrategia(r)
+    util = np.zeros(2)
+    for k, a in enumerate('pb'):
+        nuevo = alcance.copy(); nuevo[yo] *= s[k]
+        util[k] = -cfr(cartas, h + a, nuevo)           # lo bueno para el otro es malo para mí
+    u_nodo = s @ util
+    r += alcance[1 - yo] * (util - u_nodo)             # arrepentimiento contrafactual
+    sm += alcance[yo] * s
+    return u_nodo
+
+def media():
+    return {c: sm / sm.sum() for c, sm in suma_k.items()}
+
+for it in range(1, 20001):
+    for reparto in REPARTOS:
+        cfr(reparto, '', np.ones(2))
+v = np.mean([valor_juego(media(), r) for r in REPARTOS])
+print(f'valor del juego para el jugador 1: {v:.4f}   (-1/18 = {-1 / 18:.4f})')</code></pre>
+<pre class="salida">valor del juego para el jugador 1: -0.0556   (-1/18 = -0.0556)</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> con la estrategia media, el jugador 1 pierde 0.0556 por mano: coincide con $-1/18 = -0.0556$ de la fuente.</p>
+    </div>
+    <div class="bloque-py" data-bloque="6" data-titulo="¿Es el equilibrio de Kuhn?">
+      <p>Comparamos la estrategia media con la familia de equilibrios del apartado 3.5.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>m = media()
+apostar = lambda c: m[c][1]                            # probabilidad de «b» en ese conjunto
+alfa = apostar('J')
+print(f'jugador 1:  alfa = P(apostar con J) = {alfa:.3f}')
+print(f'            P(apostar con K) = {apostar("K"):.3f}   3·alfa = {3 * alfa:.3f}')
+print(f'            P(igualar con Q tras pasar y apuesta) = {apostar("Qpb"):.3f}   alfa + 1/3 = {alfa + 1 / 3:.3f}')
+print(f'jugador 2:  apostar con J tras pase = {apostar("Jp"):.3f}  igualar con Q = {apostar("Qb"):.3f}  '
+      f'igualar con J = {apostar("Jb"):.3f}  apostar/igualar con K = {apostar("Kp"):.3f}/{apostar("Kb"):.3f}')</code></pre>
+<pre class="salida">jugador 1:  alfa = P(apostar con J) = 0.221
+            P(apostar con K) = 0.661   3·alfa = 0.663
+            P(igualar con Q tras pasar y apuesta) = 0.561   alfa + 1/3 = 0.554
+jugador 2:  apostar con J tras pase = 0.333  igualar con Q = 0.341  igualar con J = 0.000  apostar/igualar con K = 1.000/1.000</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> el código ha elegido $\alpha = 0.221$ (cualquier valor entre 0 y 1/3 vale). Apuesta con la K 0.661, frente a $3\alpha = 0.663$; iguala con la Q 0.561, frente a $\alpha + 1/3 = 0.554$. El jugador 2 farolea con la J 0.333, iguala con la Q 0.341, nunca iguala con la J y con la K siempre apuesta e iguala. Todo cuadra con la fuente salvo diferencias de centésimas.</p>
+    </div>
+    <div class="bloque-py" data-bloque="7" data-titulo="¿Cuánto se le puede sacar? Explotabilidad">
+      <p>La <strong>explotabilidad</strong> es lo que ganaría de media un rival que conociera nuestra estrategia y le diera la mejor respuesta, promediado para los dos jugadores. En el equilibrio vale 0. Como cada jugador tiene 6 conjuntos de información con 2 acciones, basta probar sus $2^6 = 64$ estrategias puras.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>from itertools import product
+PROPIOS = [[c + h for c in CARTAS for h in ['', 'pb']], [c + h for c in CARTAS for h in ['p', 'b']]]
+
+def mejor_respuesta(estr, j):       # prueba las 2^6 estrategias puras del jugador j
+    mejor = -np.inf
+    for elecc in product([0, 1], repeat=6):
+        e = dict(estr); e.update({clave: np.eye(2)[x] for clave, x in zip(PROPIOS[j], elecc)})
+        v = np.mean([valor_juego(e, r) for r in REPARTOS]) * (1 if j == 0 else -1)
+        mejor = max(mejor, v)
+    return mejor
+
+def explotabilidad(estr):           # lo que ganan de media las dos mejores respuestas
+    return (mejor_respuesta(estr, 0) + mejor_respuesta(estr, 1)) / 2
+
+arrep_k, suma_k = {}, {}
+marcas, explot = [1, 10, 100, 1000, 10000], []
+for it in range(1, 10001):
+    for reparto in REPARTOS: cfr(reparto, '', np.ones(2))
+    if it in marcas:
+        explot.append(explotabilidad(media()))
+        print(f'iteración {it:5d}: explotabilidad {explot[-1]:.4f}')
+plt.loglog(marcas, explot, marker='o'); plt.xlabel('iteraciones de CFR'); plt.ylabel('explotabilidad')
+plt.title('Póker de Kuhn: la estrategia media se acerca al equilibrio'); plt.grid(alpha=0.3)
+plt.show()</code></pre>
+<pre class="salida">iteración     1: explotabilidad 0.3333
+iteración    10: explotabilidad 0.0911
+iteración   100: explotabilidad 0.0233
+iteración  1000: explotabilidad 0.0065
+iteración 10000: explotabilidad 0.0015</pre>
+<figure class="salida-fig"><img src="../img/5-4-3-b7-1.png" alt="Gráfica que produce el bloque 7: ¿Cuánto se le puede sacar? Explotabilidad" width="704" height="528" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> baja de 0.333 tras una iteración a 0.0015 tras 10 000. En escala logarítmica es casi una recta: cada multiplicar por 10 las iteraciones divide la explotabilidad por un factor de entre 3.5 y 4.5.</p>
+    </div>
+    <div class="caja aplicacion"><div class="caja-titulo">Cambia esto y observa</div><ul>
+      <li>En el bloque 3, pon <code>arrep = [np.zeros(3), np.zeros(3)]</code>: los dos empiezan uniformes, pero el azar de las manos los saca del equilibrio y la media vuelve a él.</li>
+      <li>En el bloque 2, cambia el rival a <code>[0.2, 0.2, 0.6]</code>: ¿qué respuesta pura encuentra ahora?</li>
+      <li>En el bloque 5, imprime <code>m['Kb']</code> y <code>m['Jb']</code>: el jugador 2 con la K siempre iguala; con la J, nunca.</li>
+    </ul></div>
+  </section>
+
+  <section class="etapa" id="laboratorio" data-corto="Laboratorio"><h2>Laboratorio interactivo</h2>
+    <div class="lab" id="lab-rm">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 1</span><span class="lab-titulo">Dos jugadores que aprenden de sus arrepentimientos</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-rm-lienzo"></div><div class="lab-panel" id="lab-rm-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> es el bloque 3 en el navegador, con su propio generador al azar (sus cifras no son las de Python). Las líneas finas son la estrategia actual del jugador 1; las gruesas, su estrategia media.</p><ul>
+        <li>Con la manía inicial en 3, ¿cuántas rondas hacen falta para que las tres medias estén entre 0.30 y 0.37?</li>
+        <li>Sube la manía a 50: la media tarda más, pero acaba en el mismo sitio.</li>
+        <li>Marca «Rival fijo sesgado»: ahora el jugador 2 no aprende y juega (0.4, 0.3, 0.3). La media del jugador 1 se va a «siempre papel».</li>
+      </ul></div>
+    </div>
+    <div class="lab" id="lab-humano">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 2</span><span class="lab-titulo">Juega contra el ajuste por arrepentimiento</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-humano-lienzo"></div><div class="lab-panel" id="lab-humano-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> el programa lleva la cuenta de sus arrepentimientos contra tus jugadas y juega en proporción a los positivos. Las barras son su estrategia actual.</p><ul>
+        <li>Juega 20 veces seguidas piedra: el programa pasa a jugar casi siempre papel y empiezas a perder.</li>
+        <li>Intenta jugar «al azar» de cabeza durante 30 rondas. ¿Tu marcador se queda cerca de 0? Las personas no somos buenos generadores de azar.</li>
+      </ul></div>
+    </div>
+  </section>
+
+  <section class="etapa" id="ejemplos" data-corto="Ejemplos"><h2>Ejemplos resueltos</h2>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 1 <span class="nombre">Una ronda de ajuste por arrepentimiento</span></span></div>
+      <div class="enunciado"><p>Tus arrepentimientos acumulados son $(2, -1, 1)$ en piedra, papel, tijera. ¿Qué estrategia juegas? Juegas tijera y el rival saca papel: ¿cuáles son los nuevos arrepentimientos?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> Positivos: $(2, 0, 1)$, suma 3: estrategia $(2/3, 0, 1/3)$.</p></div>
+        <div class="paso"><p>Contra papel, las ganancias habrían sido piedra $-1$, papel $0$, tijera $+1$. Has ganado $+1$, así que sumas $(-1-1,\ 0-1,\ 1-1) = (-2, -1, 0)$.</p></div>
+        <div class="paso"><p>Nuevo acumulado: $(0, -2, 1)$; la siguiente estrategia es $(0, 0, 1)$. <span class="resultado">$(0, -2, 1)$</span></p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 2 <span class="nombre">Explotar a un jugador de Kuhn demasiado honesto</span></span></div>
+      <div class="enunciado"><p>El jugador 2 nunca farolea y solo iguala con la K. Tú (jugador 1) tienes la Q y apuestas. ¿Qué ganas de media?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> El rival tiene J o K con probabilidad 1/2 cada una.</p></div>
+        <div class="paso"><p>Con la J se retira: ganas el bote, +1. Con la K iguala y pierdes 2. Media: $(1 - 2)/2 = -0.5$.</p></div>
+        <div class="paso"><p>Si pasas con la Q, él (que no farolea) apuesta solo con la K y tú te retiras: con la J, pasa y ganas 1; con la K pierdes 1. Media 0. Mejor pasar. <span class="resultado">Apostar: −0.5; pasar: 0</span></p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 3 <span class="nombre">Llevado al límite: ¿por qué farolear?</span></span></div>
+      <div class="enunciado"><p>En el equilibrio, el jugador 2 con la J apuesta (farolea) tras un pase con probabilidad 1/3. Comprueba que con esa proporción al jugador 1 le da igual igualar o retirarse con la Q.</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> El jugador 1 tiene la Q y pasa; el 2 tiene J o K (1/2 cada una). Con la K siempre apuesta; con la J, con probabilidad 1/3.</p></div>
+        <div class="paso"><p>Probabilidad de ver una apuesta: $1/2 + 1/2\cdot1/3 = 2/3$. Dado que apuesta, tiene la K con probabilidad $(1/2)/(2/3) = 3/4$ y la J con $1/4$.</p></div>
+        <div class="paso"><p>Si el jugador 1 se retira, pierde 1. Si iguala: $3/4\cdot(-2) + 1/4\cdot(+2) = -1$. Lo mismo. Con más faroles convendría igualar siempre; con menos, retirarse siempre: el farol justo deja al rival indiferente. <span class="resultado">Igualar: −1; retirarse: −1</span></p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="etapa" id="errores" data-corto="Errores"><h2>Errores frecuentes y cómo depurarlos</h2>
+    <div class="bloque-py" data-bloque="8" data-titulo="Cuando ningún arrepentimiento es positivo">
+      <p>Al principio, o tras una mala racha, puede que ningún arrepentimiento sea positivo. Si dividimos sin comprobarlo, sale 0/0. Este bloque falla a propósito.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def estrategia_mal(arrep):          # olvida el caso en que todos son &lt;= 0
+    pos = np.maximum(arrep, 0)
+    return pos / pos.sum()
+
+s = estrategia_mal(np.array([-1.0, -2.0, 0.0]))
+print('estrategia:', s)
+rng.choice(3, p=s)</code></pre>
+<pre class="salida error">estrategia: [nan nan nan]
+Traceback (most recent call last):
+  File "5-4-3.py", line 154, in &lt;module&gt;
+    rng.choice(3, p=s)
+    ~~~~~~~~~~^^^^^^^^
+  File "numpy/random/_generator.pyx", line 890, in numpy.random._generator.Generator.choice
+ValueError: Probabilities contain NaN</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la estrategia es <code>[nan nan nan]</code> («no es un número», el resultado de 0/0) y <code>rng.choice</code> se niega: <code>Probabilities contain NaN</code>. El arreglo es el de <code>estrategia</code>: si la suma es 0, jugar uniforme.</p>
+    </div>
+    <div class="tabla-scroll"><table class="tabla-datos tabla-errores"><thead><tr><th>Síntoma</th><th>Causa probable</th><th>Cómo comprobarlo</th><th>Arreglo</th></tr></thead><tbody>
+      <tr><td><code>ValueError: Probabilities contain NaN</code></td><td>División 0/0 cuando ningún arrepentimiento es positivo</td><td><code>print(np.maximum(R, 0).sum())</code></td><td>Estrategia uniforme si la suma es 0</td></tr>
+      <tr><td>La estrategia no converge: oscila sin parar</td><td>Se mira la estrategia actual, no la media</td><td>Dibuja las dos (bloque 3)</td><td>Usar <code>suma / suma.sum()</code></td></tr>
+      <tr><td>El valor de Kuhn sale +1/18 en vez de −1/18</td><td>Signo cambiado: el valor se da para el jugador equivocado</td><td>Comprueba <code>pago((0, 2), 'pbb')</code> a mano</td><td>Devolver $-u$ al subir un nivel, como en <code>cfr</code></td></tr>
+      <tr><td>CFR converge a algo que no es un equilibrio</td><td>Arrepentimiento ponderado por el alcance propio en vez del del rival</td><td>Mira la explotabilidad: no baja hacia 0</td><td><code>alcance[1 - yo]</code> en el arrepentimiento y <code>alcance[yo]</code> en la suma de estrategias</td></tr>
+      <tr><td>Un mismo conjunto de información recibe estrategias distintas</td><td>La clave incluye la carta del rival</td><td>Imprime <code>len(arrep_k)</code>: deben ser 12</td><td>Clave = carta propia + historia</td></tr>
+    </tbody></table></div>
+  </section>
+
+  <section class="etapa" id="ejercicios" data-corto="Ejercicios"><h2>Ejercicios</h2>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 1</span><span class="nivel nivel-1">básico</span></div>
+      <p>El rival juega piedra 0.5, papel 0.2, tijera 0.3. ¿Cuánto ganas de media si siempre sacas papel?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Papel gana a piedra (+1), empata con papel (0) y pierde con tijera (−1).</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="0.2" data-tol="0.001" data-etiqueta="ganancia $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$0.5 - 0.3 = 0.2$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 2</span><span class="nivel nivel-1">básico</span></div>
+      <p>Con arrepentimientos acumulados $(4, -2, 1)$, ¿con qué probabilidad juega piedra el ajuste por arrepentimiento?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Positivos $(4, 0, 1)$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="0.8" data-tol="0.001" data-etiqueta="$P(\text{piedra})=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$4/(4 + 0 + 1) = 0.8$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 3</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>En un equilibrio del póker de Kuhn, el jugador 1 apuesta con la J con probabilidad $\alpha = 0.1$. ¿Con qué probabilidad apuesta con la K?</p>
+      <details class="pista"><summary>Pista</summary><div><p>La fuente dice $3\alpha$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="0.3" data-tol="0.001" data-etiqueta="$P=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$3 \cdot 0.1 = 0.3$. Con la Q igualaría una apuesta con probabilidad $0.1 + 1/3 = 0.433$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 4</span><span class="nivel nivel-2">intermedio</span></div>
+      <p><strong>Predice la salida.</strong> ¿Qué imprime <code>pago((2, 0), 'bp')</code>? (El jugador 1 tiene la K, apuesta, y el 2 se retira.)</p>
+      <details class="pista"><summary>Pista</summary><div><p>La historia tiene 2 letras: le tocaría mover al jugador 1, que gana el bote cuando el otro se retira.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="1" data-tol="0.0001" data-etiqueta="salida $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>1: la última letra es <code>p</code> y la historia no es «pp», así que el jugador al que le tocaría mover (el 1) gana 1.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 5</span><span class="nivel nivel-3">avanzado</span></div>
+      <p>En el póker de Kuhn con juego de equilibrio, ¿cuántas fichas pierde de media el jugador 1 en 900 manos?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Pierde 1/18 por mano.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="50" data-tol="0.001" data-etiqueta="fichas $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$900/18 = 50$. Por eso en el póker real se alterna quién habla primero: la desventaja de posición se compensa.</p></div></details>
+    </div>
+  </section>
+
+  <section class="etapa" id="evaluacion" data-corto="Cuestionario"><h2>Cuestionario</h2>
+    <p>Con un 70 % la clase queda aprobada.</p>
+    <div class="quiz" data-quiz="ia-5.4.3"></div>
+  </section>
+
+  <section id="resumen"><h2>Resumen y siguiente paso</h2>
+    <ul>
+      <li>Con información oculta no se puede valorar posición a posición: se decide por conjunto de información, y las buenas estrategias son mixtas.</li>
+      <li>Un equilibrio de Nash es una pareja de estrategias de la que nadie quiere desviarse; en piedra, papel o tijera es el reparto uniforme.</li>
+      <li>El ajuste por arrepentimiento juega en proporción a los arrepentimientos positivos; con los dos aprendiendo, la estrategia media converge al equilibrio.</li>
+      <li>CFR aplica esa idea en cada conjunto de información, ponderando por la probabilidad de llegar allí; resuelve el póker de Kuhn en segundos.</li>
+      <li>Libratus, Pluribus, OpenAI Five y AlphaStar llevaron estas ideas (y el auto-juego) a juegos enormes con varios agentes.</li>
+    </ul>
+    <div class="caja definicion"><div class="caja-titulo">Chuleta</div>
+      <p>$u = \sigma_1^\top A \sigma_2$ · $\sigma(a) \propto \max(R(a), 0)$ · $r(I,a) = \pi_{-i}(I)[v(I,a) - v(I)]$ · valor de Kuhn para el jugador 1: $-1/18$</p>
+      <p><code>s1 @ A @ s2</code> · <code>pos = np.maximum(R, 0)</code> · <code>r += alcance[1 - yo] * (util - s @ util)</code> · <code>sm += alcance[yo] * s</code></p></div>
+    <p><strong>Volvemos al problema inicial:</strong> la mejor forma de jugar al póker de Kuhn es una estrategia mixta con faroles (el jugador 2 farolea con la J un tercio de las veces). Con ella, el jugador 1 pierde 1/18 de ficha por mano; nuestro CFR, sin conocer la respuesta, da $-0.0556$ y una estrategia que coincide con la familia de equilibrios de la fuente, con explotabilidad 0.0015 tras 10 000 iteraciones.</p>
+    <p><strong>Qué viene después:</strong> en <a href="5-4-4.html">ia-5.4.4</a> usamos la IA no para jugar, sino para <em>fabricar</em> el juego: niveles generados y evolucionados.</p>
+  </section>
+
+  <section id="fuentes"><h2>Fuentes</h2>
+    <ul class="referencias">
+      <li><a href="https://modelai.gettysburg.edu/2013/cfr/cfr.pdf" target="_blank" rel="noopener">T. Neller y M. Lanctot, «An Introduction to Counterfactual Regret Minimization» (2013)</a> — ajuste por arrepentimiento (Hart y Mas-Colell, 2000) con el ejemplo de piedra, papel o tijera; convergencia de la estrategia media; reglas del póker de Kuhn, 12 conjuntos de información, definición de CFR.</li>
+      <li><a href="https://en.wikipedia.org/wiki/Kuhn_poker" target="_blank" rel="noopener">Wikipedia: Kuhn poker (en inglés)</a> — autor y año, reglas, valor −1/18 para el jugador 1 y familia de equilibrios.</li>
+      <li><a href="https://es.wikipedia.org/wiki/Equilibrio_de_Nash" target="_blank" rel="noopener">Wikipedia: Equilibrio de Nash</a> — definición, tesis de Nash de 1950, existencia en estrategias mixtas y equilibrio uniforme de piedra, papel o tijera.</li>
+      <li><a href="https://es.wikipedia.org/wiki/Teoría_de_juegos" target="_blank" rel="noopener">Wikipedia: Teoría de juegos</a> — definición y juegos de suma cero.</li>
+      <li><a href="https://en.wikipedia.org/wiki/Regret_(decision_theory)" target="_blank" rel="noopener">Wikipedia: Regret (decision theory) (en inglés)</a> — definición de arrepentimiento.</li>
+      <li><a href="https://en.wikipedia.org/wiki/Libratus" target="_blank" rel="noopener">Wikipedia: Libratus (en inglés)</a> — autores, fechas, 120 000 manos y resultado.</li>
+      <li><a href="https://en.wikipedia.org/wiki/Pluribus_(poker_bot)" target="_blank" rel="noopener">Wikipedia: Pluribus (en inglés)</a> — autores, fecha y formato de seis jugadores.</li>
+      <li><a href="https://arxiv.org/abs/1912.06680" target="_blank" rel="noopener">OpenAI et al., «Dota 2 with Large Scale Deep Reinforcement Learning», arXiv:1912.06680</a> — victoria sobre OG el 13 de abril de 2019, 10 meses de entrenamiento por auto-juego.</li>
+      <li><a href="https://en.wikipedia.org/wiki/AlphaStar_(software)" target="_blank" rel="noopener">Wikipedia: AlphaStar (en inglés)</a> — artículo de <em>Nature</em> de octubre de 2019, nivel de Gran Maestro, 0.2 % mejor y agentes explotadores.</li>
+    </ul>
+  </section>
+</article>
+</main>
+<script>
+Curso.alCargar(function () {
+  'use strict';
+  const A = [[0, -1, 1], [1, 0, -1], [-1, 1, 0]], NOM = ['piedra', 'papel', 'tijera'];
+  function estrategia(R) { const pos = R.map(function (x) { return Math.max(x, 0); }); const s = pos[0] + pos[1] + pos[2]; return s > 0 ? pos.map(function (x) { return x / s; }) : [1 / 3, 1 / 3, 1 / 3]; }
+  function sortear(r, s) { const u = r(); return u < s[0] ? 0 : (u < s[0] + s[1] ? 1 : 2); }
+
+  (function () { // figura: ganancia de cada jugada pura según q
+    const p = new Viz.Plot2D('#fig-rps', { xmin: 0, xmax: 1, ymin: -1, ymax: 1, height: 240, xlabel: 'q = probabilidad de piedra del rival', ylabel: 'ganancia media' });
+    p.draw = function (q) {
+      const rival = function (x) { return [x, (1 - x) / 2, (1 - x) / 2]; };
+      [0, 1, 2].forEach(function (a) { q.fn(function (x) { const s = rival(x); return A[a][0] * s[0] + A[a][1] * s[1] + A[a][2] * s[2]; }, { color: a, width: 2 }); });
+      q.vline(1 / 3, { color: 'tenue' });
+      q.legend([{ label: 'siempre piedra', color: 0 }, { label: 'siempre papel', color: 1 }, { label: 'siempre tijera', color: 2 }]);
+    };
+  })();
+
+  (function () { // Lab 1: los dos ajustan por arrepentimiento
+    let mania = 3, rondas = 3000, fijo = false, act = [], med = [];
+    const pl = new Viz.Plot2D('#lab-rm-lienzo', { xmin: 0, xmax: 3000, ymin: 0, ymax: 1, height: 280, xlabel: 'ronda', ylabel: 'probabilidad (jugador 1)' });
+    const panel = Viz.panel('#lab-rm-panel');
+    panel.slider({ label: 'Manía inicial por la piedra', min: 0, max: 50, step: 1, value: 3, onInput: function (x) { mania = x; calcular(); } });
+    panel.slider({ label: 'Rondas', min: 100, max: 20000, step: 100, value: 3000, onInput: function (x) { rondas = x; calcular(); } });
+    panel.checkbox({ label: 'Rival fijo sesgado (0.4, 0.3, 0.3)', value: false, onChange: function (x) { fijo = x; calcular(); } });
+    const lec = panel.readouts([['m', 'Media final (piedra, papel, tijera)'], ['a', 'Estrategia actual final']]);
+    function calcular() {
+      const r = Num.rng(2024), R = [[mania, 0, 0], [0, 0, 0]], S = [[0, 0, 0], [0, 0, 0]];
+      act = [[], [], []]; med = [[], [], []];
+      const paso = Math.max(1, Math.floor(rondas / 600));
+      for (let t = 1; t <= rondas; t++) {
+        const s = [estrategia(R[0]), fijo ? [0.4, 0.3, 0.3] : estrategia(R[1])];
+        const a = [sortear(r, s[0]), sortear(r, s[1])];
+        for (let j = 0; j < 2; j++) {
+          for (let k = 0; k < 3; k++) S[j][k] += s[j][k];
+          for (let k = 0; k < 3; k++) { const pk = j === 0 ? A[k][a[1]] : A[k][a[0]], pa = j === 0 ? A[a[0]][a[1]] : A[a[1]][a[0]]; R[j][k] += pk - pa; }
+        }
+        if (t % paso === 0 || t === rondas) { const tot = S[0][0] + S[0][1] + S[0][2]; for (let k = 0; k < 3; k++) { act[k].push([t, s[0][k]]); med[k].push([t, S[0][k] / tot]); } }
+      }
+      const last = function (arr) { return arr[arr.length - 1][1].toFixed(3); };
+      lec.set('m', '(' + [0, 1, 2].map(function (k) { return last(med[k]); }).join(', ') + ')');
+      lec.set('a', '(' + [0, 1, 2].map(function (k) { return last(act[k]); }).join(', ') + ')');
+      pl.setView(0, rondas, 0, 1); pl.redraw();
+    }
+    pl.draw = function (q) {
+      for (let k = 0; k < 3; k++) { q.path(act[k], { color: k, width: 0.7, alpha: 0.4 }); q.path(med[k], { color: k, width: 2.5 }); }
+      q.hline(1 / 3, { color: 'tenue' });
+      q.legend([{ label: 'piedra', color: 0 }, { label: 'papel', color: 1 }, { label: 'tijera', color: 2 }]);
+    };
+    calcular();
+  })();
+
+  (function () { // Lab 2: juega contra el ajuste por arrepentimiento
+    const r = Num.rng(7); let R = [0, 0, 0], tuyo = 0, suyo = 0, rondas = 0, ultimo = '—', cuenta = [0, 0, 0];
+    const pl = new Viz.Plot2D('#lab-humano-lienzo', { xmin: 0.3, xmax: 3.7, ymin: 0, ymax: 1, height: 240, xlabel: 'jugada del programa (1 piedra, 2 papel, 3 tijera)', ylabel: 'probabilidad', xticks: 1 });
+    const panel = Viz.panel('#lab-humano-panel');
+    panel.buttons([0, 1, 2].map(function (k) { return { label: NOM[k], primary: true, onClick: function () { jugar(k); } }; }));
+    panel.buttons([{ label: 'Empezar de nuevo', onClick: function () { R = [0, 0, 0]; tuyo = 0; suyo = 0; rondas = 0; ultimo = '—'; cuenta = [0, 0, 0]; pintar(); } }]);
+    const lec = panel.readouts([['u', 'Última ronda'], ['m', 'Marcador (tú − programa)'], ['f', 'Tus frecuencias']]);
+    function jugar(h) {
+      const s = estrategia(R), m = sortear(r, s), g = A[h][m];
+      tuyo += g > 0 ? 1 : 0; suyo += g < 0 ? 1 : 0; rondas++; cuenta[h]++;
+      for (let k = 0; k < 3; k++) R[k] += A[k][h] - A[m][h];
+      ultimo = 'tú ' + NOM[h] + ', programa ' + NOM[m] + (g > 0 ? ': ganas' : g < 0 ? ': pierdes' : ': empate');
+      pintar();
+    }
+    function pintar() {
+      lec.set('u', ultimo); lec.set('m', tuyo + ' − ' + suyo + ' en ' + rondas + ' rondas');
+      lec.set('f', rondas ? cuenta.map(function (c, k) { return NOM[k] + ' ' + (c / rondas).toFixed(2); }).join(', ') : '—');
+      pl.redraw();
+    }
+    pl.draw = function (q) { q.bars([1, 2, 3], estrategia(R), 0.6, { color: 0 }); q.hline(1 / 3, { color: 'tenue' }); };
+    pintar();
+  })();
+});
+</script>
+</body>
+</html>

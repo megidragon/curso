@@ -1,0 +1,536 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ia-6.3.2 La posición: cómo sabe el modelo en qué orden van las palabras · Redes neuronales e IA</title>
+<link rel="stylesheet" href="../../assets/css/curso.css">
+<script src="../../assets/js/cursos/ia-data.js"></script>
+<script src="../../assets/js/core.js"></script>
+<script src="../../assets/js/num.js"></script>
+<script src="../../assets/js/viz.js"></script>
+<script src="../../assets/js/quiz.js"></script>
+<script src="../../assets/quiz/ia/6-3-2.js"></script>
+</head>
+<body data-id="ia-6.3.2" data-root="../..">
+<main class="contenido">
+<article class="ancho leccion">
+  <header class="leccion-cabecera">
+    <h1>La posición: cómo sabe el modelo en qué orden van las palabras</h1>
+    <p class="subtitulo">En una frase: la atención, por sí sola, ve el texto como una bolsa de palabras desordenadas; hay que decirle dónde está cada una.</p>
+    <div class="chips"><span class="chip">⏱ 2–3 h</span><span class="chip">Nivel: intermedio</span><span class="chip">Necesitas: <a href="6-3-1.html">ia-6.3.1</a> (atención multicabeza) y <a href="../fase0/0-2-1.html">ia-0.2.1</a> (producto escalar y rotaciones)</span></div>
+  </header>
+  <section class="objetivos"><h2>Al terminar sabrás</h2><ul>
+    <li>Demostrar con código que la autoatención sin posiciones da el mismo resultado al barajar las palabras.</li>
+    <li>Calcular a mano la codificación sinusoidal de una posición y leer su «código de barras».</li>
+    <li>Añadir posiciones aprendidas con una tabla <code>nn.Embedding</code> y explicar por qué fijan una longitud máxima de contexto.</li>
+    <li>Explicar la idea de las posiciones rotatorias (RoPE) y comprobar que la puntuación solo depende de la distancia.</li>
+    <li>Comparar las tres opciones: qué ventajas tiene cada una.</li>
+  </ul></section>
+
+  <section class="etapa" id="para-que" data-corto="¿Para qué?"><h2>¿Para qué sirve?</h2>
+    <p>Lee estas dos frases:</p>
+    <ul><li>«el perro muerde al hombre»</li><li>«el hombre muerde al perro»</li></ul>
+    <p>Tienen exactamente las mismas cinco palabras y significan cosas muy distintas: una es un suceso corriente y la otra sale en el periódico. Para un modelo de lenguaje la diferencia es enorme: después de «el hombre muerde al perro» lo esperable es una frase de sorpresa, no una visita al veterinario. Escribiendo el <em>Quijote</em> carácter a carácter pasa lo mismo: «sol» y «los» tienen las mismas letras.</p>
+    <p>La atención de la clase <a href="6-3-1.html">ia-6.3.1</a> no tiene ni idea del orden. En esta clase lo comprobarás con código y le darás al modelo la posición de cada token de tres maneras distintas. Al final volveremos al perro y al hombre.</p>
+  </section>
+
+  <section class="etapa" id="idea" data-corto="La idea"><h2>La idea, sin fórmulas</h2>
+    <p><strong>Una bolsa de fichas.</strong> Imagina que escribes cada palabra en una ficha y las metes en una bolsa. Quien saca las fichas sabe qué palabras hay, pero no en qué orden estaban. Eso le pasa a la atención: cada token mira a los demás según lo que <em>son</em> (sus consultas y claves), no según <em>dónde están</em>. Si barajas las palabras, cada una recibe exactamente la misma mezcla de las demás, solo que en otro sitio de la lista.</p>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Bolsa de palabras</span></div>
+      <p><strong>Qué es:</strong> describir un texto solo por las palabras que contiene, sin su orden. <strong>Ejemplo:</strong> «el perro muerde al hombre» y «el hombre muerde al perro» son la misma bolsa: {al, el, hombre, muerde, perro}. <strong>Por qué importa aquí:</strong> la autoatención sin posiciones trata cada frase como una bolsa.</p></div>
+    <p><strong>La solución: una etiqueta de posición en cada ficha.</strong> Antes de meter las fichas en la bolsa, les pegas un sello que dice «soy la 1.ª», «soy la 2.ª»… Así, aunque se mezclen, cada ficha lleva su sitio consigo. En un Transformer el «sello» es un vector de la misma longitud que el de la palabra, y se <em>suma</em> a él.</p>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Codificación posicional</span></div>
+      <p><strong>Qué es:</strong> un vector que depende solo de la posición de un token y que se combina con el vector de la palabra. <strong>Ejemplo:</strong> la palabra «perro» en la posición 1 entra como vector(«perro») + vector(posición 1); en la posición 4, como vector(«perro») + vector(posición 4). <strong>Por qué importa aquí:</strong> ahora el mismo «perro» entra distinto según dónde esté, y la atención puede distinguir el orden.</p></div>
+    <p><strong>¿Cómo fabricar los sellos?</strong> Hay tres ideas principales:</p>
+    <ol>
+      <li><strong>Relojes (senos y cosenos).</strong> Piensa en un reloj con muchas agujas que giran a velocidades distintas: un segundero muy rápido, un minutero más lento, un horario lentísimo. La posición de todas las agujas a la vez dice la hora exacta, y dos horas cercanas tienen las agujas lentas casi en el mismo sitio. La codificación sinusoidal es eso: cada pareja de números del sello es una aguja que gira a su velocidad.</li>
+      <li><strong>Una tabla aprendida.</strong> Se reserva un vector por posición (el de la posición 0, el de la 1…) y se deja que el entrenamiento decida sus valores, igual que los vectores de las palabras.</li>
+      <li><strong>Girar en vez de sumar (posiciones rotatorias).</strong> En lugar de sumar un sello, se <em>gira</em> la consulta y la clave de cada token un ángulo que crece con la posición. Al comparar dos tokens, lo que importa es la diferencia de giro: su distancia.</li>
+    </ol>
+    <figure class="figura"><div id="fig-relojes"></div><figcaption>Cuatro «agujas» de la codificación sinusoidal (las componentes pares de un vector con $d = 8$), en función de la posición. La de arriba gira deprisa; la de abajo, casi no se mueve en 30 posiciones. La línea vertical marca la posición 3: la lectura de las cuatro agujas a la vez la identifica.</figcaption></figure>
+    <p><strong>Un ejemplo diminuto a mano.</strong> Usa un «reloj» de una sola aguja que avanza 1 radián por posición, y guarda el seno y el coseno del ángulo. Posición 0: $(\sin 0, \cos 0) = (0, 1)$. Posición 1: $(\sin 1, \cos 1) = (0.841, 0.540)$. Posición 2: $(0.909, -0.416)$. Tres sellos distintos, todos de longitud 1 (son puntos de una circunferencia). Con una sola aguja, la posición 0 y la 6.28 casi coincidirían (una vuelta completa); por eso se usan muchas agujas de velocidades distintas.</p>
+  </section>
+
+  <section class="etapa" id="paso-a-paso" data-corto="Paso a paso"><h2>Paso a paso</h2>
+    <h3 id="s31">3.1 Por qué la atención no ve el orden</h3>
+    <p>Recuerda de <a href="6-3-1.html">ia-6.3.1</a> la cuenta de una cabeza: la salida del token $i$ es $\sum_j p_{ij} v_j$, donde los pesos $p_{ij}$ salen de las puntuaciones $q_i \cdot k_j$. Ninguna de esas cosas menciona dónde está cada token: $q_i$, $k_j$ y $v_j$ dependen solo del vector de cada palabra. Si barajas las palabras, cada una sigue teniendo los mismos $q$, $k$ y $v$, ve el mismo conjunto de compañeros y obtiene la misma salida, solo que colocada en otra fila. Los matemáticos dicen que la atención es <em>equivariante a las permutaciones</em>: permutar la entrada permuta la salida igual, sin cambiarla.</p>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Permutación</span></div>
+      <p><strong>Qué es:</strong> una reordenación de una lista. <strong>Ejemplo:</strong> (a, b, c) → (c, a, b). <strong>Por qué importa aquí:</strong> pasar de «el perro muerde al hombre» a «el hombre muerde al perro» es permutar las palabras 1 y 4.</p></div>
+    <p>El bloque 2 lo comprueba: la salida de «perro» es la misma en las dos frases, y la media de todas las salidas también. Un detalle: hacemos el experimento sin máscara causal, para mirar la atención pura. (La máscara, al dejar mirar solo hacia atrás, ya rompe la simetría en parte; aun así, todos los modelos que veremos añaden posiciones de forma explícita.)</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: con «a b c», ¿qué salida tiene «c» comparada con la de «c» en «c b a»?</summary><div><p>La misma: «c» ve el mismo conjunto {a, b, c} con los mismos pesos. Solo cambia la fila donde aparece.</p></div></details>
+
+    <h3 id="s32">3.2 Seno y coseno: el material de los relojes</h3>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Funciones seno y coseno</span></div>
+      <div class="ff-formula">$$(\cos\alpha,\ \sin\alpha) \text{ es el punto de la circunferencia de radio 1 que forma un ángulo } \alpha \text{ con el eje horizontal}$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>Dos funciones que dan la posición de una aguja de longitud 1 que ha girado un ángulo $\alpha$ (medido en radianes).</dd>
+        <dt>Cada símbolo</dt><dd>$\alpha$: el ángulo, en radianes (una vuelta completa son $2\pi \approx 6.283$). $\cos\alpha$: la coordenada horizontal de la punta. $\sin\alpha$: la vertical.</dd>
+        <dt>Cómo trabaja</dt><dd>$\sin 0 = 0$, $\cos 0 = 1$ (la aguja apunta a la derecha). $\sin 1 = 0.841$, $\cos 1 = 0.540$. $\sin 2 = 0.909$, $\cos 2 = -0.416$ (ya ha pasado de la vertical). Los valores siempre están entre $-1$ y $1$, y se repiten cada vuelta: $\sin(\alpha + 2\pi) = \sin \alpha$. Además $\sin^2\alpha + \cos^2\alpha = 1$: la aguja mide siempre 1.</dd>
+        <dt>En Python</dt><dd><code>torch.sin(x)</code>, <code>torch.cos(x)</code> (en radianes)</dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para fabricar los sellos de posición: valores acotados, distintos para cada posición y que cambian con suavidad.</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Funci%C3%B3n_trigonom%C3%A9trica" target="_blank" rel="noopener">Función trigonométrica en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿cuánto vale $\sin^2 3 + \cos^2 3$?</summary><div><p>1, como para cualquier ángulo: $0.141^2 + (-0.990)^2 = 0.020 + 0.980 = 1$.</p></div></details>
+
+    <h3 id="s33">3.3 La codificación sinusoidal del Transformer</h3>
+    <p>El artículo que presentó el Transformer en 2017 propuso esta receta: para la posición $pos$ y un vector de $d$ componentes, las componentes pares llevan senos y las impares cosenos, cada pareja con su propia velocidad.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Codificación posicional sinusoidal</span></div>
+      <div class="ff-formula">$$PE_{(pos,\,2i)} = \sin\!\left(\frac{pos}{10000^{2i/d}}\right), \qquad PE_{(pos,\,2i+1)} = \cos\!\left(\frac{pos}{10000^{2i/d}}\right)$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>Un sello de $d$ números para cada posición, hecho con $d/2$ «agujas» que giran a velocidades distintas.</dd>
+        <dt>Cada símbolo</dt><dd>$pos$: la posición del token (0, 1, 2…). $d$: el tamaño del vector de cada token. $i$: el número de la pareja, de $0$ a $d/2 - 1$. $2i$ y $2i+1$: las dos componentes de esa pareja. $10000^{2i/d}$: lo que frena a la aguja $i$; la velocidad es su inverso, $\omega_i = 1/10000^{2i/d}$.</dd>
+        <dt>Cómo trabaja</dt><dd>Con $d = 8$ hay 4 agujas, de velocidades $1$, $0.1$, $0.01$ y $0.001$ radianes por posición. Para $pos = 1$: $\sin 1 = 0.841$, $\cos 1 = 0.540$, $\sin 0.1 = 0.100$, $\cos 0.1 = 0.995$, y las dos agujas lentas casi no se han movido ($0.010, 1.000$ y $0.001, 1.000$). Para $pos = 0$ el sello es $(0, 1, 0, 1, \dots)$. La aguja más rápida da una vuelta cada $2\pi \approx 6.3$ posiciones; la más lenta, cada $2\pi \cdot 10000$. El artículo lo describe así: las longitudes de onda van de $2\pi$ a $10000 \cdot 2\pi$ en progresión geométrica.</dd>
+        <dt>En Python</dt><dd><code>frec = 1 / 10000 ** (torch.arange(0, d, 2) / d)</code>; <code>PE[:, 0::2] = torch.sin(pos * frec)</code>; <code>PE[:, 1::2] = torch.cos(pos * frec)</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Es la primera forma de dar posiciones; en el bloque 7 rompe la simetría del barajado. Es la misma idea que la codificación del paso de los modelos de difusión (<a href="../fase3/3-4-3.html">ia-3.4.3</a>), con los senos y cosenos intercalados en vez de en dos mitades.</dd>
+        <dt>Saber más</dt><dd><a href="https://en.wikipedia.org/wiki/Transformer_(deep_learning)" target="_blank" rel="noopener">Transformer (deep learning) en Wikipedia</a> (en inglés), apartado «Positional encoding»</dd>
+      </dl>
+    </div>
+    <p><strong>Una propiedad útil.</strong> El producto escalar entre los sellos de dos posiciones solo depende de su <em>distancia</em>: cada pareja aporta $\sin a \sin b + \cos a \cos b = \cos(a - b)$, y $a - b$ solo depende de cuántas posiciones las separan. El bloque 5 lo comprueba: $PE_5 \cdot PE_8$, $PE_{30} \cdot PE_{33}$ y $PE_{50} \cdot PE_{53}$ dan lo mismo. Los autores del Transformer apostaron por esta codificación pensando que facilitaría atender por posición relativa.</p>
+    <p><strong>Cálculo a mano.</strong> Con $d = 4$ (dos agujas, velocidades $1$ y $1/10000^{2/4} = 0.01$), el sello de la posición 2 es $(\sin 2, \cos 2, \sin 0.02, \cos 0.02) = (0.909, -0.416, 0.020, 1.000)$.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿cuánto vale el producto escalar de un sello consigo mismo con $d = 64$?</summary><div><p>Cada pareja aporta $\sin^2 + \cos^2 = 1$ y hay 32 parejas: 32. Es lo que imprime el bloque 5 para la posición 20.</p></div></details>
+
+    <h3 id="s34">3.4 Posiciones aprendidas y longitud máxima del contexto</h3>
+    <p>La segunda opción es la más sencilla: una tabla <code>nn.Embedding(T_max, d)</code> con un vector entrenable por posición, igual que la tabla de las palabras (<code>nn.Embedding</code> es, según su documentación, una tabla de consulta: le das un número y te devuelve su fila). Se suma al vector de la palabra. El artículo del Transformer probó esta opción y obtuvo resultados casi idénticos a los de los senos; el primer GPT la usó en lugar de la sinusoidal.</p>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Longitud de contexto</span></div>
+      <p><strong>Qué es:</strong> el número máximo de tokens que el modelo puede leer de una vez. <strong>Ejemplo:</strong> GPT-2 pasó a 1024 tokens desde los 512 del primer GPT; GPT-3 usa 2048 (lo dicen sus artículos, en Fuentes). <strong>Por qué importa aquí:</strong> con posiciones aprendidas, la tabla tiene exactamente $T_{\max}$ filas: no hay sello para la posición $T_{\max}$ ni para las siguientes.</p></div>
+    <p>Esa es su gran limitación: la tabla no sabe nada de posiciones que no vio, y una posición más allá de la última fila ni siquiera existe (el bloque 6 da un <code>IndexError</code>). Los senos, en cambio, se pueden calcular para cualquier posición; los autores del Transformer los prefirieron porque podrían permitir al modelo <em>extrapolar</em> a secuencias más largas que las del entrenamiento. Cuesta, además, $T_{\max} \cdot d$ parámetros.</p>
+    <p><strong>Cálculo a mano.</strong> GPT-2 grande tiene $d = 1600$ y contexto 1024: una tabla de posiciones aprendidas de ese tamaño tendría $1024 \cdot 1600 = 1\,638\,400$ números.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿cuántos parámetros tiene la tabla <code>nn.Embedding(8, 16)</code> del bloque 6?</summary><div><p>$8 \cdot 16 = 128$.</p></div></details>
+
+    <h3 id="s35">3.5 Posiciones rotatorias (RoPE)</h3>
+    <p>La tercera idea, publicada en 2021 con el nombre de RoFormer, no suma nada a los vectores de las palabras. Dentro de cada atención, <em>gira</em> la consulta y la clave de cada token un ángulo proporcional a su posición. Se recuerda en una línea la matriz de rotación de <a href="../fase0/0-2-1.html">ia-0.2.1</a>: girar el punto $(x_1, x_2)$ un ángulo $\alpha$ da $(x_1\cos\alpha - x_2\sin\alpha,\ x_1\sin\alpha + x_2\cos\alpha)$.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Posiciones rotatorias (RoPE)</span></div>
+      <div class="ff-formula">$$\tilde q_m = R_{m\theta}\, q_m, \quad \tilde k_n = R_{n\theta}\, k_n \quad\Longrightarrow\quad \tilde q_m \cdot \tilde k_n = q_m^{\mathsf T} R_{(n-m)\theta}\, k_n, \qquad \theta_i = 10000^{-2i/d}$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>Una forma de dar posiciones girando las consultas y las claves, de modo que la puntuación entre dos tokens dependa de su distancia y no de su posición absoluta.</dd>
+        <dt>Cada símbolo</dt><dd>$q_m$: la consulta del token en la posición $m$. $k_n$: la clave del token en la posición $n$. $R_{\alpha}$: girar cada pareja de componentes un ángulo $\alpha$; la pareja $i$ usa su propio ángulo base $\theta_i$. $\tilde q_m$, $\tilde k_n$: ya girados. Los valores $v$ no se giran.</dd>
+        <dt>Cómo trabaja</dt><dd>En 2D, con $\theta = 0.5$: una consulta $(1, 0)$ en la posición 1 gira $0.5$ rad; una clave $(1, 0)$ en la posición 3 gira $1.5$ rad. Su producto escalar es $\cos(1.5 - 0.5) = \cos 1 = 0.540$. Si las dos se desplazan a las posiciones 11 y 13, los giros son $5.5$ y $6.5$, y el producto vuelve a ser $\cos 1 = 0.540$. Girar no cambia la longitud del vector.</dd>
+        <dt>En Python</dt><dd><code>x1, x2 = x[0::2], x[1::2]</code>; <code>torch.stack([x1*c - x2*s, x1*s + x2*c], dim=1).flatten()</code> con <code>c, s = torch.cos(m*theta), torch.sin(m*theta)</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para ver la tercera opción y comprobar en el bloque 8 que la puntuación solo depende de la distancia.</dd>
+        <dt>Saber más</dt><dd><a href="https://en.wikipedia.org/wiki/Positional_encoding" target="_blank" rel="noopener">Positional encoding en Wikipedia</a> (en inglés), apartado «RoPE»; y el artículo original, <a href="https://arxiv.org/abs/2104.09864" target="_blank" rel="noopener">RoFormer (2021)</a>.</dd>
+      </dl>
+    </div>
+    <p>Según su artículo, RoPE codifica la posición absoluta con una matriz de rotación, mete la dependencia de la posición relativa dentro de la propia atención y da flexibilidad para trabajar con longitudes de secuencia distintas.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: con RoPE, ¿qué puntuación es mayor, la de las posiciones (2, 5) o la de (10, 13), si la consulta y la clave son las mismas?</summary><div><p>Son iguales: la distancia es 3 en los dos casos. El bloque 8 da 0.2826 en ambos.</p></div></details>
+
+    <h3 id="s36">3.6 Comparación de las tres opciones</h3>
+    <div class="tabla-scroll"><table class="tabla-datos"><thead><tr><th></th><th>Senos y cosenos</th><th>Aprendidas</th><th>Rotatorias (RoPE)</th></tr></thead><tbody>
+      <tr><td>Dónde actúa</td><td>Se suma a la entrada</td><td>Se suma a la entrada</td><td>Gira $q$ y $k$ en cada atención</td></tr>
+      <tr><td>Parámetros</td><td>0</td><td>$T_{\max} \cdot d$</td><td>0</td></tr>
+      <tr><td>Posiciones más allá de las vistas</td><td>Se pueden calcular</td><td>No existen</td><td>Se pueden calcular</td></tr>
+      <tr><td>Qué ve la atención</td><td>Posición absoluta (con un producto que depende de la distancia)</td><td>Lo que aprenda</td><td>Distancia, de forma directa</td></tr>
+      <tr><td>Quién la usó</td><td>Transformer original (2017)</td><td>Primer GPT (2018)</td><td>RoFormer (2021)</td></tr>
+    </tbody></table></div>
+    <p>Poder calcular una posición no garantiza que el modelo la use bien: un modelo entrenado con fragmentos de 64 tokens nunca ha practicado con 500. Por eso la longitud de contexto se decide al diseñar y entrenar el modelo. En nuestro GPT usaremos posiciones aprendidas, como el primer GPT: son las más fáciles de programar.</p>
+  </section>
+
+  <section class="etapa" id="python" data-corto="Python"><h2>Hazlo en Python</h2>
+    <p>El código completo de la clase está en <a href="../codigo/6-3-2.py" download>6-3-2.py</a>. Copia, compacto, el módulo de atención de <a href="6-3-1.html">ia-6.3.1</a>, con una opción para quitar la máscara.</p>
+    <div class="bloque-py" data-bloque="1" data-titulo="La atención de ia-6.3.1, compacta">
+      <p>El mismo módulo en menos líneas, un vocabulario de cinco palabras y una tabla con un vector inventado al azar (con semilla) para cada una.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import math
+import torch
+import torch.nn as nn
+
+class AtencionMulticabeza(nn.Module):          # copiada de 6-3-1.py, con la máscara opcional
+    def __init__(self, d, h, T_max, causal=True):
+        super().__init__()
+        self.h, self.dk, self.causal = h, d // h, causal
+        self.qkv, self.proy = nn.Linear(d, 3 * d), nn.Linear(d, d)
+        self.register_buffer('mascara', torch.tril(torch.ones(T_max, T_max, dtype=torch.bool)))
+
+    def forward(self, x):                                   # x: (B, T, d)
+        B, T, d = x.shape
+        q, k, v = (t.view(B, T, self.h, self.dk).transpose(1, 2) for t in self.qkv(x).split(d, dim=2))
+        S = q @ k.transpose(-2, -1) / math.sqrt(self.dk)    # (B, h, T, T)
+        if self.causal:
+            S = S.masked_fill(~self.mascara[:T, :T], float('-inf'))
+        y = torch.softmax(S, dim=-1) @ v                    # (B, h, T, dk)
+        return self.proy(y.transpose(1, 2).reshape(B, T, d))
+
+torch.manual_seed(0)
+palabras = ['el', 'perro', 'muerde', 'al', 'hombre']
+emb = nn.Embedding(len(palabras), 16)          # un vector de 16 números por palabra
+att = AtencionMulticabeza(d=16, h=2, T_max=8, causal=False)  # sin máscara: miramos la atención pura
+print('vocabulario:', palabras)
+print('parámetros de la atención:', sum(p.numel() for p in att.parameters()))</code></pre>
+<pre class="salida">vocabulario: ['el', 'perro', 'muerde', 'al', 'hombre']
+parámetros de la atención: 1088</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> con $d = 16$, la atención tiene $4 \cdot 256 + 64 = 1088$ parámetros, la cuenta de la clase anterior.</p>
+    </div>
+    <div class="bloque-py" data-bloque="2" data-titulo="Sin posiciones, el orden no importa">
+      <p>Pasamos las dos frases por la atención y comparamos la salida de «perro» (posición 1 en una frase, 4 en la otra), la de «hombre» y la media de todas las salidas.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def ids(frase):
+    return torch.tensor([[palabras.index(p) for p in frase.split()]])  # forma: (1, T)
+
+A = ids('el perro muerde al hombre')          # forma: (1, 5)
+B = ids('el hombre muerde al perro')
+yA, yB = att(emb(A)), att(emb(B))              # cada una (1, 5, 16)
+# 'perro' está en la posición 1 de A y en la 4 de B
+print('¿misma salida para «perro»?  ', torch.allclose(yA[0, 1], yB[0, 4], atol=1e-6))
+print('¿misma salida para «hombre»? ', torch.allclose(yA[0, 4], yB[0, 1], atol=1e-6))
+print('¿mismo resumen de la frase?  ', torch.allclose(yA.mean(dim=1), yB.mean(dim=1), atol=1e-6))</code></pre>
+<pre class="salida">¿misma salida para «perro»?   True
+¿misma salida para «hombre»?  True
+¿mismo resumen de la frase?   True</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> tres veces <code>True</code>. «Perro» sale igual muerda o sea mordido, y el resumen de la frase es idéntico: para esta atención, las dos frases son la misma bolsa de palabras.</p>
+    </div>
+    <div class="bloque-py" data-bloque="3" data-titulo="La codificación sinusoidal">
+      <p>Programamos la ficha y miramos los sellos de las posiciones 0 a 3 con $d = 8$. Deberíamos ver los números del cálculo a mano.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def posiciones_seno(T, d):
+    pos = torch.arange(T).unsqueeze(1)                       # forma: (T, 1)
+    i2 = torch.arange(0, d, 2)                               # 0, 2, 4, ...: forma: (d/2,)
+    frec = 1.0 / 10000 ** (i2 / d)                           # una frecuencia por pareja
+    PE = torch.zeros(T, d)
+    PE[:, 0::2] = torch.sin(pos * frec)                      # columnas pares: seno
+    PE[:, 1::2] = torch.cos(pos * frec)                      # columnas impares: coseno
+    return PE                                                # forma: (T, d)
+
+PE = posiciones_seno(4, 8)
+print(PE.round(decimals=3))</code></pre>
+<pre class="salida">tensor([[ 0.0000,  1.0000,  0.0000,  1.0000,  0.0000,  1.0000,  0.0000,  1.0000],
+        [ 0.8410,  0.5400,  0.1000,  0.9950,  0.0100,  1.0000,  0.0010,  1.0000],
+        [ 0.9090, -0.4160,  0.1990,  0.9800,  0.0200,  1.0000,  0.0020,  1.0000],
+        [ 0.1410, -0.9900,  0.2960,  0.9550,  0.0300,  1.0000,  0.0030,  1.0000]])</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la fila 0 es $(0, 1, 0, 1, \dots)$. En la fila 1 aparecen 0.841 y 0.540 (aguja rápida), 0.100 y 0.995 (segunda aguja) y casi nada en las dos lentas. En la fila 3, la aguja rápida ya ha dado casi media vuelta ($\cos 3 = -0.990$) mientras la más lenta apenas marca 0.003.</p>
+    </div>
+    <div class="bloque-py" data-bloque="4" data-titulo="El código de barras de las posiciones">
+      <p>Dibujamos los sellos de 64 posiciones con $d = 64$: una fila por posición, un color por valor.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import matplotlib.pyplot as plt
+
+PE = posiciones_seno(64, 64)                   # 64 posiciones, d = 64
+plt.figure(figsize=(8, 4.5))
+plt.imshow(PE, cmap='RdBu', aspect='auto', vmin=-1, vmax=1)
+plt.xlabel('componente del vector (0 = la más rápida)')
+plt.ylabel('posición en la secuencia')
+plt.colorbar(label='valor')
+plt.title('Codificación sinusoidal: una fila por posición')
+plt.show()</code></pre>
+<figure class="salida-fig"><img src="../img/6-3-2-b4-1.png" alt="Gráfica que produce el bloque 4: El código de barras de las posiciones" width="880" height="495" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> a la izquierda, las agujas rápidas: rayas que cambian de color en pocas filas. A la derecha, las lentas: columnas casi lisas (senos cerca de 0 y cosenos cerca de 1). Cada fila es un código de barras distinto, y filas vecinas se parecen.</p>
+    </div>
+    <div class="bloque-py" data-bloque="5" data-titulo="Posiciones cercanas se parecen">
+      <p>Medimos con el producto escalar cuánto se parece cada sello al de la posición 20, y comprobamos que con la misma distancia sale lo mismo.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>sim = PE @ PE[20]                               # producto escalar de cada posición con la 20; forma: (64,)
+print('posición 20 consigo misma:', round(sim[20].item(), 2))
+print('con la 21 y la 19:        ', round(sim[21].item(), 2), round(sim[19].item(), 2))
+print('con la 40:                ', round(sim[40].item(), 2))
+for p in [5, 30, 50]:                           # misma distancia (3), distinta posición
+    print(f'PE[{p}]·PE[{p + 3}] =', round((PE[p] @ PE[p + 3]).item(), 4))
+plt.figure(figsize=(7, 3))
+plt.plot(sim, marker='.')
+plt.axvline(20, color='gray', ls='--')
+plt.xlabel('posición')
+plt.ylabel('producto escalar con la 20')
+plt.show()</code></pre>
+<pre class="salida">posición 20 consigo misma: 32.0
+con la 21 y la 19:         30.92 30.92
+con la 40:                 18.88
+PE[5]·PE[8] = 25.587
+PE[30]·PE[33] = 25.587
+PE[50]·PE[53] = 25.587</pre>
+<figure class="salida-fig"><img src="../img/6-3-2-b5-1.png" alt="Gráfica que produce el bloque 5: Posiciones cercanas se parecen" width="770" height="330" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> el máximo es 32 (la posición consigo misma, $d/2$), las vecinas 19 y 21 dan 30.92 y la 40 baja a 18.88. Las tres parejas a distancia 3 dan exactamente 25.587: el parecido solo depende de la distancia. La curva es simétrica alrededor de 20.</p>
+    </div>
+    <div class="bloque-py" data-bloque="6" data-titulo="Posiciones aprendidas: una tabla más">
+      <p>Creamos una tabla de posiciones para 8 posiciones, la sumamos a los vectores de la frase e intentamos pedirle 10 posiciones.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>T_max, d = 8, 16
+tabla_pos = nn.Embedding(T_max, d)              # una fila entrenable por posición; forma de los pesos: (8, 16)
+print('parámetros de la tabla:', tabla_pos.weight.numel())
+x = emb(A) + tabla_pos(torch.arange(5))         # (1, 5, 16) + (5, 16) -&gt; (1, 5, 16)
+print('forma tras sumar:', tuple(x.shape))
+try:
+    tabla_pos(torch.arange(10))                 # posiciones 8 y 9 no existen en la tabla
+except IndexError as e:
+    print('IndexError:', e)</code></pre>
+<pre class="salida">parámetros de la tabla: 128
+forma tras sumar: (1, 5, 16)
+IndexError: index out of range in self</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> 128 parámetros nuevos. Sumar (1, 5, 16) y (5, 16) funciona porque PyTorch repite la tabla para cada frase del lote. Al pedir la posición 8 la tabla responde <code>index out of range</code>: ahí se acaba el contexto.</p>
+    </div>
+    <div class="bloque-py" data-bloque="7" data-titulo="El barajado, ahora con posiciones">
+      <p>Repetimos el experimento del bloque 2, pero sumando a cada palabra el sello sinusoidal de su posición.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>PE = posiciones_seno(8, 16)                     # forma: (8, 16)
+yA = att(emb(A) + PE[:5])                       # palabras + posiciones
+yB = att(emb(B) + PE[:5])
+print('¿misma salida para «perro»?  ', torch.allclose(yA[0, 1], yB[0, 4], atol=1e-6))
+print('¿mismo resumen de la frase?  ', torch.allclose(yA.mean(dim=1), yB.mean(dim=1), atol=1e-6))
+print('diferencia media de los resúmenes:', round((yA.mean(dim=1) - yB.mean(dim=1)).abs().mean().item(), 3))</code></pre>
+<pre class="salida">¿misma salida para «perro»?   False
+¿mismo resumen de la frase?   False
+diferencia media de los resúmenes: 0.022</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> ahora sale <code>False</code> dos veces: «perro» ya no es lo mismo en la posición 1 que en la 4, y las dos frases dan resúmenes distintos. La diferencia (0.022 de media) es pequeña porque la atención no está entrenada; lo importante es que ya existe, y el entrenamiento puede aprovecharla.</p>
+    </div>
+    <div class="bloque-py" data-bloque="8" data-titulo="Posiciones rotatorias (RoPE) en pocas líneas">
+      <p>Giramos cada pareja de componentes de una consulta y una clave, y calculamos su puntuación en varias parejas de posiciones.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def rotar(x, m):                                # x: (d,), m: posición del token
+    d = x.shape[0]
+    theta = 1.0 / 10000 ** (torch.arange(0, d, 2) / d)       # un ángulo base por pareja; (d/2,)
+    c, s = torch.cos(m * theta), torch.sin(m * theta)
+    x1, x2 = x[0::2], x[1::2]                                 # las parejas (x0, x1), (x2, x3)...
+    return torch.stack([x1 * c - x2 * s, x1 * s + x2 * c], dim=1).flatten()  # cada pareja, girada
+
+torch.manual_seed(1)
+q, k = torch.randn(8), torch.randn(8)
+for m, n in [(2, 5), (10, 13), (40, 43), (2, 9)]:
+    punt = rotar(q, m) @ rotar(k, n)
+    print(f'consulta en {m:2d}, clave en {n:2d} (distancia {n - m}): {punt.item():.4f}')
+print('¿la rotación conserva la longitud?', torch.allclose(rotar(q, 7).norm(), q.norm()))</code></pre>
+<pre class="salida">consulta en  2, clave en  5 (distancia 3): 0.2826
+consulta en 10, clave en 13 (distancia 3): 0.2826
+consulta en 40, clave en 43 (distancia 3): 0.2826
+consulta en  2, clave en  9 (distancia 7): -1.3031
+¿la rotación conserva la longitud? True</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> con distancia 3 la puntuación es 0.2826 tanto en (2, 5) como en (10, 13) o en (40, 43); con distancia 7 cambia (−1.3031). La rotación conserva la longitud del vector, así que solo cambia su dirección.</p>
+    </div>
+    <div class="caja aplicacion"><div class="caja-titulo">Cambia esto y observa</div><ul>
+      <li>En el bloque 2, cambia <code>causal=False</code> por <code>causal=True</code> en el bloque 1: la salida de «perro» deja de coincidir. La máscara solo deja mirar hacia atrás, y «perro» en la posición 1 ve dos palabras, mientras que en la 4 ve cinco.</li>
+      <li>En el bloque 5, imprime también <code>sim[45]</code> y <code>sim[60]</code>: dan 20.1 y 15.4. La posición 45 se parece a la 20 más que la 40 (18.88): el parecido no baja de forma uniforme, porque las agujas rápidas dan vueltas y vuelven a coincidir a medias.</li>
+      <li>En el bloque 8, cambia <code>10000</code> por <code>100</code>: las puntuaciones cambian (−0.0320 con distancia 3, −1.4206 con distancia 7), pero las tres de distancia 3 siguen siendo iguales entre sí.</li>
+    </ul></div>
+  </section>
+
+  <section class="etapa" id="laboratorio" data-corto="Laboratorio"><h2>Laboratorio interactivo</h2>
+    <div class="lab" id="lab-pe">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 1</span><span class="lab-titulo">El sello de cada posición</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-pe-lienzo"></div><div class="lab-panel" id="lab-pe-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> las barras son las $d$ componentes del sello de la posición elegida (pares en azul, impares en rojo), calculadas con la fórmula de la ficha, como en el bloque 3.</p><ul>
+        <li>Con $d = 8$ y posición 1, busca 0.841, 0.540, 0.100 y 0.995.</li>
+        <li>Mueve la posición de 1 en 1: ¿qué barras cambian mucho y cuáles casi nada?</li>
+        <li>Fija la distancia en 3 y mueve la posición: el producto escalar con la posición $pos + 3$ no cambia.</li>
+      </ul></div>
+    </div>
+    <div class="lab" id="lab-rope">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 2</span><span class="lab-titulo">Gira la consulta y la clave</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-rope-lienzo"></div><div class="lab-panel" id="lab-rope-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> una consulta (azul) y una clave (rojo) de dos componentes, giradas según su posición. Las flechas finas son los vectores sin girar.</p><ul>
+        <li>Pon la consulta en 1 y la clave en 3 con $\theta = 0.5$ y vectores iguales: el producto vale $\cos 1 = 0.540$.</li>
+        <li>Sube las dos posiciones a la vez: las flechas giran juntas y el producto no cambia.</li>
+        <li>Separa las posiciones: el producto cambia, porque cambia el ángulo entre ellas.</li>
+      </ul></div>
+    </div>
+  </section>
+
+  <section class="etapa" id="ejemplos" data-corto="Ejemplos"><h2>Ejemplos resueltos</h2>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 1 <span class="nombre">Un sello a mano</span></span></div>
+      <div class="enunciado"><p>Calcula la codificación sinusoidal de la posición 3 con $d = 4$.</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> Dos parejas: $i = 0$ con velocidad $1$ e $i = 1$ con velocidad $1/10000^{2/4} = 0.01$.</p></div>
+        <div class="paso"><p>Pareja 0: $\sin 3 = 0.141$, $\cos 3 = -0.990$. Pareja 1: $\sin 0.03 = 0.030$, $\cos 0.03 = 1.000$.</p></div>
+        <div class="paso"><p><span class="resultado">$PE_3 = (0.141,\ -0.990,\ 0.030,\ 1.000)$</span></p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 2 <span class="nombre">Elegir la codificación para un modelo con contexto fijo</span></span></div>
+      <div class="enunciado"><p>Vas a entrenar un GPT pequeño sobre el <em>Quijote</em> con fragmentos de 64 caracteres y $d = 128$, y solo lo usarás con textos de hasta 64 caracteres. ¿Posiciones aprendidas o sinusoidales? ¿Cuántos parámetros cuestan las aprendidas?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> La desventaja de las aprendidas es no existir más allá de $T_{\max}$. Aquí nunca pasaremos de 64.</p></div>
+        <div class="paso"><p>Coste: $64 \cdot 128 = 8192$ parámetros, poca cosa comparado con los del resto del modelo. A cambio, el entrenamiento decide qué sello conviene a cada posición.</p></div>
+        <div class="paso"><p><span class="resultado">Aprendidas, con 8192 parámetros; es lo que haremos en <a href="6-3-4.html">ia-6.3.4</a>.</span></p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 3 <span class="nombre">Llevar la idea al límite: una sola aguja</span></span></div>
+      <div class="enunciado"><p>Alguien usa un sello de una sola pareja, $(\sin pos, \cos pos)$, con secuencias de 100 tokens. ¿Qué problema tiene? Busca dos posiciones con sellos casi iguales.</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> La aguja da una vuelta cada $2\pi \approx 6.283$ posiciones. Dos posiciones separadas por un múltiplo cercano de $2\pi$ tendrán casi el mismo sello.</p></div>
+        <div class="paso"><p>$44$ posiciones son $44/6.283 \approx 7.003$ vueltas. Así, la posición 0 da $(0, 1)$ y la 44 da $(\sin 44, \cos 44) = (0.018, 1.000)$: casi idénticas.</p></div>
+        <div class="paso"><p><span class="resultado">Con una sola aguja, posiciones lejanas se confunden; las agujas lentas lo evitan, porque en 100 posiciones no llegan a dar ni una vuelta.</span></p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="etapa" id="errores" data-corto="Errores"><h2>Errores frecuentes y cómo depurarlos</h2>
+    <p>El bloque 6 ya enseñó el error más típico: pedirle a una tabla de posiciones una fila que no tiene (<code>IndexError: index out of range in self</code>).</p>
+    <div class="tabla-scroll"><table class="tabla-datos tabla-errores"><thead><tr><th>Síntoma</th><th>Causa probable</th><th>Cómo comprobarlo</th><th>Arreglo</th></tr></thead><tbody>
+      <tr><td><code>IndexError: index out of range in self</code> al generar texto largo</td><td>La secuencia supera el número de filas de la tabla de posiciones</td><td><code>print(x.shape[1], tabla_pos.num_embeddings)</code></td><td>Recortar la entrada a los últimos $T_{\max}$ tokens antes de cada predicción</td></tr>
+      <tr><td>El modelo genera palabras correctas en orden absurdo</td><td>Se olvidó sumar las posiciones</td><td>Barajar la entrada y comparar salidas, como en el bloque 2</td><td>Sumar <code>tabla_pos(torch.arange(T))</code> a los vectores de las palabras</td></tr>
+      <tr><td>Sellos sinusoidales casi iguales para posiciones distintas</td><td>Senos y cosenos de una sola velocidad, o grados en vez de radianes</td><td>Dibujar el código de barras del bloque 4</td><td>Usar las $d/2$ velocidades de la fórmula; <code>torch.sin</code> trabaja en radianes</td></tr>
+      <tr><td><code>The size of tensor a (…) must match the size of tensor b (…)</code> al sumar</td><td>La tabla de posiciones tiene otra $d$ que la de palabras, o se sumaron todas las filas de la tabla</td><td><code>print(emb(x).shape, PE.shape)</code></td><td>Misma $d$ en las dos tablas y recortar <code>PE[:T]</code></td></tr>
+      <tr><td>Con RoPE, la longitud de las consultas cambia</td><td>La rotación está mal escrita (signos)</td><td><code>torch.allclose(rotar(q, 7).norm(), q.norm())</code></td><td>Revisar $x_1\cos - x_2\sin$ y $x_1\sin + x_2\cos$</td></tr>
+    </tbody></table></div>
+  </section>
+
+  <section class="etapa" id="ejercicios" data-corto="Ejercicios"><h2>Ejercicios</h2>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 1</span><span class="nivel nivel-1">básico</span></div>
+      <p>Con $d = 8$, ¿cuánto vale la componente 0 del sello de la posición 2? (Tres decimales.)</p>
+      <details class="pista"><summary>Pista</summary><div><p>La componente 0 es $\sin(pos)$: velocidad 1.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="0.909" data-tol="0.002" data-etiqueta="$PE_{(2,0)}=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$\sin 2 = 0.909$. Es el primer número de la fila 2 del bloque 3.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 2</span><span class="nivel nivel-1">básico</span></div>
+      <p>¿Cuántos parámetros cuesta una tabla de posiciones aprendidas con contexto 1024 y $d = 768$?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Una fila de $d$ números por posición.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="786432" data-tol="0.0001" data-etiqueta="parámetros $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$1024 \cdot 768 = 786\,432$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 3</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Con $d = 64$, ¿cuánto vale el producto escalar $PE_{pos} \cdot PE_{pos}$ para cualquier posición?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Cada pareja seno-coseno aporta $\sin^2 + \cos^2$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="32" data-tol="0.001" data-etiqueta="$PE \cdot PE=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>32 parejas que aportan 1 cada una: 32.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 4</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Predice la salida del bloque 8 si añades la línea <code>print(f'{(rotar(q, 20) @ rotar(k, 23)).item():.4f}')</code>.</p>
+      <details class="pista"><summary>Pista</summary><div><p>¿Cuál es la distancia entre 20 y 23? Busca otra pareja con esa distancia en la salida.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="0.2826" data-tol="0.002" data-etiqueta="salida:"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>Distancia 3, como (2, 5): 0.2826.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 5</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>RoPE en 2D con $\theta = 0.25$ y consulta y clave iguales a $(1, 0)$. La consulta está en la posición 2 y la clave en la 6. ¿Cuánto vale su producto escalar? (Tres decimales.)</p>
+      <details class="pista"><summary>Pista</summary><div><p>Solo importa la diferencia de ángulos: $(6 - 2) \cdot 0.25$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="0.540" data-tol="0.003" data-etiqueta="$\tilde q \cdot \tilde k=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>Diferencia de ángulo $4 \cdot 0.25 = 1$; el producto de dos vectores de longitud 1 es $\cos 1 = 0.540$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 6</span><span class="nivel nivel-3">avanzado</span></div>
+      <p>Con $d = 64$, la aguja más lenta tiene velocidad $1/10000^{62/64}$. ¿Cuántas posiciones tarda en dar una vuelta? Redondea a la unidad.</p>
+      <details class="pista"><summary>Pista</summary><div><p>Una vuelta son $2\pi$ radianes: posiciones $= 2\pi \cdot 10000^{62/64}$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="47117" data-tol="0.002" data-etiqueta="posiciones $\approx$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$10000^{62/64} = 7499$, y $2\pi \cdot 7499 \approx 47\,117$. Con 64 posiciones, esa aguja apenas se mueve: por eso las columnas de la derecha del bloque 4 son lisas.</p></div></details>
+    </div>
+  </section>
+
+  <section class="etapa" id="evaluacion" data-corto="Cuestionario"><h2>Cuestionario</h2>
+    <p>Con un 70 % la clase queda aprobada.</p>
+    <div class="quiz" data-quiz="ia-6.3.2"></div>
+  </section>
+
+  <section id="resumen"><h2>Resumen y siguiente paso</h2>
+    <ul>
+      <li>La autoatención sin posiciones es una bolsa de palabras: barajar la entrada solo baraja la salida.</li>
+      <li>La codificación sinusoidal suma a cada token un sello de senos y cosenos de $d/2$ velocidades; no tiene parámetros y existe para cualquier posición.</li>
+      <li>Las posiciones aprendidas son una tabla <code>nn.Embedding(T_max, d)</code>: sencillas, pero fijan el contexto máximo.</li>
+      <li>RoPE gira consultas y claves según su posición; la puntuación depende solo de la distancia.</li>
+      <li>Con posiciones, «el perro muerde al hombre» y «el hombre muerde al perro» ya entran distintas.</li>
+    </ul>
+    <div class="caja definicion"><div class="caja-titulo">Chuleta</div>
+      <p>$PE_{(pos,2i)} = \sin(pos/10000^{2i/d})$ · $PE_{(pos,2i+1)} = \cos(pos/10000^{2i/d})$ · RoPE: $\tilde q_m \cdot \tilde k_n$ depende de $n - m$</p>
+      <p><code>x = emb(ids) + tabla_pos(torch.arange(T))</code> · <code>PE[:, 0::2] = torch.sin(pos * frec)</code> · <code>PE[:, 1::2] = torch.cos(pos * frec)</code></p></div>
+    <p><strong>Volvemos al problema inicial:</strong> sin posiciones, el bloque 2 demostró que el modelo no distingue «el perro muerde al hombre» de «el hombre muerde al perro». Con los sellos de posición (bloque 7), las dos frases producen salidas distintas, y el entrenamiento puede aprender que quien va antes del verbo es quien muerde.</p>
+    <p><strong>Lo que viene:</strong> ya tenemos atención con máscara y posiciones. En <a href="6-3-3.html">ia-6.3.3</a> la rodearemos de un perceptrón, conexiones residuales y normalización para formar el bloque Transformer.</p>
+  </section>
+
+  <section id="fuentes"><h2>Fuentes</h2>
+    <ul class="referencias">
+      <li><a href="https://arxiv.org/html/1706.03762v7" target="_blank" rel="noopener">Vaswani et al. (2017), «Attention Is All You Need»</a> — fórmulas de la codificación sinusoidal, longitudes de onda de $2\pi$ a $10000 \cdot 2\pi$, hipótesis de la posición relativa, resultados casi idénticos con posiciones aprendidas y preferencia por los senos por poder extrapolar.</li>
+      <li><a href="https://arxiv.org/abs/2104.09864" target="_blank" rel="noopener">Su et al. (2021), «RoFormer: Enhanced Transformer with Rotary Position Embedding»</a> (y su <a href="https://arxiv.org/html/2104.09864v5" target="_blank" rel="noopener">versión HTML</a>) — definición de RoPE, $\theta_i = 10000^{-2i/d}$, dependencia de $n - m$ y aplicación a consultas y claves.</li>
+      <li><a href="https://cdn.openai.com/research-covers/language-unsupervised/language_understanding_paper.pdf" target="_blank" rel="noopener">Radford et al. (2018), «Improving Language Understanding by Generative Pre-Training»</a> — el primer GPT usó posiciones aprendidas y secuencias de 512 tokens.</li>
+      <li><a href="https://cdn.openai.com/better-language-models/language_models_are_unsupervised_multitask_learners.pdf" target="_blank" rel="noopener">Radford et al. (2019), «Language Models are Unsupervised Multitask Learners»</a> — GPT-2: contexto de 1024 tokens y $d = 1600$ en el modelo mayor (tabla 2).</li>
+      <li><a href="https://arxiv.org/abs/2005.14165" target="_blank" rel="noopener">Brown et al. (2020), «Language Models are Few-Shot Learners»</a> — GPT-3: ventana de contexto de 2048 tokens.</li>
+      <li><a href="https://en.wikipedia.org/wiki/Transformer_(deep_learning)" target="_blank" rel="noopener">Wikipedia: Transformer (deep learning)</a> (en inglés) — codificación posicional sinusoidal y posiciones aprendidas.</li>
+      <li><a href="https://en.wikipedia.org/wiki/Positional_encoding" target="_blank" rel="noopener">Wikipedia: Positional encoding</a> (en inglés) — RoPE gira consultas y claves y la puntuación depende de la distancia; las posiciones aprendidas no sirven más allá de la longitud entrenada.</li>
+      <li><a href="https://docs.pytorch.org/docs/2.11/generated/torch.nn.Embedding.html" target="_blank" rel="noopener">Documentación de PyTorch: nn.Embedding</a> — tabla de consulta, forma de los pesos <code>(num_embeddings, embedding_dim)</code>.</li>
+      <li><a href="https://es.wikipedia.org/wiki/Funci%C3%B3n_trigonom%C3%A9trica" target="_blank" rel="noopener">Wikipedia: Función trigonométrica</a> — seno y coseno, valores entre −1 y 1.</li>
+    </ul>
+  </section>
+</article>
+</main>
+<script>
+Curso.alCargar(function () {
+  'use strict';
+  function sello(pos, d) {
+    const v = [];
+    for (let i = 0; i < d / 2; i++) { const w = 1 / Math.pow(10000, 2 * i / d); v.push(Math.sin(pos * w)); v.push(Math.cos(pos * w)); }
+    return v;
+  }
+
+  (function () { // figura: cuatro agujas
+    const p = new Viz.Plot2D('#fig-relojes', { xmin: 0, xmax: 30, ymin: -0.5, ymax: 8, height: 280, xlabel: 'posición', grid: false });
+    p.draw = function (q) {
+      for (let i = 0; i < 4; i++) {
+        const w = 1 / Math.pow(10000, 2 * i / 8), y0 = 6.6 - 2 * i;
+        q.hline(y0, { color: 'tenue', width: 1 });
+        q.fn(function (x) { return y0 + 0.8 * Math.sin(x * w); }, { color: i, width: 2 });
+        q.text('aguja ' + i + ' (velocidad ' + w + ')', 30, y0 + 1.0, { size: 10, align: 'right', color: 'gris' });
+        q.point(3, y0 + 0.8 * Math.sin(3 * w), { r: 4, color: i });
+      }
+      q.vline(3, { color: 'gris', dash: [4, 3] });
+    };
+  })();
+
+  (function () { // Lab 1: sello de una posición
+    let d = 8, pos = 1, k = 3;
+    const p = new Viz.Plot2D('#lab-pe-lienzo', { xmin: -1, xmax: 9, ymin: -1.15, ymax: 1.15, height: 300, xlabel: 'componente', ylabel: 'valor' });
+    const panel = Viz.panel('#lab-pe-panel');
+    panel.select({ label: 'd', options: [[4, '4'], [8, '8'], [16, '16'], [32, '32'], [64, '64']], value: 8, onChange: function (v) { d = Number(v); p.setView(-1, d + 1, -1.15, 1.15); pintar(); } });
+    panel.slider({ label: 'posición', min: 0, max: 100, step: 1, value: pos, onInput: function (v) { pos = v; pintar(); } });
+    panel.slider({ label: 'distancia para comparar', min: 0, max: 20, step: 1, value: k, onInput: function (v) { k = v; pintar(); } });
+    const lec = panel.readouts([['a', 'Componentes 0 y 1'], ['b', 'Componentes 2 y 3'], ['c', 'Producto con su propio sello'], ['e', 'Producto con la posición + distancia']]);
+    function dot(a, b) { let s = 0; for (let i = 0; i < a.length; i++) s += a[i] * b[i]; return s; }
+    function pintar() {
+      const v = sello(pos, d), w = sello(pos + k, d);
+      lec.set('a', v[0].toFixed(3) + ', ' + v[1].toFixed(3));
+      lec.set('b', d >= 4 ? v[2].toFixed(3) + ', ' + v[3].toFixed(3) : '—');
+      lec.set('c', dot(v, v).toFixed(3));
+      lec.set('e', dot(v, w).toFixed(3));
+      p.redraw();
+    }
+    p.draw = function (q) {
+      const v = sello(pos, d);
+      const pares = [], hp = [], impares = [], hi = [];
+      for (let i = 0; i < d; i++) { if (i % 2 === 0) { pares.push(i); hp.push(v[i]); } else { impares.push(i); hi.push(v[i]); } }
+      q.bars(pares, hp, 0.8, { color: 'azul' });
+      q.bars(impares, hi, 0.8, { color: 'rojo' });
+      q.hline(0, { color: 'eje', width: 1 });
+    };
+    pintar();
+  })();
+
+  (function () { // Lab 2: RoPE en 2D
+    let m = 1, n = 3, th = 0.5, aq = 0, ak = 0;
+    const p = new Viz.Plot2D('#lab-rope-lienzo', { xmin: -1.4, xmax: 1.4, ymin: -1.4, ymax: 1.4, height: 320, equal: true });
+    const panel = Viz.panel('#lab-rope-panel');
+    panel.slider({ label: 'posición de la consulta $m$', min: 0, max: 20, step: 1, value: m, onInput: function (v) { m = v; pintar(); } });
+    panel.slider({ label: 'posición de la clave $n$', min: 0, max: 20, step: 1, value: n, onInput: function (v) { n = v; pintar(); } });
+    panel.slider({ label: '$\\theta$ (radianes por posición)', min: 0.05, max: 1.5, step: 0.05, value: th, onInput: function (v) { th = v; pintar(); } });
+    panel.slider({ label: 'ángulo propio de la clave', min: 0, max: 3.14, step: 0.01, value: ak, onInput: function (v) { ak = v; pintar(); } });
+    const lec = panel.readouts([['g', 'Giros $m\\theta$ y $n\\theta$'], ['d', 'Distancia $n - m$'], ['s', 'Producto escalar girado']]);
+    function pintar() {
+      lec.set('g', (m * th).toFixed(2) + ' y ' + (n * th).toFixed(2));
+      lec.set('d', String(n - m));
+      lec.set('s', Math.cos((ak + n * th) - (aq + m * th)).toFixed(3));
+      p.redraw();
+    }
+    p.draw = function (q) {
+      q.circle(0, 0, 1, { color: 'tenue' });
+      q.arrow(0, 0, Math.cos(aq), Math.sin(aq), { color: 'azul', width: 1 });
+      q.arrow(0, 0, Math.cos(ak), Math.sin(ak), { color: 'rojo', width: 1 });
+      q.arrow(0, 0, Math.cos(aq + m * th), Math.sin(aq + m * th), { color: 'azul', width: 3 });
+      q.arrow(0, 0, Math.cos(ak + n * th), Math.sin(ak + n * th), { color: 'rojo', width: 3 });
+      q.text('q girada', 1.1 * Math.cos(aq + m * th), 1.1 * Math.sin(aq + m * th), { size: 11, align: 'center', color: 'azul' });
+      q.text('k girada', 1.25 * Math.cos(ak + n * th), 1.25 * Math.sin(ak + n * th), { size: 11, align: 'center', color: 'rojo' });
+    };
+    pintar();
+  })();
+});
+</script>
+</body>
+</html>

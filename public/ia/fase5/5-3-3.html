@@ -1,0 +1,557 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ia-5.3.3 Actor-crítico y PPO · Redes neuronales e IA</title>
+<link rel="stylesheet" href="../../assets/css/curso.css">
+<script src="../../assets/js/cursos/ia-data.js"></script>
+<script src="../../assets/js/core.js"></script>
+<script src="../../assets/js/num.js"></script>
+<script src="../../assets/js/viz.js"></script>
+<script src="../../assets/js/quiz.js"></script>
+<script src="../../assets/quiz/ia/5-3-3.js"></script>
+</head>
+<body data-id="ia-5.3.3" data-root="../..">
+<main class="contenido">
+<article class="ancho leccion">
+  <header class="leccion-cabecera">
+    <h1>Actor-crítico y PPO</h1>
+    <p class="subtitulo">En una frase: un actor que decide, un crítico que valora y un freno que impide que la política cambie demasiado de golpe.</p>
+    <div class="chips"><span class="chip">⏱ 3–4 h</span><span class="chip">Nivel: avanzado</span><span class="chip">Necesitas: <a href="5-3-2.html">ia-5.3.2</a> (gradiente de política y línea base) y <a href="../fase2/2-3-2.html">ia-2.3.2</a> (recorte del gradiente)</span></div>
+  </header>
+  <section class="objetivos"><h2>Al terminar sabrás</h2><ul>
+    <li>Calcular a mano el error de diferencia temporal y la ventaja generalizada de una trayectoria corta.</li>
+    <li>Programar un actor-crítico sencillo y ver cómo un paso demasiado grande estropea la política.</li>
+    <li>Explicar el cociente de probabilidades de PPO y qué hace su recorte, caso por caso.</li>
+    <li>Programar PPO completo en PyTorch y entrenarlo para aterrizar un módulo lunar en unos minutos de CPU.</li>
+  </ul></section>
+
+  <section class="etapa" id="para-que" data-corto="¿Para qué?"><h2>¿Para qué sirve?</h2>
+    <p>Gymnasium trae un módulo lunar, <code>LunarLander-v3</code>, que debe posarse entre dos banderas. Según su documentación, en cada paso puede no hacer nada o encender uno de sus tres motores (izquierdo, principal o derecho). Ve 8 números: posición, velocidad, ángulo, velocidad de giro y si cada pata toca el suelo. Gana puntos por acercarse despacio y derecho, +10 por pata apoyada, +100 si se posa y −100 si se estrella; encender motores cuesta un poco. Un episodio con <strong>200 puntos o más</strong> se considera resuelto.</p>
+    <p>Pulsando teclas al azar, el módulo se estrella casi siempre. <strong>El problema de esta clase:</strong> que un agente pase de estrellarse a posarse con suavidad, aprendiendo solo de los puntos, en unos minutos de un ordenador normal.</p>
+    <p>REINFORCE (<a href="5-3-2.html">ia-5.3.2</a>) sería lento y ruidoso. Combinaremos sus ideas con las de DQN (<a href="5-3-1.html">ia-5.3.1</a>) hasta llegar a PPO.</p>
+  </section>
+
+  <section class="etapa" id="idea" data-corto="La idea"><h2>La idea, sin fórmulas</h2>
+    <p>Piensa en un músico (el <strong>actor</strong>) que ensaya con un profesor (el <strong>crítico</strong>). El profesor no toca, pero sabe cuánto suele valer cada pasaje, y tras cada frase dice «mejor de lo que esperaba» o «peor». El músico no espera al final del concierto, y no se fija en si sonó bien sin más, sino en si sonó <em>mejor de lo esperado</em>: eso es la <strong>ventaja</strong>.</p>
+    <p>Falta una cosa: si el músico, animado, cambia demasiado de golpe, puede estropearlo todo. Un buen profesor dice «cambia, pero poco cada vez». PPO pone ese límite: en cada actualización, la probabilidad de cada acción solo puede cambiar dentro de un margen, por ejemplo un 20 %.</p>
+    <figure class="figura"><div id="fig-actor-critico"></div><figcaption>El bucle actor-crítico: el actor elige la acción, el entorno devuelve recompensa y estado; el crítico compara lo ocurrido con lo que esperaba y esa diferencia, la ventaja, corrige al actor. El propio crítico también aprende.</figcaption></figure>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Actor y crítico</span></div>
+      <p><strong>Qué es:</strong> dos redes. El actor es la política $\pi(a \mid s)$ de <a href="5-3-2.html">ia-5.3.2</a>; el crítico estima el valor del estado, $V(s)$. <strong>Ejemplo:</strong> el actor dice «motor principal con un 70 %»; el crítico dice «desde aquí espero unos 50 puntos». <strong>Por qué importa aquí:</strong> son las dos piezas de PPO.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Ventaja</span></div>
+      <p><strong>Qué es:</strong> cuánto mejor fue una acción de lo que se esperaba en ese estado. Positiva, la acción se refuerza; negativa, se debilita. <strong>Ejemplo:</strong> el crítico esperaba 50 puntos y, tras encender el motor, la estimación pasó a 53: ventaja de unos 3. <strong>Por qué importa aquí:</strong> sustituye al retorno $G_t$ de REINFORCE.</p></div>
+    <p><strong>Un ejemplo diminuto, a mano.</strong> El crítico cree que un estado vale 2. El agente actúa, recibe 1 punto y llega a un estado que el crítico valora en 2.5. Con descuento 0.9, lo «obtenido» es $1 + 0.9\cdot 2.5 = 3.25$, más de lo esperado (2): la ventaja es $1.25$ y la acción se refuerza. Si el estado nuevo valiera 1, lo obtenido sería $1.9$ y la ventaja $-0.1$: se debilita un poco.</p>
+  </section>
+
+  <section class="etapa" id="paso-a-paso" data-corto="Paso a paso"><h2>Paso a paso</h2>
+    <h3 id="s31">3.1 El crítico y el error de diferencia temporal</h3>
+    <p>En <a href="5-3-2.html">ia-5.3.2</a> la línea base $V(s)$ era una red auxiliar; aquí es el crítico. Para entrenarlo no esperamos al final del episodio: como en Q-learning (<a href="5-2-3.html">ia-5.2.3</a>), el valor de hoy debería ser la recompensa más el valor descontado de mañana. La diferencia es el <strong>error de diferencia temporal</strong>, que sirve a la vez como error del crítico y como ventaja para el actor. Wikipedia lo describe así: el actor elige con su política y el crítico evalúa con una función de valor aprendida por diferencias temporales.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Actor-crítico con error de diferencia temporal</span></div>
+      <div class="ff-formula">$$\delta_t = r_t + \gamma\,(1-\text{fin})\,V(s_{t+1}) - V(s_t), \qquad \text{actor: } \max\; \log\pi(a_t \mid s_t)\,\delta_t, \qquad \text{crítico: } \min\; \delta_t^2$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>La regla de aprendizaje de un actor-crítico de un paso: el error de diferencia temporal $\delta_t$ dice si la acción salió mejor (positivo) o peor (negativo) de lo esperado.</dd>
+        <dt>Cada símbolo</dt><dd>$r_t$ es la recompensa del paso $t$; $\gamma$, el descuento; $\text{fin}$ vale 1 si el episodio terminó; $V(s)$ es la salida del crítico; $\pi(a_t \mid s_t)$, la probabilidad que daba el actor a la acción hecha; $\delta_t$ (delta), el error de diferencia temporal.</dd>
+        <dt>Cómo trabaja</dt><dd>Con $r = 1$, $\gamma = 0.9$, $V(s_t) = 2$ y $V(s_{t+1}) = 2.5$: $\delta = 1 + 2.25 - 2 = 1.25$. Si el crítico fuera perfecto, $\delta$ valdría 0 de media: ninguna acción sería sorprendente. Si $\gamma = 0$, solo cuenta la recompensa inmediata.</dd>
+        <dt>En Python</dt><dd><code>ventaja = (r + 0.99 * (1 - fin) * critico(s2) - critico(s)).detach()</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>En el actor-crítico de los bloques 2 y 3, y como pieza de la ventaja de PPO.</dd>
+        <dt>Saber más</dt><dd><a href="https://en.wikipedia.org/wiki/Actor-critic_algorithm" target="_blank" rel="noopener">Actor-critic algorithm en Wikipedia (en inglés)</a></dd>
+      </dl>
+    </div>
+    <p>Con muchos actores en paralelo, esta idea es el A3C de Mnih y otros (2016), que superó el estado del arte en Atari entrenando en una CPU de varios núcleos.</p>
+
+    <h3 id="s32">3.2 La ventaja generalizada</h3>
+    <p>$\delta_t$ mira un solo paso: poco ruido, pero hereda los errores del crítico (sesgo). El retorno completo de REINFORCE no depende del crítico, pero es muy ruidoso. La <strong>ventaja generalizada</strong> (GAE, de Schulman y otros, 2015) suma los $\delta$ siguientes con pesos $(\gamma\lambda)^k$, y $\lambda$ regula el equilibrio entre sesgo y varianza.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Ventaja generalizada (GAE)</span></div>
+      <div class="ff-formula">$$\hat{A}_t = \delta_t + (\gamma\lambda)\,\delta_{t+1} + (\gamma\lambda)^2\,\delta_{t+2} + \cdots \quad\Longleftrightarrow\quad \hat{A}_t = \delta_t + \gamma\lambda\,\hat{A}_{t+1}$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>Una estimación de la ventaja que mira varios pasos adelante, dando menos peso a los más lejanos.</dd>
+        <dt>Cada símbolo</dt><dd>$\hat{A}_t$ («A gorro») es la ventaja estimada en el paso $t$; $\delta_t$, el error de diferencia temporal de la ficha anterior; $\gamma$, el descuento; $\lambda$ (lambda), entre 0 y 1, cuánto se mira hacia delante. La forma de la derecha permite calcularla de atrás hacia delante, como los $G_t$.</dd>
+        <dt>Cómo trabaja</dt><dd>Con $\delta = (1.25, -0.6, 0)$, $\gamma = 0.9$ y $\lambda = 0.95$ ($\gamma\lambda = 0.855$): $\hat A_2 = 0$; $\hat A_1 = -0.6$; $\hat A_0 = 1.25 + 0.855\cdot(-0.6) = 0.737$. Con $\lambda = 0$, $\hat A_t = \delta_t$ (un paso). Con $\lambda = 1$, $\hat A_t = G_t - V(s_t)$: REINFORCE con línea base.</dd>
+        <dt>En Python</dt><dd><code>a = delta[t] + gamma * lam * (1 - fin[t]) * a</code>, recorriendo <code>t</code> hacia atrás</dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para las ventajas de PPO (bloque 7), con $\lambda = 0.95$.</dd>
+        <dt>Saber más</dt><dd><a href="https://en.wikipedia.org/wiki/Actor-critic_algorithm" target="_blank" rel="noopener">Actor-critic algorithm en Wikipedia (en inglés), apartado GAE</a></dd>
+      </dl>
+    </div>
+
+    <h3 id="s33">3.3 El problema de los pasos demasiado grandes</h3>
+    <p>En aprendizaje supervisado, un paso demasiado grande se corrige con el siguiente lote. En refuerzo es peor: los datos los genera la propia política. Si un paso grande la estropea, los episodios siguientes serán malos y darán poca información para salir de ahí. Lo viste en <a href="5-3-2.html">ia-5.3.2</a> y lo verás otra vez en el bloque 3: el mismo actor-crítico, con una tasa de aprendizaje mayor, se hunde en una de las dos semillas.</p>
+    <p>Con pasos diminutos cada lote se aprovecharía poco. Lo ideal es dar varias pasadas sobre los mismos datos <em>sin alejarse demasiado</em> de la política que los generó: la propuesta de PPO.</p>
+
+    <h3 id="s34">3.4 PPO: recortar el cociente</h3>
+    <p>PPO (<em>Proximal Policy Optimization</em>) lo publicaron Schulman, Wolski, Dhariwal, Radford y Klimov en arXiv en julio de 2017. Alterna recoger datos con la política actual y optimizar sobre ellos durante varias épocas de minilotes, midiendo el cambio con el <strong>cociente de probabilidades</strong> entre la política nueva y la vieja.</p>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Cociente de probabilidades</span></div>
+      <p><strong>Qué es:</strong> $r_t(\theta) = \pi_\theta(a_t \mid s_t)/\pi_{\text{vieja}}(a_t \mid s_t)$: cuántas veces más (o menos) probable es ahora la acción que se hizo. <strong>Ejemplo:</strong> antes 0.4, ahora 0.5: $r = 1.25$. <strong>Por qué importa aquí:</strong> PPO no deja que se aleje de 1 más de $\varepsilon$. Se calcula como <code>exp(logp_nueva - logp_vieja)</code>.</p></div>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Objetivo recortado de PPO</span></div>
+      <div class="ff-formula">$$L^{\text{CLIP}}(\theta) = \hat{\mathbb{E}}_t\Big[\min\big(r_t(\theta)\,\hat{A}_t,\; \operatorname{clip}(r_t(\theta), 1-\varepsilon, 1+\varepsilon)\,\hat{A}_t\big)\Big]$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>Lo que PPO maximiza: el gradiente de política pesado por la ventaja, pero sin premio por mover la probabilidad más allá de un margen $\varepsilon$.</dd>
+        <dt>Cada símbolo</dt><dd>$\hat{\mathbb{E}}_t$ es la media sobre los pasos del lote; $r_t(\theta)$, el cociente de probabilidades; $\hat{A}_t$, la ventaja; $\operatorname{clip}(x, a, b)$ deja $x$ dentro del intervalo $[a, b]$; $\varepsilon$ (épsilon), el margen; $\min$ elige el menor de los dos términos.</dd>
+        <dt>Cómo trabaja</dt><dd>Con $\varepsilon = 0.2$. Si $\hat A = +1$ y $r = 1.5$: $\min(1.5, 1.2) = 1.2$; subir más la acción no da nada y el gradiente es 0. Si $\hat A = +1$ y $r = 0.5$: $\min(0.5, 0.8) = 0.5$; no se recorta, porque deshacer un error sí se permite. Si $\hat A = -1$ y $r = 0.5$: $\min(-0.5, -0.8) = -0.8$; ya se bajó bastante y se para. Si $\hat A = -1$ y $r = 1.5$: $\min(-1.5, -1.2) = -1.5$; se sigue corrigiendo.</dd>
+        <dt>En Python</dt><dd><code>torch.min(c * A, torch.clamp(c, 1 - eps, 1 + eps) * A).mean()</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Es la pieza central de la función <code>actualizar</code> del bloque 7.</dd>
+        <dt>Saber más</dt><dd><a href="https://en.wikipedia.org/wiki/Proximal_policy_optimization" target="_blank" rel="noopener">Proximal policy optimization en Wikipedia (en inglés)</a></dd>
+      </dl>
+    </div>
+    <p>Según el artículo, el mínimo hace del objetivo una cota pesimista: el cambio se ignora cuando mejoraría el objetivo y se cuenta cuando lo empeora. Comparando $\varepsilon$ en control continuo, la puntuación normalizada fue 0.76 con 0.1, 0.82 con 0.2, 0.70 con 0.3 y −0.39 sin recorte.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: con $\hat A \gt 0$ y $r = 1.1$ (y $\varepsilon = 0.2$), ¿se recorta?</summary><div><p>No: 1.1 está dentro de $[0.8, 1.2]$, los dos términos valen $1.1\,\hat A$ y el gradiente actúa con normalidad.</p></div></details>
+
+    <h3 id="s35">3.5 La función completa y los hiperparámetros</h3>
+    <p>Si actor y crítico se entrenan con un solo optimizador, el artículo propone sumar tres términos: el objetivo recortado, menos $c_1$ veces el error cuadrático del crítico, más $c_2$ veces un bono de entropía (<a href="../fase1/1-2-4.html">ia-1.2.4</a>) que premia seguir explorando:</p>
+    <div class="ec-clave"><span class="ec-nombre">Objetivo de PPO</span>$$L = L^{\text{CLIP}} - c_1\,\big(V(s_t) - V^{\text{obj}}_t\big)^2 + c_2\,S[\pi](s_t)$$</div>
+    <p>Aquí $V^{\text{obj}}_t = \hat A_t + V(s_t)$ y $S$ es la entropía. En código minimizamos el opuesto: <code>-l_clip + 0.5 * l_v - 0.01 * entropia</code>.</p>
+    <div class="tabla-scroll"><table class="tabla-datos"><thead><tr><th>Hiperparámetro</th><th>PPO, MuJoCo (artículo)</th><th>PPO, Atari (artículo)</th><th>Esta clase</th></tr></thead><tbody>
+      <tr><td>Pasos por ronda (actores × horizonte)</td><td>2048</td><td>8 × 128</td><td>8 × 256 = 2048</td></tr>
+      <tr><td>Tasa de Adam</td><td>3·10⁻⁴</td><td>2.5·10⁻⁴ (decreciente)</td><td>10⁻³</td></tr>
+      <tr><td>Épocas por ronda</td><td>10</td><td>3</td><td>4</td></tr>
+      <tr><td>Minilote</td><td>64</td><td>32 × 8</td><td>256</td></tr>
+      <tr><td>Descuento $\gamma$ / $\lambda$ de GAE</td><td>0.99 / 0.95</td><td>0.99 / 0.95</td><td>0.99 / 0.95</td></tr>
+      <tr><td>Recorte $\varepsilon$</td><td>0.2 (el mejor de su comparación)</td><td>0.1 (decreciente)</td><td>0.2</td></tr>
+      <tr><td>$c_1$ / $c_2$</td><td>—</td><td>1 / 0.01</td><td>0.5 / 0.01</td></tr>
+    </tbody></table></div>
+    <p>Los valores del artículo son los de sus tablas 3 y 5; Spinning Up (OpenAI) usa por defecto $\varepsilon = 0.2$, $\gamma = 0.99$ y $\lambda = 0.97$. Nuestra tasa es mayor porque las redes son pequeñas y el tiempo corto; además recortamos la norma del gradiente a 0.5 (<a href="../fase2/2-3-2.html">ia-2.3.2</a>). Según Wikipedia, PPO fue desde 2018 el algoritmo de refuerzo por defecto en OpenAI, y se ha usado en Dota 2 (OpenAI Five) y en Atari.</p>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Entornos vectorizados</span></div>
+      <p><strong>Qué es:</strong> varias copias del entorno que avanzan a la vez; <code>gym.vector.SyncVectorEnv</code> recibe un array de acciones y devuelve arrays de observaciones. <strong>Ejemplo:</strong> con 8 copias, una llamada da 8 pasos. <strong>Por qué importa aquí:</strong> la red evalúa las 8 observaciones de una vez y los datos vienen de episodios distintos. Con <code>autoreset_mode=SAME_STEP</code>, la copia que termina se reinicia en esa misma llamada.</p></div>
+  </section>
+
+  <section class="etapa" id="python" data-corto="Python"><h2>Hazlo en Python</h2>
+    <p>El código completo de la clase está en <a href="../codigo/5-3-3.py" download>5-3-3.py</a>. ⏱ Tarda dos o tres minutos: el bloque 8 entrena PPO durante 512 000 pasos.</p>
+    <div class="bloque-py" data-bloque="1" data-titulo="Error de diferencia temporal y ventaja, a mano">
+      <p>Tres pasos inventados con los valores de un crítico. Calculamos los $\delta_t$ y las ventajas generalizadas hacia atrás.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import numpy as np
+r = np.array([1.0, 1.0, 1.0])                      # recompensas de 3 pasos inventados
+V = np.array([2.0, 2.5, 1.0, 0.0])                 # lo que el crítico cree que vale cada estado (el último es final)
+gamma, lam = 0.9, 0.95
+delta = r + gamma * V[1:] - V[:-1]                 # δ_t = r_t + γ·V(s_{t+1}) - V(s_t)
+print('errores de diferencia temporal δ_t:', delta.round(4).tolist())
+A, a = np.zeros(3), 0.0
+for t in reversed(range(3)):                       # ventaja generalizada: suma de δ con peso (γλ)^k
+    a = delta[t] + gamma * lam * a
+    A[t] = a
+print('ventajas generalizadas A_t (λ = 0.95):', A.round(4).tolist())</code></pre>
+<pre class="salida">errores de diferencia temporal δ_t: [1.25, -0.6, 0.0]
+ventajas generalizadas A_t (λ = 0.95): [0.737, -0.6, 0.0]</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> $\delta = (1.25, -0.6, 0)$ y $\hat A = (0.737, -0.6, 0)$, los números de las fichas. La primera acción se refuerza menos de lo que diría $\delta_0$ porque el paso siguiente salió peor de lo esperado.</p>
+    </div>
+    <div class="bloque-py" data-bloque="2" data-titulo="Actor y crítico en el carrito">
+      <p>Un actor-crítico de un paso sobre <code>CartPole-v1</code>: cada 32 pasos, el crítico se acerca a $r + \gamma V(s')$ y el actor sube $\log\pi$ en proporción a $\delta$. Sin esperar a que acabe el episodio. Dos semillas, 30 000 pasos.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import torch
+from torch import nn
+import gymnasium as gym
+torch.set_num_threads(1)                           # redes pequeñas: un hilo es más rápido y repetible
+
+def actor_critico(semilla, pasos=30000, K=32, lr_actor=3e-3):
+    torch.manual_seed(semilla); env = gym.make('CartPole-v1')
+    actor = nn.Sequential(nn.Linear(4, 32), nn.ReLU(), nn.Linear(32, 2))     # decide: logits de 2 acciones
+    critico = nn.Sequential(nn.Linear(4, 32), nn.ReLU(), nn.Linear(32, 1))   # valora: V(s)
+    opt_a, opt_c = torch.optim.Adam(actor.parameters(), lr=lr_actor), torch.optim.Adam(critico.parameters(), lr=1e-2)
+    s, _ = env.reset(seed=semilla); dur, duraciones, buf = 0, [], []
+    for t in range(pasos):
+        with torch.no_grad(): a = int(torch.distributions.Categorical(logits=actor(torch.as_tensor(s))).sample())
+        s2, r, term, trunc, _ = env.step(a); buf.append((s, a, r, s2, float(term))); dur += 1; s = s2
+        if term or trunc: duraciones.append(dur); dur = 0; s, _ = env.reset()
+        if len(buf) == K:                          # cada K pasos, una actualización
+            S, A, R, S2, F = [torch.as_tensor(np.array(x), dtype=torch.float32) for x in zip(*buf)]; buf = []
+            v = critico(S).squeeze(1)
+            with torch.no_grad(): objetivo = R + 0.99 * (1 - F) * critico(S2).squeeze(1)
+            ventaja = (objetivo - v).detach()      # δ_t: la ventaja estimada con un paso
+            opt_c.zero_grad(); ((objetivo - v) ** 2).mean().backward(); opt_c.step()
+            logp = torch.distributions.Categorical(logits=actor(S)).log_prob(A.long())
+            opt_a.zero_grad(); (-(logp * ventaja).mean()).backward(); opt_a.step()
+    return np.array(duraciones)
+
+for sem in (0, 1):
+    d = actor_critico(sem)
+    print(f'semilla {sem}: {len(d)} episodios · media de los 20 últimos = {d[-20:].mean():.1f}')</code></pre>
+<pre class="salida">semilla 0: 756 episodios · media de los 20 últimos = 103.7
+semilla 1: 782 episodios · media de los 20 últimos = 118.8</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> las dos semillas aprenden: de unos 20 pasos al principio a medias finales de 103.7 y 118.8 pasos. Lejos de 500, pero en 30 000 pasos y sin esperar al final de cada episodio.</p>
+    </div>
+    <div class="bloque-py" data-bloque="3" data-titulo="Pasos demasiado grandes">
+      <p>La misma receta, con la tasa del actor a 0.01 en vez de 0.003.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>for sem in (0, 1):
+    d = actor_critico(sem, lr_actor=1e-2)          # la misma receta con una tasa del actor 3.3 veces mayor
+    print(f'semilla {sem}, lr del actor 0.01: {len(d)} episodios · media de los 20 últimos = {d[-20:].mean():.1f} · mejor = {d.max()}')</code></pre>
+<pre class="salida">semilla 0, lr del actor 0.01: 931 episodios · media de los 20 últimos = 55.8 · mejor = 165
+semilla 1, lr del actor 0.01: 1508 episodios · media de los 20 últimos = 9.2 · mejor = 459</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> con pasos 3.3 veces mayores, la semilla 0 se queda en 55.8 y la semilla 1 se hunde a 9.2 pasos de media, aunque llegó a tener un episodio de 459. Es decir, aprendió y luego lo perdió: una actualización demasiado grande estropeó la política y los episodios siguientes, cortísimos (hubo 1508), ya no le enseñaron a recuperarse.</p>
+    </div>
+    <div class="bloque-py" data-bloque="4" data-titulo="El recorte de PPO, número a número">
+      <p>Los términos de $L^{\text{CLIP}}$ para varios cocientes $r$ y ventajas $\pm 1$, con $\varepsilon = 0.2$.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>eps = 0.2
+for ventaja in (+1.0, -1.0):
+    for cociente in (0.5, 1.0, 1.5):
+        sin_recorte = cociente * ventaja
+        recortado = np.clip(cociente, 1 - eps, 1 + eps) * ventaja
+        print(f'A = {ventaja:+.0f} · r = {cociente:.1f} -&gt; r·A = {sin_recorte:+.2f} · recortado = {recortado:+.2f} · mínimo = {min(sin_recorte, recortado):+.2f}')</code></pre>
+<pre class="salida">A = +1 · r = 0.5 -&gt; r·A = +0.50 · recortado = +0.80 · mínimo = +0.50
+A = +1 · r = 1.0 -&gt; r·A = +1.00 · recortado = +1.00 · mínimo = +1.00
+A = +1 · r = 1.5 -&gt; r·A = +1.50 · recortado = +1.20 · mínimo = +1.20
+A = -1 · r = 0.5 -&gt; r·A = -0.50 · recortado = -0.80 · mínimo = -0.80
+A = -1 · r = 1.0 -&gt; r·A = -1.00 · recortado = -1.00 · mínimo = -1.00
+A = -1 · r = 1.5 -&gt; r·A = -1.50 · recortado = -1.20 · mínimo = -1.50</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> con $A = +1$ y $r = 1.5$ el mínimo se queda en 1.20: no hay premio por pasar de 1.2. Con $A = -1$ y $r = 0.5$ se queda en −0.80. En los otros dos extremos el mínimo es el término sin recortar: deshacer un cambio en mala dirección siempre se permite.</p>
+    </div>
+    <div class="bloque-py" data-bloque="5" data-titulo="El módulo lunar sin entrenar">
+      <p>Diez episodios de <code>LunarLander-v3</code> con acciones al azar: nuestra línea base.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import matplotlib.pyplot as plt
+
+luna = gym.make('LunarLander-v3', render_mode='rgb_array')
+print('observación:', luna.observation_space.shape, '· acciones:', luna.action_space)
+luna.action_space.seed(0)
+totales = []
+for ep in range(10):                               # 10 episodios con acciones al azar
+    s, _ = luna.reset(seed=ep); total, fin = 0.0, False
+    while not fin:
+        s, r, term, trunc, _ = luna.step(luna.action_space.sample()); total += r; fin = term or trunc
+    totales.append(total)
+print('puntos de 10 episodios al azar:', np.round(totales, 1).tolist())
+print('media:', round(np.mean(totales), 1))</code></pre>
+<pre class="salida">observación: (8,) · acciones: Discrete(4)
+puntos de 10 episodios al azar: [-190.0, -291.5, -291.5, -121.8, -460.8, -94.5, -285.1, -197.3, -116.0, -381.2]
+media: -243.0</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> el actor tiene 4 acciones y ve 8 números, como dice la documentación. Al azar, los diez episodios dan entre −460.8 y −94.5 puntos, con media −243.0: el módulo se estrella siempre.</p>
+    </div>
+    <div class="bloque-py" data-bloque="6" data-titulo="El actor-crítico de PPO y la recogida de datos">
+      <p>Ocho copias del entorno y dos redes 8-64-64 con tangente hiperbólica: el actor (4 logits) y el crítico (1 valor). <code>recoger</code> da 256 pasos en cada copia y guarda observaciones, acciones, logaritmos de probabilidad de la política vieja, recompensas, finales y valores.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>N, T = 8, 256                                      # 8 copias del entorno, 256 pasos cada una por ronda
+envs = gym.vector.SyncVectorEnv([lambda: gym.make('LunarLander-v3') for _ in range(N)],
+                                autoreset_mode=gym.vector.AutoresetMode.SAME_STEP)
+def mlp(salidas):
+    return nn.Sequential(nn.Linear(8, 64), nn.Tanh(), nn.Linear(64, 64), nn.Tanh(), nn.Linear(64, salidas))
+
+def recoger(actor, critico, obs, puntos):
+    O, A, LP, R, F, V = (np.zeros((T, N) + f, np.float32) for f in [(8,), (), (), (), (), ()])
+    for t in range(T):
+        with torch.no_grad():
+            o = torch.as_tensor(obs); d = torch.distributions.Categorical(logits=actor(o)); a = d.sample()
+            V[t], LP[t] = critico(o).squeeze(-1).numpy(), d.log_prob(a).numpy()
+        O[t], A[t] = obs, a.numpy()
+        obs, R[t], term, trunc, info = envs.step(a.numpy())
+        F[t] = term | trunc                        # fin del episodio en esa copia
+        if 'episode' in info: puntos += info['episode']['r'][info['_episode']].tolist()   # puntos de los que acaban
+    with torch.no_grad(): v_ult = critico(torch.as_tensor(obs)).squeeze(-1).numpy()
+    return O, A, LP, R, F, V, v_ult, obs</code></pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> solo se definen funciones. Los arrays tienen forma (256, 8). Los logaritmos de la política vieja se guardan ya, porque el cociente los necesitará cuando el actor haya cambiado.</p>
+    </div>
+    <div class="bloque-py" data-bloque="7" data-titulo="La ventaja generalizada y la actualización recortada">
+      <p><code>ventajas</code> aplica la GAE hacia atrás; <code>actualizar</code> da 4 épocas sobre los 2048 pasos en minilotes de 256. Las ventajas se normalizan en cada minilote (media 0, desviación 1), un truco habitual que hace la escala independiente de los puntos del juego.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def ventajas(R, F, V, v_ult, gamma=0.99, lam=0.95):
+    Adv, a = np.zeros_like(R), 0.0
+    for t in reversed(range(T)):
+        v_sig = v_ult if t == T - 1 else V[t + 1]
+        delta = R[t] + gamma * v_sig * (1 - F[t]) - V[t]
+        a = delta + gamma * lam * (1 - F[t]) * a; Adv[t] = a
+    return Adv, Adv + V                            # ventajas y objetivos del crítico
+
+def actualizar(actor, critico, opt, datos, epocas=4, lote=256, eps=0.2):
+    O, A, LP, Adv, Ret = (torch.as_tensor(x.reshape(T * N, *x.shape[2:])) for x in datos)
+    for _ in range(epocas):                        # varias pasadas sobre los mismos datos
+        for j in torch.randperm(T * N).split(lote):
+            ad = (Adv[j] - Adv[j].mean()) / (Adv[j].std() + 1e-8)
+            d = torch.distributions.Categorical(logits=actor(O[j]))
+            cociente = torch.exp(d.log_prob(A[j].long()) - LP[j])   # π_nueva / π_vieja
+            l_clip = torch.min(cociente * ad, torch.clamp(cociente, 1 - eps, 1 + eps) * ad).mean()
+            l_v = ((critico(O[j]).squeeze(-1) - Ret[j]) ** 2).mean()
+            perdida = -l_clip + 0.5 * l_v - 0.01 * d.entropy().mean()
+            opt.zero_grad(); perdida.backward()
+            nn.utils.clip_grad_norm_(list(actor.parameters()) + list(critico.parameters()), 0.5); opt.step()</code></pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> en cada ronda hay $2048/256\cdot 4 = 32$ pasos de Adam sobre los mismos datos. El recorte es lo que hace seguro reutilizarlos tantas veces.</p>
+    </div>
+    <div class="bloque-py" data-bloque="8" data-titulo="Entrenar PPO en el módulo lunar">
+      <p>250 rondas de 2048 pasos. <code>RecordEpisodeStatistics</code> anota los puntos de cada episodio que termina. Imprimimos la media de los 30 últimos cada 25 rondas.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>torch.manual_seed(0)
+envs = gym.wrappers.vector.RecordEpisodeStatistics(envs)   # anota los puntos de cada episodio terminado
+actor, critico = mlp(4), mlp(1)
+opt = torch.optim.Adam(list(actor.parameters()) + list(critico.parameters()), lr=1e-3)
+obs, _ = envs.reset(seed=list(range(N)))
+puntos, historia = [], []
+for ronda in range(1, 251):
+    O, A, LP, R, F, V, v_ult, obs = recoger(actor, critico, obs, puntos)
+    Adv, Ret = ventajas(R, F, V, v_ult)
+    actualizar(actor, critico, opt, (O, A, LP, Adv, Ret))
+    historia.append((ronda * T * N, np.mean(puntos[-30:])))
+    if ronda % 25 == 0:
+        print(f'ronda {ronda:3d} · {ronda * T * N:7,} pasos · {len(puntos):4d} episodios · media de los 30 últimos = {historia[-1][1]:7.1f}')</code></pre>
+<pre class="salida">ronda  25 ·  51,200 pasos ·  332 episodios · media de los 30 últimos =  -119.1
+ronda  50 · 102,400 pasos ·  429 episodios · media de los 30 últimos =    31.1
+ronda  75 · 153,600 pasos ·  492 episodios · media de los 30 últimos =    70.7
+ronda 100 · 204,800 pasos ·  583 episodios · media de los 30 últimos =   156.5
+ronda 125 · 256,000 pasos ·  673 episodios · media de los 30 últimos =   164.0
+ronda 150 · 307,200 pasos ·  823 episodios · media de los 30 últimos =   213.3
+ronda 175 · 358,400 pasos ·  955 episodios · media de los 30 últimos =   132.9
+ronda 200 · 409,600 pasos · 1107 episodios · media de los 30 últimos =   184.2
+ronda 225 · 460,800 pasos · 1287 episodios · media de los 30 últimos =   231.4
+ronda 250 · 512,000 pasos · 1482 episodios · media de los 30 últimos =   250.5</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la media sube de −119.1 (ronda 25) a 156.5 (ronda 100) y 250.5 (ronda 250). No sube en línea recta: en la ronda 150 está en 213.3, en la 175 baja a 132.9 y luego vuelve a subir. En total, 512 000 pasos y 1482 episodios.</p>
+    </div>
+    <div class="bloque-py" data-bloque="9" data-titulo="La curva de aprendizaje">
+      <p>La media de los 30 últimos episodios frente a los pasos, con el umbral de 200 y la media al azar del bloque 5.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>pasos, medias = zip(*historia)
+plt.figure(figsize=(7, 3.6))
+plt.plot(pasos, medias, label='PPO (media de los 30 últimos episodios)')
+plt.axhline(200, color='C2', ls='--', label='umbral de «resuelto» (200)')
+plt.axhline(np.mean(totales), color='C3', ls=':', label='acciones al azar')
+plt.xlabel('pasos de entorno'); plt.ylabel('puntos por episodio'); plt.legend(); plt.show()</code></pre>
+<figure class="salida-fig"><img src="../img/5-3-3-b9-1.png" alt="Gráfica que produce el bloque 9: La curva de aprendizaje" width="770" height="396" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la curva cruza por primera vez la línea de 200 hacia los 270 000 pasos, oscila entre unos 130 y 215 durante un buen rato y en los últimos 50 000 pasos se queda por encima. La línea roja, −243, es el azar.</p>
+    </div>
+    <div class="bloque-py" data-bloque="10" data-titulo="Antes y después">
+      <p>20 episodios nuevos (semillas que el agente no ha visto) eligiendo siempre la acción más probable, y fotogramas de un aterrizaje con una red sin entrenar y con la entrenada.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def aterrizar(actor, semilla, dibujar=False):
+    s, _ = luna.reset(seed=semilla); total, fotos, t, fin = 0.0, [], 0, False
+    while not fin:
+        if dibujar and t % 60 == 0: fotos.append(luna.render())
+        with torch.no_grad(): a = int(actor(torch.as_tensor(s)).argmax())   # la acción más probable
+        s, r, term, trunc, _ = luna.step(a); total += r; t += 1; fin = term or trunc
+    return total, fotos + ([luna.render()] if dibujar else [])
+
+finales = [aterrizar(actor, 1000 + i)[0] for i in range(20)]
+print('20 episodios nuevos con el actor entrenado:', np.round(finales, 0).astype(int).tolist())
+print(f'media = {np.mean(finales):.1f} · episodios con 200 o más = {sum(f &gt;= 200 for f in finales)} de 20')
+total_antes, antes = aterrizar(mlp(4), 1000, dibujar=True)        # una red recién creada, sin entrenar
+total_despues, despues = aterrizar(actor, 1000, dibujar=True)
+fig, ejes = plt.subplots(2, 5, figsize=(12, 4.2))
+for fila, (fotos, total, nombre) in enumerate([(antes, total_antes, 'sin entrenar'), (despues, total_despues, 'entrenado')]):
+    elegidas = [fotos[int(i)] for i in np.linspace(0, len(fotos) - 1, 5)]
+    for eje, foto in zip(ejes[fila], elegidas): eje.imshow(foto); eje.axis('off')
+    ejes[fila][0].set_title(f'{nombre}: {total:.0f} puntos', loc='left')
+plt.show()</code></pre>
+<pre class="salida">20 episodios nuevos con el actor entrenado: [276, 245, 255, 255, 290, 238, 280, 256, 246, 219, 299, 222, 243, 218, 238, 266, 248, 255, 276, 256]
+media = 254.0 · episodios con 200 o más = 20 de 20</pre>
+<figure class="salida-fig"><img src="../img/5-3-3-b10-1.png" alt="Gráfica que produce el bloque 10: Antes y después" width="1320" height="462" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> en 20 episodios nuevos, el actor entrenado consigue entre 218 y 299 puntos, con media 254.0: los 20 superan el umbral de 200. En los fotogramas, la red sin entrenar cae girando y se estrella fuera de las banderas (−359 puntos); la entrenada baja recta y se posa entre ellas (276 puntos).</p>
+    </div>
+    <div class="caja aplicacion"><div class="caja-titulo">Cambia esto y observa</div><ul>
+      <li>En el bloque 1, pon <code>lam = 1.0</code>: la primera ventaja pasa a 0.71, que es $G_0 - V(s_0) = 2.71 - 2$.</li>
+    </ul></div>
+  </section>
+
+  <section class="etapa" id="laboratorio" data-corto="Laboratorio"><h2>Laboratorio interactivo</h2>
+    <div class="lab" id="lab-recorte">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 1</span><span class="lab-titulo">El objetivo recortado de PPO</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-recorte-lienzo"></div><div class="lab-panel" id="lab-recorte-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> la línea gris discontinua es $r\,A$ sin recortar; la azul, el término de PPO. Arrastra el punto rojo para cambiar el cociente $r$.</p><ul>
+        <li>Con $A \gt 0$, lleva $r$ más allá de $1+\varepsilon$: la curva se vuelve plana y el gradiente pasa a 0.</li>
+        <li>Cambia el signo de $A$: ahora la zona plana está a la izquierda, por debajo de $1-\varepsilon$.</li>
+        <li>Reproduce dos filas del bloque 4, por ejemplo $A = -1$ y $r = 1.5$ (mínimo −1.50).</li>
+      </ul></div>
+    </div>
+    <div class="lab" id="lab-gae">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 2</span><span class="lab-titulo">Errores de diferencia temporal y ventajas</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-gae-lienzo"></div><div class="lab-panel" id="lab-gae-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> una trayectoria inventada de 6 pasos que termina al final. Barras claras: $\delta_t$; oscuras: $\hat A_t$.</p><ul>
+        <li>Con $\lambda = 0$ las dos series coinciden.</li>
+        <li>Con $\lambda = 1$, la ventaja del paso 0 es $G_0 - V(s_0)$ (lectura de la derecha).</li>
+        <li>Baja $\gamma$ y mira cuánto influye la recompensa del paso 3 en $\hat A_0$.</li>
+      </ul></div>
+    </div>
+  </section>
+
+  <section class="etapa" id="ejemplos" data-corto="Ejemplos"><h2>Ejemplos resueltos</h2>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 1 <span class="nombre">Un error de diferencia temporal</span></span></div>
+      <div class="enunciado"><p>El crítico da $V(s) = 10$ y $V(s') = 12$. El paso dio $r = 1$ y no terminó. Con $\gamma = 0.99$, ¿cuánto vale $\delta$? ¿Se refuerza la acción?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> $\delta = r + \gamma V(s') - V(s)$.</p></div>
+        <div class="paso"><p>$\delta = 1 + 0.99\cdot 12 - 10 = 2.88$. Positivo: la acción llevó a algo mejor de lo esperado. <span class="resultado">$\delta = 2.88$, se refuerza</span></p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 2 <span class="nombre">Dos casos del recorte</span></span></div>
+      <div class="enunciado"><p>Con $\varepsilon = 0.2$: (a) $\hat A = 2$ y $r = 1.3$; (b) $\hat A = -2$ y $r = 0.7$. Calcula el término de $L^{\text{CLIP}}$ y di si hay gradiente.</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p>(a) $r\hat A = 2.6$; recortado, $1.2\cdot 2 = 2.4$. El mínimo es 2.4, que no depende de $r$: gradiente 0.</p></div>
+        <div class="paso"><p>(b) $r\hat A = -1.4$; recortado, $0.8\cdot(-2) = -1.6$. El mínimo, −1.6, tampoco depende de $r$: gradiente 0. <span class="resultado">2.4 y −1.6, sin gradiente</span></p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 3 <span class="nombre">Los dos extremos de $\lambda$</span></span></div>
+      <div class="enunciado"><p>Con los datos del bloque 1 ($r = (1, 1, 1)$, $V = (2, 2.5, 1, 0)$, $\gamma = 0.9$), calcula $\hat A_0$ con $\lambda = 0$ y con $\lambda = 1$. ¿Con cuál se fía más del crítico?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p>$\lambda = 0$: $\hat A_0 = \delta_0 = 1.25$. Solo usa la recompensa de un paso y luego se fía de $V(s_1)$.</p></div>
+        <div class="paso"><p>$\lambda = 1$: $\hat A_0 = \delta_0 + 0.9\,\delta_1 + 0.81\,\delta_2 = 1.25 - 0.54 + 0 = 0.71$, que coincide con $G_0 - V(s_0) = (1 + 0.9 + 0.81) - 2 = 0.71$.</p></div>
+        <div class="paso"><p>Con $\lambda = 0$ todo depende del crítico; con $\lambda = 1$ solo lo usa como línea base, pero suma el ruido de todas las recompensas. <span class="resultado">1.25 frente a 0.71</span></p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="etapa" id="errores" data-corto="Errores"><h2>Errores frecuentes y cómo depurarlos</h2>
+    <div class="tabla-scroll"><table class="tabla-datos tabla-errores"><thead><tr><th>Síntoma</th><th>Causa probable</th><th>Cómo comprobarlo</th><th>Arreglo</th></tr></thead><tbody>
+      <tr><td>El cociente vale siempre 1 y PPO no aprende</td><td>Los logaritmos «viejos» se recalculan con la red ya actualizada</td><td>Imprime <code>cociente.min()</code> y <code>max()</code> en la segunda época: deben separarse de 1</td><td>Guardarlos al recoger los datos, sin gradiente</td></tr>
+      <tr><td>La política se vuelve determinista muy pronto</td><td>Sin bono de entropía o tasa alta</td><td>Imprime <code>d.entropy().mean()</code> cada ronda</td><td>$c_2 \approx 0.01$, tasa menor</td></tr>
+      <tr><td>Los puntos suben y de pronto se desploman</td><td>Pasos demasiado grandes</td><td>Mide qué fracción de cocientes cae fuera de $[1-\varepsilon, 1+\varepsilon]$</td><td>Menos épocas, menor tasa, recorte de la norma del gradiente</td></tr>
+      
+      <tr><td>La lista <code>puntos</code> se queda vacía y la media sale <code>nan</code></td><td>Falta el envoltorio <code>RecordEpisodeStatistics</code>, que es quien añade <code>'episode'</code> a <code>info</code></td><td><code>print(info.keys())</code> tras un episodio</td><td>Envolver el entorno vectorizado antes de entrenar</td></tr>
+    </tbody></table></div>
+    <p>Un detalle: tratamos igual <code>terminated</code> que <code>truncated</code>. Según Gymnasium, el corte no forma parte del problema, así que en rigor tras un corte se debería seguir sumando $V(s')$. Lo simplificamos para acortar el código.</p>
+  </section>
+
+  <section class="etapa" id="ejercicios" data-corto="Ejercicios"><h2>Ejercicios</h2>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 1</span><span class="nivel nivel-1">básico</span></div>
+      <p>$r = 0$, $\gamma = 0.9$, $V(s) = 5$ y $V(s') = 6$. Calcula $\delta$.</p>
+      <details class="pista"><summary>Pista</summary><div><p>$\delta = r + \gamma V(s') - V(s)$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="0.4" data-tol="0.001" data-etiqueta="$\delta=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$0 + 5.4 - 5 = 0.4$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 2</span><span class="nivel nivel-1">básico</span></div>
+      <p>Con $\varepsilon = 0.2$, $\hat A = 1$ y $r = 1.5$, ¿cuánto vale el término de $L^{\text{CLIP}}$?</p>
+      <details class="pista"><summary>Pista</summary><div><p>$\min(1.5, 1.2)$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="1.2" data-tol="0.001" data-etiqueta="término $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$\min(1.5\cdot 1, 1.2\cdot 1) = 1.2$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 3</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Con $\varepsilon = 0.2$, $\hat A = -1$ y $r = 0.5$, ¿cuánto vale el término?</p>
+      <details class="pista"><summary>Pista</summary><div><p>El recorte lleva $r$ a 0.8. Con ventaja negativa, el mínimo es el más negativo.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="-0.8" data-tol="0.001" data-etiqueta="término $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$\min(-0.5, -0.8) = -0.8$: constante en $r$, sin gradiente.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 4</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Predice. En el bloque 8, ¿cuántos pasos de Adam se dan en cada ronda? ($N = 8$, $T = 256$, minilotes de 256, 4 épocas.)</p>
+      <details class="pista"><summary>Pista</summary><div><p>Primero, cuántos minilotes caben en los datos de una ronda.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="32" data-tol="0.001" data-etiqueta="pasos $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$8\cdot 256 = 2048$ pasos; $2048/256 = 8$ minilotes; por 4 épocas, 32.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 5</span><span class="nivel nivel-3">avanzado</span></div>
+      <p>Con los datos del bloque 1 y $\lambda = 1$, ¿cuánto vale $\hat A_0$?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Con $\lambda = 1$, $\hat A_0 = G_0 - V(s_0)$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="0.71" data-tol="0.002" data-etiqueta="$\hat A_0=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$G_0 = 1 + 0.9 + 0.81 = 2.71$; $2.71 - 2 = 0.71$.</p></div></details>
+    </div>
+  </section>
+
+  <section class="etapa" id="evaluacion" data-corto="Cuestionario"><h2>Cuestionario</h2>
+    <p>Con un 70 % la clase queda aprobada.</p>
+    <div class="quiz" data-quiz="ia-5.3.3"></div>
+  </section>
+
+  <section id="resumen"><h2>Resumen y siguiente paso</h2>
+    <ul>
+      <li>Actor-crítico: el actor es la política; el crítico, $V(s)$, aprendido con diferencias temporales.</li>
+      <li>La ventaja dice cuánto mejor fue una acción de lo esperado; $\delta_t$ la estima con un paso y la GAE con varios.</li>
+      <li>En refuerzo, un paso demasiado grande puede estropear la política y los datos futuros.</li>
+      <li>PPO recorta el cociente $\pi_{\text{nueva}}/\pi_{\text{vieja}}$ a $[1-\varepsilon, 1+\varepsilon]$ y así puede reutilizar cada lote varias épocas.</li>
+      <li>Hiperparámetros clave: pasos por ronda, épocas, minilote, tasa, $\gamma$, $\lambda$, $\varepsilon$, $c_1$, $c_2$.</li>
+    </ul>
+    <div class="caja definicion"><div class="caja-titulo">Chuleta</div>
+      <p>$\delta_t = r_t + \gamma(1-\text{fin})V(s_{t+1}) - V(s_t)$ · $\hat A_t = \delta_t + \gamma\lambda\hat A_{t+1}$</p>
+      <p>$L^{\text{CLIP}} = \hat{\mathbb E}[\min(r\hat A, \operatorname{clip}(r, 1-\varepsilon, 1+\varepsilon)\hat A)]$ · <code>c = torch.exp(logp - logp_vieja)</code> · <code>torch.min(c * A, torch.clamp(c, 0.8, 1.2) * A)</code></p>
+    </div>
+    <p><strong>Volvemos al problema inicial:</strong> con PPO, el módulo lunar pasó de una media de −243.0 puntos al azar a 254.0 en 20 episodios nuevos, todos por encima del umbral de 200, en 512 000 pasos que en esta máquina llevaron un par de minutos. Antes, el actor-crítico sencillo mostró por qué hacía falta el freno de PPO.</p>
+    <p><strong>Qué viene después:</strong> en <a href="5-3-4.html">ia-5.3.4</a> usarás este mismo PPO en un juego que construirás tú: la serpiente. Descubrirás que diseñar la recompensa es más difícil que elegir el algoritmo.</p>
+  </section>
+
+  <section id="fuentes"><h2>Fuentes</h2>
+    <ul class="referencias">
+      <li><a href="https://arxiv.org/abs/1707.06347" target="_blank" rel="noopener">Schulman y otros (2017), Proximal Policy Optimization Algorithms, arXiv:1707.06347</a> — autores y fecha; objetivo recortado, $\varepsilon = 0.2$ y su comparación (0.76, 0.82, 0.70, −0.39); objetivo con $c_1$, $c_2$ y entropía; GAE truncada; hiperparámetros de las tablas 3 y 5.</li>
+      <li><a href="https://en.wikipedia.org/wiki/Proximal_policy_optimization" target="_blank" rel="noopener">Wikipedia: Proximal policy optimization</a> — relación con TRPO, $\varepsilon$ típico de 0.2, algoritmo por defecto en OpenAI desde 2018 y usos (OpenAI Five, Atari).</li>
+      <li><a href="https://en.wikipedia.org/wiki/Actor-critic_algorithm" target="_blank" rel="noopener">Wikipedia: Actor-critic algorithm</a> — papel del actor y del crítico, ventaja, A2C, A3C y GAE con sus extremos $\lambda = 0$ y $\lambda = 1$.</li>
+      <li><a href="https://arxiv.org/abs/1506.02438" target="_blank" rel="noopener">Schulman y otros (2015), High-Dimensional Continuous Control Using Generalized Advantage Estimation, arXiv:1506.02438</a> — la ventaja generalizada y el papel de $\lambda$ entre sesgo y varianza.</li>
+      <li><a href="https://arxiv.org/abs/1602.01783" target="_blank" rel="noopener">Mnih y otros (2016), Asynchronous Methods for Deep Reinforcement Learning, arXiv:1602.01783</a> — el actor-crítico asíncrono (A3C) entrenado en una CPU de varios núcleos.</li>
+      <li><a href="https://spinningup.openai.com/en/latest/algorithms/ppo.html" target="_blank" rel="noopener">OpenAI Spinning Up: Proximal Policy Optimization</a> — explicación del recorte según el signo de la ventaja e hiperparámetros por defecto.</li>
+      <li><a href="https://gymnasium.farama.org/environments/box2d/lunar_lander/" target="_blank" rel="noopener">Gymnasium: Lunar Lander</a> — acciones, observación, recompensas, umbral de 200 puntos y fin del episodio de <code>LunarLander-v3</code>.</li>
+      <li><a href="https://gymnasium.farama.org/api/env/" target="_blank" rel="noopener">Gymnasium: Env</a> — diferencia entre <code>terminated</code> y <code>truncated</code>, y <code>render_mode='rgb_array'</code>.</li>
+    </ul>
+  </section>
+</article>
+</main>
+<script>
+Curso.alCargar(function () {
+  'use strict';
+
+  (function () { // figura: bucle actor-crítico
+    const p = new Viz.Plot2D('#fig-actor-critico', { xmin: 0, xmax: 10, ymin: 0, ymax: 4.2, height: 240, axes: false, grid: false });
+    const cajas = [{ t: 'actor π(a|s)', x: 2, y: 3.2, c: 'azul' }, { t: 'entorno', x: 8, y: 3.2, c: 'gris' }, { t: 'crítico V(s)', x: 5, y: 0.9, c: 'verde' }];
+    p.draw = function (q) {
+      cajas.forEach(function (k) { q.rect(k.x - 1.2, k.y - 0.4, 2.4, 0.8, { color: k.c, fill: k.c, fillAlpha: 0.12, width: 1.5 }); q.text(k.t, k.x, k.y, { size: 12, bold: true, align: 'center' }); });
+      q.arrow(3.2, 3.35, 6.8, 3.35, { color: 'gris', width: 1.5 }); q.text('acción a', 5, 3.6, { size: 11, align: 'center' });
+      q.arrow(7.4, 2.8, 6.0, 1.3, { color: 'gris', width: 1.5 }); q.text('r, s\'', 7.3, 1.9, { size: 11, align: 'center' });
+      q.arrow(4.0, 1.3, 2.6, 2.8, { color: 'rojo', width: 2 }); q.text('ventaja δ', 2.6, 1.9, { size: 11, align: 'center', color: 'rojo' });
+    };
+  })();
+
+  (function () { // Lab 1: recorte de PPO
+    let A = 1, eps = 0.2, r = 1.5, h = null;
+    const p = new Viz.Plot2D('#lab-recorte-lienzo', { xmin: 0, xmax: 2, ymin: -2.2, ymax: 2.2, height: 300, xlabel: 'cociente r', ylabel: 'término de L^CLIP' });
+    const panel = Viz.panel('#lab-recorte-panel');
+    const sA = panel.slider({ label: 'ventaja $A$', min: -2, max: 2, step: 0.1, value: A, onInput: function (v) { A = v; pintar(); } });
+    panel.slider({ label: 'margen $\\varepsilon$', min: 0.05, max: 0.5, step: 0.05, value: eps, onInput: function (v) { eps = v; pintar(); } });
+    const lec = panel.readouts([['r', '$r$'], ['s', '$r\\,A$'], ['c', 'recortado'], ['m', 'mínimo'], ['g', 'gradiente respecto a $r$']]);
+    function termino(x) { const c = Math.max(1 - eps, Math.min(1 + eps, x)); return Math.min(x * A, c * A); }
+    function pintar() {
+      const c = Math.max(1 - eps, Math.min(1 + eps, r));
+      const sin = r * A, rec = c * A, m = Math.min(sin, rec);
+      lec.set('r', Curso.fmt(r, 3)); lec.set('s', Curso.fmt(sin, 3)); lec.set('c', Curso.fmt(rec, 3)); lec.set('m', Curso.fmt(m, 3));
+      lec.set('g', (sin <= rec || c === r) ? Curso.fmt(A, 3) : '0 (recortado)');
+      if (h) { h.x = r; h.y = termino(r); }
+      p.redraw();
+    }
+    p.draw = function (q) {
+      q.fn(function (x) { return x * A; }, { color: 'gris', dash: [5, 4], width: 1.5 });
+      q.fn(termino, { color: 0, width: 2.5, samples: 400 });
+      q.vline(1 - eps, { color: 'tenue', dash: [3, 3] }); q.vline(1 + eps, { color: 'tenue', dash: [3, 3] });
+    };
+    h = p.handle({ x: r, y: termino(r), color: 'rojo', constrain: function (x) { const xx = Math.max(0.01, Math.min(2, x)); return [xx, termino(xx)]; }, onDrag: function () { r = h.x; pintar(); } });
+    pintar();
+    void sA;
+  })();
+
+  (function () { // Lab 2: GAE
+    const R = [1, 0, 0, 2, 0, 1], V = [1.5, 1.2, 1.4, 1.8, 0.6, 0.9, 0];
+    let g = 0.9, lam = 0.95, d = [], adv = [];
+    const p = new Viz.Plot2D('#lab-gae-lienzo', { xmin: -0.6, xmax: 5.6, ymin: -2, ymax: 3, height: 280, xlabel: 'paso t', ylabel: 'δ_t y Â_t', xticks: 1 });
+    const panel = Viz.panel('#lab-gae-panel');
+    panel.slider({ label: 'descuento $\\gamma$', min: 0, max: 1, step: 0.01, value: g, onInput: function (v) { g = v; pintar(); } });
+    panel.slider({ label: '$\\lambda$', min: 0, max: 1, step: 0.01, value: lam, onInput: function (v) { lam = v; pintar(); } });
+    const lec = panel.readouts([['r', 'Recompensas'], ['v', '$V(s_0..s_5)$'], ['a', '$\\hat A_0$'], ['G', '$G_0 - V(s_0)$']]);
+    function pintar() {
+      d = R.map(function (r, t) { return r + g * V[t + 1] - V[t]; });
+      adv = new Array(6); let a = 0;
+      for (let t = 5; t >= 0; t--) { a = d[t] + g * lam * a; adv[t] = a; }
+      let G = 0; for (let t = 5; t >= 0; t--) G = R[t] + g * G;
+      lec.set('r', R.join(', ')); lec.set('v', V.slice(0, 6).join(', '));
+      lec.set('a', Curso.fmt(adv[0], 4)); lec.set('G', Curso.fmt(G - V[0], 4));
+      p.redraw();
+    }
+    p.draw = function (q) {
+      for (let t = 0; t < 6; t++) {
+        q.rect(t - 0.35, Math.min(0, d[t]), 0.32, Math.abs(d[t]), { color: 'naranja', fill: 'naranja', fillAlpha: 0.35 });
+        q.rect(t + 0.03, Math.min(0, adv[t]), 0.32, Math.abs(adv[t]), { color: 'azul', fill: 'azul', fillAlpha: 0.75 });
+      }
+      q.hline(0, { color: 'eje' });
+      q.legend([{ label: 'δ_t', color: 'naranja' }, { label: 'Â_t', color: 'azul' }]);
+    };
+    pintar();
+  })();
+});
+</script>
+</body>
+</html>

@@ -199,7 +199,8 @@ function estatico(archivo) {
     const fuentes = (html.split(/<section[^>]*id="fuentes"/)[1] || '').split('</section>')[0];
     const nFuentes = (fuentes.match(/href="https?:\/\//g) || []).length;
     if (nFuentes < 4) r.problemas.push('Pocas fuentes en #fuentes (' + nFuentes + ' enlaces, mínimo 4)');
-    r.externos = [...new Set([...html.matchAll(/href="(https?:\/\/[^"]+)"/g)].map(x => x[1]))];
+    // El atributo href lleva el HTML escapado (&amp;): el navegador pide la URL ya decodificada, y así se comprueba.
+    r.externos = [...new Set([...html.matchAll(/href="(https?:\/\/[^"]+)"/g)].map(x => x[1].replace(/&amp;/g, '&')))];
   }
   if (!/data-quiz="' + id + '"/.test(html) && !html.includes('data-quiz="' + id + '"')) r.problemas.push('Falta <div class="quiz" data-quiz="' + id + '">');
   const nEj = (html.match(/class="ejemplo"/g) || []).length, nEx = (html.match(/class="ejercicio"/g) || []).length, nLab = (html.match(/class="lab"/g) || []).length;

@@ -1,0 +1,650 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ia-5.2.2 Valor, política y ecuación de Bellman · Redes neuronales e IA</title>
+<link rel="stylesheet" href="../../assets/css/curso.css">
+<script src="../../assets/js/cursos/ia-data.js"></script>
+<script src="../../assets/js/core.js"></script>
+<script src="../../assets/js/num.js"></script>
+<script src="../../assets/js/viz.js"></script>
+<script src="../../assets/js/quiz.js"></script>
+<script src="../../assets/quiz/ia/5-2-2.js"></script>
+</head>
+<body data-id="ia-5.2.2" data-root="../..">
+<main class="contenido">
+<article class="ancho leccion">
+  <header class="leccion-cabecera">
+    <h1>Valor, política y ecuación de Bellman</h1>
+    <p class="subtitulo">En una frase: si sabes cuánto vale estar en cada situación, decidir es fácil; la ecuación de Bellman dice cómo calcular ese valor paso a paso.</p>
+    <div class="chips"><span class="chip">⏱ 2–3 h</span><span class="chip">Nivel: inicial</span><span class="chip">Necesitas: <a href="5-2-1.html">ia-5.2.1</a> (retorno y MDP), <a href="../fase0/0-1-3.html">ia-0.1.3</a> (NumPy), <a href="../fase0/0-2-5.html">ia-0.2.5</a> (probabilidad y media)</span></div>
+  </header>
+  <section class="objetivos"><h2>Al terminar sabrás</h2><ul>
+    <li>Explicar qué es una política y qué miden el valor de un estado y el valor de una acción.</li>
+    <li>Escribir la ecuación de Bellman y leerla como «recompensa de hoy más valor descontado de mañana».</li>
+    <li>Hacer a mano varias rondas de iteración de valores en una cuadrícula pequeña.</li>
+    <li>Programar la iteración de valores en NumPy y dibujar el mapa de valores con las flechas de la mejor política.</li>
+    <li>Ver cómo cambian los valores y la política cuando el mundo es resbaladizo o la política es al azar.</li>
+  </ul></section>
+
+  <section class="etapa" id="para-que" data-corto="¿Para qué?"><h2>¿Para qué sirve?</h2>
+    <p>Un robot está en una esquina de un almacén cuadriculado de 4 × 4 casillas. En la esquina contraria, arriba a la derecha, está el punto de carga: llegar ahí vale +1. Justo debajo hay un hueco en el suelo: caer ahí cuesta −1. El robot conoce el plano y sabe qué hace cada movimiento. El mundo es <strong>inventado</strong> para esta clase, pequeño a propósito.</p>
+    <p><strong>¿Qué movimiento debe hacer en cada casilla?</strong> Y si el suelo resbala y a veces el robot se desvía, ¿sigue siendo buena idea pasar junto al hueco? Al final de la clase tendrás, para cada casilla, un número que dice cuánto vale estar ahí y una flecha que dice hacia dónde ir. Y verás que las flechas cambian cuando el suelo resbala.</p>
+  </section>
+
+  <section class="etapa" id="idea" data-corto="La idea"><h2>La idea, sin fórmulas</h2>
+    <p>Imagina que vas de excursión a un refugio de montaña y cada cruce de caminos tiene un cartel: «desde aquí, el refugio está a tantas horas». Con esos carteles no hace falta planear el viaje entero. En cada cruce miras los carteles de los cruces vecinos y vas hacia el que marque menos horas. Toda la dificultad está en <strong>escribir los carteles</strong>.</p>
+    <p>Y hay un truco para escribirlos: empezar por el final. El cruce de al lado del refugio dice «1 paso». Los cruces vecinos de ese dicen «2 pasos». Y así hacia atrás. Cada cartel se calcula a partir de los carteles vecinos. Esa idea, «lo que vale estar aquí depende de lo que vale el sitio al que puedo ir», es la ecuación de Bellman.</p>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Política</span></div>
+      <p><strong>Qué es:</strong> la regla de comportamiento del agente: para cada estado, qué acción tomar (o con qué probabilidad tomar cada una). Se escribe $\pi$ («pi»). <strong>Ejemplo:</strong> «en todas las casillas, ve hacia arriba», o «elige al azar entre las cuatro direcciones». <strong>Por qué importa aquí:</strong> lo que buscamos es la mejor política.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Valor de un estado</span></div>
+      <p><strong>Qué es:</strong> el retorno (la suma descontada de recompensas de <a href="5-2-1.html">ia-5.2.1</a>) que el agente espera conseguir desde ese estado si sigue una política. Se escribe $V(s)$. <strong>Ejemplo:</strong> en la casilla de al lado de la meta, yendo hacia ella, el valor es 1: el premio llega en el siguiente paso. <strong>Por qué importa aquí:</strong> son los carteles de la excursión.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Valor esperado</span></div>
+      <p><strong>Qué es:</strong> la media de lo que sale cuando hay azar, pesando cada resultado por su probabilidad. <strong>Ejemplo:</strong> si una acción da 10 con probabilidad 0.8 y 0 con probabilidad 0.2, su valor esperado es $0.8 \cdot 10 + 0.2 \cdot 0 = 8$. <strong>Por qué importa aquí:</strong> cuando el mundo resbala, el valor de una acción es un valor esperado.</p></div>
+    <figure class="figura"><div id="fig-mundo"></div><figcaption>El mundo inventado de la clase. Fila 0 arriba y columna 0 a la izquierda; la salida es la casilla (3, 0). Meta en (0, 3) con +1 y pozo en (1, 3) con −1; las dos acaban el episodio. Moverse hacia el borde deja al robot donde estaba. Descuento $\gamma = 0.9$.</figcaption></figure>
+    <h3>Un ejemplo diminuto, a mano</h3>
+    <p>Mira la casilla (0, 2), a la izquierda de la meta. Si va a la derecha, recibe +1 y el episodio acaba: su valor es 1. Ahora la casilla (0, 1), dos a la izquierda. Si va a la derecha llega a (0, 2) sin premio (0), pero desde ahí vale 1. Con el descuento, ese 1 de mañana vale hoy $0.9 \cdot 1 = 0.9$. Y la casilla (0, 0) vale $0.9 \cdot 0.9 = 0.81$. Hemos escrito tres carteles empezando por el final.</p>
+  </section>
+
+  <section class="etapa" id="paso-a-paso" data-corto="Paso a paso"><h2>Paso a paso</h2>
+    <h3 id="s31">3.1 Valor de un estado y valor de una acción</h3>
+    <p><strong>La pregunta:</strong> ¿qué le falta al valor de un estado para decidir? Saber qué acción lleva a ese valor. Por eso se define también el <strong>valor de una acción</strong>: cuánto retorno se espera si en el estado $s$ tomas la acción $a$ y después sigues jugando bien.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Valor de una acción</span></div>
+      <div class="ff-formula">$$Q(s, a) = \sum_{s'} P(s' \mid s, a)\,\big[\,R(s, a, s') + \gamma\, V(s')\,\big]$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>Lo que vale tomar la acción $a$ en el estado $s$: la recompensa del salto más el valor descontado del sitio al que se llega, promediado sobre todos los destinos posibles.</dd>
+        <dt>Cada símbolo</dt><dd>$s$ es el estado actual y $a$ la acción. $s'$ recorre los estados a los que se puede llegar. $P(s' \mid s, a)$ es la probabilidad de llegar a $s'$ (el MDP de <a href="5-2-1.html">ia-5.2.1</a>). $R(s, a, s')$ es la recompensa de ese salto. $\gamma$ es el descuento. $V(s')$ es el valor del estado de llegada. $\sum_{s'}$ suma sobre todos los destinos.</dd>
+        <dt>Cómo trabaja</dt><dd>En el mundo firme cada acción tiene un solo destino, con probabilidad 1, y la suma tiene un solo término. Desde (1, 2), con los valores finales de la sección 3.3: arriba lleva a (0, 2), $0 + 0.9 \cdot 1 = 0.9$; derecha lleva al pozo, $-1 + 0.9 \cdot 0 = -1$; abajo lleva a (2, 2), $0 + 0.9 \cdot 0.81 = 0.729$. La mejor es «arriba».</dd>
+        <dt>En Python</dt><dd><code>r + gamma * V[nf, nc]</code> para cada acción (bloque 4)</dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para elegir la mejor acción en cada casilla: la de mayor $Q$.</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Ecuación_de_Bellman" target="_blank" rel="noopener">Ecuación de Bellman en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <p>Con los valores $Q$ de un estado, la mejor acción es la de mayor $Q$, y el valor del estado (jugando bien) es ese máximo. A elegir siempre la acción de mayor valor se le llama política <strong>voraz</strong>: no mira más allá del valor que ya tiene calculado.</p>
+    <p><strong>Cálculo a mano.</strong> Desde (1, 2), ir a la izquierda lleva a (1, 1), que vale 0.81: $Q = 0 + 0.9 \cdot 0.81 = 0.729$. Las cuatro acciones dan 0.9, −1, 0.729 y 0.729; el máximo es 0.9.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: si una acción lleva a un sitio de valor 0.5 con probabilidad 0.8 y a otro de valor 0 con probabilidad 0.2, sin recompensa y con $\gamma = 0.9$, ¿cuánto vale?</summary><div><p>$0.8 \cdot (0 + 0.9 \cdot 0.5) + 0.2 \cdot (0 + 0) = 0.8 \cdot 0.45 = 0.36$.</p></div></details>
+
+    <h3 id="s32">3.2 La ecuación de Bellman</h3>
+    <p><strong>La pregunta:</strong> ¿cómo se relacionan los valores de estados vecinos? Si el agente juega bien, el valor de un estado es el de su mejor acción. Juntando eso con la ficha anterior sale una ecuación que solo contiene $V$.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Ecuación de Bellman (óptima)</span></div>
+      <div class="ff-formula">$$V^*(s) = \max_{a} \sum_{s'} P(s' \mid s, a)\,\big[\,R(s, a, s') + \gamma\, V^*(s')\,\big]$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>La condición que cumplen los valores cuando se juega de la mejor manera posible: el valor de hoy es la mejor recompensa inmediata más el valor descontado de mañana.</dd>
+        <dt>Cada símbolo</dt><dd>$V^*(s)$ («uve estrella») es el valor óptimo de $s$: el mayor retorno esperado que se puede conseguir desde ahí. $\max_a$ significa «el mayor de los valores, probando todas las acciones». El resto es la ficha anterior: lo que va detrás del $\max$ es $Q(s, a)$.</dd>
+        <dt>Cómo trabaja</dt><dd>Para (0, 2), la acción derecha da $1 + 0.9 \cdot 0 = 1$ (la meta es final y vale 0 a partir de ahí); las demás dan menos, así que $V^*(0, 2) = 1$. Para (0, 1), derecha da $0 + 0.9 \cdot 1 = 0.9$. Fíjate en que $V^*$ aparece a los dos lados: es una ecuación que relaciona cada estado con sus vecinos, no una receta directa.</dd>
+        <dt>En Python</dt><dd><code>max(r + gamma * V[nf, nc] for cada acción)</code> (bloque 2)</dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para calcular los valores de todas las casillas del almacén.</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Ecuación_de_Bellman" target="_blank" rel="noopener">Ecuación de Bellman en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <p>Lleva el nombre de Richard Bellman, y Wikipedia la describe como la condición necesaria de optimalidad del método llamado programación dinámica. La idea de fondo es partir un problema grande (todo el camino) en subproblemas pequeños (un paso más el resto).</p>
+    <p><strong>Cálculo a mano.</strong> ¿Por qué la casilla (2, 3), justo debajo del pozo, no se tira hacia arriba? Arriba da $-1 + 0.9 \cdot 0 = -1$. Izquierda lleva a (2, 2), de valor 0.81: $0.9 \cdot 0.81 = 0.729$. El $\max$ elige la izquierda, y $V^*(2, 3) = 0.729$.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: si todos los vecinos de una casilla valen 0.5 y ninguna acción da recompensa, ¿cuánto vale la casilla con $\gamma = 0.9$?</summary><div><p>$\max_a (0 + 0.9 \cdot 0.5) = 0.45$.</p></div></details>
+
+    <h3 id="s33">3.3 Iteración de valores: tres rondas a mano</h3>
+    <p><strong>La pregunta:</strong> si $V^*$ está a los dos lados de la ecuación, ¿cómo se calcula? Se empieza con todos los valores a 0 y se aplica la ecuación a todas las casillas, una ronda tras otra, usando siempre los valores de la ronda anterior. Cada ronda propaga la información un paso más lejos de la meta.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Iteración de valores</span></div>
+      <div class="ff-formula">$$V_{k+1}(s) = \max_{a} \sum_{s'} P(s' \mid s, a)\,\big[\,R(s, a, s') + \gamma\, V_{k}(s')\,\big]$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>La ecuación de Bellman convertida en receta: los valores de la ronda $k+1$ se calculan con los de la ronda $k$. Es un método de programación dinámica.</dd>
+        <dt>Cada símbolo</dt><dd>$V_k$ son los valores tras $k$ rondas; $V_0$ vale 0 en todas partes. El resto, como en la ecuación de Bellman. Los estados finales (meta y pozo) se quedan en 0: desde ahí no hay más futuro.</dd>
+        <dt>Cómo trabaja</dt><dd>Ronda 1: solo (0, 2) puede conseguir algo, la meta, así que $V_1(0, 2) = 1$ y el resto queda en 0 (las casillas junto al pozo eligen no caer: 0 es mejor que −1). Ronda 2: (0, 1) y (1, 2) tienen a (0, 2) al lado: $0.9 \cdot 1 = 0.9$. Ronda 3: (0, 0), (1, 1) y (2, 2) pasan a $0.9 \cdot 0.9 = 0.81$. Cuando una ronda ya no cambia nada, se para: se ha llegado a $V^*$.</dd>
+        <dt>En Python</dt><dd><code>V = ronda(V, gamma)</code> repetido hasta que <code>np.abs(nuevo - V).max()</code> sea casi 0 (bloques 2 y 3)</dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para obtener el mapa de valores del almacén.</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Programación_dinámica" target="_blank" rel="noopener">Programación dinámica en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <p>Así quedan las tres primeras rondas (las mismas que imprime el bloque 2). Cada número sale de mirar los vecinos en la tabla anterior:</p>
+    <div class="tabla-scroll"><table class="tabla-datos"><thead><tr><th>Ronda 1</th><th>Ronda 2</th><th>Ronda 3</th></tr></thead><tbody><tr>
+      <td><pre>0    0    1    M
+0    0    0    P
+0    0    0    0
+0    0    0    0</pre></td>
+      <td><pre>0    0.9  1    M
+0    0    0.9  P
+0    0    0    0
+0    0    0    0</pre></td>
+      <td><pre>0.81 0.9  1    M
+0    0.81 0.9  P
+0    0    0.81 0
+0    0    0    0</pre></td>
+    </tr></tbody></table></div>
+    <p>Wikipedia atribuye a Bellman la invención de la programación dinámica y la describe como aprovechar que la solución óptima de un problema se construye con las soluciones óptimas de sus subproblemas. Aquí, el subproblema es «el mejor camino desde la casilla vecina».</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿qué casillas cambian en la ronda 4 y a qué valor?</summary><div><p>Las que están a cuatro pasos de la meta y aún valen 0: (1, 0), (2, 1), (3, 2) y (2, 3), que pasan a $0.9 \cdot 0.81 = 0.729$. Lo comprobarás con el Lab 1.</p></div></details>
+
+    <h3 id="s34">3.4 El valor de una política cualquiera</h3>
+    <p><strong>La pregunta:</strong> ¿y si el agente no juega bien, sino con una política fija, por ejemplo al azar? Entonces no se toma el máximo, sino la media de las acciones con las probabilidades de la política.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Ecuación de Bellman para una política</span></div>
+      <div class="ff-formula">$$V^{\pi}(s) = \sum_{a} \pi(a \mid s) \sum_{s'} P(s' \mid s, a)\,\big[\,R(s, a, s') + \gamma\, V^{\pi}(s')\,\big]$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>El valor de cada estado si el agente sigue la política $\pi$, sea buena o mala. Sirve para <em>evaluar</em> una política.</dd>
+        <dt>Cada símbolo</dt><dd>$\pi(a \mid s)$ es la probabilidad de que la política elija la acción $a$ en el estado $s$. $V^{\pi}$ es el valor con esa política. El resto, como antes.</dd>
+        <dt>Cómo trabaja</dt><dd>Con la política al azar, $\pi(a \mid s) = 1/4$ para las cuatro acciones. En (0, 2), en la primera ronda: derecha da 1 y las otras tres 0, así que $V_1^{\pi}(0, 2) = \frac{1}{4} \cdot 1 = 0.25$. En (2, 3): arriba da −1 y el resto 0, así que $V_1^{\pi}(2, 3) = -0.25$. Se repite por rondas, igual que antes.</dd>
+        <dt>En Python</dt><dd><code>total += 0.25 * (r + gamma * V[nf, nc])</code> (bloque 6)</dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para ver cuánto peor que la óptima es la política al azar.</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Ecuación_de_Bellman" target="_blank" rel="noopener">Ecuación de Bellman en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <p><strong>Cálculo a mano.</strong> En la segunda ronda, (0, 1) al azar: derecha lleva a (0, 2), que valía 0.25; las otras tres llevan a casillas que valían 0. $V_2^{\pi}(0, 1) = \frac{1}{4}(0.9 \cdot 0.25) = 0.05625$.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿puede $V^{\pi}(s)$ ser mayor que $V^*(s)$?</summary><div><p>No. $V^*$ es lo mejor que se puede conseguir desde $s$; ninguna política lo supera. Como mucho lo iguala, si es una política óptima.</p></div></details>
+
+    <h3 id="s35">3.5 Cuando el mundo resbala</h3>
+    <p><strong>La pregunta:</strong> ¿qué cambia si las acciones no siempre salen como se piden? Inventamos un suelo que resbala: la acción pedida sale con probabilidad 0.8 y, si no, el robot se desvía a una de las dos direcciones perpendiculares, 0.1 cada una (la misma idea que el lago resbaladizo de <a href="5-2-1.html">ia-5.2.1</a>, con otras cifras). Ahora la suma sobre $s'$ de las fichas tiene tres términos.</p>
+    <p><strong>Cálculo a mano.</strong> Desde (2, 3), debajo del pozo, con los valores finales del mundo resbaladizo (bloque 7): ir a la izquierda tiene un 0.1 de resbalar hacia arriba, al pozo. Ir hacia abajo, en cambio, nunca cae: abajo (0.8) va a (3, 3), izquierda (0.1) va a (2, 2), y derecha (0.1) choca con el borde y se queda. El bloque 8 da $Q = 0.386$ para «abajo» y $0.335$ para «izquierda»: con suelo resbaladizo conviene alejarse del pozo, aunque el camino sea más largo.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: con resbalones, ¿el valor de la salida (3, 0) sube o baja respecto al mundo firme?</summary><div><p>Baja: el camino se alarga por los desvíos y a veces se cae al pozo. El bloque 7 da 0.493 frente a 0.59.</p></div></details>
+  </section>
+
+  <section class="etapa" id="python" data-corto="Python"><h2>Hazlo en Python</h2>
+    <p>El código completo de la clase está en <a href="../codigo/5-2-2.py" download>5-2-2.py</a>. Los bloques comparten variables: ejecútalos en orden. Aquí no hace falta Gymnasium: el mundo es tan pequeño que lo programamos nosotros, y así <em>conocemos sus reglas</em>, que es lo que pide la iteración de valores.</p>
+    <div class="bloque-py" data-bloque="1" data-titulo="Un mundo de cuadrícula inventado">
+      <p>Las reglas del almacén en una función: <code>paso(f, c, a)</code> devuelve la casilla de llegada y la recompensa. Las acciones son 0 arriba, 1 derecha, 2 abajo y 3 izquierda. Probamos tres movimientos: a la meta, al pozo y contra el borde.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import numpy as np
+
+N = 4                                       # cuadrícula de 4 x 4
+META, POZO = (0, 3), (1, 3)                 # (fila, columna); fila 0 = arriba
+ACCIONES = {0: (-1, 0), 1: (0, 1), 2: (1, 0), 3: (0, -1)}   # arriba, derecha, abajo, izquierda
+FLECHA = {0: '↑', 1: '→', 2: '↓', 3: '←'}
+
+def paso(f, c, a):
+    """Reglas del mundo: devuelve (fila nueva, columna nueva, recompensa)."""
+    df, dc = ACCIONES[a]
+    nf, nc = f + df, c + dc
+    if not (0 &lt;= nf &lt; N and 0 &lt;= nc &lt; N):   # chocar con el borde: no se mueve
+        nf, nc = f, c
+    if (nf, nc) == META:
+        return nf, nc, 1.0
+    if (nf, nc) == POZO:
+        return nf, nc, -1.0
+    return nf, nc, 0.0
+
+def es_final(f, c):
+    return (f, c) in (META, POZO)
+
+print(paso(0, 2, 1))                        # desde (0, 2) a la derecha: la meta
+print(paso(2, 3, 0))                        # desde (2, 3) hacia arriba: el pozo
+print(paso(3, 0, 3))                        # desde (3, 0) a la izquierda: el borde</code></pre>
+<pre class="salida">(0, 3, 1.0)
+(1, 3, -1.0)
+(3, 0, 0.0)</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> desde (0, 2) a la derecha se llega a la meta con +1; desde (2, 3) hacia arriba, al pozo con −1; desde (3, 0) a la izquierda el robot choca y se queda donde estaba, sin recompensa.</p>
+    </div>
+    <div class="bloque-py" data-bloque="2" data-titulo="Tres rondas de Bellman, como a mano">
+      <p><code>ronda</code> aplica la ficha de iteración de valores a todas las casillas. <code>np.zeros_like(V)</code> crea un array de ceros con la misma forma que <code>V</code>. Deberían salir las tres tablas de la sección 3.3.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def ronda(V, gamma):
+    """Una pasada de la ecuación de Bellman óptima por todas las casillas."""
+    nuevo = np.zeros_like(V)                # forma: (4, 4)
+    for f in range(N):
+        for c in range(N):
+            if es_final(f, c):
+                continue                    # las casillas finales valen 0
+            opciones = []
+            for a in ACCIONES:
+                nf, nc, r = paso(f, c, a)
+                opciones.append(r + gamma * V[nf, nc])
+            nuevo[f, c] = max(opciones)
+    return nuevo
+
+gamma = 0.9
+V = np.zeros((N, N))                        # ronda 0: todo vale 0
+for k in range(1, 4):
+    V = ronda(V, gamma)
+    print('ronda', k)
+    print(np.round(V, 3))</code></pre>
+<pre class="salida">ronda 1
+[[0. 0. 1. 0.]
+ [0. 0. 0. 0.]
+ [0. 0. 0. 0.]
+ [0. 0. 0. 0.]]
+ronda 2
+[[0.  0.9 1.  0. ]
+ [0.  0.  0.9 0. ]
+ [0.  0.  0.  0. ]
+ [0.  0.  0.  0. ]]
+ronda 3
+[[0.81 0.9  1.   0.  ]
+ [0.   0.81 0.9  0.  ]
+ [0.   0.   0.81 0.  ]
+ [0.   0.   0.   0.  ]]</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> las mismas tres tablas. En cada ronda, los valores avanzan una casilla más lejos de la meta, multiplicados por 0.9.</p>
+    </div>
+    <div class="bloque-py" data-bloque="3" data-titulo="Repetir hasta que nada cambie">
+      <p>Repetimos rondas hasta que el mayor cambio sea menor que $10^{-8}$. <code>break</code> sale del bucle en cuanto pasa.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>V = np.zeros((N, N))
+for k in range(1, 100):
+    nuevo = ronda(V, gamma)
+    cambio = np.abs(nuevo - V).max()        # el mayor cambio de esta ronda
+    V = nuevo
+    if cambio &lt; 1e-8:
+        break
+print('rondas:', k, ' último cambio:', cambio)
+print(np.round(V, 3))</code></pre>
+<pre class="salida">rondas: 7  último cambio: 0.0
+[[0.81  0.9   1.    0.   ]
+ [0.729 0.81  0.9   0.   ]
+ [0.656 0.729 0.81  0.729]
+ [0.59  0.656 0.729 0.656]]</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> en la ronda 7 ya no cambia nada: la casilla más lejana está a 6 pasos de la meta y la ronda 7 solo lo confirma. Cada valor es $0.9^{d-1}$, con $d$ la distancia a la meta: la salida (3, 0) vale $0.9^5 = 0.59$.</p>
+    </div>
+    <div class="bloque-py" data-bloque="4" data-titulo="Valores de acción y la mejor política">
+      <p>Con los valores finales calculamos $Q(s, a)$ en cada casilla y nos quedamos con la acción de mayor valor. <code>np.argmax</code> devuelve la posición del mayor elemento; si hay empate, la primera.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def valores_q(V, f, c, gamma):
+    """Q(s, a) para las cuatro acciones desde la casilla (f, c)."""
+    q = []
+    for a in ACCIONES:
+        nf, nc, r = paso(f, c, a)
+        q.append(r + gamma * V[nf, nc])
+    return np.array(q)                      # forma: (4,)
+
+print('Q en (1, 2):', np.round(valores_q(V, 1, 2, gamma), 3), '(arriba, derecha, abajo, izquierda)')
+politica = np.full((N, N), ' ')
+for f in range(N):
+    for c in range(N):
+        if (f, c) == META:
+            politica[f, c] = 'M'
+        elif (f, c) == POZO:
+            politica[f, c] = 'P'
+        else:
+            politica[f, c] = FLECHA[int(np.argmax(valores_q(V, f, c, gamma)))]
+for fila in politica:
+    print(' '.join(fila))</code></pre>
+<pre class="salida">Q en (1, 2): [ 0.9   -1.     0.729  0.729] (arriba, derecha, abajo, izquierda)
+→ → → M
+↑ ↑ ↑ P
+↑ ↑ ↑ ←
+↑ ↑ ↑ ↑</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> en (1, 2) los valores son 0.9, −1, 0.729 y 0.729, los de la sección 3.1. La política sube por las columnas y gira a la derecha en la fila de arriba. Muchas casillas tienen empate entre «arriba» y «derecha» (los dos caminos son igual de cortos); <code>argmax</code> elige «arriba» por ser la primera. La casilla (2, 3) evita el pozo y va a la izquierda.</p>
+    </div>
+    <div class="bloque-py" data-bloque="5" data-titulo="El mapa de valores con sus flechas">
+      <p><code>plt.imshow</code> pinta una tabla como imagen, con un color por valor (rojo negativo, verde positivo). Encima escribimos la flecha y el valor de cada casilla.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import matplotlib.pyplot as plt
+
+def dibujar(V, politica, titulo):
+    plt.figure(figsize=(4.2, 4.2))
+    plt.imshow(V, cmap='RdYlGn', vmin=-1, vmax=1)
+    for f in range(N):
+        for c in range(N):
+            plt.text(c, f - 0.2, politica[f, c], ha='center', va='center', fontsize=18)
+            plt.text(c, f + 0.25, f'{V[f, c]:.2f}', ha='center', va='center', fontsize=10)
+    plt.xticks(range(N)); plt.yticks(range(N))
+    plt.title(titulo)
+    plt.show()
+
+print('valor de la salida (3, 0):', round(V[3, 0], 3))
+dibujar(V, politica, 'valores óptimos y mejor política')</code></pre>
+<pre class="salida">valor de la salida (3, 0): 0.59</pre>
+<figure class="salida-fig"><img src="../img/5-2-2-b5-1.png" alt="Gráfica que produce el bloque 5: El mapa de valores con sus flechas" width="462" height="462" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> el verde se oscurece hacia la meta: los carteles de la excursión. La salida vale 0.59.</p>
+    </div>
+    <div class="bloque-py" data-bloque="6" data-titulo="El valor de una política al azar">
+      <p>La ecuación de Bellman para la política que elige cada dirección con probabilidad 1/4 (sección 3.4), repetida 500 rondas.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def evaluar_azar(gamma, rondas=500):
+    """Ecuación de Bellman para la política que elige cada acción con prob. 1/4."""
+    V = np.zeros((N, N))
+    for _ in range(rondas):
+        nuevo = np.zeros_like(V)
+        for f in range(N):
+            for c in range(N):
+                if es_final(f, c):
+                    continue
+                total = 0.0
+                for a in ACCIONES:
+                    nf, nc, r = paso(f, c, a)
+                    total += 0.25 * (r + gamma * V[nf, nc])
+                nuevo[f, c] = total
+        V = nuevo
+    return V
+
+V_azar = evaluar_azar(gamma)
+print(np.round(V_azar, 3))
+print('salida (3, 0): al azar', round(V_azar[3, 0], 3), ' con la mejor política', round(V[3, 0], 3))</code></pre>
+<pre class="salida">[[ 0.008  0.057  0.264  0.   ]
+ [-0.037 -0.077 -0.258  0.   ]
+ [-0.059 -0.102 -0.223 -0.462]
+ [-0.064 -0.097 -0.168 -0.258]]
+salida (3, 0): al azar -0.064  con la mejor política 0.59</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> casi todo es negativo: al azar, el robot cae en el pozo más a menudo de lo que llega a la meta. La salida vale −0.064 frente al 0.59 de la mejor política. La casilla (2, 3), debajo del pozo, es la peor: −0.462.</p>
+    </div>
+    <div class="bloque-py" data-bloque="7" data-titulo="Un mundo resbaladizo">
+      <p>Ahora cada acción sale con probabilidad 0.8 y se desvía a cada lado con 0.1. <code>q_resbala</code> calcula los cuatro $Q$ con la suma ponderada de la ficha, y la iteración de valores toma el máximo.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def q_resbala(V, f, c, gamma, acierto):
+    """Q(s, a) cuando la acción sale con prob. acierto y si no resbala a un lado."""
+    q = []
+    for a in ACCIONES:
+        lados = [(a + 1) % 4, (a + 3) % 4]           # las dos perpendiculares
+        valor = 0.0
+        for b, p in [(a, acierto), (lados[0], (1 - acierto) / 2), (lados[1], (1 - acierto) / 2)]:
+            nf, nc, r = paso(f, c, b)
+            valor += p * (r + gamma * V[nf, nc])     # media ponderada por la probabilidad
+        q.append(valor)
+    return np.array(q)                               # forma: (4,)
+
+V_r = np.zeros((N, N))
+for _ in range(500):                                 # iteración de valores
+    nuevo = np.zeros_like(V_r)
+    for f in range(N):
+        for c in range(N):
+            if not es_final(f, c):
+                nuevo[f, c] = q_resbala(V_r, f, c, gamma, 0.8).max()
+    V_r = nuevo
+print(np.round(V_r, 3))
+print('casilla (2, 3), bajo el pozo: firme', round(V[2, 3], 3), ' resbaladizo', round(V_r[2, 3], 3))</code></pre>
+<pre class="salida">[[0.707 0.815 0.943 0.   ]
+ [0.629 0.701 0.642 0.   ]
+ [0.557 0.605 0.551 0.386]
+ [0.493 0.523 0.482 0.419]]
+casilla (2, 3), bajo el pozo: firme 0.729  resbaladizo 0.386</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> todos los valores bajan (la salida pasa a 0.493) y la casilla bajo el pozo se queda en 0.386, frente a 0.729 en suelo firme: estar cerca del pozo es más peligroso cuando se resbala.</p>
+    </div>
+    <div class="bloque-py" data-bloque="8" data-titulo="La mejor política con resbalones">
+      <p>Elegimos en cada casilla la acción de mayor $Q$ en el mundo resbaladizo.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>for f in range(N):
+    fila = ''
+    for c in range(N):
+        if es_final(f, c):
+            fila += ('M' if (f, c) == META else 'P') + ' '
+        else:
+            fila += FLECHA[int(np.argmax(q_resbala(V_r, f, c, gamma, 0.8)))] + ' '
+    print(fila)
+print('Q en (2, 3):', np.round(q_resbala(V_r, 2, 3, gamma, 0.8), 3))</code></pre>
+<pre class="salida">→ → → M 
+↑ ↑ ↑ P 
+↑ ↑ ↑ ↓ 
+↑ ↑ ↑ ← 
+Q en (2, 3): [-0.716  0.216  0.386  0.335]</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> casi todo sigue igual, pero (2, 3) ahora va <em>abajo</em>: sus $Q$ son −0.716 (arriba), 0.216 (derecha), 0.386 (abajo) y 0.335 (izquierda). Bajar no lleva a la meta, pero no puede caer en el pozo. Y (3, 3) va a la izquierda en vez de arriba, para no acercarse al pozo.</p>
+    </div>
+    <div class="caja aplicacion"><div class="caja-titulo">Cambia esto y observa</div><ul>
+      <li>En el bloque 3, pon <code>gamma = 0.5</code>: sigue convergiendo en 7 rondas, pero la salida vale $0.5^5 = 0.031$. Un agente impaciente apenas valora un premio lejano.</li>
+      <li>Pon <code>gamma = 1.0</code>: todas las casillas valen 1. Sin descuento, llegar tarde da igual, y las flechas ya no prefieren el camino corto.</li>
+      <li>En el bloque 7, baja el acierto de 0.8 a 0.5: la salida pasa a 0.274 y la casilla (1, 2), junto al pozo, elige <em>izquierda</em>. Así sus resbalones van arriba (hacia la meta) o abajo, nunca al pozo.</li>
+    </ul></div>
+  </section>
+
+  <section class="etapa" id="laboratorio" data-corto="Laboratorio"><h2>Laboratorio interactivo</h2>
+    <div class="lab" id="lab-iter">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 1</span><span class="lab-titulo">Iteración de valores, ronda a ronda</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-iter-lienzo"></div><div class="lab-panel" id="lab-iter-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> el mismo almacén que en Python. Cada casilla muestra su valor y la flecha de su mejor acción; el color va de rojo (negativo) a verde (positivo). Las cuentas son las mismas que en el código, así que los números deben coincidir.</p><ul>
+        <li>Pulsa «Una ronda» tres veces: obtienes las tres tablas de la sección 3.3. La cuarta responde a la pregunta de esa sección.</li>
+        <li>Pulsa «Hasta converger» y mira cuántas rondas hacen falta. Cambia $\gamma$ a 0.5 y repite.</li>
+        <li>Elige la política «al azar»: los valores pasan a ser los del bloque 6 (la salida, −0.064, tras converger).</li>
+        <li>Baja el acierto a 0.8 con la política óptima: la flecha de (2, 3) gira hacia abajo, como en el bloque 8.</li>
+      </ul></div>
+    </div>
+    <div class="lab" id="lab-disena">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 2</span><span class="lab-titulo">Diseña tu almacén</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-disena-lienzo"></div><div class="lab-panel" id="lab-disena-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> haz clic en una casilla para cambiar su tipo: normal → pozo → meta → normal. Los valores y flechas se recalculan al momento con la iteración de valores. También puedes poner un pequeño coste por cada paso.</p><ul>
+        <li>Pon una fila de pozos con un solo hueco: las flechas encuentran el paso.</li>
+        <li>Pon dos metas: cada casilla apunta a la más cercana.</li>
+        <li>Pon un coste por paso de −0.1 y $\gamma = 1$: los valores bajan con la distancia aunque no haya descuento, porque cada paso cuesta.</li>
+      </ul></div>
+    </div>
+  </section>
+
+  <section class="etapa" id="ejemplos" data-corto="Ejemplos"><h2>Ejemplos resueltos</h2>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 1 <span class="nombre">Directo: un pasillo</span></span></div>
+      <div class="enunciado"><p>Un pasillo de cuatro casillas A, B, C y D, con la meta en D (+1 al entrar). Desde cada casilla se puede ir a izquierda o derecha. Con $\gamma = 0.9$, ¿cuánto valen A, B y C?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> Iteración de valores desde el final: la mejor acción siempre es ir a la derecha.</p></div>
+        <div class="paso"><p>$V(C) = 1 + 0.9 \cdot 0 = 1$. $V(B) = 0 + 0.9 \cdot 1 = 0.9$. $V(A) = 0 + 0.9 \cdot 0.9 = 0.81$. <span class="resultado">$V(A) = 0.81,\ V(B) = 0.9,\ V(C) = 1$</span></p></div>
+        <div class="paso"><p><strong>Comentario.</strong> Es la fila de arriba del almacén: cada paso más de distancia multiplica el valor por $\gamma$.</p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 2 <span class="nombre">Aplicado: una acción con riesgo</span></span></div>
+      <div class="enunciado"><p>Desde una casilla, la acción «atajo» llega a una casilla de valor 0.9 con probabilidad 0.8, y cae a un pozo (−1, final) con probabilidad 0.2. La acción «rodeo» llega con seguridad a una casilla de valor 0.729. Sin más recompensas y con $\gamma = 0.9$, ¿qué acción es mejor?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> Calcular $Q$ de cada acción como valor esperado.</p></div>
+        <div class="paso"><p>Atajo: $0.8 \cdot (0 + 0.9 \cdot 0.9) + 0.2 \cdot (-1 + 0) = 0.648 - 0.2 = 0.448$.</p></div>
+        <div class="paso"><p>Rodeo: $1 \cdot (0 + 0.9 \cdot 0.729) = 0.6561$. <span class="resultado">Rodeo (0.656 &gt; 0.448)</span></p></div>
+        <div class="paso"><p><strong>Comentario.</strong> Un 20 % de riesgo de caer basta para que compense el camino largo. Es lo que hace (2, 3) en el bloque 8.</p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 3 <span class="nombre">Al límite: un bucle sin descuento</span></span></div>
+      <div class="enunciado"><p>Una casilla tiene una acción «quedarse» que da +1 y deja al robot donde está, sin acabar el episodio. ¿Cuánto vale con $\gamma = 0.9$? ¿Y con $\gamma = 1$?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> La ecuación de Bellman da $V = 1 + \gamma V$, con la misma $V$ a los dos lados.</p></div>
+        <div class="paso"><p>Despejando, $V - \gamma V = 1$, así que $V = \dfrac{1}{1 - \gamma}$. Con $\gamma = 0.9$: $V = 10$.</p></div>
+        <div class="paso"><p>Con $\gamma = 1$ queda $V = 1 + V$, que no tiene solución: el valor crece sin límite, y la iteración de valores suma 1 en cada ronda sin parar nunca. <span class="resultado">$V = 10$ con $\gamma = 0.9$; sin solución con $\gamma = 1$</span></p></div>
+        <div class="paso"><p><strong>Comentario.</strong> Es el «horizonte» $1/(1-\gamma)$ del ejemplo 3 de <a href="5-2-1.html">ia-5.2.1</a>. Si un problema no termina, hace falta $\gamma \lt 1$ para que los valores existan.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="etapa" id="errores" data-corto="Errores"><h2>Errores frecuentes y cómo depurarlos</h2>
+    <div class="bloque-py" data-bloque="9" data-titulo="Un fallo silencioso: los índices negativos">
+      <p>Un fallo típico al programar cuadrículas: calcular la casilla de llegada y olvidar comprobar el borde. Con la fila −1, NumPy no protesta: cuenta desde el final. Con la fila 4 sí da error. Lo capturamos con <code>try</code>/<code>except</code>.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>V_prueba = np.arange(16).reshape(4, 4)      # forma: (4, 4), casillas numeradas 0..15
+print('V_prueba[-1, 0] =', V_prueba[-1, 0], '(¡es la fila 3, no un error!)')
+try:
+    print(V_prueba[4, 0])
+except IndexError as e:
+    print('IndexError -&gt;', e)</code></pre>
+<pre class="salida">V_prueba[-1, 0] = 12 (¡es la fila 3, no un error!)
+IndexError -&gt; index 4 is out of bounds for axis 0 with size 4</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> <code>V_prueba[-1, 0]</code> devuelve 12, la casilla de la fila 3: un robot que «sale» por arriba aparecería abajo, sin ningún aviso. La fila 4 sí lanza <code>IndexError</code>. Por eso <code>paso</code> comprueba el borde antes de mirar la tabla.</p>
+    </div>
+    <div class="tabla-scroll"><table class="tabla-datos tabla-errores"><thead><tr><th>Síntoma</th><th>Causa probable</th><th>Cómo comprobarlo</th><th>Arreglo</th></tr></thead><tbody>
+      <tr><td>Valores raros en la fila o columna 0; el robot «atraviesa» el borde</td><td>Índices −1 sin comprobar</td><td>Imprime <code>paso(0, 0, 0)</code>: debe quedarse en (0, 0)</td><td>Comprobar <code>0 &lt;= nf &lt; N</code> antes de usar la casilla</td></tr>
+      <tr><td><code>IndexError: index 4 is out of bounds</code></td><td>Se sale por abajo o por la derecha</td><td>Imprime la casilla de llegada</td><td>El mismo control de bordes</td></tr>
+      <tr><td>Los valores no dejan de crecer</td><td>$\gamma = 1$ con un bucle que da premio, o la meta no es final</td><td>Imprime el mayor cambio de cada ronda</td><td>Usar $\gamma \lt 1$ y saltarse las casillas finales</td></tr>
+      <tr><td>La meta tiene valor 1, 1.9, 2.71…</td><td>Se actualizan también las casillas finales</td><td>Mira <code>V[META]</code>: debe ser 0</td><td><code>if es_final(f, c): continue</code></td></tr>
+      <tr><td>Resultados que dependen del orden de recorrido</td><td>Se escribe en <code>V</code> mientras se lee</td><td>Recorre al revés y compara</td><td>Calcular la ronda en <code>nuevo</code> y asignar <code>V = nuevo</code> al final</td></tr>
+      <tr><td>Las probabilidades de un mundo resbaladizo no suman 1</td><td>Error al repartir los desvíos</td><td><code>print(acierto + 2 * (1 - acierto) / 2)</code></td><td>Repartir $1 - $ acierto entre los dos lados</td></tr>
+    </tbody></table></div>
+  </section>
+
+  <section class="etapa" id="ejercicios" data-corto="Ejercicios"><h2>Ejercicios</h2>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 1</span><span class="nivel nivel-1">básico</span></div>
+      <p>Con $\gamma = 0.9$, ¿cuánto vale en el almacén firme una casilla a 4 pasos de la meta?</p>
+      <details class="pista"><summary>Pista</summary><div><p>$0.9^{d-1}$ con $d = 4$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="0.729" data-tol="0.001" data-etiqueta="$V=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$0.9^3 = 0.729$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 2</span><span class="nivel nivel-1">básico</span></div>
+      <p>Una acción da recompensa 2 y lleva a un estado de valor 5. Con $\gamma = 0.8$, ¿cuánto vale $Q$?</p>
+      <details class="pista"><summary>Pista</summary><div><p>$Q = r + \gamma V(s')$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="6" data-tol="0.001" data-etiqueta="$Q=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$2 + 0.8 \cdot 5 = 6$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 3</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Con la política al azar, primera ronda ($V_0 = 0$), ¿cuánto vale $V_1^{\pi}$ de la casilla (1, 2)? Tiene el pozo a la derecha y ningún otro vecino final.</p>
+      <details class="pista"><summary>Pista</summary><div><p>Una de las cuatro acciones da −1; las otras, 0.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="-0.25" data-tol="0.001" data-etiqueta="$V_1^{\pi}=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$\frac{1}{4}(-1) + \frac{3}{4} \cdot 0 = -0.25$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 4</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Predice, sin ejecutarlo, qué imprime <code>print(np.argmax([0.5, 0.9, 0.9, 0.1]))</code>.</p>
+      <details class="pista"><summary>Pista</summary><div><p>Con empate, <code>argmax</code> devuelve la primera posición del máximo.</p></div></details>
+      <div class="comprobar" data-tipo="texto" data-respuesta="1" data-aceptar="1" data-etiqueta="salida:"></div>
+      <details class="solucion"><summary>Solución</summary><div><p><code>1</code>: el máximo, 0.9, aparece en las posiciones 1 y 2, y se devuelve la primera.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 5</span><span class="nivel nivel-3">avanzado</span></div>
+      <p>Con suelo resbaladizo (0.8 de acierto, 0.1 a cada lado), una casilla tiene a la derecha la meta (+1, final), arriba una casilla de valor 0.5 y abajo una de valor 0.4. Con $\gamma = 0.9$, ¿cuánto vale la acción «derecha»?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Los desvíos de «derecha» son arriba y abajo.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="0.881" data-tol="0.002" data-etiqueta="$Q=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$0.8 \cdot 1 + 0.1 \cdot 0.9 \cdot 0.5 + 0.1 \cdot 0.9 \cdot 0.4 = 0.8 + 0.045 + 0.036 = 0.881$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 6</span><span class="nivel nivel-3">abierto</span></div>
+      <p>En el Lab 2, construye un almacén en el que la mejor política cambie al bajar el acierto: con suelo firme, un camino corto junto a un pozo; con suelo resbaladizo, un rodeo. Explica por qué.</p>
+      <details class="pista"><summary>Pista</summary><div><p>Pon un pasillo de pozos con la meta al final y deja libre una ruta más larga.</p></div></details>
+      <details class="solucion"><summary>Una respuesta posible</summary><div><p>Con un pasillo bordeado de pozos, el camino corto tiene valor $\gamma^{d-1}$ si no se resbala. Con resbalones, cada paso del pasillo tiene un 10 % o más de caer, y el riesgo acumulado hace que el rodeo, más largo pero seguro, tenga más valor esperado (como en el ejemplo 2).</p></div></details>
+    </div>
+  </section>
+
+  <section class="etapa" id="evaluacion" data-corto="Cuestionario"><h2>Cuestionario</h2>
+    <p>Con un 70 % la clase queda aprobada.</p>
+    <div class="quiz" data-quiz="ia-5.2.2"></div>
+  </section>
+
+  <section id="resumen"><h2>Resumen y siguiente paso</h2>
+    <ul>
+      <li>Una política dice qué hacer en cada estado; la mejor es la que consigue más retorno.</li>
+      <li>$V(s)$ mide cuánto retorno se espera desde un estado; $Q(s, a)$, desde un estado tomando una acción concreta.</li>
+      <li>La ecuación de Bellman: valor de hoy = recompensa inmediata + $\gamma$ · valor de mañana (en media, si hay azar).</li>
+      <li>La iteración de valores la aplica por rondas desde $V = 0$ hasta que nada cambia; necesita conocer las reglas $P$ y $R$.</li>
+      <li>La mejor acción en cada estado es la de mayor $Q$; el azar del mundo cambia cuál es.</li>
+    </ul>
+    <div class="caja definicion"><div class="caja-titulo">Chuleta</div>
+      <p>$Q(s,a) = \sum_{s'} P(s' \mid s,a)[R + \gamma V(s')]$ · $V^*(s) = \max_a Q(s,a)$ · $V^{\pi}(s) = \sum_a \pi(a \mid s)\, Q^{\pi}(s,a)$</p>
+      <p><code>nuevo[f, c] = max(r + gamma * V[nf, nc] for cada acción)</code> · <code>cambio = np.abs(nuevo - V).max()</code> · <code>np.argmax(q)</code></p></div>
+    <p><strong>Volvemos al problema inicial:</strong> con suelo firme, el robot sube por su columna y gira a la derecha por la fila de arriba. La salida vale $0.9^5 = 0.59$ y cada casilla, $0.9^{d-1}$. Con suelo resbaladizo los valores bajan (la salida a 0.493) y la casilla bajo el pozo deja de ir hacia él: prefiere bajar, aunque tarde más.</p>
+    <p><strong>Lo que viene:</strong> aquí el robot conocía el plano y las probabilidades. ¿Y si no las conoce y solo puede probar? En <a href="5-2-3.html">ia-5.2.3</a>, Q-learning rellena la tabla $Q$ a base de experiencia, sin conocer las reglas.</p>
+  </section>
+
+  <section id="fuentes"><h2>Fuentes</h2>
+    <ul class="referencias">
+      <li><a href="https://es.wikipedia.org/wiki/Ecuación_de_Bellman" target="_blank" rel="noopener">Wikipedia: Ecuación de Bellman</a>: condición necesaria de optimalidad de la programación dinámica; nombre en honor de Richard Bellman; forma «máximo de pago actual más valor descontado del estado siguiente».</li>
+      <li><a href="https://es.wikipedia.org/wiki/Programación_dinámica" target="_blank" rel="noopener">Wikipedia: Programación dinámica</a>: método basado en subestructura óptima y subproblemas superpuestos; inventada por Richard Bellman.</li>
+      <li><a href="https://es.wikipedia.org/wiki/Proceso_de_decisión_de_Márkov" target="_blank" rel="noopener">Wikipedia: Proceso de decisión de Márkov</a>: estados, acciones, transiciones y recompensas; la iteración de valores (Bellman, 1957); factor de descuento entre 0 y 1.</li>
+      <li><a href="https://es.wikipedia.org/wiki/Aprendizaje_por_refuerzo" target="_blank" rel="noopener">Wikipedia: Aprendizaje por refuerzo</a>: la política y el retorno con descuento como objetivo del agente.</li>
+      <li><a href="https://numpy.org/doc/stable/reference/generated/numpy.argmax.html" target="_blank" rel="noopener">Documentación de NumPy: numpy.argmax</a>: devuelve el índice del máximo y, con empates, el de la primera aparición.</li>
+      <li><a href="https://matplotlib.org/stable/api/_as_gen/matplotlib.pyplot.imshow.html" target="_blank" rel="noopener">Documentación de Matplotlib: pyplot.imshow</a>: mostrar una tabla de números como imagen con un mapa de colores.</li>
+    </ul>
+  </section>
+</article>
+</main>
+<script>
+Curso.alCargar(function () {
+  'use strict';
+  const N = 4, FL = ['↑', '→', '↓', '←'], DF = [-1, 0, 1, 0], DC = [0, 1, 0, -1];
+
+  // Mundo: tipos[f][c] = 'n' (normal), 'p' (pozo, -1, final), 'm' (meta, +1, final)
+  function paso(tipos, f, c, a) {
+    let nf = f + DF[a], nc = c + DC[a];
+    if (nf < 0 || nf >= N || nc < 0 || nc >= N) { nf = f; nc = c; }
+    const t = tipos[nf][nc];
+    return [nf, nc, t === 'm' ? 1 : (t === 'p' ? -1 : 0)];
+  }
+  function qs(tipos, V, f, c, g, acierto, coste) {
+    const q = [];
+    for (let a = 0; a < 4; a++) {
+      const lados = [[a, acierto], [(a + 1) % 4, (1 - acierto) / 2], [(a + 3) % 4, (1 - acierto) / 2]];
+      let v = 0;
+      lados.forEach(function (bp) { if (bp[1] > 0) { const r = paso(tipos, f, c, bp[0]); v += bp[1] * (r[2] + coste + g * V[r[0]][r[1]]); } });
+      q.push(v);
+    }
+    return q;
+  }
+  function ronda(tipos, V, g, acierto, coste, azar) {
+    const W = [];
+    for (let f = 0; f < N; f++) {
+      W.push([]);
+      for (let c = 0; c < N; c++) {
+        if (tipos[f][c] !== 'n') { W[f].push(0); continue; }
+        const q = qs(tipos, V, f, c, g, acierto, coste);
+        W[f].push(azar ? (q[0] + q[1] + q[2] + q[3]) / 4 : Math.max.apply(null, q));
+      }
+    }
+    return W;
+  }
+  function ceros() { return [[0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]]; }
+  function argmax(q) { let k = 0; for (let i = 1; i < q.length; i++) if (q[i] > q[k] + 1e-12) k = i; return k; }
+  function dibujarMundo(q, tipos, V, g, acierto, coste, conFlechas) {
+    for (let f = 0; f < N; f++) for (let c = 0; c < N; c++) {
+      const y = N - 1 - f, t = tipos[f][c], v = V[f][c];
+      const col = t === 'p' ? 'rojo' : (t === 'm' ? 'verde' : (v >= 0 ? 'verde' : 'rojo'));
+      const al = t !== 'n' ? 0.55 : Math.min(0.5, Math.abs(v) * 0.5);
+      q.rect(c, y, 1, 1, { color: 'eje', width: 1, fill: col, fillAlpha: al });
+      if (t === 'm') q.text('META', c + 0.5, y + 0.5, { size: 13, bold: true });
+      else if (t === 'p') q.text('POZO', c + 0.5, y + 0.5, { size: 13, bold: true });
+      else {
+        q.text(v.toFixed(3), c + 0.5, y + 0.3, { size: 12 });
+        if (conFlechas) q.text(FL[argmax(qs(tipos, V, f, c, g, acierto, coste))], c + 0.5, y + 0.68, { size: 20, bold: true });
+      }
+    }
+  }
+  function tiposBase() { return [['n', 'n', 'n', 'm'], ['n', 'n', 'n', 'p'], ['n', 'n', 'n', 'n'], ['n', 'n', 'n', 'n']]; }
+
+  (function () { // figura de la sección 2
+    const T = tiposBase();
+    const p = new Viz.Plot2D('#fig-mundo', { xmin: 0, xmax: 4, ymin: 0, ymax: 4, height: 260, equal: true, axes: false, grid: false });
+    p.draw = function (q) {
+      for (let f = 0; f < N; f++) for (let c = 0; c < N; c++) {
+        const y = N - 1 - f, t = T[f][c];
+        q.rect(c, y, 1, 1, { color: 'eje', width: 1, fill: t === 'p' ? 'rojo' : (t === 'm' ? 'verde' : 'tenue'), fillAlpha: t === 'n' ? 0.12 : 0.5 });
+        q.text(t === 'm' ? 'META +1' : (t === 'p' ? 'POZO −1' : '(' + f + ', ' + c + ')'), c + 0.5, y + 0.5, { size: t === 'n' ? 11 : 13, bold: t !== 'n' });
+      }
+      q.point(0.5, 0.25, { r: 7, color: 'azul', label: 'salida' });
+    };
+  })();
+
+  (function () { // Lab 1
+    const T = tiposBase();
+    let V = ceros(), k = 0, g = 0.9, acierto = 1, azar = false;
+    const p = new Viz.Plot2D('#lab-iter-lienzo', { xmin: 0, xmax: 4, ymin: 0, ymax: 4, height: 320, equal: true, axes: false, grid: false });
+    const panel = Viz.panel('#lab-iter-panel');
+    function reiniciar() { V = ceros(); k = 0; pintar(''); }
+    panel.slider({ label: 'descuento $\\gamma$', min: 0.1, max: 0.99, step: 0.01, value: g, onChange: function (v) { g = v; reiniciar(); } });
+    panel.slider({ label: 'acierto (prob. de ir donde se pide)', min: 0.34, max: 1, step: 0.02, value: acierto, onChange: function (v) { acierto = v; reiniciar(); } });
+    panel.select({ label: 'Política', options: [['opt', 'la mejor (máximo)'], ['azar', 'al azar (media)']], value: 'opt', onChange: function (v) { azar = v === 'azar'; reiniciar(); } });
+    panel.buttons([{ label: 'Una ronda', primary: true, onClick: function () { const W = ronda(T, V, g, acierto, 0, azar); const d = cambio(W); V = W; k++; pintar(d); } },
+      { label: 'Hasta converger', onClick: function () { let d = 1; while (d > 1e-8 && k < 2000) { const W = ronda(T, V, g, acierto, 0, azar); d = cambio(W); V = W; k++; } pintar(d); } },
+      { label: 'Reiniciar', onClick: reiniciar }]);
+    const lec = panel.readouts([['k', 'Rondas hechas'], ['d', 'Mayor cambio en la última'], ['s', 'Valor de la salida (3, 0)']]);
+    function cambio(W) { let d = 0; for (let f = 0; f < N; f++) for (let c = 0; c < N; c++) d = Math.max(d, Math.abs(W[f][c] - V[f][c])); return d; }
+    function pintar(d) { lec.set('k', String(k)); lec.set('d', d === '' ? '—' : Curso.fmt(d, 3)); lec.set('s', V[3][0].toFixed(3)); p.redraw(); }
+    p.draw = function (q) { dibujarMundo(q, T, V, g, acierto, 0, !azar && k > 0); };
+    pintar('');
+  })();
+
+  (function () { // Lab 2
+    const T = tiposBase();
+    let g = 0.9, acierto = 1, coste = 0, V = ceros(), rondas = 0;
+    const p = new Viz.Plot2D('#lab-disena-lienzo', { xmin: 0, xmax: 4, ymin: 0, ymax: 4, height: 320, equal: true, axes: false, grid: false });
+    const panel = Viz.panel('#lab-disena-panel');
+    panel.slider({ label: 'descuento $\\gamma$', min: 0.5, max: 1, step: 0.01, value: g, onChange: function (v) { g = v; resolver(); } });
+    panel.slider({ label: 'acierto', min: 0.34, max: 1, step: 0.02, value: acierto, onChange: function (v) { acierto = v; resolver(); } });
+    panel.slider({ label: 'coste por paso', min: -0.3, max: 0, step: 0.01, value: coste, onChange: function (v) { coste = v; resolver(); } });
+    panel.buttons([{ label: 'Restaurar el almacén', onClick: function () { const B = tiposBase(); for (let f = 0; f < N; f++) T[f] = B[f]; resolver(); } }]);
+    const lec = panel.readouts([['r', 'Rondas hasta converger'], ['s', 'Valor de (3, 0)']]);
+    function resolver() {
+      V = ceros(); rondas = 0; let d = 1;
+      while (d > 1e-8 && rondas < 3000) { const W = ronda(T, V, g, acierto, coste, false); d = 0; for (let f = 0; f < N; f++) for (let c = 0; c < N; c++) d = Math.max(d, Math.abs(W[f][c] - V[f][c])); V = W; rondas++; }
+      lec.set('r', rondas >= 3000 ? 'no converge (3000+)' : String(rondas)); lec.set('s', V[3][0].toFixed(3)); p.redraw();
+    }
+    p.onClick(function (x, y) {
+      const c = Math.floor(x), f = N - 1 - Math.floor(y);
+      if (f < 0 || f >= N || c < 0 || c >= N) return;
+      T[f][c] = T[f][c] === 'n' ? 'p' : (T[f][c] === 'p' ? 'm' : 'n');
+      resolver();
+    });
+    p.draw = function (q) { dibujarMundo(q, T, V, g, acierto, coste, true); };
+    resolver();
+  })();
+});
+</script>
+</body>
+</html>

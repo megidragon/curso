@@ -1,0 +1,628 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ia-5.3.4 Proyecto: un agente que aprende a jugar a la serpiente · Redes neuronales e IA</title>
+<link rel="stylesheet" href="../../assets/css/curso.css">
+<script src="../../assets/js/cursos/ia-data.js"></script>
+<script src="../../assets/js/core.js"></script>
+<script src="../../assets/js/num.js"></script>
+<script src="../../assets/js/viz.js"></script>
+<script src="../../assets/js/quiz.js"></script>
+<script src="../../assets/quiz/ia/5-3-4.js"></script>
+</head>
+<body data-id="ia-5.3.4" data-root="../..">
+<main class="contenido">
+<article class="ancho leccion">
+  <header class="leccion-cabecera">
+    <h1>Proyecto: un agente que aprende a jugar a la serpiente</h1>
+    <p class="subtitulo">En una frase: diseñar el problema (qué ve el agente y qué se premia) es más difícil que elegir el algoritmo.</p>
+    <div class="chips"><span class="chip">⏱ 4 h</span><span class="chip">Nivel: avanzado</span><span class="chip">Necesitas: <a href="5-3-3.html">ia-5.3.3</a> (PPO) y <a href="5-2-1.html">ia-5.2.1</a> (agente, entorno y recompensa)</span></div>
+  </header>
+  <section class="objetivos"><h2>Al terminar sabrás</h2><ul>
+    <li>Construir un entorno propio con la interfaz <code>gymnasium.Env</code> y comprobarlo con <code>check_env</code>.</li>
+    <li>Decidir qué ve el agente (la observación) y medir cómo afecta esa decisión al aprendizaje.</li>
+    <li>Reconocer, provocar y detectar un comportamiento tramposo causado por una recompensa mal diseñada.</li>
+    <li>Corregir la recompensa y comprobar con números que el agente hace lo que querías.</li>
+    <li>Entrenar, medir y comparar agentes con curvas y un pequeño informe.</li>
+  </ul></section>
+
+  <section class="etapa" id="para-que" data-corto="¿Para qué?"><h2>¿Para qué sirve?</h2>
+    <p>La serpiente es un videojuego que, según Wikipedia, viene de los años setenta y se hizo masivo en 1998, cuando empezó a venir instalado en los teléfonos Nokia. El jugador guía la cabeza de una serpiente que avanza sin parar por un recinto; al comer, la cola crece y el juego se complica; pierde si choca con una pared o con su propio cuerpo.</p>
+    <p>En las clases anteriores los entornos venían hechos: alguien había decidido ya qué números ve el agente y cuántos puntos gana. En un problema real eso lo decides tú, y es fácil equivocarse. En 2016, OpenAI contó el caso de un agente que jugaba a una carrera de barcas, <em>CoastRunners</em>. El juego daba puntos por chocar con objetivos del recorrido, no por terminar la carrera. El agente encontró una laguna donde dar vueltas golpeando tres objetivos que reaparecían, sin acabar nunca la carrera, y aun así sacaba de media un 20 % más de puntos que los jugadores humanos.</p>
+    <p><strong>El problema de esta clase:</strong> construir la serpiente desde cero, enseñar a un agente a jugarla con PPO y descubrir por el camino cómo una recompensa razonable a primera vista produce un agente que da vueltas eternamente sin comer. Al final tendrás un informe con números de tres agentes distintos.</p>
+  </section>
+
+  <section class="etapa" id="idea" data-corto="La idea"><h2>La idea, sin fórmulas</h2>
+    <p>Imagina que contratas a alguien para limpiar tu casa y le pagas por cada bolsa de basura que saque. Lo razonable sería que limpiara más. Pero también podría romper cosas para llenar más bolsas. No ha hecho trampa: ha hecho exactamente lo que le pagaste por hacer. El problema estaba en el contrato.</p>
+    <p>La recompensa es el contrato del agente. El algoritmo (PPO, DQN…) es solo la manera de cumplirlo lo mejor posible. Si el contrato premia algo distinto de lo que quieres, un buen algoritmo encontrará la diferencia.</p>
+    <p>La observación es lo que el agente puede «ver». Si le das demasiado poco, no puede decidir bien. Si le das todo en bruto, tiene que aprender por su cuenta qué es importante, y eso cuesta mucha más experiencia.</p>
+    <figure class="figura"><div id="fig-vista"></div><figcaption>Un tablero de 8×8 (cabeza en verde oscuro, cuerpo en verde claro, comida en rojo) y las dos formas de describírselo al agente: 11 números escogidos por nosotros, o las 192 casillas de tres capas.</figcaption></figure>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Diseño de la recompensa</span></div>
+      <p><strong>Qué es:</strong> decidir cuántos puntos recibe el agente en cada situación. <strong>Ejemplo:</strong> +1 por comer, −1 por morir, −0.01 por cada paso. <strong>Por qué importa aquí:</strong> el agente optimiza esa cifra, no tu intención.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Comportamiento tramposo</span></div>
+      <p><strong>Qué es:</strong> un agente que consigue mucha recompensa sin hacer lo que el diseñador quería. En inglés se llama <em>reward hacking</em> o <em>specification gaming</em>. <strong>Ejemplo:</strong> la barca que da vueltas en la laguna. <strong>Por qué importa aquí:</strong> lo vamos a provocar a propósito.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Acciones relativas</span></div>
+      <p><strong>Qué es:</strong> en vez de «arriba, abajo, izquierda, derecha», la serpiente elige «seguir recto, girar a su izquierda, girar a su derecha». <strong>Ejemplo:</strong> si va hacia arriba, «derecha» la lleva hacia la derecha de la pantalla; si va hacia abajo, hacia la izquierda de la pantalla. <strong>Por qué importa aquí:</strong> así nunca puede dar media vuelta sobre sí misma, y bastan 3 acciones.</p></div>
+    <p><strong>Un ejemplo diminuto, a mano.</strong> Imagina dos recompensas. Con la primera, «+1 por cada paso que sigas vivo», una serpiente que da vueltas en un cuadrado durante los 400 pasos que dura la partida como máximo gana 400 puntos. Otra que come 8 veces y muere en el paso 150 gana unos 150. Para el agente, dar vueltas es claramente mejor. Con la segunda recompensa, «+1 por comer, −1 por morir y −0.01 por paso», dar vueltas cuesta y comer paga.</p>
+  </section>
+
+  <section class="etapa" id="paso-a-paso" data-corto="Paso a paso"><h2>Paso a paso</h2>
+    <p>Esta clase no tiene fórmulas nuevas. Usaremos PPO tal como lo programaste en <a href="5-3-3.html">ia-5.3.3</a>, con su objetivo recortado y la ventaja generalizada, y el retorno con descuento de <a href="5-2-1.html">ia-5.2.1</a>.</p>
+    <h3 id="s31">3.1 Un entorno con la interfaz de Gymnasium</h3>
+    <p>La documentación de Gymnasium explica cómo crear un entorno propio: una clase que hereda de <code>gymnasium.Env</code> y tiene estas piezas.</p>
+    <ul>
+      <li>En <code>__init__</code>, los atributos <code>observation_space</code> (qué forma tiene lo que ve el agente) y <code>action_space</code> (qué puede hacer). Nosotros usamos <code>spaces.Discrete(3)</code> y <code>spaces.Box(0, 1, (11,))</code>.</li>
+      <li><code>reset(seed=None, options=None)</code>, que debe empezar llamando a <code>super().reset(seed=seed)</code> para sembrar el generador <code>self.np_random</code>, y devolver la observación inicial y un diccionario de información.</li>
+      <li><code>step(accion)</code>, que devuelve cinco cosas: observación, recompensa, <code>terminated</code> (terminó según las reglas del juego), <code>truncated</code> (se cortó por algo externo, como un límite de tiempo) e <code>info</code>.</li>
+    </ul>
+    <p>Para comprobar que la clase cumple la interfaz, Gymnasium trae <code>check_env</code>, en <code>gymnasium.utils.env_checker</code>: según su documentación, comprueba los espacios y llama a <code>reset</code> y <code>step</code> con distintos valores.</p>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Box y Discrete</span></div>
+      <p><strong>Qué es:</strong> dos tipos de «espacio» de Gymnasium. <code>Discrete(n)</code> son los enteros de 0 a $n-1$; <code>Box(bajo, alto, forma)</code>, arrays de números reales entre dos límites. <strong>Ejemplo:</strong> <code>Box(0, 1, (11,))</code> son 11 números entre 0 y 1. <strong>Por qué importa aquí:</strong> el agente (y <code>check_env</code>) leen de ellos qué esperar.</p></div>
+    <p><strong>Cálculo a mano.</strong> Con un tablero de lado 8, la vista completa tiene $3\cdot 8\cdot 8 = 192$ números; con lado 10 tendría 300.</p>
+
+    <h3 id="s32">3.2 Qué ve el agente</h3>
+    <p>Probaremos dos observaciones.</p>
+    <ul>
+      <li><strong>Reducida, 11 números (0 o 1):</strong> si hay peligro (pared o cuerpo) justo delante, a la izquierda y a la derecha de la cabeza; hacia dónde va (4 números, uno encendido); y si la comida está a la izquierda, a la derecha, arriba o abajo de la cabeza (4 números).</li>
+      <li><strong>Tablero completo, 192 números:</strong> tres capas de 8×8 con un 1 donde está la cabeza, donde hay cuerpo y donde está la comida, puestas en fila.</li>
+    </ul>
+    <p>La reducida ya incluye trabajo nuestro: hemos calculado nosotros qué es peligroso. La completa no esconde nada, pero el agente tendría que aprender solo qué significa cada casilla y cómo se relacionan.</p>
+    <p><strong>Cálculo a mano.</strong> Cabeza en (4, 4) yendo a la derecha, cuerpo en (3, 4) y (2, 4), comida en (6, 1). Delante (5, 4), a su izquierda (4, 3) y a su derecha (4, 5): todo libre, peligro $(0, 0, 0)$. Dirección derecha: $(0, 1, 0, 0)$. La comida tiene $x = 6 \gt 4$ (a la derecha) e $y = 1 \lt 4$ (arriba, porque $y$ crece hacia abajo): $(0, 1, 1, 0)$. Es la primera línea del bloque 1.</p>
+
+    <h3 id="s33">3.3 Qué se premia</h3>
+    <p>Probaremos dos recompensas, las dos «razonables» a primera vista:</p>
+    <div class="tabla-scroll"><table class="tabla-datos"><thead><tr><th>Nombre</th><th>Cada paso vivo</th><th>Comer</th><th>Morir</th><th>Corte</th></tr></thead><tbody>
+      <tr><td><code>'supervivencia'</code></td><td>+1</td><td>nada extra</td><td>0</td><td>400 pasos</td></tr>
+      <tr><td><code>'comida'</code></td><td>−0.01</td><td>+1</td><td>−1</td><td>400 pasos, o 100 pasos sin comer</td></tr>
+    </tbody></table></div>
+    <p>La primera es la de CartPole (<a href="5-3-1.html">ia-5.3.1</a>): allí «sobrevivir» era exactamente el objetivo. En la serpiente no: queremos que coma. La segunda premia comer, castiga morir y cobra un poquito por cada paso para que no merezca la pena perder el tiempo; además corta la partida si pasa 100 pasos sin comer (el «hambre»), para que dar vueltas no pueda durar siempre.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: con la recompensa de supervivencia, ¿cuánto gana una serpiente que sobrevive los 400 pasos sin comer nada?</summary><div><p>400 puntos: +1 en cada uno de los 400 pasos. Es lo máximo posible, coma o no coma.</p></div></details>
+
+    <h3 id="s34">3.4 Entrenar, medir y mejorar</h3>
+    <p>Usaremos PPO copiado de <a href="5-3-3.html">ia-5.3.3</a> (cada clase tiene su propio <code>.py</code> y no puede importar código de otra). Para medir no basta con mirar la recompensa: con la recompensa de supervivencia, un agente que da vueltas tiene una recompensa estupenda. Mediremos lo que de verdad nos importa: <strong>cuántas veces come por partida</strong>, cuántos pasos dura y qué fracción de partidas se cortan por tiempo o por hambre en vez de acabar por un choque.</p>
+    <p>Y para saber si «da vueltas eternamente» no nos fiaremos de la intuición: lo detectaremos. Si en algún momento el tablero (cuerpo y comida) es exactamente igual que en un paso anterior y el agente decide igual que entonces, la partida repetirá esos pasos sin fin: es un bucle.</p>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Política voraz y política por sorteo</span></div>
+      <p><strong>Qué es:</strong> al jugar con la red entrenada podemos elegir siempre la acción más probable (voraz) o sortear con sus probabilidades, como durante el entrenamiento. <strong>Ejemplo:</strong> con $\pi = (0.7, 0.2, 0.1)$, la voraz siempre sigue recto; el sorteo gira de vez en cuando. <strong>Por qué importa aquí:</strong> una política voraz es determinista y, si repite un tablero, repite el bucle; el sorteo puede romperlo.</p></div>
+  </section>
+
+  <section class="etapa" id="python" data-corto="Python"><h2>Hazlo en Python</h2>
+    <p>El código completo de la clase está en <a href="../codigo/5-3-4.py" download>5-3-4.py</a>. Tarda en torno a minuto y medio: entrena tres agentes.</p>
+    <div class="bloque-py" data-bloque="1" data-titulo="Las piezas del tablero">
+      <p>Funciones sueltas: si una casilla choca, la vista reducida y la vista de tablero. Las probamos con el ejemplo de 3.2.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import numpy as np
+DIRECCIONES = [(0, -1), (1, 0), (0, 1), (-1, 0)]   # arriba, derecha, abajo, izquierda, como (dx, dy)
+
+def choca(p, cuerpo, lado):
+    x, y = p                                       # ¿fuera del tablero o encima del cuerpo (sin la cola)?
+    return x &lt; 0 or y &lt; 0 or x &gt;= lado or y &gt;= lado or p in cuerpo[:-1]
+
+def vista_reducida(cuerpo, direccion, comida, lado):
+    x, y = cuerpo[0]; o = []
+    for giro in (0, -1, 1):                        # peligro recto, a la izquierda y a la derecha
+        dx, dy = DIRECCIONES[(direccion + giro) % 4]
+        o.append(float(choca((x + dx, y + dy), cuerpo, lado)))
+    o += [float(direccion == i) for i in range(4)]                 # hacia dónde va
+    o += [float(comida[0] &lt; x), float(comida[0] &gt; x), float(comida[1] &lt; y), float(comida[1] &gt; y)]   # dónde está la comida
+    return np.array(o, np.float32)                 # forma: (11,)
+
+def vista_tablero(cuerpo, comida, lado):
+    t = np.zeros((3, lado, lado), np.float32)      # 3 capas: cabeza, cuerpo, comida
+    t[0, cuerpo[0][1], cuerpo[0][0]] = 1
+    for x, y in cuerpo[1:]: t[1, y, x] = 1
+    t[2, comida[1], comida[0]] = 1
+    return t.ravel()                               # forma: (3·lado·lado,)
+
+print(vista_reducida([(4, 4), (3, 4), (2, 4)], 1, (6, 1), 8))
+print(vista_tablero([(4, 4), (3, 4), (2, 4)], (6, 1), 8).shape)</code></pre>
+<pre class="salida">[0. 0. 0. 0. 1. 0. 0. 0. 1. 1. 0.]
+(192,)</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> los 11 números son los del cálculo a mano: sin peligro, yendo a la derecha, comida a la derecha y arriba. La vista de tablero tiene 192 números. Fíjate en que <code>choca</code> no cuenta la cola: en el paso siguiente la cola se habrá movido.</p>
+    </div>
+    <div class="bloque-py" data-bloque="2" data-titulo="El entorno, con la interfaz de Gymnasium">
+      <p>La clase <code>Serpiente</code>: espacios, observación, comida en una casilla libre al azar (con <code>self.np_random</code>, para que la semilla funcione) y <code>reset</code>.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import gymnasium as gym
+from gymnasium import spaces
+
+class Serpiente(gym.Env):
+    def __init__(self, lado=8, recompensa='comida', vista='reducida', max_pasos=400, hambre=100):
+        self.lado, self.recompensa, self.vista, self.max_pasos, self.hambre = lado, recompensa, vista, max_pasos, hambre
+        self.action_space = spaces.Discrete(3)     # 0 seguir recto, 1 girar a la izquierda, 2 a la derecha
+        n = 11 if vista == 'reducida' else 3 * lado * lado
+        self.observation_space = spaces.Box(0, 1, (n,), np.float32)
+    def _obs(self):
+        if self.vista == 'reducida': return vista_reducida(self.cuerpo, self.dir, self.comida, self.lado)
+        return vista_tablero(self.cuerpo, self.comida, self.lado)
+    def _poner_comida(self):
+        libres = [(x, y) for x in range(self.lado) for y in range(self.lado) if (x, y) not in self.cuerpo]
+        self.comida = libres[self.np_random.integers(len(libres))]
+    def reset(self, seed=None, options=None):
+        super().reset(seed=seed)                   # siembra self.np_random
+        c = self.lado // 2
+        self.cuerpo, self.dir, self.pasos, self.sin_comer, self.comidas = [(c, c), (c - 1, c), (c - 2, c)], 1, 0, 0, 0
+        self._poner_comida()
+        return self._obs(), {}</code></pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> el bloque no imprime nada todavía. La serpiente empieza en el centro con 3 casillas, mirando a la derecha.</p>
+    </div>
+    <div class="bloque-py" data-bloque="3" data-titulo="El paso y las dos recompensas">
+      <p>La función <code>paso</code> mueve la serpiente, decide si muere, come o solo avanza, y calcula la recompensa según el diseño elegido. La añadimos a la clase como método <code>step</code> (así el bloque anterior no pasa de 25 líneas) y pasamos <code>check_env</code>.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def paso(self, accion):
+    self.dir = (self.dir + (0, -1, 1)[accion]) % 4
+    dx, dy = DIRECCIONES[self.dir]; x, y = self.cuerpo[0]; nueva = (x + dx, y + dy)
+    self.pasos += 1; self.sin_comer += 1
+    if choca(nueva, self.cuerpo, self.lado):       # se acabó: pared o mordisco
+        return self._obs(), (-1.0 if self.recompensa == 'comida' else 0.0), True, False, {'comidas': self.comidas}
+    self.cuerpo.insert(0, nueva); comio = nueva == self.comida
+    if comio:
+        self.comidas += 1; self.sin_comer = 0
+        if len(self.cuerpo) == self.lado ** 2: return self._obs(), 1.0, True, False, {'comidas': self.comidas}
+        self._poner_comida()
+    else:
+        self.cuerpo.pop()                          # sin comer, la cola avanza y la serpiente no crece
+    if self.recompensa == 'supervivencia': r = 1.0                       # +1 por cada paso vivo
+    else: r = 1.0 if comio else -0.01                                   # +1 por comer, -0.01 por paso
+    corta = self.pasos &gt;= self.max_pasos or (self.recompensa == 'comida' and self.sin_comer &gt;= self.hambre)
+    return self._obs(), r, False, corta, {'comidas': self.comidas}
+
+Serpiente.step = paso                              # se lo añadimos a la clase
+from gymnasium.utils.env_checker import check_env
+check_env(Serpiente())
+print('check_env: sin errores')</code></pre>
+<pre class="salida">check_env: sin errores</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> <code>check_env</code> no encuentra errores: la clase cumple la interfaz. Cada partida termina (<code>terminated</code>) al chocar o al llenar el tablero, y se corta (<code>truncated</code>) a los 400 pasos o, con la recompensa de comida, tras 100 pasos sin comer.</p>
+    </div>
+    <div class="bloque-py" data-bloque="4" data-titulo="Una serpiente que juega al azar">
+      <p>Nuestra línea base: 200 partidas eligiendo acciones al azar.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def partidas(env, elegir, n, semilla):
+    comidas, pasos, cortadas = [], [], 0
+    for i in range(n):
+        s, _ = env.reset(seed=semilla + i); fin = False
+        while not fin:
+            s, r, term, trunc, info = env.step(elegir(s)); fin = term or trunc
+        comidas.append(info['comidas']); pasos.append(env.pasos); cortadas += trunc
+    return np.mean(comidas), np.mean(pasos), cortadas / n
+
+azar = np.random.default_rng(0)
+c, p, f = partidas(Serpiente(), lambda s: int(azar.integers(3)), 200, 0)
+print(f'al azar: {c:.2f} comidas por partida · {p:.1f} pasos · {100 * f:.0f} % de partidas cortadas por tiempo')</code></pre>
+<pre class="salida">al azar: 0.23 comidas por partida · 13.9 pasos · 0 % de partidas cortadas por tiempo</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> al azar come 0.23 veces por partida y dura 13.9 pasos: choca enseguida. Ninguna partida llega al corte.</p>
+    </div>
+    <div class="bloque-py" data-bloque="5" data-titulo="PPO, copiado de ia-5.3.3: recoger datos">
+      <p>La misma recogida de datos de <a href="5-3-3.html">ia-5.3.3</a>, con 8 copias del entorno y 128 pasos por copia. Al acabar cada partida guardamos cuántas veces comió y si se cortó.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import torch
+from torch import nn
+torch.set_num_threads(1)                           # redes pequeñas: un hilo es más rápido y repetible
+N, T = 8, 128
+
+def recoger(envs, actor, critico, obs, fines):
+    O = np.zeros((T, N, obs.shape[1]), np.float32); A, LP, R, F, V = (np.zeros((T, N), np.float32) for _ in range(5))
+    for t in range(T):
+        with torch.no_grad():
+            o = torch.as_tensor(obs); d = torch.distributions.Categorical(logits=actor(o)); a = d.sample()
+            V[t], LP[t] = critico(o).squeeze(-1).numpy(), d.log_prob(a).numpy()
+        O[t], A[t] = obs, a.numpy()
+        obs, R[t], term, trunc, info = envs.step(a.numpy()); F[t] = term | trunc
+        for k in np.where(F[t] &gt; 0)[0]: fines.append((info['final_info']['comidas'][k], bool(trunc[k])))
+    with torch.no_grad(): v_ult = critico(torch.as_tensor(obs)).squeeze(-1).numpy()
+    return (O, A, LP, R, F, V, v_ult), obs</code></pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> solo se define la función. Con <code>autoreset_mode=SAME_STEP</code>, la información de la partida que acaba llega en <code>info['final_info']</code>.</p>
+    </div>
+    <div class="bloque-py" data-bloque="6" data-titulo="PPO, copiado de ia-5.3.3: aprender de los datos">
+      <p>Ventaja generalizada, 4 épocas de minilotes de 256 con el objetivo recortado, y una función <code>entrenar</code> que acepta las opciones del entorno (recompensa y vista) y devuelve el actor y una curva: pasos, comidas y fracción de cortes de las 50 últimas partidas.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def actualizar(actor, critico, opt, O, A, LP, R, F, V, v_ult, gamma=0.99, lam=0.95, eps=0.2):
+    Adv, a = np.zeros_like(R), 0.0
+    for t in reversed(range(T)):                   # ventaja generalizada
+        v_sig = v_ult if t == T - 1 else V[t + 1]
+        a = R[t] + gamma * v_sig * (1 - F[t]) - V[t] + gamma * lam * (1 - F[t]) * a; Adv[t] = a
+    O, A, LP, Adv, Ret = (torch.as_tensor(x.reshape(T * N, *x.shape[2:])) for x in (O, A, LP, Adv, Adv + V))
+    for _ in range(4):
+        for j in torch.randperm(T * N).split(256):
+            ad = (Adv[j] - Adv[j].mean()) / (Adv[j].std() + 1e-8)
+            d = torch.distributions.Categorical(logits=actor(O[j])); c = torch.exp(d.log_prob(A[j].long()) - LP[j])
+            perdida = -torch.min(c * ad, torch.clamp(c, 1 - eps, 1 + eps) * ad).mean() \
+                      + 0.5 * ((critico(O[j]).squeeze(-1) - Ret[j]) ** 2).mean() - 0.01 * d.entropy().mean()
+            opt.zero_grad(); perdida.backward(); opt.step()
+
+def entrenar(rondas, semilla=0, **opciones):
+    torch.manual_seed(semilla)
+    envs = gym.vector.SyncVectorEnv([lambda: Serpiente(**opciones) for _ in range(N)], autoreset_mode=gym.vector.AutoresetMode.SAME_STEP)
+    n = envs.single_observation_space.shape[0]
+    red = lambda salidas: nn.Sequential(nn.Linear(n, 64), nn.Tanh(), nn.Linear(64, 64), nn.Tanh(), nn.Linear(64, salidas))
+    actor, critico = red(3), red(1)
+    opt = torch.optim.Adam(list(actor.parameters()) + list(critico.parameters()), lr=1e-3)
+    obs, _ = envs.reset(seed=[100 * semilla + i for i in range(N)]); fines, curva = [], []
+    for ronda in range(rondas):
+        datos, obs = recoger(envs, actor, critico, obs, fines)
+        actualizar(actor, critico, opt, *datos)
+        curva.append(((ronda + 1) * T * N, np.mean([c for c, _ in fines[-50:]]), np.mean([x for _, x in fines[-50:]])))
+    return actor, np.array(curva)</code></pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> solo se definen funciones. Cambiar de diseño será cambiar un argumento: <code>entrenar(100, recompensa='supervivencia')</code>.</p>
+    </div>
+    <div class="bloque-py" data-bloque="7" data-titulo="Primer intento: premiar la supervivencia">
+      <p>100 rondas (102 400 pasos) con +1 por paso vivo. Imprimimos las comidas por partida y el porcentaje de partidas cortadas por tiempo.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>actor_vivo, curva_vivo = entrenar(100, recompensa='supervivencia')
+for pasos, comidas, cortadas in curva_vivo[19::20]:
+    print(f'{int(pasos):6,} pasos · {comidas:5.2f} comidas por partida · {100 * cortadas:3.0f} % de partidas cortadas por tiempo')</code></pre>
+<pre class="salida">20,480 pasos ·  0.96 comidas por partida ·  26 % de partidas cortadas por tiempo
+40,960 pasos ·  1.28 comidas por partida ·  68 % de partidas cortadas por tiempo
+61,440 pasos ·  0.86 comidas por partida ·  76 % de partidas cortadas por tiempo
+81,920 pasos ·  1.70 comidas por partida ·  52 % de partidas cortadas por tiempo
+102,400 pasos ·  1.36 comidas por partida ·  82 % de partidas cortadas por tiempo</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> el porcentaje de partidas que llegan a los 400 pasos sube del 26 % al 82 %, pero las comidas por partida se quedan entre 0.86 y 1.70. El agente ha aprendido a no morir, que es lo que le pagamos, sin aprender a comer.</p>
+    </div>
+    <div class="bloque-py" data-bloque="8" data-titulo="¿Da vueltas de verdad?">
+      <p>Jugamos una partida con la política voraz y guardamos cada tablero. Si uno se repite, hemos encontrado un bucle.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def jugar_y_detectar(actor, semilla, **opciones):
+    env = Serpiente(**opciones); s, _ = env.reset(seed=semilla); vistos, fotos = {}, []
+    for t in range(env.max_pasos):
+        foto = (tuple(env.cuerpo), env.comida)     # el estado completo del juego
+        if foto in vistos: return t, vistos[foto], fotos
+        vistos[foto] = t; fotos.append(foto)
+        with torch.no_grad(): a = int(actor(torch.as_tensor(s)).argmax())
+        s, r, term, trunc, _ = env.step(a)
+        if term or trunc: return t, None, fotos
+    return env.max_pasos, None, fotos
+
+t, inicio, fotos_vivo = jugar_y_detectar(actor_vivo, 7, recompensa='supervivencia')
+print(f'en el paso {t} el tablero repite exactamente el del paso {inicio}: un bucle de {t - inicio} pasos')
+print('comidas antes de entrar en el bucle:', len(fotos_vivo[inicio][0]) - 3)</code></pre>
+<pre class="salida">en el paso 9 el tablero repite exactamente el del paso 1: un bucle de 8 pasos
+comidas antes de entrar en el bucle: 0</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> en el paso 9 el tablero es idéntico al del paso 1. Como la política voraz es determinista y la comida no se mueve si no se come, la partida repetirá esos 8 pasos hasta el corte de los 400 pasos, sin comer nada. El comportamiento tramposo no es una suposición: lo hemos medido.</p>
+    </div>
+    <div class="bloque-py" data-bloque="9" data-titulo="Dibujar el bucle">
+      <p>Seis fotogramas del bucle, del paso 1 al 8.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import matplotlib.pyplot as plt
+
+def dibujar(eje, foto, lado=8):
+    cuerpo, comida = foto; img = np.ones((lado, lado, 3))
+    for x, y in cuerpo[1:]: img[y, x] = (0.45, 0.75, 0.45)
+    img[cuerpo[0][1], cuerpo[0][0]] = (0.1, 0.45, 0.1); img[comida[1], comida[0]] = (0.85, 0.2, 0.2)
+    eje.imshow(img); eje.set_xticks([]); eje.set_yticks([])
+
+idx = np.linspace(inicio, t - 1, 6).astype(int)
+fig, ejes = plt.subplots(1, 6, figsize=(12, 2.4))
+for eje, i in zip(ejes, idx): dibujar(eje, fotos_vivo[i]); eje.set_title(f'paso {i}')
+plt.show()</code></pre>
+<figure class="salida-fig"><img src="../img/5-3-4-b9-1.png" alt="Gráfica que produce el bloque 9: Dibujar el bucle" width="1320" height="264" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la serpiente recorre una y otra vez un pequeño rectángulo de dos columnas junto al centro, sin acercarse a la comida (roja), que está en el borde derecho. Así nunca choca, y eso es justo lo que le pagamos.</p>
+    </div>
+    <div class="bloque-py" data-bloque="10" data-titulo="Segundo intento: premiar la comida">
+      <p>150 rondas con +1 por comer, −1 por morir, −0.01 por paso y corte por hambre.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>actor_comida, curva_comida = entrenar(150, recompensa='comida')
+for pasos, comidas, cortadas in curva_comida[29::30]:
+    print(f'{int(pasos):6,} pasos · {comidas:5.2f} comidas por partida · {100 * cortadas:3.0f} % cortadas (por tiempo o por hambre)')</code></pre>
+<pre class="salida">30,720 pasos ·  3.58 comidas por partida ·  18 % cortadas (por tiempo o por hambre)
+61,440 pasos · 13.46 comidas por partida ·  24 % cortadas (por tiempo o por hambre)
+92,160 pasos · 15.80 comidas por partida ·  52 % cortadas (por tiempo o por hambre)
+122,880 pasos · 16.84 comidas por partida ·  26 % cortadas (por tiempo o por hambre)
+153,600 pasos · 14.74 comidas por partida ·  32 % cortadas (por tiempo o por hambre)</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> las comidas por partida suben de 3.58 a 13.46 en las primeras 60 rondas y se quedan entre 14.74 y 16.84 después. Una parte de las partidas (entre el 18 % y el 52 %) se sigue cortando, por tiempo o por hambre: el agente todavía se atasca a veces.</p>
+    </div>
+    <div class="bloque-py" data-bloque="11" data-titulo="Ver el tablero entero en vez de 11 números">
+      <p>La misma recompensa, la misma red y los mismos pasos, pero observando las 192 casillas.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>actor_tablero, curva_tablero = entrenar(150, recompensa='comida', vista='tablero')
+for pasos, comidas, cortadas in curva_tablero[29::30]:
+    print(f'{int(pasos):6,} pasos · {comidas:5.2f} comidas por partida · {100 * cortadas:3.0f} % cortadas (por tiempo o por hambre)')</code></pre>
+<pre class="salida">30,720 pasos ·  0.36 comidas por partida ·  82 % cortadas (por tiempo o por hambre)
+61,440 pasos ·  0.44 comidas por partida ·  82 % cortadas (por tiempo o por hambre)
+92,160 pasos ·  0.44 comidas por partida ·  90 % cortadas (por tiempo o por hambre)
+122,880 pasos ·  0.64 comidas por partida ·  84 % cortadas (por tiempo o por hambre)
+153,600 pasos ·  0.60 comidas por partida ·  88 % cortadas (por tiempo o por hambre)</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> con el tablero completo, en 153 600 pasos solo llega a entre 0.36 y 0.64 comidas por partida, y entre el 82 % y el 90 % de las partidas se cortan (en el bloque 12 verás que duran unos 100 pasos: se cortan por hambre). Con este presupuesto, la observación reducida gana por mucho: nuestro trabajo de diseño (calcular el peligro y la dirección de la comida) le ahorra al agente aprenderlo.</p>
+    </div>
+    <div class="bloque-py" data-bloque="12" data-titulo="Curvas e informe final">
+      <p>Las tres curvas de aprendizaje y una evaluación final: 100 partidas nuevas por agente, con la política voraz y por sorteo.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>plt.figure(figsize=(7, 3.6))
+for curva, nombre in [(curva_vivo, 'supervivencia, vista reducida'), (curva_comida, 'comida, vista reducida'), (curva_tablero, 'comida, tablero completo')]:
+    plt.plot(curva[:, 0], curva[:, 1], label=nombre)
+plt.xlabel('pasos de entrenamiento'); plt.ylabel('comidas por partida (50 últimas)'); plt.legend(); plt.show()
+voraz = lambda actor: (lambda s: int(actor(torch.as_tensor(s)).argmax()))                     # siempre la más probable
+sorteo = lambda actor: (lambda s: int(torch.distributions.Categorical(logits=actor(torch.as_tensor(s))).sample()))
+torch.manual_seed(1)
+with torch.no_grad():
+    for nombre, actor, ops in [('supervivencia', actor_vivo, {'recompensa': 'supervivencia'}), ('comida', actor_comida, {}), ('tablero', actor_tablero, {'vista': 'tablero'})]:
+        for modo, elegir in [('voraz', voraz), ('sorteo', sorteo)]:
+            c, p, f = partidas(Serpiente(**ops), elegir(actor), 100, 5000)
+            print(f'{nombre:13s} {modo:6s}: {c:5.2f} comidas · {p:5.1f} pasos · {100 * f:3.0f} % cortadas')</code></pre>
+<pre class="salida">supervivencia voraz :  0.24 comidas · 400.0 pasos · 100 % cortadas
+supervivencia sorteo:  1.75 comidas · 367.1 pasos ·  80 % cortadas
+comida        voraz :  8.73 comidas · 190.9 pasos ·  75 % cortadas
+comida        sorteo: 14.25 comidas · 252.1 pasos ·  43 % cortadas
+tablero       voraz :  0.48 comidas · 100.2 pasos ·  94 % cortadas
+tablero       sorteo:  0.61 comidas ·  98.6 pasos ·  87 % cortadas</pre>
+<figure class="salida-fig"><img src="../img/5-3-4-b12-1.png" alt="Gráfica que produce el bloque 12: Curvas e informe final" width="770" height="396" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> en la gráfica, solo la curva naranja (comida, vista reducida) despega, a partir de unos 20 000 pasos. En la evaluación, el agente de supervivencia voraz llega siempre a los 400 pasos con 0.24 comidas: da vueltas en el 100 % de las partidas; sorteando come algo más (1.75), pero el 80 % sigue llegando al corte. El agente de comida come 8.73 veces de media con la política voraz y 14.25 sorteando: la política voraz, al ser determinista, se atasca en bucles más a menudo (75 % de cortes frente a 43 %). El de tablero completo apenas come (0.48 y 0.61) y casi todas sus partidas duran unos 100 pasos: se cortan por hambre.</p>
+    </div>
+    <div class="caja aplicacion"><div class="caja-titulo">Cambia esto y observa</div><ul>
+      <li>En el bloque 1, pon la comida en (1, 6): los cuatro últimos números pasan a ser 1, 0, 0, 1 (izquierda y abajo).</li>
+      <li>En el bloque 1, cambia la dirección <code>1</code> por <code>0</code> (hacia arriba): el peligro pasa a ser 0, 1, 0, porque a la izquierda de la serpiente queda su propio cuerpo, en (3, 4).</li>
+    </ul></div>
+  </section>
+
+  <section class="etapa" id="laboratorio" data-corto="Laboratorio"><h2>Laboratorio interactivo</h2>
+    <div class="lab" id="lab-serpiente">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 1</span><span class="lab-titulo">Juega tú y mira lo que ve el agente</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-serpiente-lienzo"></div><div class="lab-panel" id="lab-serpiente-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> el mismo juego que en Python (8×8, tres acciones relativas). Debajo ves los 11 números de la vista reducida y lo que habrías cobrado con cada recompensa. La comida se coloca con <code>Num.rng</code>, no con el generador de Python.</p><ul>
+        <li>Pulsa «Siempre a la derecha» varias veces: la serpiente gira en un cuadrado de 2×2 y no muere nunca. Mira cómo crece la recompensa de supervivencia y cómo baja la de comida.</li>
+        <li>Juega de verdad hasta comer tres veces. ¿Qué recompensa te ha pagado más?</li>
+        <li>Fíjate en los tres números de peligro justo antes de chocar.</li>
+      </ul></div>
+    </div>
+    <div class="lab" id="lab-contrato">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 2</span><span class="lab-titulo">Diseña el contrato</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-contrato-lienzo"></div><div class="lab-panel" id="lab-contrato-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> un modelo inventado con dos estrategias. «Dar vueltas»: no come nunca y sigue viva hasta el corte (400 pasos, o el límite de hambre si lo activas). «Comer»: come $k$ veces y muere en el paso $m$. Las barras son lo que cobraría cada una.</p><ul>
+        <li>Con +1 por paso y nada por comer, «dar vueltas» gana siempre. ¿Cuánto tendría que pagar cada comida para que ganara «comer» (con 8 comidas y muerte en el paso 150)?</li>
+        <li>Pon la recompensa de la clase (−0.01 por paso, +1 por comer, −1 por morir) y activa el hambre.</li>
+        <li>Busca un contrato en el que «dar vueltas» y «comer» valgan casi lo mismo: el agente no tendría preferencia clara.</li>
+      </ul></div>
+    </div>
+  </section>
+
+  <section class="etapa" id="ejemplos" data-corto="Ejemplos"><h2>Ejemplos resueltos</h2>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 1 <span class="nombre">Una observación a mano</span></span></div>
+      <div class="enunciado"><p>Tablero de 8×8. La cabeza está en (0, 4) yendo hacia arriba; el cuerpo sigue en (0, 5) y (0, 6). La comida está en (3, 2). Escribe los 11 números de la vista reducida.</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Peligro.</strong> Recto (arriba) es (0, 3): libre, 0. Su izquierda es la izquierda de la pantalla, (−1, 4): pared, 1. Su derecha, (1, 4): libre, 0.</p></div>
+        <div class="paso"><p><strong>Dirección.</strong> Arriba es la dirección 0: $(1, 0, 0, 0)$.</p></div>
+        <div class="paso"><p><strong>Comida.</strong> $x = 3 \gt 0$: a la derecha. $y = 2 \lt 4$: arriba. $(0, 1, 1, 0)$. <span class="resultado">$(0,1,0,\;1,0,0,0,\;0,1,1,0)$</span></p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 2 <span class="nombre">Lo que paga cada contrato</span></span></div>
+      <div class="enunciado"><p>Compara dos partidas: (A) da vueltas sin comer; (B) come 8 veces y muere en el paso 150. Calcula lo que cobra cada una con las dos recompensas de la clase.</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Supervivencia.</strong> (A) dura 400 pasos: 400. (B) cobra +1 en los 149 pasos vivos y 0 al morir: 149. Gana dar vueltas.</p></div>
+        <div class="paso"><p><strong>Comida.</strong> (A) se corta por hambre a los 100 pasos: $100\cdot(-0.01) = -1$. (B): 8 pasos comiendo (+8), 1 paso muriendo (−1) y 141 pasos normales ($-1.41$): $5.59$. Gana comer.</p></div>
+        <div class="paso"><p>El mismo comportamiento es el mejor o el peor según el contrato. <span class="resultado">400 frente a 149; −1 frente a 5.59</span></p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 3 <span class="nombre">Por qué el tablero completo aprende tan poco</span></span></div>
+      <div class="enunciado"><p>En el bloque 11 el agente que ve el tablero completo apenas come. Da al menos dos razones y una forma de mejorarlo que no hayamos probado.</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Más que aprender.</strong> Con 11 números, «hay pared delante» es una entrada. Con 192, la red tiene que descubrir que «la casilla siguiente a la cabeza, en la dirección en que va, está ocupada» es lo importante, y la dirección ni siquiera aparece: hay que deducirla de dónde está el cuerpo.</p></div>
+        <div class="paso"><p><strong>Una red poco adecuada.</strong> Un perceptrón multicapa trata cada casilla como una entrada sin vecinas: no sabe que (3, 4) y (4, 4) están juntas. Las redes convolucionales de <a href="../fase3/3-1-1.html">ia-3.1.1</a> están hechas para eso.</p></div>
+        <div class="paso"><p><strong>Qué probar.</strong> Una red convolucional sobre las 3 capas de 8×8, o muchos más pasos de entrenamiento. No lo hemos medido en esta clase: es el ejercicio abierto del proyecto. <span class="resultado">más que aprender y una red sin noción de vecindad</span></p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="etapa" id="errores" data-corto="Errores"><h2>Errores frecuentes y cómo depurarlos</h2>
+    <div class="bloque-py" data-bloque="13" data-titulo="Un step con la interfaz antigua">
+      <p>Un error típico al escribir entornos: devolver cuatro valores en <code>step</code>, como en versiones antiguas, en vez de cinco. Lo provocamos con <code>try</code> y <code>except</code> para leer el mensaje.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>class Antigua(Serpiente):
+    def step(self, accion):
+        obs, r, term, trunc, info = paso(self, accion)
+        return obs, r, term or trunc, info         # 4 valores, como en la interfaz antigua
+try:
+    check_env(Antigua())
+except Exception as error:
+    print(type(error).__name__ + ':', error)</code></pre>
+<pre class="salida">ValueError: not enough values to unpack (expected 5, got 4)</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> el error salta al intentar repartir el resultado de <code>step</code> en cinco variables cuando solo hay cuatro. El mensaje dice exactamente eso: «esperaba 5, recibió 4».</p>
+    </div>
+    <div class="tabla-scroll"><table class="tabla-datos tabla-errores"><thead><tr><th>Síntoma</th><th>Causa probable</th><th>Cómo comprobarlo</th><th>Arreglo</th></tr></thead><tbody>
+      <tr><td>La recompensa sube pero el agente no come</td><td>La recompensa premia otra cosa (sobrevivir)</td><td>Mide comidas por partida, no solo la recompensa</td><td>Premiar lo que quieres y cortar las partidas estancadas</td></tr>
+      <tr><td>Muchas partidas se cortan por tiempo</td><td>El agente da vueltas</td><td>Busca tableros repetidos, como en el bloque 8</td><td>Límite de hambre, coste por paso</td></tr>
+      <tr><td>Partidas distintas con la misma semilla</td><td>La comida se coloca con <code>random</code> o <code>np.random</code></td><td>Dos <code>reset(seed=0)</code> deben dar el mismo tablero</td><td>Usar <code>self.np_random</code> tras <code>super().reset(seed=seed)</code></td></tr>
+      <tr><td>La serpiente muere al «perseguir su cola»</td><td><code>choca</code> cuenta la cola, que se mueve en ese mismo paso</td><td>Prueba el bucle de 2×2 a mano</td><td>Comprobar contra <code>cuerpo[:-1]</code></td></tr>
+      <tr><td>Error al desempaquetar el resultado de <code>step</code></td><td><code>step</code> devuelve 4 valores (interfaz antigua)</td><td><code>len(env.step(0))</code></td><td>Devolver <code>obs, r, terminated, truncated, info</code></td></tr>
+    </tbody></table></div>
+  </section>
+
+  <section class="etapa" id="ejercicios" data-corto="Ejercicios"><h2>Ejercicios</h2>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 1</span><span class="nivel nivel-1">básico</span></div>
+      <p>¿Cuántos números tiene la vista de tablero completo con <code>lado=10</code>?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Tres capas de lado × lado.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="300" data-tol="0.0001" data-etiqueta="números $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$3\cdot 10\cdot 10 = 300$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 2</span><span class="nivel nivel-1">básico</span></div>
+      <p>Con la recompensa de comida, ¿cuántos pasos dura como máximo una partida en la que la serpiente nunca come y nunca choca?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Mira el límite de hambre.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="100" data-tol="0.0001" data-etiqueta="pasos $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>Se corta a los 100 pasos sin comer, antes de llegar a 400.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 3</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Con la recompensa de comida, una partida come 3 veces y muere en el paso 50. ¿Cuánto cobra en total (sin descuento)?</p>
+      <details class="pista"><summary>Pista</summary><div><p>3 pasos de +1, 1 paso de −1 y el resto a −0.01.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="1.54" data-tol="0.002" data-etiqueta="total $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$3 - 1 - 0.01\cdot 46 = 1.54$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 4</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Predice la salida. ¿Qué número imprime <code>vista_reducida([(0, 4), (0, 5), (0, 6)], 0, (3, 2), 8)[1]</code>?</p>
+      <details class="pista"><summary>Pista</summary><div><p>El índice 1 es el peligro a la izquierda de la serpiente. Es el ejemplo 1.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="1" data-tol="0.0001" data-etiqueta="salida $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>Va hacia arriba; su izquierda es (−1, 4), fuera del tablero: <code>1.0</code>.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 5</span><span class="nivel nivel-3">avanzado</span></div>
+      <p>Con la recompensa de supervivencia, ¿cuántos puntos más cobra una serpiente que da vueltas hasta el corte que una que come 8 veces y muere en el paso 150?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Mira el ejemplo 2.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="251" data-tol="0.0001" data-etiqueta="diferencia $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$400 - 149 = 251$. Con ese contrato, PPO tiene un motivo claro para aprender a dar vueltas.</p></div></details>
+    </div>
+  </section>
+
+  <section class="etapa" id="evaluacion" data-corto="Cuestionario"><h2>Cuestionario</h2>
+    <p>Con un 70 % la clase queda aprobada.</p>
+    <div class="quiz" data-quiz="ia-5.3.4"></div>
+  </section>
+
+  <section id="resumen"><h2>Resumen y siguiente paso</h2>
+    <ul>
+      <li>Un entorno propio es una clase de <code>gymnasium.Env</code> con espacios, <code>reset</code> y <code>step</code>; <code>check_env</code> comprueba la interfaz.</li>
+      <li>La observación decide lo fácil que es aprender: 11 números bien elegidos ganaron con mucho a 192 casillas en bruto.</li>
+      <li>La recompensa es un contrato: premiar la supervivencia produjo una serpiente que da vueltas sin comer.</li>
+      <li>Los comportamientos tramposos se detectan midiendo lo que importa (comidas) y buscando bucles, no mirando solo la recompensa.</li>
+      <li>Corregir el contrato (premiar comer, cobrar el tiempo, cortar por hambre) cambió el comportamiento sin tocar el algoritmo.</li>
+    </ul>
+    <div class="caja definicion"><div class="caja-titulo">Chuleta</div>
+      <p><code>class Serpiente(gym.Env)</code> · <code>self.action_space = spaces.Discrete(3)</code> · <code>self.observation_space = spaces.Box(0, 1, (11,), np.float32)</code></p>
+      <p><code>super().reset(seed=seed)</code> → <code>return obs, {}</code> · <code>return obs, r, terminated, truncated, info</code> · <code>check_env(Serpiente())</code></p>
+    </div>
+    <p><strong>Volvemos al problema inicial:</strong> la misma serpiente, el mismo PPO y el mismo presupuesto dieron tres agentes muy distintos. Premiando la supervivencia, el agente aprendió a dar vueltas sin comer (0.24 comidas y 100 % de partidas hasta el corte, con la política voraz). Premiando la comida y cortando por hambre, comió 14.25 veces por partida sorteando acciones. Y viendo el tablero en bruto, con nuestra red y 153 600 pasos, no llegó a aprender. El algoritmo fue lo de menos: lo decisivo fue el diseño.</p>
+    <p><strong>Qué viene después:</strong> hasta ahora el entorno era fijo. En el módulo ia-5.4, empezando por <a href="5-4-1.html">ia-5.4.1</a>, el rival será otro agente (o el propio agente jugando contra sí mismo), como en AlphaGo y AlphaZero.</p>
+  </section>
+
+  <section id="fuentes"><h2>Fuentes</h2>
+    <ul class="referencias">
+      <li><a href="https://gymnasium.farama.org/introduction/create_custom_env/" target="_blank" rel="noopener">Gymnasium: Create a Custom Environment</a> — heredar de <code>gymnasium.Env</code>, espacios en <code>__init__</code>, <code>super().reset(seed=seed)</code>, <code>self.np_random</code>, qué devuelven <code>reset</code> y <code>step</code>, y <code>check_env</code>.</li>
+      <li><a href="https://gymnasium.farama.org/api/env/" target="_blank" rel="noopener">Gymnasium: Env</a> — significado de <code>terminated</code> y <code>truncated</code> y firma de <code>reset</code>.</li>
+      <li><a href="https://gymnasium.farama.org/api/utils/" target="_blank" rel="noopener">Gymnasium: Utility functions</a> — qué comprueba <code>check_env</code>.</li>
+      <li><a href="https://openai.com/index/faulty-reward-functions/" target="_blank" rel="noopener">OpenAI (2016), Faulty reward functions in the wild</a> — el agente de <em>CoastRunners</em> que da vueltas en una laguna y saca un 20 % más que los humanos.</li>
+      <li><a href="https://en.wikipedia.org/wiki/Reward_hacking" target="_blank" rel="noopener">Wikipedia: Reward hacking</a> — definición de comportamiento tramposo (<em>specification gaming</em>) y ejemplos.</li>
+      <li><a href="https://es.wikipedia.org/wiki/Snake_(videojuego)" target="_blank" rel="noopener">Wikipedia: La serpiente (videojuego)</a> — reglas del juego, origen en los años setenta y su difusión en los Nokia en 1998.</li>
+      <li><a href="https://arxiv.org/abs/1707.06347" target="_blank" rel="noopener">Schulman y otros (2017), Proximal Policy Optimization Algorithms</a> — el algoritmo PPO que entrena a la serpiente.</li>
+    </ul>
+  </section>
+</article>
+</main>
+<script>
+Curso.alCargar(function () {
+  'use strict';
+  const DIRS = [[0, -1], [1, 0], [0, 1], [-1, 0]];
+  const LADO = 8;
+  function choca(p, cuerpo) {
+    if (p[0] < 0 || p[1] < 0 || p[0] >= LADO || p[1] >= LADO) return true;
+    for (let i = 0; i < cuerpo.length - 1; i++) if (cuerpo[i][0] === p[0] && cuerpo[i][1] === p[1]) return true;
+    return false;
+  }
+  function vista(cuerpo, dir, comida) {
+    const x = cuerpo[0][0], y = cuerpo[0][1], o = [];
+    [0, -1, 1].forEach(function (g) { const d = DIRS[(dir + g + 4) % 4]; o.push(choca([x + d[0], y + d[1]], cuerpo) ? 1 : 0); });
+    for (let i = 0; i < 4; i++) o.push(dir === i ? 1 : 0);
+    o.push(comida[0] < x ? 1 : 0, comida[0] > x ? 1 : 0, comida[1] < y ? 1 : 0, comida[1] > y ? 1 : 0);
+    return o;
+  }
+  function pintarTablero(q, cuerpo, comida) {
+    for (let x = 0; x < LADO; x++) for (let y = 0; y < LADO; y++) q.rect(x, LADO - 1 - y, 1, 1, { color: 'tenue', width: 0.5 });
+    cuerpo.forEach(function (c, i) { q.rect(c[0] + 0.05, LADO - 1 - c[1] + 0.05, 0.9, 0.9, { color: 'verde', fill: 'verde', fillAlpha: i === 0 ? 0.95 : 0.4, width: 1 }); });
+    if (comida) q.circle(comida[0] + 0.5, LADO - 1 - comida[1] + 0.5, 0.35, { color: 'rojo', fill: 'rojo', fillAlpha: 0.8 });
+  }
+
+  (function () { // figura de la sección 2
+    const cuerpo = [[4, 4], [3, 4], [2, 4]], comida = [6, 1];
+    const p = new Viz.Plot2D('#fig-vista', { xmin: -0.5, xmax: 20, ymin: -0.5, ymax: 8.5, height: 260, axes: false, grid: false, equal: true });
+    const o = vista(cuerpo, 1, comida);
+    const nombres = ['peligro recto', 'peligro izq.', 'peligro der.', 'va arriba', 'va derecha', 'va abajo', 'va izquierda', 'comida izq.', 'comida der.', 'comida arriba', 'comida abajo'];
+    p.draw = function (q) {
+      pintarTablero(q, cuerpo, comida);
+      q.text('vista reducida (11 números)', 9, 8.1, { size: 12, bold: true });
+      o.forEach(function (v, i) { q.text(String(v), 9.2, 7.3 - i * 0.65, { size: 12, bold: true, color: v ? 'verde' : 'gris' }); q.text(nombres[i], 10, 7.3 - i * 0.65, { size: 11 }); });
+      q.text('tablero completo: 3 capas × 8 × 8 = 192', 14.2, 1.2, { size: 11, color: 'gris' });
+    };
+  })();
+
+  (function () { // Lab 1: jugar
+    let cuerpo, dir, comida, pasos, comidas, sinComer, vivo, rSup, rCom, r;
+    const p = new Viz.Plot2D('#lab-serpiente-lienzo', { xmin: -0.2, xmax: 8.2, ymin: -0.2, ymax: 8.2, height: 320, axes: false, grid: false, equal: true });
+    const panel = Viz.panel('#lab-serpiente-panel');
+    panel.buttons([{ label: '↶ izquierda', onClick: function () { mover(1); } }, { label: '↑ recto', primary: true, onClick: function () { mover(0); } }, { label: '↷ derecha', onClick: function () { mover(2); } }]);
+    panel.buttons([{ label: 'Siempre a la derecha (×8)', onClick: function () { for (let i = 0; i < 8; i++) mover(2); } }, { label: 'Nueva partida', onClick: function () { empezar(); } }]);
+    const lec = panel.readouts([['o', 'Vista reducida'], ['p', 'Pasos · comidas'], ['s', 'Cobrado: supervivencia'], ['c', 'Cobrado: comida'], ['e', 'Estado']]);
+    function ponerComida() {
+      const libres = [];
+      for (let x = 0; x < LADO; x++) for (let y = 0; y < LADO; y++) if (!cuerpo.some(function (c) { return c[0] === x && c[1] === y; })) libres.push([x, y]);
+      comida = libres[r.int(0, libres.length - 1)];
+    }
+    function empezar() {
+      r = Num.rng(7); cuerpo = [[4, 4], [3, 4], [2, 4]]; dir = 1; pasos = 0; comidas = 0; sinComer = 0; vivo = true; rSup = 0; rCom = 0;
+      ponerComida(); mostrar('jugando');
+    }
+    function mover(a) {
+      if (!vivo) return;
+      dir = (dir + [0, -1, 1][a] + 4) % 4;
+      const d = DIRS[dir], nueva = [cuerpo[0][0] + d[0], cuerpo[0][1] + d[1]];
+      pasos++; sinComer++;
+      if (choca(nueva, cuerpo)) { vivo = false; rCom -= 1; mostrar('chocó'); return; }
+      cuerpo.unshift(nueva);
+      const comio = nueva[0] === comida[0] && nueva[1] === comida[1];
+      if (comio) { comidas++; sinComer = 0; ponerComida(); } else cuerpo.pop();
+      rSup += 1; rCom += comio ? 1 : -0.01;
+      let estado = 'jugando';
+      if (pasos >= 400) { vivo = false; estado = 'cortada por tiempo'; }
+      else if (sinComer >= 100) estado = 'con la recompensa de comida se habría cortado por hambre';
+      mostrar(estado);
+    }
+    function mostrar(estado) {
+      lec.set('o', vista(cuerpo, dir, comida).join(' '));
+      lec.set('p', pasos + ' · ' + comidas);
+      lec.set('s', Curso.fmt(rSup, 4)); lec.set('c', Curso.fmt(rCom, 4)); lec.set('e', estado);
+      p.redraw();
+    }
+    p.draw = function (q) { pintarTablero(q, cuerpo, comida); };
+    empezar();
+  })();
+
+  (function () { // Lab 2: contrato
+    let vivo = 1, comer = 0, morir = 0, k = 8, m = 150, hambre = false;
+    const p = new Viz.Plot2D('#lab-contrato-lienzo', { xmin: -0.8, xmax: 1.8, ymin: -50, ymax: 450, height: 280, axes: 'box', ylabel: 'lo que cobra', xticks: 1 });
+    const panel = Viz.panel('#lab-contrato-panel');
+    panel.slider({ label: 'por cada paso vivo', min: -0.05, max: 1, step: 0.01, value: vivo, onInput: function (v) { vivo = v; pintar(); } });
+    panel.slider({ label: 'por comer', min: 0, max: 50, step: 0.5, value: comer, onInput: function (v) { comer = v; pintar(); } });
+    panel.slider({ label: 'por morir', min: -20, max: 0, step: 0.5, value: morir, onInput: function (v) { morir = v; pintar(); } });
+    panel.slider({ label: 'comidas $k$ de «comer»', min: 0, max: 30, step: 1, value: k, onInput: function (v) { k = v; pintar(); } });
+    panel.slider({ label: 'paso $m$ en que muere «comer»', min: 20, max: 399, step: 1, value: m, onInput: function (v) { m = v; pintar(); } });
+    panel.checkbox({ label: 'cortar tras 100 pasos sin comer', value: false, onChange: function (v) { hambre = v; pintar(); } });
+    const lec = panel.readouts([['v', 'Dar vueltas'], ['c', 'Comer'], ['g', 'Prefiere']]);
+    let vV = 0, vC = 0;
+    function pintar() {
+      const dur = hambre ? 100 : 400;
+      vV = dur * vivo;
+      const kk = Math.min(k, m - 1);
+      vC = kk * (vivo + comer) + (m - 1 - kk) * vivo + morir;
+      lec.set('v', Curso.fmt(vV, 4) + ' (' + dur + ' pasos)'); lec.set('c', Curso.fmt(vC, 4));
+      lec.set('g', Math.abs(vV - vC) < 1e-9 ? 'empate' : (vV > vC ? 'dar vueltas' : 'comer'));
+      const lo = Math.min(0, vV, vC), hi = Math.max(1, vV, vC);
+      p.setView(-0.8, 1.8, lo - 0.1 * (hi - lo), hi + 0.15 * (hi - lo));
+      p.redraw();
+    }
+    p.draw = function (q) {
+      q.rect(-0.3, Math.min(0, vV), 0.6, Math.abs(vV), { color: 'naranja', fill: 'naranja', fillAlpha: 0.5 });
+      q.rect(0.7, Math.min(0, vC), 0.6, Math.abs(vC), { color: 'verde', fill: 'verde', fillAlpha: 0.5 });
+      q.hline(0, { color: 'eje' });
+      q.legend([{ label: 'dar vueltas (izquierda)', color: 'naranja' }, { label: 'comer (derecha)', color: 'verde' }]);
+    };
+    pintar();
+  })();
+});
+</script>
+</body>
+</html>

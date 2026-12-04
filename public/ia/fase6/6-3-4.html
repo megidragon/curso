@@ -1,0 +1,591 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ia-6.3.4 Construir un GPT pequeño desde cero · Redes neuronales e IA</title>
+<link rel="stylesheet" href="../../assets/css/curso.css">
+<script src="../../assets/js/cursos/ia-data.js"></script>
+<script src="../../assets/js/core.js"></script>
+<script src="../../assets/js/num.js"></script>
+<script src="../../assets/js/viz.js"></script>
+<script src="../../assets/js/quiz.js"></script>
+<script src="../../assets/quiz/ia/6-3-4.js"></script>
+</head>
+<body data-id="ia-6.3.4" data-root="../..">
+<main class="contenido">
+<article class="ancho leccion">
+  <header class="leccion-cabecera">
+    <h1>Construir un GPT pequeño desde cero</h1>
+    <p class="subtitulo">En una frase: el modelo completo en unas doscientas líneas.</p>
+    <div class="chips"><span class="chip">⏱ 2–3 h</span><span class="chip">Nivel: intermedio</span><span class="chip">Necesitas: <a href="6-3-3.html">ia-6.3.3</a> (el bloque Transformer), <a href="6-3-2.html">ia-6.3.2</a> (posiciones) y <a href="../fase1/1-2-3.html">ia-1.2.3</a> (softmax)</span></div>
+  </header>
+  <section class="objetivos"><h2>Al terminar sabrás</h2><ul>
+    <li>Montar un GPT completo: tabla de tokens, posiciones, pila de bloques, normalización final y capa de salida al vocabulario.</li>
+    <li>Seguir el camino de un texto desde los caracteres hasta las probabilidades del carácter siguiente, con la forma de cada tensor.</li>
+    <li>Explicar qué controla cada hiperparámetro de tamaño: $V$, $T$, $d$, $h$ y $L$.</li>
+    <li>Comprobar que la pérdida de un modelo sin entrenar es $\ln V$, la de elegir al azar.</li>
+    <li>Escribir la función de generación y ver el ruido que produce un modelo sin entrenar.</li>
+  </ul></section>
+
+  <section class="etapa" id="para-que" data-corto="¿Para qué?"><h2>¿Para qué sirve?</h2>
+    <p>Ya tienes las piezas: la atención con máscara (<a href="6-3-1.html">ia-6.3.1</a>), las posiciones (<a href="6-3-2.html">ia-6.3.2</a>) y el bloque (<a href="6-3-3.html">ia-6.3.3</a>). Ahora quieres un programa que reciba «En un lugar de la Manch» y conteste: «la siguiente letra es una “a” con probabilidad tal». Y otro que, repitiendo esa pregunta, escriba texto.</p>
+    <p>Antes de gastar minutos de CPU entrenando, conviene saber si el modelo está bien montado. ¿Cómo lo compruebas sin entrenar? Esta clase te da la prueba: un modelo recién creado debe dudar entre todos los caracteres por igual, y eso tiene una pérdida exacta que se puede calcular de antemano. Al final volveremos a la Mancha.</p>
+  </section>
+
+  <section class="etapa" id="idea" data-corto="La idea"><h2>La idea, sin fórmulas</h2>
+    <p><strong>Una cadena de montaje.</strong> Un GPT es una fábrica con cinco puestos en fila:</p>
+    <ol>
+      <li><strong>Recepción:</strong> el texto llega como caracteres y se convierte en números (un número por carácter).</li>
+      <li><strong>Fichero:</strong> cada número se cambia por su vector, sacado de una tabla (la de <em>embeddings</em> de tokens), y se le suma el sello de su posición.</li>
+      <li><strong>Talleres:</strong> los vectores pasan por $L$ bloques Transformer seguidos. En cada uno los tokens se comunican y cada uno procesa lo recibido.</li>
+      <li><strong>Control final:</strong> una última normalización.</li>
+      <li><strong>Ventanilla:</strong> una capa lineal convierte el vector de cada posición en una puntuación para cada carácter del vocabulario, y la softmax las convierte en probabilidades.</li>
+    </ol>
+    <figure class="figura"><div id="fig-gpt"></div><figcaption>El camino de un texto por el GPT de esta clase, con la forma del tensor en cada paso para una frase de 24 caracteres ($B = 1$, $T = 24$, $d = 128$, $V = 92$).</figcaption></figure>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Logits</span></div>
+      <p><strong>Qué son:</strong> las puntuaciones sin normalizar que da la última capa, una por cada token del vocabulario; la softmax (<a href="../fase1/1-2-3.html">ia-1.2.3</a>) las convierte en probabilidades. <strong>Ejemplo:</strong> logits $(2, 0, 0)$ para «a», «b», «c» dan probabilidades $(0.79, 0.11, 0.11)$. <strong>Por qué importa aquí:</strong> el GPT devuelve logits para <em>cada posición</em>: forma $(B, T, V)$.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Hiperparámetro</span></div>
+      <p><strong>Qué es:</strong> un número que decides tú antes de entrenar y que el entrenamiento no cambia. <strong>Ejemplo:</strong> el número de bloques, $L = 4$. <strong>Por qué importa aquí:</strong> cinco hiperparámetros fijan el tamaño del GPT.</p></div>
+    <p><strong>Un ejemplo diminuto a mano.</strong> Vocabulario de 3 caracteres: «a», «b», «c». Un modelo recién creado, con pesos casi nulos, da logits casi iguales, por ejemplo $(0, 0, 0)$. La softmax reparte $1/3$ a cada uno. Si el carácter correcto era «b», la pérdida de entropía cruzada (menos el logaritmo de la probabilidad que el modelo dio a la respuesta correcta) es $-\ln(1/3) = \ln 3 = 1.0986$. Con 92 caracteres será $\ln 92 = 4.5218$. Si un modelo recién creado da una pérdida muy distinta, algo está mal montado.</p>
+  </section>
+
+  <section class="etapa" id="paso-a-paso" data-corto="Paso a paso"><h2>Paso a paso</h2>
+    <h3 id="s31">3.1 Del texto a números: el vocabulario</h3>
+    <p>Usaremos el <em>Quijote</em> del Proyecto Gutenberg, de dominio público en EE. UU. según su ficha. Para no depender de un tokenizador (<a href="6-1-3.html">ia-6.1.3</a>), cada <strong>carácter</strong> es un token: el vocabulario es la lista ordenada de caracteres distintos que aparecen. El bloque 1 encuentra $V = 92$: letras con y sin tilde, mayúsculas, signos, cifras, el espacio y el salto de línea. Dos diccionarios traducen en los dos sentidos: <code>codificar('En')</code> da números y <code>decodificar</code> los devuelve a texto.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿cuántos números produce <code>codificar('En un lugar')</code>?</summary><div><p>Uno por carácter, espacios incluidos: 11.</p></div></details>
+
+    <h3 id="s32">3.2 El montaje</h3>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Modelo GPT (transformador generativo preentrenado)</span></div>
+      <div class="ff-formula">$$h_0 = E[x_t] + P[t], \qquad h_\ell = \text{Bloque}_\ell(h_{\ell-1}),\ \ell = 1, \dots, L, \qquad p(x_{t+1} \mid x_{\le t}) = \text{softmax}\big(\text{LN}(h_L)\,W + b\big)$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>La receta completa de un GPT: buscar vectores, pasarlos por $L$ bloques y convertir el resultado en una probabilidad para cada posible token siguiente.</dd>
+        <dt>Cada símbolo</dt><dd>$x_t$: el token de la posición $t$. $E$: la tabla de tokens, de forma $V \times d$; $E[x_t]$ es su fila $x_t$. $P$: la tabla de posiciones, $T \times d$. $h_\ell$: los vectores tras el bloque $\ell$ ($h_0$ es la entrada). LN: la normalización final. $W$ ($d \times V$) y $b$ ($V$): la capa de salida, que da los logits. $p(x_{t+1} \mid x_{\le t})$: la probabilidad de cada token siguiente sabiendo los tokens hasta $t$.</dd>
+        <dt>Cómo trabaja</dt><dd>Con «En» ($T = 2$): se buscan las filas de «E» y «n» en $E$, se les suman las filas 0 y 1 de $P$ y se obtienen 2 vectores de $d$ números. Tras los bloques y la normalización, cada uno se multiplica por $W$: dos listas de 92 logits. La de la posición 0 predice lo que va detrás de «E»; la de la posición 1, lo que va detrás de «En». Gracias a la máscara causal, la primera no ha visto la «n».</dd>
+        <dt>En Python</dt><dd><code>x = self.tok(ids) + self.pos(torch.arange(T))</code>; <code>x = self.bloques(x)</code>; <code>logits = self.cabeza(self.ln_f(x))</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Es la clase <code>GPT</code> del bloque 4, la que entrenaremos en <a href="6-3-5.html">ia-6.3.5</a>.</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Transformador_generativo_preentrenado" target="_blank" rel="noopener">Transformador generativo preentrenado en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <p>El nombre: «GPT» son las siglas en inglés de <em>transformador generativo preentrenado</em>. Wikipedia lo describe como un tipo de modelo de lenguaje grande basado en la arquitectura Transformer y preentrenado con grandes cantidades de texto sin etiquetar; el primero lo presentó OpenAI en 2018. Ese primer GPT era, según su artículo, un Transformer de solo decodificador de 12 capas con atención enmascarada: exactamente la estructura que montamos aquí, en pequeño.</p>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Inicialización de los pesos</span></div>
+      <p><strong>Qué es:</strong> los valores al azar con los que empiezan los pesos antes de entrenar. <strong>Ejemplo:</strong> el artículo del primer GPT dice que, como usa mucha normalización, le bastó con sacar los pesos de una normal $N(0, 0.02)$: media 0 y desviación 0.02. <strong>Por qué importa aquí:</strong> <code>nn.Embedding</code> empieza por defecto con desviación 1 (según su documentación); con pesos tan grandes los logits iniciales salen dispares y el modelo empieza «convencido» de cosas al azar. Usamos 0.02 en todas las capas lineales y tablas, y sesgos a cero.</p></div>
+    <p><strong>Cálculo a mano: los parámetros.</strong> Con $V = 92$, $T = 64$, $d = 128$ y $L = 4$: tabla de tokens $92 \cdot 128 = 11\,776$; posiciones $64 \cdot 128 = 8192$; bloques $4 \cdot (12 \cdot 128^2 + 13 \cdot 128) = 793\,088$; normalización final $256$; capa de salida $128 \cdot 92 + 92 = 11\,868$. Total: $825\,180$.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿qué forma tienen los logits para un lote de 32 fragmentos de 64 caracteres?</summary><div><p>$(32, 64, 92)$: una lista de 92 puntuaciones por cada posición de cada fragmento.</p></div></details>
+
+    <h3 id="s33">3.3 Los hiperparámetros de tamaño</h3>
+    <div class="tabla-scroll"><table class="tabla-datos"><thead><tr><th>Símbolo</th><th>Nombre</th><th>Qué controla</th><th>Aquí</th><th>GPT-2 pequeño</th></tr></thead><tbody>
+      <tr><td>$V$</td><td>vocabulario</td><td>Cuántos tokens distintos puede leer y escribir; fija el tamaño de la tabla de tokens y de la capa de salida</td><td>92</td><td>50 257</td></tr>
+      <tr><td>$T$</td><td>contexto</td><td>Cuánto texto mira hacia atrás; fija la tabla de posiciones y el coste de la atención ($T^2$ puntuaciones por cabeza)</td><td>64</td><td>1024</td></tr>
+      <tr><td>$d$</td><td>dimensión</td><td>Cuántos números describen cada token; los parámetros crecen con $d^2$</td><td>128</td><td>768</td></tr>
+      <tr><td>$h$</td><td>cabezas</td><td>Cuántas atenciones en paralelo por bloque; no cambia los parámetros</td><td>4</td><td>—</td></tr>
+      <tr><td>$L$</td><td>bloques</td><td>Cuántas rondas de «comunicarse y procesar»; los parámetros crecen en proporción</td><td>4</td><td>12</td></tr>
+    </tbody></table></div>
+    <p>(Las cifras de GPT-2 son de su artículo: tabla 2, vocabulario y contexto. Su artículo no da el número de cabezas, así que lo dejamos en blanco.)</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: si pasas de $d = 128$ a $d = 256$ con lo demás igual, ¿cuántas veces más parámetros tienen los bloques, aproximadamente?</summary><div><p>Unas 4, porque mandan los $12d^2$: $(256/128)^2 = 4$. Con la fórmula exacta, $4 \cdot 789\,760 = 3\,159\,040$ frente a $793\,088$: 3.98 veces.</p></div></details>
+
+    <h3 id="s34">3.4 La pérdida de partida: $\ln V$</h3>
+    <p>La pérdida es la entropía cruzada que conoces de <a href="../fase1/1-2-3.html">ia-1.2.3</a>: en cada posición, menos el logaritmo de la probabilidad que el modelo dio al carácter que de verdad venía, promediado sobre las $B \cdot T$ posiciones del lote. Un modelo recién creado no sabe nada: reparte la probabilidad casi a partes iguales.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Pérdida de un modelo que elige al azar</span></div>
+      <div class="ff-formula">$$\mathcal{L}_{\text{inicial}} = -\ln\frac{1}{V} = \ln V, \qquad \text{perplejidad} = e^{\ln V} = V$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>La entropía cruzada que da un modelo que asigna la misma probabilidad, $1/V$, a todos los tokens: la referencia con la que debe empezar un modelo bien montado.</dd>
+        <dt>Cada símbolo</dt><dd>$V$: el tamaño del vocabulario. $1/V$: la probabilidad que el modelo da a cada token, incluido el correcto. $\ln$: logaritmo natural (<a href="../fase0/0-2-2.html">ia-0.2.2</a>). Perplejidad: $e$ elevado a la pérdida, «entre cuántas opciones duda el modelo» (<a href="6-1-2.html">ia-6.1.2</a>).</dd>
+        <dt>Cómo trabaja</dt><dd>Con $V = 3$: $\ln 3 = 1.0986$. Con $V = 92$: $\ln 92 = 4.5218$ y perplejidad 92. Con el vocabulario de GPT-2, $V = 50\,257$: $\ln V = 10.82$. Si la pérdida inicial sale mucho mayor, el modelo empieza dando mucha probabilidad a tokens al azar (pesos iniciales grandes); si sale mucho menor, sospecha de trampa (por ejemplo, una máscara que deja ver la respuesta).</dd>
+        <dt>En Python</dt><dd><code>math.log(V)</code> frente a <code>F.cross_entropy(logits.view(B*T, V), objetivos.view(B*T))</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Como prueba de que el GPT está bien montado antes de entrenarlo: el bloque 6 da 4.5580 frente a 4.5218.</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Perplejidad" target="_blank" rel="noopener">Perplejidad en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <p><code>F.cross_entropy</code> espera una tabla de logits de forma $(N, V)$ y $N$ respuestas. Por eso en <code>forward</code> aplanamos el lote con <code>view(B * T, -1)</code>: las $B \cdot T$ posiciones se tratan como $B \cdot T$ ejemplos de clasificación con 92 clases.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: con un vocabulario de 1000 tokens, ¿qué pérdida inicial esperas?</summary><div><p>$\ln 1000 = 6.908$.</p></div></details>
+
+    <h3 id="s35">3.5 Generar: predecir, elegir, añadir, repetir</h3>
+    <p>Para escribir, el modelo hace en bucle lo que viste en <a href="6-1-1.html">ia-6.1.1</a>:</p>
+    <ol>
+      <li>Recorta el texto a los últimos $T$ tokens (la tabla de posiciones no tiene más filas).</li>
+      <li>Lo pasa por el modelo y se queda solo con los logits de la <em>última</em> posición: la predicción de lo que viene después.</li>
+      <li>Los convierte en probabilidades con la softmax y <em>sortea</em> un token con esas probabilidades (<code>torch.multinomial</code>, que según su documentación toma los valores como pesos relativos y admite un generador para fijar el azar).</li>
+      <li>Lo añade al final y vuelve al paso 1.</li>
+    </ol>
+    <p>Durante el entrenamiento se usan todas las posiciones; al generar, solo la última. Las demás predicciones se calculan y se tiran.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: para generar 150 caracteres, ¿cuántas veces se llama al modelo?</summary><div><p>150: una por carácter nuevo.</p></div></details>
+  </section>
+
+  <section class="etapa" id="python" data-corto="Python"><h2>Hazlo en Python</h2>
+    <p>El código completo de la clase está en <a href="../codigo/6-3-4.py" download>6-3-4.py</a>. Copia, compactos, la atención de <a href="6-3-1.html">ia-6.3.1</a> y el bloque de <a href="6-3-3.html">ia-6.3.3</a>; las posiciones aprendidas de <a href="6-3-2.html">ia-6.3.2</a> están dentro de la clase <code>GPT</code>.</p>
+    <div class="bloque-py" data-bloque="1" data-titulo="El texto y su vocabulario de caracteres">
+      <p>Leemos el <em>Quijote</em> entero, sacamos su lista de caracteres distintos y hacemos un viaje de ida y vuelta con «En un lugar».</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import math
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+
+with open('quijote.txt', encoding='utf-8') as f:
+    texto = f.read()
+caracteres = sorted(set(texto))                 # el vocabulario: cada carácter distinto, una vez
+V = len(caracteres)
+a_id = {c: i for i, c in enumerate(caracteres)}   # carácter -&gt; número
+a_car = {i: c for i, c in enumerate(caracteres)}  # número -&gt; carácter
+
+def codificar(s):
+    return [a_id[c] for c in s]
+
+def decodificar(ids):
+    return ''.join(a_car[i] for i in ids)
+
+print('caracteres del texto:', len(texto))
+print('vocabulario V =', V)
+print(codificar('En un lugar'))
+print(decodificar(codificar('En un lugar')))</code></pre>
+<pre class="salida">caracteres del texto: 2110705
+vocabulario V = 92
+[25, 59, 1, 66, 59, 1, 57, 66, 53, 47, 63]
+En un lugar</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> 2 110 705 caracteres y un vocabulario de $V = 92$. «En un lugar» son 11 números (el espacio es el 1) y al decodificarlos vuelve el texto exacto.</p>
+    </div>
+    <div class="bloque-py" data-bloque="2" data-titulo="Las piezas de las clases anteriores, compactas">
+      <p>La atención multicabeza con máscara y el bloque con prenormalización, sin comentarios para que ocupen poco. Son los de las clases anteriores.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>class AtencionMulticabeza(nn.Module):           # de 6-3-1.py
+    def __init__(self, d, h, T_max):
+        super().__init__()
+        self.h, self.dk = h, d // h
+        self.qkv, self.proy = nn.Linear(d, 3 * d), nn.Linear(d, d)
+        self.register_buffer('mascara', torch.tril(torch.ones(T_max, T_max, dtype=torch.bool)))
+
+    def forward(self, x):                                   # x: (B, T, d)
+        B, T, d = x.shape
+        q, k, v = (t.view(B, T, self.h, self.dk).transpose(1, 2) for t in self.qkv(x).split(d, dim=2))
+        S = (q @ k.transpose(-2, -1) / math.sqrt(self.dk)).masked_fill(~self.mascara[:T, :T], float('-inf'))
+        return self.proy((torch.softmax(S, dim=-1) @ v).transpose(1, 2).reshape(B, T, d))
+
+class Bloque(nn.Module):                        # de 6-3-3.py
+    def __init__(self, d, h, T_max):
+        super().__init__()
+        self.ln1, self.ln2 = nn.LayerNorm(d), nn.LayerNorm(d)
+        self.att = AtencionMulticabeza(d, h, T_max)
+        self.mlp = nn.Sequential(nn.Linear(d, 4 * d), nn.GELU(), nn.Linear(4 * d, d))
+
+    def forward(self, x):
+        x = x + self.att(self.ln1(x))
+        return x + self.mlp(self.ln2(x))
+
+print('piezas listas')</code></pre>
+<pre class="salida">piezas listas</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> solo definen las clases.</p>
+    </div>
+    <div class="bloque-py" data-bloque="3" data-titulo="Los hiperparámetros de tamaño">
+      <p>Los cinco números que fijan el tamaño del modelo, en un diccionario.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>config = dict(
+    V=V,       # tamaño del vocabulario: cuántos tokens distintos hay
+    T=64,      # longitud de contexto: cuántos tokens lee como mucho
+    d=128,     # dimensión: cuántos números describen cada token
+    h=4,       # cabezas de atención por bloque
+    L=4,       # número de bloques apilados
+)
+for clave, valor in config.items():
+    print(f'{clave} = {valor}')</code></pre>
+<pre class="salida">V = 92
+T = 64
+d = 128
+h = 4
+L = 4</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> un modelo de 4 bloques de $d = 128$ que lee hasta 64 caracteres. Es el tamaño que entrenaremos en la clase siguiente.</p>
+    </div>
+    <div class="bloque-py" data-bloque="4" data-titulo="La clase GPT">
+      <p>El montaje de la ficha. El método <code>_iniciar</code> se aplica a cada capa con <code>self.apply</code> y pone los pesos con desviación 0.02. Si le damos <code>objetivos</code>, <code>forward</code> devuelve también la pérdida.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>class GPT(nn.Module):
+    def __init__(self, V, T, d, h, L):
+        super().__init__()
+        self.T = T
+        self.tok = nn.Embedding(V, d)                       # tabla de tokens: (V, d)
+        self.pos = nn.Embedding(T, d)                       # tabla de posiciones: (T, d)
+        self.bloques = nn.Sequential(*[Bloque(d, h, T) for _ in range(L)])
+        self.ln_f = nn.LayerNorm(d)                         # normalización final
+        self.cabeza = nn.Linear(d, V)                       # de d números a una puntuación por token
+        self.apply(self._iniciar)
+
+    def _iniciar(self, m):                                  # pesos pequeños, como el primer GPT
+        if isinstance(m, (nn.Linear, nn.Embedding)):
+            nn.init.normal_(m.weight, mean=0.0, std=0.02)
+        if isinstance(m, nn.Linear) and m.bias is not None:
+            nn.init.zeros_(m.bias)
+
+    def forward(self, ids, objetivos=None):                 # ids: (B, T) números enteros
+        B, T = ids.shape
+        x = self.tok(ids) + self.pos(torch.arange(T))       # (B, T, d)
+        x = self.bloques(x)                                 # (B, T, d)
+        logits = self.cabeza(self.ln_f(x))                  # (B, T, V)
+        perdida = None
+        if objetivos is not None:                           # entropía cruzada sobre las B·T posiciones
+            perdida = F.cross_entropy(logits.view(B * T, -1), objetivos.view(B * T))
+        return logits, perdida
+
+torch.manual_seed(0)
+modelo = GPT(**config)
+print(f'parámetros: {sum(p.numel() for p in modelo.parameters()):,d}')</code></pre>
+<pre class="salida">parámetros: 825,180</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> 825 180 parámetros, como en el cálculo a mano: menos de un millón.</p>
+    </div>
+    <div class="bloque-py" data-bloque="5" data-titulo="El camino de una frase y sus formas">
+      <p>Seguimos «En un lugar de la Mancha» (24 caracteres) por el modelo y contamos los parámetros de cada pieza.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>frase = 'En un lugar de la Mancha'
+ids = torch.tensor([codificar(frase)])          # forma: (1, 24)
+print('ids          ', tuple(ids.shape))
+x = modelo.tok(ids) + modelo.pos(torch.arange(ids.shape[1]))
+print('tok + pos    ', tuple(x.shape))
+x = modelo.bloques(x)
+print('tras bloques ', tuple(x.shape))
+logits, _ = modelo(ids)
+print('logits       ', tuple(logits.shape))
+print('suma de las probabilidades de la última posición:', round(torch.softmax(logits[0, -1], dim=-1).sum().item(), 4))
+for nombre, hijo in modelo.named_children():
+    print(f'  {nombre:8s} {sum(p.numel() for p in hijo.parameters()):&gt;8,d}')</code></pre>
+<pre class="salida">ids           (1, 24)
+tok + pos     (1, 24, 128)
+tras bloques  (1, 24, 128)
+logits        (1, 24, 92)
+suma de las probabilidades de la última posición: 1.0
+  tok        11,776
+  pos         8,192
+  bloques   793,088
+  ln_f          256
+  cabeza     11,868</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> (1, 24) números pasan a (1, 24, 128) vectores, siguen así tras los bloques y salen como (1, 24, 92) logits. Las probabilidades de una posición suman 1.0. Casi todo el modelo (793 088 de 825 180) está en los bloques; con un vocabulario de caracteres, las tablas son pequeñas.</p>
+    </div>
+    <div class="bloque-py" data-bloque="6" data-titulo="La pérdida inicial frente a ln(V)">
+      <p>Cortamos 32 fragmentos de 64 caracteres en sitios al azar del libro. El objetivo de cada posición es el carácter siguiente, así que los objetivos son el mismo fragmento desplazado una posición. Calculamos la pérdida y la comparamos con $\ln 92$.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>datos = torch.tensor(codificar(texto))          # forma: (2110705,)
+g = torch.Generator().manual_seed(1)
+inicio = torch.randint(len(datos) - config['T'] - 1, (32,), generator=g)   # 32 fragmentos al azar
+xb = torch.stack([datos[i:i + 64] for i in inicio])                     # (32, 64): entradas
+yb = torch.stack([datos[i + 1:i + 65] for i in inicio])                 # (32, 64): el carácter siguiente
+_, perdida = modelo(xb, yb)
+print('forma de entradas y objetivos:', tuple(xb.shape), tuple(yb.shape))
+print(f'pérdida inicial: {perdida.item():.4f}')
+print(f'ln(V) = ln({V}): {math.log(V):.4f}')
+print(f'perplejidad e^pérdida: {math.exp(perdida.item()):.1f}')</code></pre>
+<pre class="salida">forma de entradas y objetivos: (32, 64) (32, 64)
+pérdida inicial: 4.5580
+ln(V) = ln(92): 4.5218
+perplejidad e^pérdida: 95.4</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la pérdida inicial es 4.5580 y $\ln 92 = 4.5218$: casi iguales. La perplejidad, 95.4, dice que el modelo duda entre unas 95 opciones, prácticamente todo el vocabulario. El modelo está bien montado: empieza sin saber nada y sin hacer trampa.</p>
+    </div>
+    <div class="bloque-py" data-bloque="7" data-titulo="Las predicciones del modelo sin entrenar">
+      <p>¿Qué cree el modelo que va después de «En un lugar de la Manch»? Mostramos los 5 caracteres más probables (<code>torch.topk</code> devuelve los mayores y sus índices) y la probabilidad de la «a», que sería la respuesta correcta.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import matplotlib.pyplot as plt
+
+contexto = torch.tensor([codificar('En un lugar de la Manch')])
+logits, _ = modelo(contexto)
+p = torch.softmax(logits[0, -1], dim=-1)        # forma: (92,)
+valores, indices = torch.topk(p, 5)
+for v, i in zip(valores, indices):
+    print(f'{a_car[i.item()]!r}: {v.item():.4f}')
+print(f'P(«a») = {p[a_id["a"]].item():.4f} | 1/V = {1 / V:.4f}')
+plt.figure(figsize=(8, 2.8))
+plt.bar(range(V), p.detach())
+plt.axhline(1 / V, color='red', ls='--', label='1/V')
+plt.xlabel('número de carácter')
+plt.ylabel('probabilidad')
+plt.legend()
+plt.show()</code></pre>
+<pre class="salida">'?': 0.0170
+'ï': 0.0169
+'S': 0.0166
+'¡': 0.0152
+':': 0.0151
+P(«a») = 0.0103 | 1/V = 0.0109</pre>
+<figure class="salida-fig"><img src="../img/6-3-4-b7-1.png" alt="Gráfica que produce el bloque 7: Las predicciones del modelo sin entrenar" width="880" height="308" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> los favoritos son «?», «ï», «S», «¡» y «:», con probabilidades de 0.015 a 0.017; la «a» recibe 0.0103, casi exactamente $1/V = 0.0109$. En la gráfica todas las barras rondan la línea roja: el modelo reparte la probabilidad casi a partes iguales.</p>
+    </div>
+    <div class="bloque-py" data-bloque="8" data-titulo="La función de generación">
+      <p>El bucle de la sección 3.5. El decorador <code>@torch.no_grad()</code> evita guardar el grafo de gradientes, que al generar no hace falta. Generamos 150 caracteres a partir de «En un lugar».</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>@torch.no_grad()
+def generar(modelo, ids, n_nuevos, generador):
+    for _ in range(n_nuevos):
+        ventana = ids[:, -modelo.T:]                        # como mucho, los últimos T tokens
+        logits, _ = modelo(ventana)                         # (1, t, V)
+        p = torch.softmax(logits[:, -1, :], dim=-1)         # solo la última posición: (1, V)
+        siguiente = torch.multinomial(p, num_samples=1, generator=generador)  # (1, 1)
+        ids = torch.cat([ids, siguiente], dim=1)            # añadirlo y repetir
+    return ids
+
+g = torch.Generator().manual_seed(2)
+salida = generar(modelo, torch.tensor([codificar('En un lugar')]), 150, g)
+print(repr(decodificar(salida[0].tolist())))</code></pre>
+<pre class="salida">'En un lugarí5Jz«é"QWo, M¿Vdüy)Ub3YiSÚï7oQBÑhygü.üI"zUIÉYUPAB1üg1\'vGf3D«!Zvo.ÓCCsmCsac?Suóp7lJbU«Ñ \'-fÚÍv xIDELZ»,ïEp Uty:l4FùéóG?UBA!QVPEq.1ú\nlBZu«eüH\ne\n);ÁU«!7ù'</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> tras «En un lugar» viene ruido: mayúsculas, cifras, signos y letras con diéresis mezclados al azar, porque el modelo sortea entre 92 caracteres casi equiprobables. Sale también algún <code>\n</code> (salto de línea). Es el punto de partida: en <a href="6-3-5.html">ia-6.3.5</a> veremos cómo cambia esto al entrenar.</p>
+    </div>
+    <div class="caja aplicacion"><div class="caja-titulo">Cambia esto y observa</div><ul>
+      <li>En el bloque 4, cambia <code>self.apply(self._iniciar)</code> por <code>pass</code> (inicialización por defecto de PyTorch): la pérdida inicial del bloque 6 sube a 4.6727, más lejos de $\ln 92$. Los pesos iniciales más grandes hacen que el modelo empiece con preferencias al azar.</li>
+      <li>En el bloque 3, pon <code>d=64, L=2</code>: el modelo baja a 116 060 parámetros. Con <code>d=256</code> (y <code>L=4</code>) sube a 3 223 132.</li>
+      <li>En el bloque 8, cambia la semilla del generador (<code>manual_seed(2)</code>): sale otro ruido distinto, igual de ilegible.</li>
+    </ul></div>
+  </section>
+
+  <section class="etapa" id="laboratorio" data-corto="Laboratorio"><h2>Laboratorio interactivo</h2>
+    <div class="lab" id="lab-tam">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 1</span><span class="lab-titulo">Diseña tu GPT</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-tam-lienzo"></div><div class="lab-panel" id="lab-tam-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> el total de parámetros, por piezas, con las cuentas del cálculo a mano (incluida la capa de salida $dV + V$), y dos costes: la memoria de los pesos en <code>float32</code> (4 bytes por número) y las puntuaciones de atención que calcula cada cabeza ($T^2$).</p><ul>
+        <li>Con los valores iniciales ($V = 92$, $T = 64$, $d = 128$, $L = 4$) busca los 825 180 del bloque 4.</li>
+        <li>Duplica $T$: ¿cuántos parámetros añade? ¿Y cuántas puntuaciones de atención más?</li>
+        <li>Pon $V = 50\,257$: ¿qué pieza pasa a ser la mayor?</li>
+      </ul></div>
+    </div>
+    <div class="lab" id="lab-azar">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 2</span><span class="lab-titulo">La pérdida de un modelo que no sabe nada</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-azar-lienzo"></div><div class="lab-panel" id="lab-azar-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> se generan 100 listas de $V$ logits al azar (normales de media 0 multiplicadas por la escala) y se calcula la pérdida media si el token correcto fuera el 0. Los números salen de <code>Num.rng</code>, no del generador de Python.</p><ul>
+        <li>Con escala 0 la pérdida es exactamente $\ln V$.</li>
+        <li>Sube la escala: la pérdida crece por encima de $\ln V$. Por eso conviene empezar con pesos pequeños.</li>
+        <li>Con $V = 92$, busca la escala que da una pérdida como la del bloque 6 (4.5580): es pequeña, porque nuestros pesos empiezan con desviación 0.02.</li>
+      </ul></div>
+    </div>
+  </section>
+
+  <section class="etapa" id="ejemplos" data-corto="Ejemplos"><h2>Ejemplos resueltos</h2>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 1 <span class="nombre">Formas de un lote</span></span></div>
+      <div class="enunciado"><p>Un lote de 16 fragmentos de 64 caracteres entra en nuestro GPT ($d = 128$, $V = 92$, 4 cabezas). Da la forma de la entrada, de la suma de tablas, de los pesos de atención de un bloque y de los logits.</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> $B = 16$, $T = 64$.</p></div>
+        <div class="paso"><p>Entrada $(16, 64)$; tablas sumadas $(16, 64, 128)$; pesos de atención $(16, 4, 64, 64)$; logits $(16, 64, 92)$.</p></div>
+        <div class="paso"><p><span class="resultado">$(16, 64) \to (16, 64, 128) \to \dots \to (16, 64, 92)$</span>, con $(16, 4, 64, 64)$ dentro de cada atención.</p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 2 <span class="nombre">Diagnóstico con la pérdida inicial</span></span></div>
+      <div class="enunciado"><p>Montas un GPT de palabras con $V = 5000$. Sin entrenar, la pérdida es 0.02. ¿Qué esperabas? ¿Qué sospechas?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> Esperabas $\ln 5000 = 8.517$.</p></div>
+        <div class="paso"><p>0.02 significa que el modelo da probabilidad $e^{-0.02} = 0.98$ a la respuesta correcta sin haber aprendido nada. Solo es posible si la está viendo.</p></div>
+        <div class="paso"><p><span class="resultado">Sospecha de la máscara causal (falta o está al revés) o de unos objetivos no desplazados (<code>yb</code> igual a <code>xb</code>).</span> La prueba de causalidad de <a href="6-3-1.html">ia-6.3.1</a> lo confirmaría.</p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 3 <span class="nombre">Llevar la idea al límite: un GPT de caracteres con el tamaño de GPT-2 pequeño</span></span></div>
+      <div class="enunciado"><p>Usas $L = 12$, $d = 768$ y $T = 1024$, como GPT-2 pequeño, pero con nuestro vocabulario de 92 caracteres. ¿Cuántos parámetros tiene? ¿Qué pérdida inicial esperas?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> $L(12d^2 + 13d) + Vd + Td + 2d + (dV + V)$.</p></div>
+        <div class="paso"><p>Bloques $85\,054\,464$; tokens $70\,656$; posiciones $786\,432$; LN $1536$; salida $70\,748$. Total $85\,983\,836$.</p></div>
+        <div class="paso"><p><span class="resultado">Unos 86 millones (frente a los 124 de GPT-2, cuya tabla de 50 257 tokens pesa 38.6 millones), y pérdida inicial $\ln 92 = 4.52$, la misma que nuestro modelo pequeño.</span> La pérdida inicial no depende del tamaño del modelo, solo del vocabulario.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="etapa" id="errores" data-corto="Errores"><h2>Errores frecuentes y cómo depurarlos</h2>
+    <div class="bloque-py" data-bloque="9" data-titulo="Un error típico: más tokens que el contexto">
+      <p>Le damos al modelo 100 caracteres seguidos, más de los 64 que admite, y después solo los últimos 64.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>largo = torch.tensor([codificar(texto[:100])])  # (1, 100): más que T = 64
+try:
+    modelo(largo)
+except IndexError as e:
+    print('IndexError:', e)
+print('recortado:', tuple(modelo(largo[:, -64:])[0].shape))</code></pre>
+<pre class="salida">IndexError: index out of range in self
+recortado: (1, 64, 92)</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la tabla de posiciones no tiene fila 64 y responde <code>index out of range</code>. Recortando a los últimos 64 funciona: es lo que hace la línea <code>ids[:, -modelo.T:]</code> de <code>generar</code>.</p>
+    </div>
+    <div class="tabla-scroll"><table class="tabla-datos tabla-errores"><thead><tr><th>Síntoma</th><th>Causa probable</th><th>Cómo comprobarlo</th><th>Arreglo</th></tr></thead><tbody>
+      <tr><td><code>IndexError: index out of range in self</code> al generar</td><td>El texto supera $T$ y no se recorta</td><td><code>print(ids.shape[1], modelo.T)</code></td><td><code>ids[:, -modelo.T:]</code> antes de cada predicción</td></tr>
+      <tr><td><code>KeyError</code> al codificar</td><td>Un carácter que no está en el vocabulario</td><td><code>set(s) - set(caracteres)</code></td><td>Construir el vocabulario con todo el texto o filtrar los caracteres raros</td></tr>
+      <tr><td>Pérdida inicial muy por encima de $\ln V$</td><td>Pesos iniciales grandes</td><td>Comparar con <code>math.log(V)</code></td><td>Inicializar con desviación pequeña (0.02) y sesgos a cero</td></tr>
+      <tr><td>Pérdida inicial muy por debajo de $\ln V$</td><td>El modelo ve la respuesta: falta la máscara o los objetivos no están desplazados</td><td>Prueba de causalidad; <code>print(xb[0, 1:5], yb[0, :4])</code> deben coincidir</td><td>Máscara con <code>tril</code> y <code>yb = datos[i+1 : i+T+1]</code></td></tr>
+      <tr><td><code>Expected input batch_size (32) to match target batch_size (2048)</code></td><td>Se pasaron a <code>cross_entropy</code> los logits sin aplanar</td><td><code>print(logits.shape, objetivos.shape)</code></td><td><code>logits.view(B*T, V)</code> y <code>objetivos.view(B*T)</code></td></tr>
+    </tbody></table></div>
+  </section>
+
+  <section class="etapa" id="ejercicios" data-corto="Ejercicios"><h2>Ejercicios</h2>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 1</span><span class="nivel nivel-1">básico</span></div>
+      <p>¿Qué pérdida inicial esperas de un GPT con un vocabulario de 27 caracteres (26 letras y el espacio)? Cuatro decimales.</p>
+      <details class="pista"><summary>Pista</summary><div><p>$\ln V$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="3.2958" data-tol="0.001" data-etiqueta="$\mathcal{L}_0=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$\ln 27 = 3.2958$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 2</span><span class="nivel nivel-1">básico</span></div>
+      <p>¿Cuántos parámetros tiene la capa de salida <code>nn.Linear(d, V)</code> con $d = 128$ y $V = 92$?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Pesos $d \cdot V$ y $V$ sesgos.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="11868" data-tol="0.0001" data-etiqueta="parámetros $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$11\,776 + 92 = 11\,868$, la línea <code>cabeza</code> del bloque 5.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 3</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Predice la salida: en el bloque 6, ¿qué imprimiría <code>print(xb[0, 1] == yb[0, 0])</code>?</p>
+      <details class="pista"><summary>Pista</summary><div><p><code>yb</code> es el mismo fragmento desplazado una posición.</p></div></details>
+      <div class="comprobar" data-tipo="texto" data-respuesta="tensor(True)" data-aceptar="tensor(True)|True|tensor(true)|true" data-etiqueta="salida:"></div>
+      <details class="solucion"><summary>Solución</summary><div><p><code>tensor(True)</code>: el objetivo de la posición 0 es el carácter que hay en la posición 1 de la entrada.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 4</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Completa la línea de <code>generar</code> que se queda con las probabilidades de la última posición: <code>p = torch.softmax(____, dim=-1)</code>.</p>
+      <details class="pista"><summary>Pista</summary><div><p>Los logits tienen forma (1, t, V); la última posición es el índice <code>-1</code> del eje del medio.</p></div></details>
+      <div class="comprobar" data-tipo="texto" data-respuesta="logits[:, -1, :]" data-aceptar="logits[:, -1, :]|logits[:,-1,:]|logits[:, -1]|logits[:,-1]" data-etiqueta="código:"></div>
+      <details class="solucion"><summary>Solución</summary><div><p><code>logits[:, -1, :]</code>, de forma (1, V).</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 5</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Un modelo de caracteres tiene $V = 92$, $T = 128$, $d = 128$ y $L = 4$. ¿Cuántos parámetros tiene? (Usa la cuenta del bloque 4: solo cambia $T$.)</p>
+      <details class="pista"><summary>Pista</summary><div><p>Solo crece la tabla de posiciones: $64$ filas más de $128$ números.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="833372" data-tol="0.0001" data-etiqueta="parámetros $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$825\,180 + 64 \cdot 128 = 833\,372$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 6</span><span class="nivel nivel-3">avanzado</span></div>
+      <p>Un modelo sin entrenar da una pérdida de 4.5580 con $V = 92$. ¿Qué probabilidad media geométrica da al carácter correcto, $e^{-\mathcal{L}}$? Cuatro decimales.</p>
+      <details class="pista"><summary>Pista</summary><div><p>$e^{-4.5580} = 1/\text{perplejidad}$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="0.01048" data-tol="0.003" data-etiqueta="$p=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$e^{-4.5580} = 1/95.39 = 0.0105$, algo menos que $1/92 = 0.0109$: el modelo sin entrenar es un poco peor que el azar perfecto, porque sus logits no son exactamente iguales.</p></div></details>
+    </div>
+  </section>
+
+  <section class="etapa" id="evaluacion" data-corto="Cuestionario"><h2>Cuestionario</h2>
+    <p>Con un 70 % la clase queda aprobada.</p>
+    <div class="quiz" data-quiz="ia-6.3.4"></div>
+  </section>
+
+  <section id="resumen"><h2>Resumen y siguiente paso</h2>
+    <ul>
+      <li>Un GPT es: tabla de tokens + tabla de posiciones → $L$ bloques → normalización final → capa lineal al vocabulario.</li>
+      <li>Devuelve logits $(B, T, V)$: una predicción del token siguiente en cada posición.</li>
+      <li>Cinco hiperparámetros fijan su tamaño: $V$, $T$, $d$, $h$ y $L$; nuestro modelo tiene 825 180 parámetros.</li>
+      <li>Sin entrenar, la pérdida debe rondar $\ln V$ (4.5218 con 92 caracteres); la nuestra dio 4.5580.</li>
+      <li>Generar es repetir: recortar a $T$, predecir, sortear con <code>multinomial</code>, añadir.</li>
+    </ul>
+    <div class="caja definicion"><div class="caja-titulo">Chuleta</div>
+      <p>$h_0 = E[x] + P$ · $p = \text{softmax}(\text{LN}(h_L)W + b)$ · $\mathcal{L}_{\text{inicial}} \approx \ln V$</p>
+      <p><code>logits = self.cabeza(self.ln_f(self.bloques(self.tok(ids) + self.pos(torch.arange(T)))))</code> · <code>F.cross_entropy(logits.view(B*T, -1), y.view(B*T))</code> · <code>torch.multinomial(p, 1, generator=g)</code></p></div>
+    <p><strong>Volvemos al problema inicial:</strong> el programa que contesta qué va después de «En un lugar de la Manch» ya existe: es <code>modelo(contexto)</code> seguido de una softmax. Por ahora contesta que la «a» tiene un 1.03 % de probabilidad, lo mismo que cualquier otro carácter, y la prueba de $\ln V$ confirma que está bien montado. Le falta aprender.</p>
+    <p><strong>Lo que viene:</strong> en <a href="6-3-5.html">ia-6.3.5</a> lo entrenaremos con el <em>Quijote</em> y veremos cómo pasa del ruido a algo parecido a frases.</p>
+  </section>
+
+  <section id="fuentes"><h2>Fuentes</h2>
+    <ul class="referencias">
+      <li><a href="https://cdn.openai.com/research-covers/language-unsupervised/language_understanding_paper.pdf" target="_blank" rel="noopener">Radford et al. (2018), «Improving Language Understanding by Generative Pre-Training»</a> — el primer GPT: Transformer de solo decodificador con 12 capas y atención enmascarada; inicialización $N(0, 0.02)$.</li>
+      <li><a href="https://cdn.openai.com/better-language-models/language_models_are_unsupervised_multitask_learners.pdf" target="_blank" rel="noopener">Radford et al. (2019), «Language Models are Unsupervised Multitask Learners»</a> — GPT-2: tabla 2, vocabulario de 50 257 y contexto de 1024.</li>
+      <li><a href="https://es.wikipedia.org/wiki/Transformador_generativo_preentrenado" target="_blank" rel="noopener">Wikipedia: Transformador generativo preentrenado</a> — qué es un GPT y que OpenAI presentó el primero en 2018.</li>
+      <li><a href="https://www.gutenberg.org/ebooks/2000" target="_blank" rel="noopener">Proyecto Gutenberg, libro n.º 2000: Don Quijote</a> — el texto que usamos; ficha con «Public domain in the USA».</li>
+      <li><a href="https://docs.pytorch.org/docs/2.11/generated/torch.nn.Embedding.html" target="_blank" rel="noopener">Documentación de PyTorch: nn.Embedding</a> — tabla de consulta e inicialización por defecto $N(0, 1)$.</li>
+      <li><a href="https://docs.pytorch.org/docs/2.11/generated/torch.multinomial.html" target="_blank" rel="noopener">Documentación de PyTorch: torch.multinomial</a> — muestreo con pesos relativos y el parámetro <code>generator</code>.</li>
+      <li><a href="https://docs.pytorch.org/docs/2.11/generated/torch.topk.html" target="_blank" rel="noopener">Documentación de PyTorch: torch.topk</a> — los $k$ mayores y sus índices.</li>
+      <li><a href="https://karpathy.ai/zero-to-hero.html" target="_blank" rel="noopener">A. Karpathy, «Neural Networks: Zero to Hero»</a> — la lección «Let's build GPT: from scratch, in code, spelled out», que construye un GPT siguiendo «Attention Is All You Need» y GPT-2/GPT-3; inspiración para el orden del montaje.</li>
+    </ul>
+  </section>
+</article>
+</main>
+<script>
+Curso.alCargar(function () {
+  'use strict';
+  (function () { // figura: camino de un texto
+    const pasos = [
+      ['texto', '"En un lugar…"', 'gris'], ['ids', '(1, 24)', 'gris'], ['tok + pos', '(1, 24, 128)', 'azul'],
+      ['4 bloques', '(1, 24, 128)', 'verde'], ['LN final', '(1, 24, 128)', 'violeta'], ['cabeza', '(1, 24, 92)', 'naranja'], ['softmax', 'probabilidades', 'rojo']
+    ];
+    const p = new Viz.Plot2D('#fig-gpt', { xmin: 0, xmax: 14, ymin: 0, ymax: 3, height: 170, axes: false, grid: false });
+    p.draw = function (q) {
+      for (let i = 0; i < pasos.length; i++) {
+        const x = 1 + i * 2;
+        q.rect(x - 0.85, 1.0, 1.7, 1.1, { color: pasos[i][2], fill: pasos[i][2], fillAlpha: 0.12, width: 1.5 });
+        q.text(pasos[i][0], x, 1.68, { size: 11, bold: true, align: 'center' });
+        q.text(pasos[i][1], x, 1.25, { size: 9, align: 'center', color: 'gris' });
+        if (i < pasos.length - 1) q.arrow(x + 0.88, 1.55, x + 1.12, 1.55, { color: 'gris', width: 1.5 });
+      }
+      q.text('cada posición: 92 probabilidades del carácter siguiente', 13, 0.5, { size: 10, align: 'right', color: 'gris' });
+    };
+  })();
+
+  (function () { // Lab 1: diseña tu GPT
+    let V = 92, T = 64, d = 128, L = 4, h = 4;
+    const p = new Viz.Plot2D('#lab-tam-lienzo', { xmin: 0, xmax: 6, ymin: 0, ymax: 100, height: 280, ylabel: '% del total' });
+    const panel = Viz.panel('#lab-tam-panel');
+    panel.slider({ label: 'vocabulario $V$', min: 20, max: 60000, step: 1, value: V, onInput: function (v) { V = v; pintar(); } });
+    panel.slider({ label: 'contexto $T$', min: 16, max: 2048, step: 16, value: T, onInput: function (v) { T = v; pintar(); } });
+    panel.slider({ label: 'dimensión $d$', min: 32, max: 1024, step: 32, value: d, onInput: function (v) { d = v; pintar(); } });
+    panel.slider({ label: 'cabezas $h$', min: 1, max: 16, step: 1, value: h, onInput: function (v) { h = v; pintar(); } });
+    panel.slider({ label: 'bloques $L$', min: 1, max: 24, step: 1, value: L, onInput: function (v) { L = v; pintar(); } });
+    const lec = panel.readouts([['n', 'Parámetros totales'], ['m', 'Memoria de los pesos (float32)'], ['a', 'Puntuaciones por cabeza ($T^2$)'], ['k', '$d_k = d/h$']]);
+    function partes() {
+      return [V * d, T * d, L * (12 * d * d + 13 * d), 2 * d, d * V + V];
+    }
+    function pintar() {
+      const r = partes(), tot = r.reduce(function (a, b) { return a + b; }, 0);
+      lec.set('n', tot.toLocaleString('es-ES'));
+      lec.set('m', Curso.fmt(tot * 4 / 1e6, 4) + ' MB');
+      lec.set('a', (T * T).toLocaleString('es-ES'));
+      lec.set('k', d % h === 0 ? String(d / h) : 'd no es múltiplo de h');
+      p.redraw();
+    }
+    p.draw = function (q) {
+      const r = partes(), tot = r.reduce(function (a, b) { return a + b; }, 0);
+      const nombres = ['tok', 'pos', 'bloques', 'ln_f', 'cabeza'];
+      for (let i = 0; i < 5; i++) {
+        const v = 100 * r[i] / tot;
+        q.bars([0.8 + i * 1.1], [v], 0.8, { color: i });
+        q.text(nombres[i], 0.8 + i * 1.1, -4, { size: 11, align: 'center' });
+        q.text(v.toFixed(1) + ' %', 0.8 + i * 1.1, v + 3, { size: 10, align: 'center' });
+      }
+    };
+    pintar();
+  })();
+
+  (function () { // Lab 2: pérdida de un modelo que no sabe nada
+    let V = 92, escala = 0;
+    const p = new Viz.Plot2D('#lab-azar-lienzo', { xmin: 0, xmax: 3, ymin: 0, ymax: 14, height: 260, xlabel: 'escala de los logits', ylabel: 'pérdida media' });
+    const panel = Viz.panel('#lab-azar-panel');
+    panel.slider({ label: 'vocabulario $V$', min: 2, max: 1000, step: 1, value: V, onInput: function (v) { V = v; pintar(); } });
+    panel.slider({ label: 'escala de los logits', min: 0, max: 3, step: 0.05, value: escala, onInput: function (v) { escala = v; pintar(); } });
+    const lec = panel.readouts([['l', '$\\ln V$'], ['p', 'Pérdida media'], ['x', 'Perplejidad']]);
+    function perdida(Vv, s) {
+      const r = Num.rng(11);
+      let tot = 0;
+      for (let k = 0; k < 100; k++) {
+        let m = -Infinity; const z = [];
+        for (let i = 0; i < Vv; i++) { const v = s * r.gauss(); z.push(v); if (v > m) m = v; }
+        let sum = 0; for (let i = 0; i < Vv; i++) sum += Math.exp(z[i] - m);
+        tot += -(z[0] - m - Math.log(sum));
+      }
+      return tot / 100;
+    }
+    function pintar() {
+      const l = perdida(V, escala);
+      lec.set('l', Math.log(V).toFixed(4));
+      lec.set('p', l.toFixed(4));
+      lec.set('x', Math.exp(l).toFixed(1));
+      p.redraw();
+    }
+    p.draw = function (q) {
+      const xs = [], ys = [];
+      for (let s = 0; s <= 3.0001; s += 0.2) { xs.push(s); ys.push(perdida(V, s)); }
+      q.path(xs.map(function (x, i) { return [x, ys[i]]; }), { color: 'azul', width: 2 });
+      q.hline(Math.log(V), { color: 'rojo', dash: [5, 4] });
+      q.point(escala, perdida(V, escala), { r: 6, color: 'rojo' });
+      q.text('ln V', 2.9, Math.log(V) + 0.4, { size: 11, align: 'right', color: 'rojo' });
+    };
+    pintar();
+  })();
+});
+</script>
+</body>
+</html>

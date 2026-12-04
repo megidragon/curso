@@ -1,0 +1,602 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ia-6.2.3 La atención: mirar donde importa · Redes neuronales e IA</title>
+<link rel="stylesheet" href="../../assets/css/curso.css">
+<script src="../../assets/js/cursos/ia-data.js"></script>
+<script src="../../assets/js/core.js"></script>
+<script src="../../assets/js/num.js"></script>
+<script src="../../assets/js/viz.js"></script>
+<script src="../../assets/js/quiz.js"></script>
+<script src="../../assets/quiz/ia/6-2-3.js"></script>
+</head>
+<body data-id="ia-6.2.3" data-root="../..">
+<main class="contenido">
+<article class="ancho leccion">
+  <header class="leccion-cabecera">
+    <h1>La atención: mirar donde importa</h1>
+    <p class="subtitulo">En una frase: en lugar de resumir toda la entrada en un vector, el decodificador consulta todas sus posiciones en cada paso.</p>
+    <div class="chips"><span class="chip">⏱ 3 h</span><span class="chip">Nivel: intermedio</span><span class="chip">Necesitas: <a href="../fase3/3-2-4.html">ia-3.2.4</a> (el traductor de fechas) y <a href="../fase1/1-2-3.html">ia-1.2.3</a> (softmax)</span></div>
+  </header>
+  <section class="objetivos"><h2>Al terminar sabrás</h2><ul>
+    <li>Explicar el cuello de botella del codificador-decodificador y cómo lo evita la atención.</li>
+    <li>Calcular a mano una atención: puntuaciones, pesos con una softmax y media ponderada.</li>
+    <li>Programar una capa de atención en PyTorch y añadirla al traductor de fechas.</li>
+    <li>Comparar los aciertos con y sin atención en las mismas fechas de prueba.</li>
+    <li>Leer un mapa de atención y comprobar con números a qué parte de la entrada mira el modelo.</li>
+  </ul></section>
+
+  <section class="etapa" id="para-que" data-corto="¿Para qué?"><h2>¿Para qué sirve?</h2>
+    <p>En <a href="../fase3/3-2-4.html">ia-3.2.4</a> construiste un traductor de fechas: lee «25 de diciembre de 1999» y escribe «1999-12-25». El codificador lee la fecha entera y la resume en un único vector de 64 números; el decodificador escribe la respuesta a partir de ese resumen. Todo lo que el decodificador sabe de la entrada tiene que pasar por esos 64 números.</p>
+    <p>Bahdanau, Cho y Bengio señalaron en 2014 que ese vector de tamaño fijo es un <strong>cuello de botella</strong> en los traductores neuronales de frases, y propusieron dejar que el modelo busque, para cada palabra que escribe, las partes de la entrada que le sirven. Lo llamaron, entre otras cosas, un mecanismo de <strong>atención</strong>.</p>
+    <p><strong>El problema de esta clase:</strong> entrenar el traductor de fechas con y sin atención, en las mismas condiciones (los mismos datos, 1 500 pasos, el mismo tamaño de estado), y responder a dos preguntas. ¿Acierta más con atención? ¿Mira de verdad el año cuando escribe el año, el mes cuando escribe el mes y el día cuando escribe el día?</p>
+  </section>
+
+  <section class="etapa" id="idea" data-corto="La idea"><h2>La idea, sin fórmulas</h2>
+    <p>Piensa en un intérprete que traduce un discurso. Una forma de trabajar es escuchar el discurso entero, guardarlo en la memoria y después recitar la traducción sin volver a consultar nada: si el discurso es largo, se olvidará de detalles. Otra forma es tener el texto delante y, para cada frase que traduce, <strong>volver la vista</strong> a la parte del original que le hace falta. La segunda es la atención.</p>
+    <p>En cada paso, el decodificador hace tres cosas:</p>
+    <ol>
+      <li><strong>Puntúa</strong> cada posición de la entrada: ¿cuánto me sirve ahora? Una puntuación alta significa «esto es lo que busco».</li>
+      <li>Convierte las puntuaciones en <strong>pesos</strong> positivos que suman 1, con una softmax.</li>
+      <li>Calcula la <strong>media ponderada</strong> de los vectores de la entrada con esos pesos: el <em>contexto</em> de este paso, que usa junto a su propio estado para escribir.</li>
+    </ol>
+    <figure class="figura"><div id="fig-atencion"></div><figcaption>Al escribir la primera cifra del mes, el decodificador puntúa todas las posiciones de la entrada; la softmax convierte las puntuaciones en pesos (el grosor de las líneas) y el contexto es la media de los estados del codificador con esos pesos. En este dibujo los pesos son inventados para ilustrar la idea; los reales los verás en el bloque 7.</figcaption></figure>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Estados del codificador (anotaciones)</span></div>
+      <p><strong>Qué es:</strong> el vector que la red recurrente del codificador produce después de leer cada carácter; Bahdanau y sus coautores los llaman <em>anotaciones</em>. <strong>Ejemplo:</strong> para una fecha de 24 posiciones con estado de 64, son 24 vectores de 64 números. <strong>Por qué importa aquí:</strong> sin atención solo se usaba el último; con atención se usan todos.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Pesos de atención</span></div>
+      <p><strong>Qué es:</strong> un número entre 0 y 1 por cada posición de la entrada, que dice cuánto cuenta esa posición en el paso actual; suman 1. <strong>Ejemplo:</strong> $(0.09, 0.245, 0.665)$ sobre tres posiciones: la tercera pesa más. <strong>Por qué importa aquí:</strong> dibujados para todos los pasos forman el <strong>mapa de atención</strong>, una ventana a lo que hace el modelo.</p></div>
+    <p><strong>Un ejemplo diminuto, a mano.</strong> Tres posiciones con vectores $h_1 = (1, 0)$, $h_2 = (0, 1)$ y $h_3 = (1, 1)$. El decodificador busca $s = (1, 2)$. Puntuamos con el producto escalar (<a href="../fase0/0-2-1.html">ia-0.2.1</a>): $h_1\cdot s = 1$, $h_2\cdot s = 2$, $h_3\cdot s = 3$. La softmax de $(1, 2, 3)$ da $(0.090, 0.245, 0.665)$. El contexto es $0.090\,(1, 0) + 0.245\,(0, 1) + 0.665\,(1, 1) = (0.755, 0.910)$: se parece sobre todo a $h_3$, la posición que mejor encaja con lo buscado. El bloque 1 repite esta cuenta.</p>
+  </section>
+
+  <section class="etapa" id="paso-a-paso" data-corto="Paso a paso"><h2>Paso a paso</h2>
+    <h3 id="s31">3.1 El cuello de botella</h3>
+    <p>El modelo de <a href="../fase3/3-2-4.html">secuencia a secuencia</a> escribe cada símbolo de la salida a partir de un único vector $v$, el estado final del codificador. Si la entrada es larga o el vector es pequeño, la información del principio de la entrada tiene que sobrevivir a todos los pasos del codificador. En una fecha con el día al principio y el año al final, el día es lo primero que se lee y lo más lejano del resumen. Esperamos que, sin atención, los errores se concentren en el día.</p>
+    <p><strong>Cálculo a mano.</strong> Con estado de 64 números, el resumen de cualquier fecha cabe en 64 números. Con atención, el decodificador puede consultar los 24 estados del codificador: $24\cdot 64 = 1\,536$ números.</p>
+
+    <h3 id="s32">3.2 Puntuar, normalizar y promediar</h3>
+    <p>En el artículo de Bahdanau, el contexto del paso $i$ es una suma ponderada de las anotaciones; el peso de cada una sale de una softmax sobre unas «energías» que calcula un modelo de alineamiento a partir del estado anterior del decodificador y de cada anotación. Ellos usaron como modelo de alineamiento una red de una capa oculta. Hay otras formas de puntuar; según Wikipedia, Luong y sus coautores (2015) probaron varias, entre ellas la del producto escalar, que es la que usaremos: $e_j = h_j\cdot (W s)$, con una matriz $W$ que el modelo aprende para decidir qué buscar.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Mecanismo de atención</span></div>
+      <div class="ff-formula">$$e_j = h_j \cdot (W s), \qquad \alpha_j = \frac{e^{e_j}}{\sum_{k=1}^{T} e^{e_k}}, \qquad c = \sum_{j=1}^{T} \alpha_j\, h_j$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>La receta para que un decodificador consulte toda la entrada en cada paso: puntúa cada posición, convierte las puntuaciones en pesos y mezcla los vectores de la entrada con esos pesos.</dd>
+        <dt>Cada símbolo</dt><dd>$T$ es el número de posiciones de la entrada; $h_j$, el estado del codificador en la posición $j$ (un vector); $s$, el estado actual del decodificador (lo que busca); $W$, una matriz de pesos aprendidos; $e_j$, la puntuación de la posición $j$ (un número; el punto es el producto escalar); $\alpha_j$, su peso de atención, entre 0 y 1; la fracción es la <a href="../fase1/1-2-3.html">softmax</a>; $c$, el vector de contexto, del mismo tamaño que los $h_j$.</dd>
+        <dt>Cómo trabaja</dt><dd>Con $W$ igual a la identidad (no cambia nada), $s = (1, 2)$ y $h_1, h_2, h_3 = (1, 0), (0, 1), (1, 1)$: puntuaciones $(1, 2, 3)$, pesos $(0.090, 0.245, 0.665)$ y contexto $(0.755, 0.910)$. Casos extremos: si una puntuación es mucho mayor que las demás, su peso es casi 1 y el contexto es casi ese $h_j$ (mira una sola posición); si todas son iguales, cada peso vale $1/T$ y el contexto es la media de todos.</dd>
+        <dt>En Python</dt><dd><code>alfa = torch.softmax(torch.bmm(estados, W(s).unsqueeze(2)).squeeze(2), dim=1)</code> y <code>c = torch.bmm(alfa.unsqueeze(1), estados).squeeze(1)</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para que el traductor de fechas mire la parte de la fecha escrita que necesita en cada carácter que escribe.</dd>
+        <dt>Saber más</dt><dd><a href="https://en.wikipedia.org/wiki/Attention_(machine_learning)" target="_blank" rel="noopener">Attention (machine learning) en Wikipedia</a> (en inglés)</dd>
+      </dl>
+    </div>
+    <p><strong>Cálculo a mano.</strong> Si las puntuaciones fueran $(1, 1, 1)$, los pesos serían $(1/3, 1/3, 1/3)$ y el contexto, $\tfrac13 (1,0) + \tfrac13 (0,1) + \tfrac13 (1,1) = (0.667, 0.667)$.</p>
+
+    <h3 id="s33">3.3 La media ponderada</h3>
+    <p>El último paso de la ficha es una media ponderada, la que se usa para calcular la nota de un curso en el que cada examen cuenta distinto.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Media ponderada</span></div>
+      <div class="ff-formula">$$\bar x = \frac{w_1 x_1 + w_2 x_2 + \dots + w_n x_n}{w_1 + w_2 + \dots + w_n}$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>Una media en la que cada dato cuenta según su peso: los datos con más peso tiran más del resultado.</dd>
+        <dt>Cada símbolo</dt><dd>$x_1, \dots, x_n$ son los datos (números o vectores); $w_1, \dots, w_n$, sus pesos (no negativos); $\bar x$, la media ponderada. Si los pesos ya suman 1, el denominador vale 1 y no hace falta dividir: es el caso de la atención.</dd>
+        <dt>Cómo trabaja</dt><dd>Wikipedia pone el ejemplo de tres exámenes con notas 6.4, 9.2 y 8.1 y pesos 0.3, 0.2 y 0.5: $(1.92 + 1.84 + 4.05)/1 = 7.81$. Con pesos iguales es la media aritmética; si un peso vale 1 y los demás 0, la media es ese dato.</dd>
+        <dt>En Python</dt><dd><code>np.average(x, weights=w)</code>, o <code>pesos @ h</code> si los pesos ya suman 1</dd>
+        <dt>Para qué la usamos aquí</dt><dd>Es como se forma el contexto: la media de los estados del codificador con los pesos de atención.</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Media_ponderada" target="_blank" rel="noopener">Media ponderada en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <details class="pista"><summary>Comprueba que lo has entendido: con pesos $(0.5, 0.5, 0)$ sobre $h_1 = (1, 0)$, $h_2 = (0, 1)$ y $h_3 = (1, 1)$, ¿cuál es el contexto?</summary><div><p>$0.5\,(1, 0) + 0.5\,(0, 1) + 0 = (0.5, 0.5)$. La tercera posición no cuenta nada.</p></div></details>
+
+    <h3 id="s34">3.4 El decodificador con atención, paso a paso</h3>
+    <p>Sin atención, el decodificador de ia-3.2.4 procesaba toda la respuesta de una vez con <code>nn.GRU</code>. Ahora cada paso necesita el contexto, y el contexto depende del estado del paso anterior, así que escribimos el bucle nosotros con <code>nn.GRUCell</code>, que según su documentación calcula un solo paso: recibe una entrada de forma (lote, entradas) y un estado de forma (lote, estado) y devuelve el estado nuevo. En cada paso:</p>
+    <ol>
+      <li>Atención con el estado actual $s$: pesos $\alpha$ y contexto $c$.</li>
+      <li>La celda recibe el símbolo anterior (su <em>embedding</em>) pegado al contexto, y actualiza $s$.</li>
+      <li>La capa de salida recibe $s$ pegado a $c$ y da los logits del símbolo.</li>
+    </ol>
+    <p>Dos detalles más. Las fechas cortas llevan relleno a la izquierda (el símbolo «·»): ponemos su puntuación a $-\infty$ con <code>masked_fill</code>, que rellena con un valor los elementos donde una máscara vale <code>True</code>; como $e^{-\infty} = 0$, el relleno recibe peso 0. Y para multiplicar lotes de matrices usamos <code>torch.bmm</code>, que exige tensores de tres dimensiones: (lote, $n$, $m$) por (lote, $m$, $p$) da (lote, $n$, $p$).</p>
+    <p><strong>Cálculo a mano.</strong> Con un lote de 5 fechas: los estados tienen forma (5, 24, 64); $W s$ es (5, 64), y con <code>unsqueeze(2)</code> pasa a (5, 64, 1); <code>bmm</code> da (5, 24, 1) y, quitando la última dimensión, (5, 24) puntuaciones. Para el contexto, los pesos pasan a (5, 1, 24) y <code>bmm</code> con (5, 24, 64) da (5, 1, 64), es decir, un contexto de 64 números por fecha.</p>
+
+    <h3 id="s35">3.5 El mapa de atención</h3>
+    <p>Si guardamos los pesos de cada paso de salida, tenemos una tabla: una fila por símbolo escrito y una columna por carácter leído. Bahdanau y sus coautores la dibujaron para ver qué palabras del original había considerado más importantes el modelo al escribir cada palabra de la traducción, y encontraron alineamientos con sentido. Wikipedia advierte, en otro contexto, que un peso de atención alto no siempre significa que esa posición influya más en el resultado: el mapa es una pista, no una prueba.</p>
+  </section>
+
+  <section class="etapa" id="python" data-corto="Python"><h2>Hazlo en Python</h2>
+    <p>El código completo está en <a href="../codigo/6-2-3.py" download>6-2-3.py</a>. Copia en versión compacta el generador de fechas y el modelo de <a href="../codigo/3-2-4.py">3-2-4.py</a> (cada archivo de código del curso es independiente) y les añade la atención. Los dos entrenamientos tardan alrededor de un minuto y medio.</p>
+    <div class="bloque-py" data-bloque="1" data-titulo="Una atención a mano, sobre tres posiciones">
+      <p>El ejemplo de la sección 2 con NumPy: puntuar con productos escalares, softmax y media ponderada.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import numpy as np
+
+h = np.array([[1.0, 0.0],                                # tres posiciones de la entrada
+              [0.0, 1.0],                                # forma: (3, 2)
+              [1.0, 1.0]])
+s = np.array([1.0, 2.0])                                 # lo que busca el decodificador
+puntos = h @ s                                           # una puntuación por posición, forma: (3,)
+pesos = np.exp(puntos) / np.exp(puntos).sum()            # softmax: pesos que suman 1
+contexto = pesos @ h                                     # media ponderada, forma: (2,)
+print('puntuaciones:', puntos)
+print('pesos:', pesos.round(3), '· suman', pesos.sum())
+print('contexto:', contexto.round(3))</code></pre>
+<pre class="salida">puntuaciones: [1. 2. 3.]
+pesos: [0.09  0.245 0.665] · suman 1.0
+contexto: [0.755 0.91 ]</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> puntuaciones 1, 2 y 3; pesos 0.09, 0.245 y 0.665, que suman 1; contexto $(0.755, 0.91)$. Coincide con el cálculo a mano.</p>
+    </div>
+    <div class="bloque-py" data-bloque="2" data-titulo="El traductor de fechas de ia-3.2.4, en versión compacta">
+      <p>Las mismas 10 000 fechas de entrenamiento y 1 000 de prueba entre 1950 y 2049, generadas con las mismas semillas que en ia-3.2.4, y la misma codificación: relleno a la izquierda hasta 24 caracteres y respuesta de 10 caracteres más el símbolo de fin.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import datetime as dt
+import torch
+from torch import nn
+
+MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio',
+         'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre']
+def fechas(n, semilla):
+    rng = np.random.default_rng(semilla)
+    ini, fin = dt.date(1950, 1, 1).toordinal(), dt.date(2049, 12, 31).toordinal()
+    return [(f'{f.day} de {MESES[f.month - 1]} de {f.year}', f.isoformat())
+            for f in (dt.date.fromordinal(int(d)) for d in rng.integers(ini, fin + 1, n))]
+
+entreno, prueba = fechas(10000, 0), fechas(1000, 1)
+PAD, INI, FIN = '·', '&lt;', '&gt;'
+voc_ent = [PAD] + sorted(set(''.join(e for e, _ in entreno)))
+voc_sal = [PAD, INI, FIN] + sorted(set(''.join(s for _, s in entreno)))
+i_ent, i_sal = {c: i for i, c in enumerate(voc_ent)}, {c: i for i, c in enumerate(voc_sal)}
+L_ENT = max(len(e) for e, _ in entreno)                  # 24
+def codificar(pares):
+    x = torch.tensor([[0] * (L_ENT - len(e)) + [i_ent[c] for c in e] for e, _ in pares])
+    y = torch.tensor([[i_sal[c] for c in s] + [i_sal[FIN]] for _, s in pares])
+    return x, y
+x_ent, y_ent = codificar(entreno)                        # formas: (10000, 24) y (10000, 11)
+x_pru, y_pru = codificar(prueba)                         # formas: (1000, 24) y (1000, 11)
+def con_inicio(y):
+    return torch.cat([torch.full((len(y), 1), i_sal[INI]), y[:, :-1]], dim=1)
+def a_texto(fila):
+    return ''.join(voc_sal[i] for i in fila.tolist()).split(FIN)[0]
+print(entreno[0], '-&gt;', x_ent[0].tolist()[-8:], '...')
+print('entrada:', tuple(x_ent.shape), '· salida:', tuple(y_ent.shape))</code></pre>
+<pre class="salida">('24 de enero de 2035', '2035-01-24') -&gt; [1, 15, 16, 1, 4, 2, 5, 7] ...
+entrada: (10000, 24) · salida: (10000, 11)</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la primera fecha de entrenamiento es «24 de enero de 2035»; sus últimos índices codificados corresponden a « de 2035». Las formas son (10 000, 24) para las entradas y (10 000, 11) para las respuestas.</p>
+    </div>
+    <div class="bloque-py" data-bloque="3" data-titulo="Sin atención: el resumen en un solo vector">
+      <p>El codificador ahora devuelve también todos sus estados (los usará la atención); el decodificador sin atención los ignora y solo usa el estado final, como en ia-3.2.4. La función <code>entrenar</code> sirve para los dos decodificadores y, cada 300 pasos, mide qué fracción de las 1 000 fechas de prueba traduce exactamente.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>class Codificador(nn.Module):
+    def __init__(self, n_h):
+        super().__init__()
+        self.emb = nn.Embedding(len(voc_ent), 16)
+        self.gru = nn.GRU(16, n_h, batch_first=True)
+    def forward(self, x):
+        estados, h = self.gru(self.emb(x))               # estados: (lote, 24, n_h) · h: (1, lote, n_h)
+        return estados, h
+
+class Decodificador(nn.Module):                          # el de ia-3.2.4: solo recibe h
+    def __init__(self, n_h):
+        super().__init__()
+        self.emb = nn.Embedding(len(voc_sal), 16)
+        self.gru = nn.GRU(16, n_h, batch_first=True)
+        self.salida = nn.Linear(n_h, len(voc_sal))
+    def forward(self, y_previo, estados, x, h):
+        z, h = self.gru(self.emb(y_previo), h)
+        return self.salida(z), h, None
+
+def entrenar(Dec, n_h=64, pasos=1500, semilla=0):
+    torch.manual_seed(semilla)
+    cod, dec = Codificador(n_h), Dec(n_h)
+    params = list(cod.parameters()) + list(dec.parameters())
+    opt = torch.optim.Adam(params, lr=0.005)
+    g = torch.Generator().manual_seed(semilla)
+    for paso in range(1, pasos + 1):
+        idx = torch.randint(0, len(x_ent), (128,), generator=g)
+        estados, h = cod(x_ent[idx])
+        logits, _, _ = dec(con_inicio(y_ent[idx]), estados, x_ent[idx], h)
+        perdida = nn.functional.cross_entropy(logits.transpose(1, 2), y_ent[idx])
+        opt.zero_grad()
+        perdida.backward()
+        nn.utils.clip_grad_norm_(params, 1.0)
+        opt.step()
+        if paso % 300 == 0:
+            print(f'paso {paso:4d} · pérdida {perdida.item():.4f} · fechas exactas en prueba {exactas(cod, dec):.1%}')
+    return cod, dec
+
+def traducir(cod, dec, x, pasos=11):
+    with torch.no_grad():
+        estados, h = cod(x)
+        previo, salida, mapas = torch.full((len(x), 1), i_sal[INI]), [], []
+        for _ in range(pasos):
+            logits, h, alfa = dec(previo, estados, x, h)
+            previo = logits[:, -1].argmax(-1, keepdim=True)
+            salida.append(previo)
+            mapas.append(alfa)
+    return torch.cat(salida, dim=1), mapas
+
+def exactas(cod, dec):
+    pred, _ = traducir(cod, dec, x_pru)
+    return np.mean([a_texto(p) == s for p, (_, s) in zip(pred, prueba)])
+
+cod0, dec0 = entrenar(Decodificador)</code></pre>
+<pre class="salida">paso  300 · pérdida 0.4051 · fechas exactas en prueba 3.0%
+paso  600 · pérdida 0.2311 · fechas exactas en prueba 22.7%
+paso  900 · pérdida 0.1765 · fechas exactas en prueba 17.6%
+paso 1200 · pérdida 0.1372 · fechas exactas en prueba 33.0%
+paso 1500 · pérdida 0.1082 · fechas exactas en prueba 34.2%</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la pérdida baja hasta 0.1082, pero las fechas exactas se quedan en el 34.2 % tras 1 500 pasos. Y no suben de forma regular: 22.7 % en el paso 600 y 17.6 % en el 900. Basta un carácter mal para que la fecha no cuente como exacta.</p>
+    </div>
+    <div class="bloque-py" data-bloque="4" data-titulo="La capa de atención">
+      <p>La ficha en PyTorch. La probamos con un codificador sin entrenar y cinco fechas, usando como $s$ su estado final.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>class Atencion(nn.Module):
+    def __init__(self, n_h):
+        super().__init__()
+        self.W = nn.Linear(n_h, n_h, bias=False)         # aprende qué buscar
+    def forward(self, s, estados, x):                    # s: (lote, n_h) · estados: (lote, 24, n_h)
+        puntos = torch.bmm(estados, self.W(s).unsqueeze(2)).squeeze(2)   # forma: (lote, 24)
+        puntos = puntos.masked_fill(x == 0, float('-inf'))   # el relleno no cuenta
+        alfa = torch.softmax(puntos, dim=1)              # pesos: cada fila suma 1
+        contexto = torch.bmm(alfa.unsqueeze(1), estados).squeeze(1)      # forma: (lote, n_h)
+        return contexto, alfa
+
+torch.manual_seed(0)
+cod_p, at = Codificador(64), Atencion(64)
+estados, h = cod_p(x_ent[:5])
+contexto, alfa = at(h[0], estados, x_ent[:5])
+print('estados:', tuple(estados.shape), '· contexto:', tuple(contexto.shape), '· pesos:', tuple(alfa.shape))
+print('suma de cada fila de pesos:', alfa.sum(1).detach().numpy().round(4))
+print('pesos en el relleno de la primera fecha:', alfa[0, :4].detach().numpy())</code></pre>
+<pre class="salida">estados: (5, 24, 64) · contexto: (5, 64) · pesos: (5, 24)
+suma de cada fila de pesos: [1. 1. 1. 1. 1.]
+pesos en el relleno de la primera fecha: [0. 0. 0. 0.]</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> las formas son las de 3.4: estados (5, 24, 64), contexto (5, 64) y pesos (5, 24). Cada fila de pesos suma 1 y las cuatro primeras posiciones de la primera fecha, que son relleno, reciben peso 0 exacto gracias a <code>masked_fill</code>.</p>
+    </div>
+    <div class="bloque-py" data-bloque="5" data-titulo="El decodificador con atención">
+      <p>El bucle de 3.4 dentro de <code>forward</code>. Lo entrenamos con la misma función, los mismos datos, la misma semilla y los mismos 1 500 pasos.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>class DecodificadorAtento(nn.Module):
+    def __init__(self, n_h):
+        super().__init__()
+        self.emb = nn.Embedding(len(voc_sal), 16)
+        self.atencion = Atencion(n_h)
+        self.celda = nn.GRUCell(16 + n_h, n_h)           # recibe la letra anterior y el contexto
+        self.salida = nn.Linear(2 * n_h, len(voc_sal))
+    def forward(self, y_previo, estados, x, h):
+        s, logits, mapas = h[0], [], []
+        for t in range(y_previo.shape[1]):               # un paso de salida cada vez
+            contexto, alfa = self.atencion(s, estados, x)    # mirar la entrada entera
+            s = self.celda(torch.cat([self.emb(y_previo[:, t]), contexto], 1), s)
+            logits.append(self.salida(torch.cat([s, contexto], 1)))
+            mapas.append(alfa)
+        return torch.stack(logits, 1), s.unsqueeze(0), torch.stack(mapas, 1)
+
+cod1, dec1 = entrenar(DecodificadorAtento)</code></pre>
+<pre class="salida">paso  300 · pérdida 0.0015 · fechas exactas en prueba 100.0%
+paso  600 · pérdida 0.0139 · fechas exactas en prueba 99.1%
+paso  900 · pérdida 0.0003 · fechas exactas en prueba 100.0%
+paso 1200 · pérdida 0.0001 · fechas exactas en prueba 100.0%
+paso 1500 · pérdida 0.0001 · fechas exactas en prueba 100.0%</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> a los 300 pasos ya traduce bien el 100 % de las fechas de prueba. En el paso 600 baja un momento al 99.1 % (un lote desafortunado mueve los pesos) y vuelve al 100 %. La pérdida acaba en 0.0001, mil veces menor que sin atención.</p>
+    </div>
+    <div class="bloque-py" data-bloque="6" data-titulo="El examen: con y sin atención">
+      <p>Comparamos los dos modelos en las 1 000 fechas de prueba y contamos los errores en cada posición de la respuesta.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def errores_por_posicion(cod, dec):
+    pred, _ = traducir(cod, dec, x_pru)
+    cuenta = np.zeros(10, dtype=int)
+    for p, (_, s) in zip(pred, prueba):
+        cuenta += np.array([a != b for a, b in zip((a_texto(p) + '?' * 10)[:10], s)])
+    return cuenta
+print(f'sin atención: {exactas(cod0, dec0):.1%} · con atención: {exactas(cod1, dec1):.1%}')
+print('posición:      ' + ' '.join(f'{c:&gt;3s}' for c in 'AAAA-MM-DD'))
+print('sin atención:  ' + ' '.join(f'{v:3d}' for v in errores_por_posicion(cod0, dec0)))
+print('con atención:  ' + ' '.join(f'{v:3d}' for v in errores_por_posicion(cod1, dec1)))
+print('parámetros · sin:', sum(p.numel() for m in (cod0, dec0) for p in m.parameters()),
+      '· con:', sum(p.numel() for m in (cod1, dec1) for p in m.parameters()))</code></pre>
+<pre class="salida">sin atención: 34.2% · con atención: 100.0%
+posición:        A   A   A   A   -   M   M   -   D   D
+sin atención:    0   0   0   0   0   0  22   0  84 646
+con atención:    0   0   0   0   0   0   0   0   0   0
+parámetros · sin: 33150 · con: 50430</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> 34.2 % frente a 100 %. Sin atención, los errores están casi todos en el día: 646 en la última cifra y 84 en la penúltima, y 22 en la última cifra del mes; el año sale siempre bien. Es lo que predijimos en 3.1: el día es lo primero que lee el codificador y lo que peor sobrevive en el resumen. La atención añade parámetros (50 430 frente a 33 150), pero el salto no viene del tamaño: viene de poder volver a mirar.</p>
+    </div>
+    <div class="bloque-py" data-bloque="7" data-titulo="El mapa de atención de una fecha">
+      <p>Traducimos «25 de diciembre de 1999», guardamos los pesos de cada paso y los dibujamos: una fila por carácter escrito, una columna por carácter leído; cuanto más oscuro, más peso.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import matplotlib.pyplot as plt
+
+def mapa(texto):
+    x, _ = codificar([(texto, '0000-00-00')])
+    pred, mapas = traducir(cod1, dec1, x)
+    salida = a_texto(pred[0])
+    alfa = torch.cat(mapas, 1)[0, :len(salida) + 1, L_ENT - len(texto):]   # sin el relleno
+    return salida, alfa.numpy()
+
+salida, alfa = mapa('25 de diciembre de 1999')
+print('25 de diciembre de 1999 -&gt;', salida)
+plt.figure(figsize=(8, 4))
+plt.imshow(alfa, cmap='Blues', vmin=0, vmax=1)
+plt.xticks(range(len('25 de diciembre de 1999')), list('25 de diciembre de 1999'))
+plt.yticks(range(len(salida) + 1), list(salida) + ['fin'])
+plt.xlabel('entrada (lo que mira)')
+plt.ylabel('salida (lo que escribe)')
+plt.colorbar(label='peso de atención')
+plt.show()</code></pre>
+<pre class="salida">25 de diciembre de 1999 -&gt; 1999-12-25</pre>
+<figure class="salida-fig"><img src="../img/6-2-3-b7-1.png" alt="Gráfica que produce el bloque 7: El mapa de atención de una fecha" width="880" height="440" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la traducción es correcta, «1999-12-25», y el mapa es casi blanco salvo una casilla oscura por fila: en cada paso el modelo mira una sola posición. Las cuatro cifras del año miran al «1999» del final (las dos primeras, al primer «9»: el estado del codificador en esa posición ya ha leído el «1» anterior). El «12» del mes mira dentro de «diciembre»: el «1» a la última «e» y el «2» a la «c». La segunda cifra del día, el «5», mira al «5». Y hay sorpresas: la primera cifra del día, el «2», no mira al «2» sino a la última «e» de «diciembre», igual que los guiones y el final. Recuerda que cada columna no es una letra suelta sino el estado del codificador tras leerla, y el codificador lee de izquierda a derecha: el estado en la «e» final de «diciembre» ya ha leído «25 de diciembre» entero.</p>
+    </div>
+    <div class="bloque-py" data-bloque="8" data-titulo="¿Mira el día, el mes y el año cuando toca?">
+      <p>Un mapa es una sola fecha. Para las 1 000 de prueba medimos, de media, qué parte del peso va a los caracteres del año, del mes y del día mientras se escribe cada parte de la respuesta. El resto del peso va a los « de » y a los espacios.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>_, mapas = traducir(cod1, dec1, x_pru)
+A = torch.cat(mapas, 1).numpy()                          # forma: (1000, 11, 24)
+masa = np.zeros((4, 3))                                  # filas: año, mes y las dos cifras del día
+for k, (e, _) in enumerate(prueba):
+    dia, _, mes, _, anio = e.split(' ')
+    r = L_ENT - len(e)                                   # dónde empieza la fecha tras el relleno
+    trozos = [(r + len(e) - 4, r + len(e)),              # el año: las 4 últimas letras
+              (r + len(dia) + 4, r + len(dia) + 4 + len(mes)),   # el mes, tras «d de »
+              (r, r + len(dia))]                         # el día: lo primero
+    for fila, cols in enumerate([range(0, 4), range(5, 7), [8], [9]]):
+        for j, (a, b) in enumerate(trozos):
+            masa[fila, j] += A[k, list(cols), a:b].sum() / len(cols) / len(prueba)
+print('                  mira el año · mira el mes · mira el día')
+for nombre, fila in zip(['escribe el año', 'escribe el mes', 'día, 1.ª cifra', 'día, 2.ª cifra'], masa):
+    print(f'{nombre:16s}  ' + ' '.join(f'{v:13.2f}' for v in fila))</code></pre>
+<pre class="salida">                  mira el año · mira el mes · mira el día
+escribe el año             0.97          0.00          0.00
+escribe el mes             0.00          1.00          0.00
+día, 1.ª cifra             0.00          1.00          0.00
+día, 2.ª cifra             0.00          0.00          1.00</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> el patrón de la fecha del bloque 7 se repite en las 1 000. Al escribir el año, el 97 % del peso va a los caracteres del año; al escribir el mes, el 100 % a los del mes; al escribir la segunda cifra del día, el 100 % a los del día. Pero la primera cifra del día se escribe mirando, en todas las fechas, al mes (1.00). Una explicación posible: los estados del mes ya contienen lo leído antes, el día incluido, y al modelo le basta con eso para saber si el día empieza por 0, 1, 2 o 3. Es un buen ejemplo de la advertencia de 3.5: el mapa dice dónde mira el modelo, no de qué letra sale cada dato.</p>
+    </div>
+    <div class="caja aplicacion"><div class="caja-titulo">Cambia esto y observa</div><ul>
+      <li>En el bloque 3, entrena sin atención el doble, <code>entrenar(Decodificador, pasos=3000)</code>: las fechas exactas oscilan mucho (18.7 % en el paso 1 800, 40.7 % en el 2 100) y terminan en 63.6 %, aún lejos del 100 % que la atención logra en 300 pasos.</li>
+      <li>Reduce el estado a 16 números (<code>n_h=16</code>) en los dos entrenamientos: sin atención se queda en el 1.8 % de fechas exactas; con atención llega al 94.8 % en 300 pasos y al 100 % en 600. Con un resumen pequeño, el cuello de botella aprieta más.</li>
+    </ul></div>
+  </section>
+
+  <section class="etapa" id="laboratorio" data-corto="Laboratorio"><h2>Laboratorio interactivo</h2>
+    <div class="lab" id="lab-at">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 1</span><span class="lab-titulo">Una atención sobre tres posiciones</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-at-lienzo"></div><div class="lab-panel" id="lab-at-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> los tres vectores de la entrada $h_1 = (1, 0)$, $h_2 = (0, 1)$ y $h_3 = (1, 1)$ (flechas azules), el vector que busca el decodificador $s$ (flecha verde, que mueves con los deslizadores) y el contexto $c$ (punto rojo). El grosor de cada flecha azul es su peso.</p><ul>
+        <li>Con $s = (1, 2)$ las lecturas dan puntuaciones $(1, 2, 3)$, pesos $(0.090, 0.245, 0.665)$ y contexto $(0.755, 0.910)$, como en el bloque 1.</li>
+        <li>Pon $s = (0, 0)$: todas las puntuaciones valen 0, los pesos son $1/3$ y el contexto es la media $(0.667, 0.667)$.</li>
+        <li>Alarga $s$ en la dirección de $h_1$, por ejemplo $s = (5, -2)$: el peso de $h_1$ se acerca a 1 y el contexto se pega a $h_1$. El contexto nunca sale del triángulo que forman los tres vectores: es una media ponderada.</li>
+      </ul></div>
+    </div>
+    <div class="lab" id="lab-mapa">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 2</span><span class="lab-titulo">Construye un mapa de atención</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-mapa-lienzo"></div><div class="lab-panel" id="lab-mapa-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> un mapa hecho a mano para la fecha «3 de mayo de 2021». Para cada parte de la respuesta (año, mes, día) eliges cuánto se fija el modelo en su parte correcta de la entrada; el resto del peso se reparte por igual entre las demás posiciones. Es un modelo de juguete para leer mapas, no el entrenado.</p><ul>
+        <li>Con «concentración» 0.9 ves la forma típica de un buen traductor: bloques oscuros que unen cada parte de la salida con su parte de la entrada, y como el orden de la fecha se invierte (día-mes-año a año-mes-día), los bloques van en diagonal hacia atrás.</li>
+        <li>Con 0 el mapa es gris uniforme: es lo que haría un decodificador que no sabe dónde mirar.</li>
+        <li>Compara con el mapa real del bloque 7.</li>
+      </ul></div>
+    </div>
+  </section>
+
+  <section class="etapa" id="ejemplos" data-corto="Ejemplos"><h2>Ejemplos resueltos</h2>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 1 <span class="nombre">Directo: pesos y contexto</span></span></div>
+      <div class="enunciado"><p>Dos posiciones con $h_1 = (2, 0)$ y $h_2 = (0, 2)$ y puntuaciones $e = (0, \ln 3)$. ¿Cuáles son los pesos y el contexto?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Softmax.</strong> $e^0 = 1$ y $e^{\ln 3} = 3$; suman 4. Pesos: $(1/4, 3/4) = (0.25, 0.75)$.</p></div>
+        <div class="paso"><p><strong>Contexto.</strong> $0.25\,(2, 0) + 0.75\,(0, 2) = (0.5, 1.5)$. <span class="resultado">$\alpha = (0.25, 0.75)$, $c = (0.5, 1.5)$</span></p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 2 <span class="nombre">Aplicado: las formas en la capa de atención</span></span></div>
+      <div class="enunciado"><p>Un lote de 128 fechas, entradas de 24 posiciones, estado de 32. ¿Qué formas tienen las puntuaciones, los pesos y el contexto en la capa del bloque 4?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Entradas.</strong> Estados (128, 24, 32) y $s$ (128, 32). $W s$ es (128, 32) y con <code>unsqueeze(2)</code>, (128, 32, 1).</p></div>
+        <div class="paso"><p><strong>Puntuaciones y pesos.</strong> <code>bmm</code>: (128, 24, 32) por (128, 32, 1) da (128, 24, 1); sin la última dimensión, (128, 24). La softmax no cambia la forma.</p></div>
+        <div class="paso"><p><strong>Contexto.</strong> (128, 1, 24) por (128, 24, 32) da (128, 1, 32), y sin la dimensión 1, (128, 32). <span class="resultado">(128, 24), (128, 24) y (128, 32)</span></p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 3 <span class="nombre">Al límite: ¿y si la atención mirara siempre lo mismo?</span></span></div>
+      <div class="enunciado"><p>Supón que la capa de atención diera siempre todo el peso a la última posición de la entrada. ¿Qué modelo tendríamos?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>El contexto.</strong> Con $\alpha = (0, \dots, 0, 1)$, el contexto es $h_T$, el último estado del codificador, en todos los pasos.</p></div>
+        <div class="paso"><p><strong>La comparación.</strong> Ese es justo el resumen que usaba el modelo sin atención. El decodificador recibiría el mismo vector en todos los pasos y volveríamos al cuello de botella.</p></div>
+        <div class="paso"><p><strong>Conclusión.</strong> La atención contiene al modelo sin atención como caso particular; lo que añade es poder elegir otra mezcla en cada paso. <span class="resultado">Atención fija en el final = el codificador-decodificador clásico</span></p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="etapa" id="errores" data-corto="Errores"><h2>Errores frecuentes y cómo depurarlos</h2>
+    <div class="bloque-py" data-bloque="9" data-titulo="Un error frecuente: la softmax en el eje equivocado">
+      <p>Dos fallos de la capa de atención: normalizar en la dimensión equivocada (no da error, y por eso es peligroso) y olvidar una dimensión antes de <code>bmm</code>.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>puntos = torch.randn(2, 24)                              # dos fechas, 24 posiciones
+mal = torch.softmax(puntos, dim=0)                       # normaliza entre fechas, no entre posiciones
+bien = torch.softmax(puntos, dim=1)
+print('suma por fila · mal:', mal.sum(1).numpy().round(3), '· bien:', bien.sum(1).numpy().round(3))
+try:
+    torch.bmm(bien, torch.randn(2, 24, 64))              # falta unsqueeze(1): bien es (2, 24)
+except RuntimeError as error:
+    print('RuntimeError:', error)</code></pre>
+<pre class="salida">suma por fila · mal: [12.564 11.436] · bien: [1. 1.]
+RuntimeError: batch1 must be a 3D tensor</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> con <code>dim=0</code>, cada fila (cada fecha) suma 12.564 y 11.436 en lugar de 1: la softmax ha repartido entre las dos fechas del lote, no entre las 24 posiciones. PyTorch no protesta; solo lo descubres comprobando las sumas. El segundo fallo sí da error: <code>bmm</code> exige tensores de tres dimensiones y los pesos tienen dos; falta <code>unsqueeze(1)</code>.</p>
+    </div>
+    <div class="tabla-scroll"><table class="tabla-datos tabla-errores"><thead><tr><th>Síntoma</th><th>Causa probable</th><th>Cómo comprobarlo</th><th>Arreglo</th></tr></thead><tbody>
+      <tr><td>Los pesos de una fecha no suman 1</td><td>Softmax en la dimensión del lote</td><td><code>print(alfa.sum(1))</code></td><td><code>torch.softmax(puntos, dim=1)</code>: la dimensión de las posiciones</td></tr>
+      <tr><td><code>RuntimeError: batch1 must be a 3D tensor</code></td><td>A <code>bmm</code> le llega un tensor de dos dimensiones</td><td><code>print(alfa.shape, estados.shape)</code></td><td><code>alfa.unsqueeze(1)</code> antes y <code>squeeze(1)</code> después</td></tr>
+      <tr><td>El mapa muestra mucho peso en el relleno «·»</td><td>Falta la máscara</td><td>Mira las primeras columnas del mapa de una fecha corta</td><td><code>puntos.masked_fill(x == 0, float('-inf'))</code></td></tr>
+      <tr><td>Todos los pesos salen <code>nan</code></td><td>Una fila con todas las posiciones enmascaradas: la softmax de solo $-\infty$</td><td>¿Hay alguna entrada vacía?</td><td>Quitar las entradas vacías o no enmascarar nunca la fila entera</td></tr>
+      <tr><td>El modelo con atención no mejora al sin atención</td><td>El contexto se calcula pero no se usa en la celda ni en la salida</td><td>Revisa qué se pega en <code>torch.cat</code></td><td>Pasar el contexto a la celda y a la capa de salida</td></tr>
+    </tbody></table></div>
+  </section>
+
+  <section class="etapa" id="ejercicios" data-corto="Ejercicios"><h2>Ejercicios</h2>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 1</span><span class="nivel nivel-1">básico</span></div>
+      <p>Puntuaciones $(0, 0, 0, 0)$ sobre cuatro posiciones. ¿Qué peso recibe cada una?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Todas iguales.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="0.25" data-tol="0.001" data-etiqueta="$\alpha_j =$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$e^0/(4e^0) = 1/4 = 0.25$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 2</span><span class="nivel nivel-1">básico</span></div>
+      <p>Pesos $(0.2, 0.3, 0.5)$ sobre los números $10$, $20$ y $40$. ¿Cuál es la media ponderada?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Los pesos ya suman 1.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="28" data-tol="0.001" data-etiqueta="$\bar x =$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$0.2\cdot 10 + 0.3\cdot 20 + 0.5\cdot 40 = 2 + 6 + 20 = 28$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 3</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Con $h_1 = (1, 0)$, $h_2 = (0, 1)$, $h_3 = (1, 1)$ y $s = (2, 0)$, y $W$ la identidad, ¿qué peso recibe $h_2$? Tres decimales.</p>
+      <details class="pista"><summary>Pista</summary><div><p>Puntuaciones $(2, 0, 2)$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="0.0634" data-tol="0.002" data-etiqueta="$\alpha_2 =$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$1/(e^2 + 1 + e^2) = 1/15.78 \approx 0.063$. $h_1$ y $h_3$ se reparten el resto a partes iguales.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 4</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Predice la salida: <code>alfa</code> tiene forma (8, 24) y <code>estados</code>, (8, 24, 64). ¿Qué forma tiene <code>torch.bmm(alfa.unsqueeze(1), estados)</code>?</p>
+      <details class="pista"><summary>Pista</summary><div><p>(8, 1, 24) por (8, 24, 64).</p></div></details>
+      <div class="comprobar" data-tipo="texto" data-respuesta="(8, 1, 64)" data-aceptar="(8, 1, 64)|(8,1,64)|8, 1, 64|8 1 64|[8, 1, 64]" data-etiqueta="forma:"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>(8, 1, 64); con <code>squeeze(1)</code>, (8, 64): un contexto por fecha.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 5</span><span class="nivel nivel-3">avanzado</span></div>
+      <p>Completa la línea que impide que el relleno (índice 0 en <code>x</code>) reciba peso:</p>
+      <pre class="codigo" data-lenguaje="texto"><code>puntos = ______________</code></pre>
+      <details class="pista"><summary>Pista</summary><div><p>Pon $-\infty$ donde <code>x == 0</code>.</p></div></details>
+      <div class="comprobar" data-tipo="texto" data-respuesta="puntos.masked_fill(x == 0, float('-inf'))" data-aceptar="puntos.masked_fill(x == 0, float('-inf'))|puntos.masked_fill(x==0, float('-inf'))|puntos.masked_fill(x == 0, -float('inf'))|puntos.masked_fill(x == 0, float(&quot;-inf&quot;))|puntos.masked_fill(x==0,float('-inf'))" data-etiqueta="puntos ="></div>
+      <details class="solucion"><summary>Solución</summary><div><p><code>puntos.masked_fill(x == 0, float('-inf'))</code>: tras la softmax, $e^{-\infty} = 0$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 6</span><span class="nivel nivel-3">avanzado</span></div>
+      <p>Dos posiciones. ¿Qué diferencia de puntuación $e_1 - e_2$ hace falta para que la primera reciba un peso de 0.99? Dos decimales.</p>
+      <details class="pista"><summary>Pista</summary><div><p>$\alpha_1/\alpha_2 = e^{e_1 - e_2} = 0.99/0.01$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="4.595" data-tol="0.01" data-etiqueta="$e_1 - e_2 =$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$\ln 99 \approx 4.60$. No hace falta una diferencia enorme para que la atención se concentre casi entera en una posición.</p></div></details>
+    </div>
+  </section>
+
+  <section class="etapa" id="evaluacion" data-corto="Cuestionario"><h2>Cuestionario</h2>
+    <p>Con un 70 % la clase queda aprobada.</p>
+    <div class="quiz" data-quiz="ia-6.2.3"></div>
+  </section>
+
+  <section id="resumen"><h2>Resumen y siguiente paso</h2>
+    <ul>
+      <li>El codificador-decodificador clásico mete toda la entrada en un vector de tamaño fijo: un cuello de botella.</li>
+      <li>La atención puntúa todas las posiciones de la entrada en cada paso, las convierte en pesos con una softmax y toma la media ponderada.</li>
+      <li>En el traductor de fechas pasa del 34.2 % al 100 % de fechas exactas con el mismo entrenamiento.</li>
+      <li>El mapa de atención muestra a qué mira el modelo; en las fechas, a la parte que está traduciendo.</li>
+      <li>El relleno se enmascara con $-\infty$; la softmax va en la dimensión de las posiciones.</li>
+    </ul>
+    <div class="caja definicion"><div class="caja-titulo">Chuleta</div>
+      <p>$e_j = h_j\cdot(Ws)$ · $\alpha = \operatorname{softmax}(e)$ · $c = \sum_j \alpha_j h_j$</p>
+      <p><code>puntos = torch.bmm(estados, W(s).unsqueeze(2)).squeeze(2)</code> · <code>puntos.masked_fill(x == 0, float('-inf'))</code> · <code>alfa = torch.softmax(puntos, dim=1)</code> · <code>c = torch.bmm(alfa.unsqueeze(1), estados).squeeze(1)</code></p>
+    </div>
+    <p><strong>Volvemos al problema inicial:</strong> con atención, el traductor acierta el 100 % de las 1 000 fechas de prueba, frente al 34.2 % sin ella, con los mismos datos y los mismos pasos; los errores sin atención estaban casi todos en el día. Y sí: el mapa muestra que, al escribir el año, mira el año; al escribir el mes, el mes; y al escribir la última cifra del día, el día. La primera cifra del día la saca de los estados del mes, que ya han leído el día.</p>
+    <p><strong>Lo que viene:</strong> aquí la atención une dos secuencias distintas, la entrada y la salida. En <a href="6-2-4.html">ia-6.2.4</a> una secuencia se atiende a sí misma: cada token mira a todos los demás. Es la pieza central del Transformer.</p>
+  </section>
+
+  <section id="fuentes"><h2>Fuentes</h2>
+    <ul class="referencias">
+      <li><a href="https://arxiv.org/abs/1409.0473" target="_blank" rel="noopener">Bahdanau, Cho y Bengio (2014): «Neural Machine Translation by Jointly Learning to Align and Translate», arXiv:1409.0473</a> (publicado en ICLR 2015) — el vector de longitud fija como cuello de botella, la búsqueda suave en la frase de origen, el contexto como suma ponderada de anotaciones con pesos de una softmax, el modelo de alineamiento como red de una capa y la visualización de los pesos.</li>
+      <li><a href="https://en.wikipedia.org/wiki/Attention_(machine_learning)" target="_blank" rel="noopener">Wikipedia: Attention (machine learning)</a> (en inglés) — historia (Bahdanau 2014, Luong 2015 y la forma de producto escalar), mapas de atención y la advertencia sobre su interpretación.</li>
+      <li><a href="https://es.wikipedia.org/wiki/Media_ponderada" target="_blank" rel="noopener">Wikipedia: Media ponderada</a> — la fórmula y el ejemplo de las notas.</li>
+      <li><a href="https://docs.pytorch.org/docs/2.11/generated/torch.bmm.html" target="_blank" rel="noopener">PyTorch 2.11: torch.bmm</a> — producto de lotes de matrices, tensores de tres dimensiones y forma del resultado.</li>
+      <li><a href="https://docs.pytorch.org/docs/2.11/generated/torch.nn.GRUCell.html" target="_blank" rel="noopener">PyTorch 2.11: nn.GRUCell</a> — un paso de la celda GRU, formas de la entrada y del estado.</li>
+      <li><a href="https://docs.pytorch.org/docs/2.11/generated/torch.Tensor.masked_fill_.html" target="_blank" rel="noopener">PyTorch 2.11: Tensor.masked_fill_</a> — rellenar con un valor donde la máscara vale <code>True</code>.</li>
+    </ul>
+  </section>
+</article>
+</main>
+<script>
+Curso.alCargar(function () {
+  'use strict';
+  function softmax(e) {
+    const m = Math.max.apply(null, e), x = e.map(function (v) { return Math.exp(v - m); });
+    const s = x.reduce(function (a, b) { return a + b; }, 0);
+    return x.map(function (v) { return v / s; });
+  }
+
+  (function () { // figura de la sección 2
+    const ent = '3 de mayo de 2021'.split('');
+    const pesos = ent.map(function (c, j) { return (j >= 5 && j <= 8) ? 0.2 : 0.2 / 13; });
+    const p = new Viz.Plot2D('#fig-atencion', { xmin: -0.5, xmax: 17, ymin: 0, ymax: 4, height: 230, axes: false, grid: false });
+    p.draw = function (q) {
+      ent.forEach(function (c, j) {
+        q.rect(j + 0.05, 0.3, 0.9, 0.7, { color: 'azul', fill: 'azul', fillAlpha: 0.1 + 0.6 * pesos[j] / 0.2, width: 1 });
+        q.text(c === ' ' ? '·' : c, j + 0.5, 0.65, { size: 13, bold: true });
+        q.line(j + 0.5, 1.05, 8.5, 2.75, { color: 'rojo', width: 0.5 + 12 * pesos[j], dash: false });
+      });
+      q.rect(6.5, 2.8, 4, 0.8, { color: 'verde', fill: 'verde', fillAlpha: 0.15, width: 1.4 });
+      q.text('escribiendo «2021-0_»', 8.5, 3.2, { size: 12, bold: true });
+      q.text('pesos altos en «mayo»', 13.5, 2.2, { size: 11, color: 'rojo' });
+    };
+  })();
+
+  (function () { // Lab 1
+    const H = [[1, 0], [0, 1], [1, 1]];
+    let s = [1, 2];
+    const g = new Viz.Plot2D('#lab-at-lienzo', { xmin: -1.5, xmax: 3, ymin: -1.5, ymax: 3, height: 320, equal: true, xlabel: 'x', ylabel: 'y' });
+    const panel = Viz.panel('#lab-at-panel');
+    panel.slider({ label: 's₁', min: -5, max: 5, step: 0.1, value: s[0], onInput: function (v) { s[0] = v; pintar(); } });
+    panel.slider({ label: 's₂', min: -5, max: 5, step: 0.1, value: s[1], onInput: function (v) { s[1] = v; pintar(); } });
+    const lec = panel.readouts([['e', 'Puntuaciones'], ['a', 'Pesos'], ['c', 'Contexto']]);
+    let a = [], c = [];
+    function pintar() {
+      const e = H.map(function (h) { return h[0] * s[0] + h[1] * s[1]; });
+      a = softmax(e);
+      c = [0, 1].map(function (k) { return a[0] * H[0][k] + a[1] * H[1][k] + a[2] * H[2][k]; });
+      lec.set('e', '(' + e.map(function (v) { return Curso.fmt(v, 3); }).join(', ') + ')');
+      lec.set('a', '(' + a.map(function (v) { return v.toFixed(3); }).join(', ') + ')');
+      lec.set('c', '(' + c.map(function (v) { return v.toFixed(3); }).join(', ') + ')');
+      g.redraw();
+    }
+    g.draw = function (q) {
+      q.polygon(H, { color: 'tenue', fill: 'azul', fillAlpha: 0.06, width: 1 });
+      H.forEach(function (h, j) { q.arrow(0, 0, h[0], h[1], { color: 'azul', width: 1 + 6 * a[j] }); q.text('h' + (j + 1), h[0] + 0.15, h[1] + 0.15, { size: 12, color: 'azul' }); });
+      const n = Math.hypot(s[0], s[1]), k = n > 2.5 ? 2.5 / n : 1;
+      q.arrow(0, 0, s[0] * k, s[1] * k, { color: 'verde', width: 2 });
+      q.text('s', s[0] * k + 0.15, s[1] * k + 0.15, { size: 12, color: 'verde' });
+      q.point(c[0], c[1], { color: 'rojo', r: 6, label: 'c' });
+    };
+    pintar();
+  })();
+
+  (function () { // Lab 2: mapa de juguete
+    const ent = '3 de mayo de 2021', sal = '2021-05-03';
+    const parteEnt = function (j) { return j === 0 ? 'd' : (j >= 5 && j <= 8 ? 'm' : (j >= 13 ? 'a' : '-')); };
+    const parteSal = function (i) { return i <= 3 ? 'a' : (i === 5 || i === 6 ? 'm' : (i >= 8 ? 'd' : '-')); };
+    let conc = 0.9;
+    const g = new Viz.Plot2D('#lab-mapa-lienzo', { xmin: -1.2, xmax: 17, ymin: -0.5, ymax: 11, height: 320, axes: false, grid: false });
+    const panel = Viz.panel('#lab-mapa-panel');
+    panel.slider({ label: 'concentración', min: 0, max: 1, step: 0.05, value: conc, onInput: function (v) { conc = v; g.redraw(); } });
+    g.draw = function (q) {
+      for (let i = 0; i < sal.length; i++) {
+        const ps = parteSal(i);
+        const buenas = []; for (let j = 0; j < ent.length; j++) if (parteEnt(j) === ps) buenas.push(j);
+        for (let j = 0; j < ent.length; j++) {
+          let w;
+          if (!buenas.length) w = 1 / ent.length;
+          else w = (buenas.indexOf(j) >= 0 ? conc / buenas.length : 0) + (1 - conc) / ent.length;
+          q.rect(j, 10 - i - 1, 1, 1, { color: 'azul', fill: 'azul', fillAlpha: Math.min(1, w * 1.6), width: 0 });
+        }
+        q.text(sal[i], -0.6, 10 - i - 0.5, { size: 12, bold: true });
+      }
+      for (let j = 0; j < ent.length; j++) q.text(ent[j] === ' ' ? '·' : ent[j], j + 0.5, -0.1, { size: 12, bold: true });
+    };
+  })();
+});
+</script>
+</body>
+</html>

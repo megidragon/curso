@@ -1,0 +1,550 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ia-6.3.1 Atención con varias cabezas y máscara causal · Redes neuronales e IA</title>
+<link rel="stylesheet" href="../../assets/css/curso.css">
+<script src="../../assets/js/cursos/ia-data.js"></script>
+<script src="../../assets/js/core.js"></script>
+<script src="../../assets/js/num.js"></script>
+<script src="../../assets/js/viz.js"></script>
+<script src="../../assets/js/quiz.js"></script>
+<script src="../../assets/quiz/ia/6-3-1.js"></script>
+</head>
+<body data-id="ia-6.3.1" data-root="../..">
+<main class="contenido">
+<article class="ancho leccion">
+  <header class="leccion-cabecera">
+    <h1>Atención con varias cabezas y máscara causal</h1>
+    <p class="subtitulo">En una frase: mirar varias cosas a la vez, y sin hacer trampa mirando el futuro.</p>
+    <div class="chips"><span class="chip">⏱ 2–3 h</span><span class="chip">Nivel: intermedio</span><span class="chip">Necesitas: <a href="6-2-4.html">ia-6.2.4</a> (autoatención) y <a href="../fase2/2-4-1.html">ia-2.4.1</a> (tensores de PyTorch)</span></div>
+  </header>
+  <section class="objetivos"><h2>Al terminar sabrás</h2><ul>
+    <li>Explicar qué gana un modelo al repartir la atención en varias cabezas y cómo se reparten y se vuelven a unir las dimensiones.</li>
+    <li>Construir a mano la máscara causal de una secuencia y decir qué puntuaciones anula.</li>
+    <li>Programar en PyTorch un módulo de atención multicabeza con máscara, siguiendo la forma de cada tensor.</li>
+    <li>Comprobar con código que cambiar un token futuro no altera las salidas anteriores.</li>
+    <li>Explicar por qué, gracias a la máscara, una sola pasada entrena la predicción de todos los tokens de la secuencia.</li>
+  </ul></section>
+
+  <section class="etapa" id="para-que" data-corto="¿Para qué?"><h2>¿Para qué sirve?</h2>
+    <p>Quieres entrenar un modelo que escriba como el <em>Quijote</em>, carácter a carácter. Le das el fragmento «En un lugar de la Mancha» y le pides que, en cada posición, adivine el carácter siguiente: tras «E», la «n»; tras «En», el espacio; y así hasta el final. Hay dos problemas.</p>
+    <ul>
+      <li><strong>La trampa.</strong> La autoatención de la clase <a href="6-2-4.html">ia-6.2.4</a> deja que cada token mire a <em>todos</em> los demás. Si la posición de «E» puede ver la «n» que viene detrás, «adivinar» la «n» es copiarla. El modelo aprendería a copiar, no a predecir, y al escribir texto nuevo (donde el futuro no existe aún) no sabría qué hacer.</li>
+      <li><strong>Una sola mirada.</strong> Para elegir el carácter siguiente conviene atender a la vez a varias cosas: la letra anterior (ortografía), el principio de la palabra, la palabra de antes (gramática). Una única atención produce una sola media ponderada por posición: tiene que elegir dónde mira.</li>
+    </ul>
+    <p>Esta clase resuelve los dos problemas con dos piezas pequeñas: la <strong>máscara causal</strong> y las <strong>varias cabezas</strong>. Con ellas tendrás la pieza central del GPT que construiremos a lo largo del módulo. Al final volveremos a la frase de la Mancha.</p>
+  </section>
+
+  <section class="etapa" id="idea" data-corto="La idea"><h2>La idea, sin fórmulas</h2>
+    <p><strong>Varias cabezas: un comité de lectores.</strong> Imagina que lees un texto con cuatro amigos. Cada uno lleva un rotulador de un color y una consigna distinta: uno subraya de qué palabra depende cada verbo, otro busca a quién se refiere cada «él», otro mira solo la palabra anterior. Al final juntáis los cuatro textos subrayados. Cada uno ha mirado sitios distintos y la suma de las miradas dice más que cualquiera sola. Eso es la atención con varias cabezas: varias atenciones en paralelo, cada una con sus propias consultas, claves y valores, que después se unen.</p>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Cabeza de atención</span></div>
+      <p><strong>Qué es:</strong> una autoatención completa (consultas, claves, valores, puntuaciones, softmax y media ponderada) que trabaja con un trozo de los números de cada token. <strong>Ejemplo:</strong> si cada token tiene 12 números y hay 3 cabezas, cada cabeza trabaja con 4. <strong>Por qué importa aquí:</strong> cada cabeza produce su propio mapa de pesos, así que el modelo puede mirar varios sitios a la vez.</p></div>
+    <p>El truco es que el reparto no cuesta nada: en lugar de hacer cada cabeza tan grande como el token entero, se <em>corta</em> el vector del token en trozos iguales y cada cabeza trabaja con su trozo. Al terminar, se pegan los trozos y una última capa lineal los mezcla.</p>
+    <figure class="figura"><div id="fig-cabezas"></div><figcaption>Un token con $d = 12$ números se corta en 3 trozos de 4 (colores). Cada cabeza hace su propia atención sobre su trozo, con su máscara triangular; los resultados se pegan de nuevo en un vector de 12 y una capa lineal ($W^O$) los mezcla.</figcaption></figure>
+    <p><strong>La máscara: no leer el final de la novela.</strong> Piensa en un concurso donde tienes que adivinar la palabra siguiente de un libro tapando con una tarjeta todo lo que viene después. La tarjeta se va moviendo: en la palabra 3 puedes leer las palabras 1, 2 y 3, nunca la 4. La máscara causal es esa tarjeta. Cada posición solo puede atender a sí misma y a las anteriores.</p>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Máscara causal</span></div>
+      <p><strong>Qué es:</strong> una tabla de sí/no que dice qué posición puede mirar a cuál; «causal» porque solo deja mirar hacia el pasado, como las causas, que van antes que los efectos. <strong>Ejemplo:</strong> con 4 tokens, la fila del token 2 (contando desde 0) es «sí, sí, sí, no». <strong>Por qué importa aquí:</strong> sin ella el modelo copiaría la respuesta en lugar de predecirla.</p></div>
+    <p><strong>Un ejemplo diminuto a mano.</strong> Tres tokens, «a», «b», «c». Sin máscara, «a» puede mirar a «a», «b» y «c». Con máscara:</p>
+    <div class="tabla-scroll"><table class="tabla-datos"><thead><tr><th>Quién mira ↓ / a quién →</th><th>a</th><th>b</th><th>c</th></tr></thead><tbody>
+      <tr><td>a (posición 0)</td><td>sí</td><td>no</td><td>no</td></tr>
+      <tr><td>b (posición 1)</td><td>sí</td><td>sí</td><td>no</td></tr>
+      <tr><td>c (posición 2)</td><td>sí</td><td>sí</td><td>sí</td></tr>
+    </tbody></table></div>
+    <p>Los «sí» forman un triángulo: la diagonal y todo lo que queda por debajo. Por eso se llama máscara <em>triangular inferior</em>. De 9 casillas, 3 quedan anuladas.</p>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Matriz triangular inferior</span></div>
+      <p><strong>Qué es:</strong> una matriz cuadrada con ceros por encima de la diagonal. <strong>Ejemplo:</strong> $\begin{pmatrix}1&0\\1&1\end{pmatrix}$. <strong>Por qué importa aquí:</strong> la fila $i$ tiene unos en las columnas $0, \dots, i$: justo las posiciones que el token $i$ puede ver.</p></div>
+    <p><strong>El regalo de la máscara.</strong> Como ninguna posición ve el futuro, la salida de la posición 0 solo sabe «E», la de la posición 1 solo sabe «En», y así. Cada posición es un problema de predicción honrado y distinto. Con una sola pasada del texto por la red obtienes a la vez las predicciones de <em>todas</em> las posiciones: una frase de 24 caracteres son 24 ejercicios de entrenamiento resueltos en paralelo. Una red recurrente (<a href="../fase3/3-2-1.html">ia-3.2.1</a>) tiene que avanzar paso a paso; la atención con máscara los hace todos a la vez.</p>
+  </section>
+
+  <section class="etapa" id="paso-a-paso" data-corto="Paso a paso"><h2>Paso a paso</h2>
+    <h3 id="s31">3.1 Recordatorio: una cabeza de autoatención</h3>
+    <p>En la clase <a href="6-2-4.html">ia-6.2.4</a> viste la atención por producto escalar escalado: cada token forma una consulta $q$, una clave $k$ y un valor $v$ multiplicando su vector por tres matrices; la puntuación entre dos tokens es $q \cdot k / \sqrt{d_k}$; una <a href="../fase1/1-2-3.html">softmax</a> por filas convierte las puntuaciones en pesos que suman 1, y la salida es la media ponderada de los valores. En matrices: $\text{Atención}(Q,K,V) = \text{softmax}(QK^{\mathsf T}/\sqrt{d_k})\,V$, donde $d_k$ es el número de componentes de cada consulta y cada clave. La ficha de esa fórmula está en ia-6.2.4; aquí la usamos tal cual.</p>
+    <p>Con $T$ tokens, $QK^{\mathsf T}$ es una tabla de $T \times T$ puntuaciones: la fila $i$ dice cuánto le interesa al token $i$ cada uno de los demás.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: con 6 tokens, ¿cuántas puntuaciones calcula una cabeza?</summary><div><p>Una por cada pareja (quién mira, a quién): $6 \times 6 = 36$.</p></div></details>
+
+    <h3 id="s32">3.2 Repartir las dimensiones entre las cabezas</h3>
+    <p>Sea $d$ el tamaño del vector de cada token y $h$ el número de cabezas. Cada cabeza trabaja con $d_k = d/h$ números. La regla de oro: <strong>$d$ tiene que ser múltiplo de $h$</strong>. Con $d = 12$ y $h = 3$, $d_k = 4$; con $d = 512$ y $h = 8$, como en el Transformer original, $d_k = 64$.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Atención multicabeza</span></div>
+      <div class="ff-formula">$$\text{MultiHead}(X) = \text{Concat}(\text{cabeza}_1, \dots, \text{cabeza}_h)\,W^O, \qquad \text{cabeza}_i = \text{Atención}(XW_i^Q,\; XW_i^K,\; XW_i^V)$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>La receta para hacer $h$ atenciones en paralelo, cada una con sus propias matrices, y combinar sus resultados en un solo vector por token.</dd>
+        <dt>Cada símbolo</dt><dd>$X$: la tabla de entrada, un vector de $d$ números por token (forma $T \times d$). $W_i^Q, W_i^K, W_i^V$: las matrices de consultas, claves y valores de la cabeza $i$, de forma $d \times d_k$. $\text{cabeza}_i$: la salida de esa atención ($T \times d_k$). Concat: pegar las $h$ salidas una al lado de otra, lo que da $T \times d$ de nuevo. $W^O$: una matriz $d \times d$ que mezcla la información de las cabezas.</dd>
+        <dt>Cómo trabaja</dt><dd>Con $d = 12$ y $h = 3$: cada cabeza recibe consultas, claves y valores de 4 números, calcula su tabla de pesos y devuelve 4 números por token. Pegar las tres salidas da otra vez 12 números por token, y $W^O$ los mezcla. Con $h = 1$ es la autoatención de siempre. El número de parámetros no depende de $h$: las matrices $W^Q, W^K, W^V$ de todas las cabezas juntas son $3$ matrices de $d \times d$, y $W^O$ es otra. Con sesgos, $4d^2 + 4d$; para $d = 32$, $4 \cdot 1024 + 128 = 4224$.</dd>
+        <dt>En Python</dt><dd><code>q.view(B, T, h, d // h).transpose(1, 2)</code> para repartir; <code>y.transpose(1, 2).reshape(B, T, d)</code> para pegar; <code>nn.Linear(d, d)</code> como $W^O$</dd>
+        <dt>Para qué la usamos aquí</dt><dd>Es el corazón del módulo <code>AtencionMulticabeza</code> del bloque 4, que reutilizaremos en el GPT de las clases siguientes.</dd>
+        <dt>Saber más</dt><dd><a href="https://en.wikipedia.org/wiki/Transformer_(deep_learning)" target="_blank" rel="noopener">Transformer (deep learning) en Wikipedia</a> (en inglés), apartado «Multihead attention».</dd>
+      </dl>
+    </div>
+    <p>En código no se crean $h$ matrices pequeñas: se usa una sola capa <code>nn.Linear(d, d)</code> para las consultas de todas las cabezas a la vez y luego se <em>corta</em> el resultado. Dos operaciones de PyTorch hacen el corte sin copiar números:</p>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">view y transpose</span></div>
+      <p><strong>Qué son:</strong> <code>t.view(…)</code> reinterpreta los mismos números con otra forma (el total debe coincidir); <code>t.transpose(1, 2)</code> intercambia dos ejes. <strong>Ejemplo:</strong> un tensor (2, 5, 12) visto como (2, 5, 3, 4) parte cada vector de 12 en 3 trozos de 4; al trasponer los ejes 1 y 2 queda (2, 3, 5, 4): para cada frase, 3 cabezas, cada una con 5 tokens de 4 números. <strong>Por qué importa aquí:</strong> con esa forma, la multiplicación <code>@</code> de PyTorch hace las atenciones de todas las frases y todas las cabezas a la vez.</p></div>
+    <p><strong>Cálculo a mano.</strong> El GPT-3 más pequeño usa $d = 768$ y 12 cabezas (tabla 2.1 de su artículo, en Fuentes): $d_k = 768/12 = 64$, y su atención tiene $4 \cdot 768^2 + 4 \cdot 768 = 2\,362\,368$ parámetros por capa (contando sesgos, como <code>nn.Linear</code>).</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: con $d = 10$, ¿puedes usar 4 cabezas?</summary><div><p>No: $10/4 = 2.5$ no es entero. Podrías usar 1, 2, 5 o 10 cabezas. El bloque 9 enseña el error que da PyTorch.</p></div></details>
+
+    <h3 id="s33">3.3 La máscara causal</h3>
+    <p>Para prohibir que la posición $i$ mire a la $j$ cuando $j > i$, no hace falta tocar la softmax: basta cambiar esas puntuaciones por $-\infty$ antes de aplicarla. Como $e^{-\infty} = 0$, su peso sale exactamente cero, y los pesos permitidos se reparten el total de 1.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Atención con máscara causal</span></div>
+      <div class="ff-formula">$$\text{softmax}\!\left(\frac{QK^{\mathsf T}}{\sqrt{d_k}} + M\right)V, \qquad M_{ij} = \begin{cases} 0 & \text{si } j \le i \\ -\infty & \text{si } j \gt i \end{cases}$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>La atención de siempre, con una tabla $M$ sumada a las puntuaciones que borra las miradas al futuro.</dd>
+        <dt>Cada símbolo</dt><dd>$i$: la posición que mira (fila). $j$: la posición mirada (columna). $M$: la máscara, de forma $T \times T$, con ceros en el triángulo inferior (diagonal incluida) y $-\infty$ por encima. Lo demás, como en la atención normal.</dd>
+        <dt>Cómo trabaja</dt><dd>Fila de la posición 1 con puntuaciones $(1, 2, 0.5)$: la tercera está en el futuro y pasa a $-\infty$. La softmax de $(1, 2)$ da $e^1/(e^1+e^2) = 0.2689$ y $0.7311$; la tercera, $0$. La fila 0 solo ve su propia casilla: peso $1$, sea cual sea su puntuación. La última fila lo ve todo: su resultado es el mismo que sin máscara. Con $T$ tokens se anulan $T(T-1)/2$ casillas: 6 de 16 con $T = 4$.</dd>
+        <dt>En Python</dt><dd><code>S.masked_fill(~torch.tril(torch.ones(T, T, dtype=torch.bool)), float('-inf'))</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para que cada posición prediga el siguiente token sin ver la respuesta, y así entrenar todas las posiciones a la vez.</dd>
+        <dt>Saber más</dt><dd><a href="https://en.wikipedia.org/wiki/Transformer_(deep_learning)" target="_blank" rel="noopener">Transformer (deep learning) en Wikipedia</a> (en inglés), apartado «Masked attention».</dd>
+      </dl>
+    </div>
+    <p>El artículo original del Transformer describe exactamente esto: en el decodificador, para impedir que la información fluya «hacia la izquierda» (del futuro al pasado), se ponen a $-\infty$ las entradas de la softmax que corresponden a conexiones ilegales.</p>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">torch.tril y masked_fill</span></div>
+      <p><strong>Qué son:</strong> <code>torch.tril(m)</code> devuelve la parte triangular inferior de una matriz (diagonal incluida) y pone a 0 el resto; <code>S.masked_fill(c, v)</code> copia <code>S</code> cambiando por <code>v</code> los elementos donde <code>c</code> es <code>True</code>. <strong>Ejemplo:</strong> <code>torch.tril(torch.ones(2, 2))</code> es <code>[[1, 0], [1, 1]]</code>. <strong>Por qué importa aquí:</strong> con <code>~</code> (el «no» lógico) marcamos el triángulo superior y lo llenamos de <code>-inf</code>.</p></div>
+    <details class="pista"><summary>Comprueba que lo has entendido: con 8 tokens, ¿cuántas puntuaciones anula la máscara?</summary><div><p>$8 \cdot 7/2 = 28$ de las 64. Quedan 36 permitidas.</p></div></details>
+
+    <h3 id="s34">3.4 Todas las predicciones en una sola pasada</h3>
+    <p>Fíjate en la última fila de la máscara: ve todo. Y en la primera: solo se ve a sí misma. Si la red recibe los tokens $x_0, x_1, \dots, x_{T-1}$, la salida de la posición $t$ depende solo de $x_0, \dots, x_t$, así que es una predicción honrada de $x_{t+1}$. Con una secuencia de $T$ tokens se obtienen $T$ predicciones y $T$ errores que se promedian en la pérdida. La prueba de causalidad del bloque 6 lo comprueba: si cambias $x_4$, las salidas de las posiciones 0 a 3 no se mueven ni un decimal.</p>
+    <p><strong>Cálculo a mano.</strong> Un lote de 32 fragmentos de 64 caracteres son $32 \cdot 64 = 2048$ ejercicios de «adivina el siguiente» por cada pasada. Es la cuenta que haremos en la clase <a href="6-3-5.html">ia-6.3.5</a> al entrenar.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿qué salida es igual con y sin máscara?</summary><div><p>La de la última posición: su fila de la máscara no anula nada. En el bloque 2 lo verás: la fila 3 de pesos es idéntica en las dos versiones.</p></div></details>
+  </section>
+
+  <section class="etapa" id="python" data-corto="Python"><h2>Hazlo en Python</h2>
+    <p>El código completo de la clase está en <a href="../codigo/6-3-1.py" download>6-3-1.py</a>. Es el primero de los cinco archivos del módulo: cada uno copia, en versión compacta, las piezas de los anteriores y añade la suya, hasta tener un GPT entrenado en <a href="6-3-5.html">ia-6.3.5</a>.</p>
+    <div class="bloque-py" data-bloque="1" data-titulo="Recordatorio: autoatención con una sola cabeza">
+      <p>Reprogramamos en PyTorch la autoatención de <a href="6-2-4.html">ia-6.2.4</a> con 4 tokens de 8 números inventados al azar (con semilla). Esperamos una tabla de pesos de 4 × 4 cuyas filas sumen 1.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import math
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+
+torch.manual_seed(0)
+T, d = 4, 8                              # 4 tokens, cada uno con un vector de 8 números
+x = torch.randn(T, d)                    # forma: (4, 8)
+Wq, Wk, Wv = (torch.randn(d, d) / math.sqrt(d) for _ in range(3))
+Q, K, V = x @ Wq, x @ Wk, x @ Wv         # consultas, claves y valores; cada una (4, 8)
+S = Q @ K.T / math.sqrt(d)               # puntuaciones, forma: (4, 4)
+P = torch.softmax(S, dim=-1)             # pesos; cada fila suma 1
+Y = P @ V                                # salida, forma: (4, 8)
+print(P.round(decimals=2))
+print('suma de cada fila:', P.sum(dim=-1).round(decimals=4))
+print('forma de la salida:', tuple(Y.shape))</code></pre>
+<pre class="salida">tensor([[0.1000, 0.3100, 0.4300, 0.1600],
+        [0.1600, 0.2400, 0.2500, 0.3500],
+        [0.1400, 0.2100, 0.0100, 0.6400],
+        [0.0900, 0.1300, 0.6800, 0.1000]])
+suma de cada fila: tensor([1., 1., 1., 1.])
+forma de la salida: (4, 8)</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> cada fila suma 1 y la salida tiene la misma forma que la entrada, (4, 8). Fíjate en la fila 0: el token 0 reparte peso sobre los cuatro tokens, también sobre el 1, el 2 y el 3, que vienen <em>después</em>. Si queremos predecir texto, eso es trampa.</p>
+    </div>
+    <div class="bloque-py" data-bloque="2" data-titulo="La máscara causal">
+      <p>Construimos la máscara con <code>torch.tril</code>, ponemos $-\infty$ en el triángulo superior de las puntuaciones y repetimos la softmax.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>mascara = torch.tril(torch.ones(T, T, dtype=torch.bool))  # forma: (4, 4); True = se puede mirar
+print(mascara.int())
+S_m = S.masked_fill(~mascara, float('-inf'))  # el futuro recibe -infinito
+print(S_m.round(decimals=2))
+P_m = torch.softmax(S_m, dim=-1)              # exp(-inf) = 0: peso nulo
+print(P_m.round(decimals=2))</code></pre>
+<pre class="salida">tensor([[1, 0, 0, 0],
+        [1, 1, 0, 0],
+        [1, 1, 1, 0],
+        [1, 1, 1, 1]], dtype=torch.int32)
+tensor([[-0.6200,    -inf,    -inf,    -inf],
+        [-0.3200,  0.0800,    -inf,    -inf],
+        [-0.8900, -0.4500, -3.2600,    -inf],
+        [-0.1200,  0.2900,  1.9400, -0.0100]])
+tensor([[1.0000, 0.0000, 0.0000, 0.0000],
+        [0.4000, 0.6000, 0.0000, 0.0000],
+        [0.3800, 0.5900, 0.0400, 0.0000],
+        [0.0900, 0.1300, 0.6800, 0.1000]])</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la máscara es el triángulo de unos que dibujamos a mano. Tras la softmax, la fila 0 da todo el peso a sí misma (1.00); la fila 1 reparte 0.40 y 0.60 entre las dos primeras posiciones; y la fila 3, que lo ve todo, es idéntica a la fila 3 del bloque 1 (0.09, 0.13, 0.68, 0.10). Las casillas de $-\infty$ se convierten en pesos 0 exactos.</p>
+    </div>
+    <div class="bloque-py" data-bloque="3" data-titulo="Repartir las dimensiones entre las cabezas">
+      <p>Un lote de 2 frases de 5 tokens con $d = 12$ y 3 cabezas. Seguimos la forma del tensor de consultas al cortarlo y lo volvemos a pegar.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>B, T, d, h = 2, 5, 12, 3                 # lote de 2 frases, 5 tokens, d = 12, 3 cabezas
+dk = d // h                              # 4 números por cabeza
+x = torch.randn(B, T, d)                 # forma: (2, 5, 12)
+q = nn.Linear(d, d)(x)                   # forma: (2, 5, 12)
+q4 = q.view(B, T, h, dk)                 # forma: (2, 5, 3, 4): cortamos los 12 en 3 trozos de 4
+qh = q4.transpose(1, 2)                  # forma: (2, 3, 5, 4): cada cabeza, su propia secuencia
+print('q   ', tuple(q.shape))
+print('q4  ', tuple(q4.shape))
+print('qh  ', tuple(qh.shape))
+juntas = qh.transpose(1, 2).reshape(B, T, d)  # deshacer: volver a pegar las cabezas
+print('¿se recupera q exactamente?', torch.equal(juntas, q))</code></pre>
+<pre class="salida">q    (2, 5, 12)
+q4   (2, 5, 3, 4)
+qh   (2, 3, 5, 4)
+¿se recupera q exactamente? True</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> (2, 5, 12) pasa a (2, 5, 3, 4) al cortar cada vector en 3 trozos de 4 y a (2, 3, 5, 4) al trasponer: ahora el segundo eje recorre las cabezas. Deshacer los dos pasos devuelve exactamente el tensor original (<code>True</code>): repartir y pegar no pierde información.</p>
+    </div>
+    <div class="bloque-py" data-bloque="4" data-titulo="El módulo de atención multicabeza con máscara">
+      <p>Juntamos todo en una clase de PyTorch. Una sola capa <code>qkv</code> calcula las consultas, claves y valores de todas las cabezas, que se separan con <code>split</code>. La máscara se guarda con <code>register_buffer</code>: viaja con el modelo pero no es un parámetro que se entrene. Las formas van comentadas en cada línea.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>class AtencionMulticabeza(nn.Module):
+    def __init__(self, d, h, T_max):
+        super().__init__()
+        assert d % h == 0, 'd debe ser múltiplo del número de cabezas'
+        self.h, self.dk = h, d // h
+        self.qkv = nn.Linear(d, 3 * d)       # Q, K y V de todas las cabezas a la vez
+        self.proy = nn.Linear(d, d)          # la matriz W^O que mezcla las cabezas
+        self.register_buffer('mascara', torch.tril(torch.ones(T_max, T_max, dtype=torch.bool)))
+
+    def forward(self, x):                                  # x: (B, T, d)
+        B, T, d = x.shape
+        q, k, v = self.qkv(x).split(d, dim=2)              # cada una (B, T, d)
+        q, k, v = (t.view(B, T, self.h, self.dk).transpose(1, 2) for t in (q, k, v))  # (B, h, T, dk)
+        S = q @ k.transpose(-2, -1) / math.sqrt(self.dk)   # (B, h, T, T)
+        S = S.masked_fill(~self.mascara[:T, :T], float('-inf'))
+        self.pesos = torch.softmax(S, dim=-1)              # (B, h, T, T), lo guardamos para dibujarlo
+        y = self.pesos @ v                                 # (B, h, T, dk)
+        y = y.transpose(1, 2).reshape(B, T, d)             # (B, T, d): cabezas pegadas de nuevo
+        return self.proy(y)                                # (B, T, d)
+
+print('clase definida')</code></pre>
+<pre class="salida">clase definida</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> solo define la clase. Observa la línea de <code>masked_fill</code>: recorta la máscara a <code>[:T, :T]</code> para poder usar secuencias más cortas que <code>T_max</code>.</p>
+    </div>
+    <div class="bloque-py" data-bloque="5" data-titulo="Una pasada por el módulo">
+      <p>Creamos un módulo con $d = 32$, 4 cabezas y hasta 16 tokens, le pasamos 2 frases de 6 tokens y contamos parámetros.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>torch.manual_seed(1)
+att = AtencionMulticabeza(d=32, h=4, T_max=16)
+x = torch.randn(2, 6, 32)                # forma: (2, 6, 32)
+y = att(x)
+print('entrada', tuple(x.shape), '-&gt; salida', tuple(y.shape))
+print('pesos  ', tuple(att.pesos.shape))
+n_par = sum(p.numel() for p in att.parameters())
+print('parámetros:', n_par, '| fórmula 4d² + 4d =', 4 * 32**2 + 4 * 32)</code></pre>
+<pre class="salida">entrada (2, 6, 32) -&gt; salida (2, 6, 32)
+pesos   (2, 4, 6, 6)
+parámetros: 4224 | fórmula 4d² + 4d = 4224</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la salida tiene la forma de la entrada, (2, 6, 32), así que se pueden apilar muchas capas. Los pesos son (2, 4, 6, 6): una tabla de 6 × 6 por frase y por cabeza. Los 4224 parámetros coinciden con $4d^2 + 4d$.</p>
+    </div>
+    <div class="bloque-py" data-bloque="6" data-titulo="Prueba de causalidad: cambiar el futuro no cambia el pasado">
+      <p>Cambiamos el vector del token de la posición 4 y comparamos posición a posición con la salida anterior.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>x2 = x.clone()
+x2[:, 4] = torch.randn(2, 32)            # cambiamos solo el token de la posición 4
+y2 = att(x2)
+for t in range(6):
+    igual = torch.allclose(y[:, t], y2[:, t])
+    print(f'posición {t}: ¿salida igual? {igual}')</code></pre>
+<pre class="salida">posición 0: ¿salida igual? True
+posición 1: ¿salida igual? True
+posición 2: ¿salida igual? True
+posición 3: ¿salida igual? True
+posición 4: ¿salida igual? False
+posición 5: ¿salida igual? False</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> las posiciones 0 a 3 dan exactamente la misma salida: no se han enterado del cambio, porque no pueden mirar a la 4. Las posiciones 4 y 5 sí cambian: la 4 es el propio token y la 5 lo ve. Es la garantía que necesitamos para entrenar sin trampa.</p>
+    </div>
+    <div class="bloque-py" data-bloque="7" data-titulo="Lo mismo con la función de PyTorch">
+      <p>PyTorch trae la atención ya programada: <code>F.scaled_dot_product_attention</code>, que con <code>is_causal=True</code> aplica la máscara triangular. Le damos las mismas consultas, claves y valores, ya repartidos en cabezas.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>q, k, v = att.qkv(x).split(32, dim=2)
+q, k, v = (t.view(2, 6, 4, 8).transpose(1, 2) for t in (q, k, v))  # (2, 4, 6, 8)
+y_pt = F.scaled_dot_product_attention(q, k, v, is_causal=True)    # (2, 4, 6, 8)
+y_pt = att.proy(y_pt.transpose(1, 2).reshape(2, 6, 32))
+print('forma:', tuple(y_pt.shape))
+print('¿coincide con nuestra versión (hasta 1e-6)?', torch.allclose(y_pt, y, atol=1e-6))</code></pre>
+<pre class="salida">forma: (2, 6, 32)
+¿coincide con nuestra versión (hasta 1e-6)? True</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> el resultado coincide con el nuestro salvo diferencias de redondeo menores que una millonésima. Según su documentación, esta función usa por defecto la escala $1/\sqrt{E}$, con $E$ el tamaño de cada consulta: nuestro $1/\sqrt{d_k}$. En el GPT de <a href="6-3-5.html">ia-6.3.5</a> la usaremos porque es más rápida.</p>
+    </div>
+    <div class="bloque-py" data-bloque="8" data-titulo="Los pesos de cada cabeza">
+      <p>Dibujamos la tabla de pesos de las 4 cabezas para la primera frase, poniendo de etiqueta las palabras de «En un lugar de la Mancha». Ojo: los vectores de entrada son números al azar y el módulo no está entrenado; las palabras son solo nombres para las filas.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import matplotlib.pyplot as plt
+
+fichas = ['en', 'un', 'lugar', 'de', 'la', 'Mancha']
+fig, ejes = plt.subplots(1, 4, figsize=(12, 3.2))
+for i, eje in enumerate(ejes):
+    eje.imshow(att.pesos[0, i].detach(), cmap='Blues', vmin=0, vmax=1)
+    eje.set_title(f'cabeza {i}')
+    eje.set_xticks(range(6), fichas, rotation=90)
+    eje.set_yticks(range(6), fichas if i == 0 else [])
+plt.tight_layout()
+plt.show()</code></pre>
+<figure class="salida-fig"><img src="../img/6-3-1-b8-1.png" alt="Gráfica que produce el bloque 8: Los pesos de cada cabeza" width="1320" height="352" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> en las cuatro cabezas el triángulo superior está en blanco (peso 0): la máscara funciona en todas. La casilla de arriba a la izquierda es siempre la más oscura (peso 1). Cada cabeza reparte el resto a su manera porque tiene sus propias matrices; después de entrenar, esas diferencias se convierten en especialidades.</p>
+    </div>
+    <div class="caja aplicacion"><div class="caja-titulo">Cambia esto y observa</div><ul>
+      <li>En el bloque 6, pon <code>att.mascara.fill_(True)</code> antes de la comparación (todo permitido): las seis posiciones dan <code>False</code>. Sin máscara, un cambio en la posición 4 se nota en todas.</li>
+      <li>En el bloque 5, prueba <code>h=1</code>, <code>h=2</code>, <code>h=8</code> o <code>h=32</code>: el número de parámetros sigue siendo 4224. Más cabezas no cuestan parámetros, solo trocean más.</li>
+      <li>Crea el módulo con <code>T_max=4</code> y pásale 6 tokens: PyTorch protesta con <code>The size of tensor a (4) must match the size of tensor b (6) at non-singleton dimension 3</code>. La máscara guardada es más pequeña que la secuencia.</li>
+    </ul></div>
+  </section>
+
+  <section class="etapa" id="laboratorio" data-corto="Laboratorio"><h2>Laboratorio interactivo</h2>
+    <div class="lab" id="lab-mascara">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 1</span><span class="lab-titulo">Enciende y apaga la máscara causal</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-mascara-lienzo"></div><div class="lab-panel" id="lab-mascara-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> cada casilla muestra el peso (tras la softmax) con que la fila mira a la columna; cuanto más intenso el color, más peso. Las puntuaciones son números fijos inventados (generados con <code>Num.rng</code>, no son los del bloque 1).</p><ul>
+        <li>Con la máscara encendida, mira la fila 0: siempre pesa 1, sea cual sea su puntuación.</li>
+        <li>Elige la última fila y apaga la máscara: sus pesos no cambian. ¿Por qué?</li>
+        <li>Cuenta las casillas anuladas para 4, 6 y 8 tokens y compáralas con $T(T-1)/2$.</li>
+      </ul></div>
+    </div>
+    <div class="lab" id="lab-cabezas">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 2</span><span class="lab-titulo">Reparte $d$ entre $h$ cabezas</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-cabezas-lienzo"></div><div class="lab-panel" id="lab-cabezas-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> la barra es el vector de un token; cada color, el trozo de una cabeza.</p><ul>
+        <li>Con $d = 512$ busca la configuración del Transformer original ($h = 8$): ¿cuánto vale $d_k$?</li>
+        <li>Mueve $h$ con $d$ fijo: los parámetros no cambian. ¿Qué cambia?</li>
+        <li>Prueba $d = 12$ con $h = 5$: ¿qué pasa?</li>
+      </ul></div>
+    </div>
+  </section>
+
+  <section class="etapa" id="ejemplos" data-corto="Ejemplos"><h2>Ejemplos resueltos</h2>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 1 <span class="nombre">Una fila con máscara</span></span></div>
+      <div class="enunciado"><p>Cuatro tokens. Las puntuaciones de la fila de la posición 2 son $(2, 0, 1, 3)$. Calcula sus pesos con máscara causal.</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> La posición 2 puede ver las columnas 0, 1 y 2. La columna 3 pasa a $-\infty$.</p></div>
+        <div class="paso"><p>Exponenciales: $e^2 = 7.389$, $e^0 = 1$, $e^1 = 2.718$, $e^{-\infty} = 0$. Suma: $11.107$.</p></div>
+        <div class="paso"><p>Pesos: $7.389/11.107 = 0.6652$, $1/11.107 = 0.0900$, $2.718/11.107 = 0.2447$ y $0$. <span class="resultado">$(0.6652,\ 0.0900,\ 0.2447,\ 0)$</span></p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 2 <span class="nombre">Las formas de GPT-3 Small</span></span></div>
+      <div class="enunciado"><p>El modelo «GPT-3 Small» tiene $d = 768$ y 12 cabezas. Con un lote de 8 secuencias de 2048 tokens, ¿qué forma tienen las consultas repartidas en cabezas y la tabla de pesos? ¿Cuántos parámetros tiene su atención?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> $d_k = 768/12 = 64$. Las consultas pasan de $(B, T, d)$ a $(B, h, T, d_k)$.</p></div>
+        <div class="paso"><p>Consultas: $(8, 12, 2048, 64)$. Pesos: $(8, 12, 2048, 2048)$, una tabla de $2048 \times 2048$ por secuencia y por cabeza.</p></div>
+        <div class="paso"><p>Parámetros: $4 \cdot 768^2 + 4 \cdot 768 = 2\,362\,368$. <span class="resultado">$(8, 12, 2048, 64)$, $(8, 12, 2048, 2048)$ y $2\,362\,368$ parámetros</span></p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 3 <span class="nombre">Llevar la idea al límite: ¿y si la máscara está al revés?</span></span></div>
+      <div class="enunciado"><p>Alguien escribe por error <code>torch.triu</code> (triangular <em>superior</em>) en lugar de <code>torch.tril</code>. Entrena el modelo y la pérdida baja casi a cero en pocos pasos, pero al generar texto solo produce basura. Explica qué ha pasado.</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> Con la triangular superior, la fila $i$ solo puede mirar a las columnas $j \ge i$: a sí misma y al futuro.</p></div>
+        <div class="paso"><p>Durante el entrenamiento, la posición $t$ ve el token $t+1$, que es justo la respuesta. Aprende a copiarlo: la pérdida se hunde.</p></div>
+        <div class="paso"><p>Al generar, el futuro no existe todavía (solo hay lo escrito hasta ahora), así que lo único que aprendió a hacer, copiar, no sirve. <span class="resultado">La máscara mal puesta convierte la predicción en copia: pérdida engañosamente baja y modelo inútil.</span></p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="etapa" id="errores" data-corto="Errores"><h2>Errores frecuentes y cómo depurarlos</h2>
+    <div class="bloque-py" data-bloque="9" data-titulo="Un error típico: d no es múltiplo de h">
+      <p>Intentamos cortar un vector de 10 números en 4 cabezas. Capturamos el error con <code>try/except</code> para ver su mensaje.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>x = torch.randn(1, 5, 10)                # d = 10
+try:
+    x.view(1, 5, 4, 10 // 4)             # 4 cabezas de 10 // 4 = 2 números: faltan 2
+except RuntimeError as e:
+    print('RuntimeError:', e)
+try:
+    AtencionMulticabeza(d=10, h=4, T_max=8)
+except AssertionError as e:
+    print('AssertionError:', e)</code></pre>
+<pre class="salida">RuntimeError: shape '[1, 5, 4, 2]' is invalid for input of size 50
+AssertionError: d debe ser múltiplo del número de cabezas</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> <code>view</code> pide la forma (1, 5, 4, 2), que solo tiene 40 huecos, pero el tensor tiene 50 números: PyTorch se niega. Nuestro <code>assert</code> en <code>__init__</code> detecta el problema antes y con un mensaje más claro.</p>
+    </div>
+    <div class="tabla-scroll"><table class="tabla-datos tabla-errores"><thead><tr><th>Síntoma</th><th>Causa probable</th><th>Cómo comprobarlo</th><th>Arreglo</th></tr></thead><tbody>
+      <tr><td><code>shape '[…]' is invalid for input of size …</code></td><td>$d$ no es múltiplo de $h$</td><td><code>print(d % h)</code> debe dar 0</td><td>Elegir $h$ divisor de $d$ y añadir un <code>assert</code></td></tr>
+      <tr><td>La pérdida de entrenamiento baja casi a 0 y el texto generado es basura</td><td>Falta la máscara o está al revés (<code>triu</code>)</td><td>La prueba de causalidad del bloque 6: las posiciones anteriores deben dar <code>True</code></td><td>Usar <code>torch.tril</code> y <code>masked_fill(~mascara, -inf)</code></td></tr>
+      <tr><td><code>The size of tensor a (4) must match the size of tensor b (6)…</code></td><td>La secuencia es más larga que la máscara guardada (<code>T_max</code>)</td><td>Comparar <code>x.shape[1]</code> con <code>T_max</code></td><td>Crear el módulo con un <code>T_max</code> mayor o recortar la entrada</td></tr>
+      <tr><td>Salidas con <code>nan</code></td><td>Una fila entera de la máscara está a $-\infty$ (softmax de nada)</td><td><code>mascara.any(dim=-1)</code> debe ser todo <code>True</code></td><td>Mantener siempre la diagonal permitida: cada token se ve a sí mismo</td></tr>
+      <tr><td>Las cabezas se mezclan de forma rara y el modelo aprende muy mal</td><td>Se usó <code>view</code> en lugar de <code>transpose</code> para pasar a (B, h, T, d<sub>k</sub>)</td><td>Hacer el viaje de ida y vuelta del bloque 3 y comprobar <code>torch.equal</code></td><td>Primero <code>view(B, T, h, dk)</code>, después <code>transpose(1, 2)</code></td></tr>
+    </tbody></table></div>
+  </section>
+
+  <section class="etapa" id="ejercicios" data-corto="Ejercicios"><h2>Ejercicios</h2>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 1</span><span class="nivel nivel-1">básico</span></div>
+      <p>Con $d = 256$ y 8 cabezas, ¿cuántos números tiene cada cabeza ($d_k$)?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Divide $d$ entre $h$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="32" data-tol="0.001" data-etiqueta="$d_k=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$256/8 = 32$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 2</span><span class="nivel nivel-1">básico</span></div>
+      <p>Con una secuencia de 10 tokens, ¿cuántas puntuaciones pone a $-\infty$ la máscara causal?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Es el triángulo estrictamente superior: $T(T-1)/2$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="45" data-tol="0.001" data-etiqueta="casillas $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$10 \cdot 9/2 = 45$ de las 100.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 3</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Fila de la posición 1 con puntuaciones $(0.5, 1.5, 4)$ y máscara causal. ¿Qué peso recibe la posición 1? (Cuatro decimales.)</p>
+      <details class="pista"><summary>Pista</summary><div><p>El 4 está en el futuro: desaparece. Haz la softmax de $(0.5, 1.5)$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="0.7311" data-tol="0.001" data-etiqueta="peso $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$e^{1.5}/(e^{0.5}+e^{1.5}) = 1/(e^{-1}+1) = 0.7311$. Solo importa la diferencia entre puntuaciones, que es 1, como en la ficha.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 4</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Predice la salida: con el módulo del bloque 4, <code>att = AtencionMulticabeza(d=64, h=8, T_max=32)</code>, ¿qué imprime <code>sum(p.numel() for p in att.parameters())</code>?</p>
+      <details class="pista"><summary>Pista</summary><div><p>La máscara es un <em>buffer</em>, no un parámetro. Usa $4d^2 + 4d$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="16640" data-tol="0.0001" data-etiqueta="parámetros $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$4 \cdot 4096 + 256 = 16\,640$. La capa <code>qkv</code> tiene $64 \cdot 192 + 192 = 12\,480$ y <code>proy</code>, $64 \cdot 64 + 64 = 4160$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 5</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Completa la línea: tienes <code>y</code> con forma (B, h, T, dk) y quieres volver a (B, T, d). Escribe la expresión que falta en <code>y = ____.reshape(B, T, d)</code>.</p>
+      <details class="pista"><summary>Pista</summary><div><p>Hay que devolver el eje de las cabezas a su sitio, detrás del de los tokens.</p></div></details>
+      <div class="comprobar" data-tipo="texto" data-respuesta="y.transpose(1, 2)" data-aceptar="y.transpose(1, 2)|y.transpose(1,2)|y.transpose(2, 1)|y.transpose(2,1)" data-etiqueta="código:"></div>
+      <details class="solucion"><summary>Solución</summary><div><p><code>y.transpose(1, 2)</code> da (B, T, h, dk), y <code>reshape</code> pega las $h$ cabezas en $d = h \cdot d_k$ números. (Hace falta <code>reshape</code> y no <code>view</code> porque tras trasponer los números ya no están contiguos en memoria.)</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 6</span><span class="nivel nivel-3">avanzado</span></div>
+      <p>Un lote tiene 16 fragmentos de 128 tokens. Con máscara causal, ¿cuántas predicciones de «siguiente token» produce una sola pasada?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Cada posición de cada fragmento es una predicción.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="2048" data-tol="0.001" data-etiqueta="predicciones $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$16 \cdot 128 = 2048$. Sin máscara no servirían: todas habrían visto la respuesta.</p></div></details>
+    </div>
+  </section>
+
+  <section class="etapa" id="evaluacion" data-corto="Cuestionario"><h2>Cuestionario</h2>
+    <p>Con un 70 % la clase queda aprobada.</p>
+    <div class="quiz" data-quiz="ia-6.3.1"></div>
+  </section>
+
+  <section id="resumen"><h2>Resumen y siguiente paso</h2>
+    <ul>
+      <li>La atención multicabeza corta el vector de cada token en $h$ trozos de $d_k = d/h$ números y hace una atención por trozo.</li>
+      <li>Las salidas se pegan y una capa lineal $W^O$ las mezcla; los parámetros, $4d^2+4d$, no dependen de $h$.</li>
+      <li>La máscara causal pone $-\infty$ en las puntuaciones del futuro, así que sus pesos valen 0.</li>
+      <li>Con la máscara, cambiar un token futuro no altera las salidas anteriores.</li>
+      <li>Por eso una pasada de $T$ tokens entrena $T$ predicciones a la vez.</li>
+    </ul>
+    <div class="caja definicion"><div class="caja-titulo">Chuleta</div>
+      <p>$d_k = d/h$ · $\text{softmax}(QK^{\mathsf T}/\sqrt{d_k} + M)V$ con $M_{ij} = -\infty$ si $j \gt i$ · parámetros $4d^2 + 4d$</p>
+      <p><code>q.view(B, T, h, dk).transpose(1, 2)</code> · <code>torch.tril(torch.ones(T, T, dtype=torch.bool))</code> · <code>S.masked_fill(~mascara, float('-inf'))</code> · <code>F.scaled_dot_product_attention(q, k, v, is_causal=True)</code></p></div>
+    <p><strong>Volvemos al problema inicial:</strong> para entrenar con «En un lugar de la Mancha», la máscara impide que cada posición vea el carácter que tiene que adivinar, así que las 24 predicciones salen de una sola pasada y todas son honradas. Las varias cabezas dejan que, en cada posición, una parte del modelo mire la letra anterior y otra el principio de la palabra.</p>
+    <p><strong>Lo que viene:</strong> la atención no sabe en qué orden van los tokens. En <a href="6-3-2.html">ia-6.3.2</a> lo comprobarás y le darás al modelo la posición de cada token.</p>
+  </section>
+
+  <section id="fuentes"><h2>Fuentes</h2>
+    <ul class="referencias">
+      <li><a href="https://arxiv.org/abs/1706.03762" target="_blank" rel="noopener">Vaswani et al. (2017), «Attention Is All You Need», arXiv:1706.03762</a> (y su <a href="https://arxiv.org/html/1706.03762v7" target="_blank" rel="noopener">versión HTML</a>) — fórmula de la atención multicabeza, $h = 8$, $d = 512$, $d_k = 64$, y la máscara del decodificador con $-\infty$.</li>
+      <li><a href="https://en.wikipedia.org/wiki/Transformer_(deep_learning)" target="_blank" rel="noopener">Wikipedia: Transformer (deep learning)</a> (en inglés) — atención multicabeza y matriz de máscara causal con $-\infty$ sobre la diagonal.</li>
+      <li><a href="https://docs.pytorch.org/docs/2.11/generated/torch.nn.functional.scaled_dot_product_attention.html" target="_blank" rel="noopener">Documentación de PyTorch: scaled_dot_product_attention</a> — parámetro <code>is_causal</code>, escala por defecto $1/\sqrt{E}$ y formas de entrada.</li>
+      <li><a href="https://docs.pytorch.org/docs/2.11/generated/torch.tril.html" target="_blank" rel="noopener">Documentación de PyTorch: torch.tril</a> — parte triangular inferior de una matriz.</li>
+      <li><a href="https://docs.pytorch.org/docs/2.11/generated/torch.nn.MultiheadAttention.html" target="_blank" rel="noopener">Documentación de PyTorch: nn.MultiheadAttention</a> — reparto de <code>embed_dim</code> entre <code>num_heads</code> (cada cabeza, <code>embed_dim // num_heads</code>).</li>
+      <li><a href="https://arxiv.org/abs/2005.14165" target="_blank" rel="noopener">Brown et al. (2020), «Language Models are Few-Shot Learners», arXiv:2005.14165</a> — tabla 2.1: GPT-3 Small con $d = 768$ y 12 cabezas; contexto de 2048 tokens.</li>
+    </ul>
+  </section>
+</article>
+</main>
+<script>
+Curso.alCargar(function () {
+  'use strict';
+  function softmax(v) {
+    const m = Math.max.apply(null, v.filter(function (x) { return isFinite(x); }));
+    const e = v.map(function (x) { return isFinite(x) ? Math.exp(x - m) : 0; });
+    const s = e.reduce(function (a, b) { return a + b; }, 0);
+    return e.map(function (x) { return x / s; });
+  }
+
+  (function () { // figura: reparto en cabezas
+    const p = new Viz.Plot2D('#fig-cabezas', { xmin: -0.5, xmax: 15.5, ymin: -0.6, ymax: 9.6, height: 300, axes: false, grid: false });
+    p.draw = function (q) {
+      for (let i = 0; i < 12; i++) {
+        const c = Math.floor(i / 4);
+        q.rect(1.5 + i, 8.2, 0.9, 0.9, { color: c, fill: c, fillAlpha: 0.5, width: 1 });
+        q.rect(1.5 + i, 1.2, 0.9, 0.9, { color: c, fill: c, fillAlpha: 0.5, width: 1 });
+      }
+      q.text('token (d = 12)', 1.5, 9.35, { size: 11, color: 'gris' });
+      q.text('cabezas pegadas (d = 12)', 1.5, 0.75, { size: 11, color: 'gris' });
+      for (let c = 0; c < 3; c++) {
+        const x0 = 1.2 + c * 4.5;
+        q.arrow(3.4 + 4 * c, 8.1, x0 + 1.8, 6.9, { color: c, width: 1.5 });
+        for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) {
+          const ok = j <= i;
+          q.rect(x0 + j * 0.9, 6.3 - (i + 1) * 0.9, 0.8, 0.8, { color: ok ? c : 'tenue', fill: ok ? c : 'tenue', fillAlpha: ok ? 0.35 : 0.08, width: 1 });
+        }
+        q.text('cabeza ' + (c + 1), x0 + 1.8, 6.6, { size: 11, align: 'center', bold: true });
+        q.arrow(x0 + 1.8, 2.6, 3.4 + 4 * c, 2.2, { color: c, width: 1.5 });
+      }
+      q.rect(13.8, 1.1, 1.4, 1.1, { color: 'gris', width: 1.5 });
+      q.text('W^O', 14.5, 1.65, { size: 12, align: 'center', bold: true });
+    };
+  })();
+
+  (function () { // Lab 1: máscara causal
+    const r = Num.rng(7);
+    const S = [];
+    for (let i = 0; i < 8; i++) { S.push([]); for (let j = 0; j < 8; j++) S[i].push(Math.round(r.uniform(-2, 2) * 10) / 10); }
+    let T = 4, fila = 3, conMascara = true;
+    const p = new Viz.Plot2D('#lab-mascara-lienzo', { xmin: -1.3, xmax: 8.2, ymin: -0.2, ymax: 9.3, height: 340, axes: false, grid: false });
+    const panel = Viz.panel('#lab-mascara-panel');
+    const sT = panel.slider({ label: 'tokens $T$', min: 2, max: 8, step: 1, value: T, onInput: function (v) { T = v; if (fila >= T) { fila = T - 1; sF.set(fila); } pintar(); } });
+    const sF = panel.slider({ label: 'fila (posición que mira)', min: 0, max: 7, step: 1, value: fila, onInput: function (v) { fila = Math.min(v, T - 1); pintar(); } });
+    panel.checkbox({ label: 'máscara causal', value: true, onChange: function (v) { conMascara = v; pintar(); } });
+    const lec = panel.readouts([['s', 'Puntuaciones de la fila'], ['w', 'Pesos de la fila'], ['n', 'Casillas anuladas'], ['t', 'Suma de la fila']]);
+    function pesos(i) {
+      const v = [];
+      for (let j = 0; j < T; j++) v.push(conMascara && j > i ? -Infinity : S[i][j]);
+      return softmax(v);
+    }
+    function pintar() {
+      const w = pesos(fila);
+      const sc = [];
+      for (let j = 0; j < T; j++) sc.push(conMascara && j > fila ? '−∞' : Curso.fmt(S[fila][j], 2));
+      lec.set('s', sc.join(', '));
+      lec.set('w', w.map(function (x) { return x.toFixed(3); }).join(', '));
+      lec.set('n', conMascara ? (T * (T - 1) / 2) + ' de ' + (T * T) : '0 de ' + (T * T));
+      lec.set('t', w.reduce(function (a, b) { return a + b; }, 0).toFixed(3));
+      p.redraw();
+    }
+    p.draw = function (q) {
+      const a = 8 / T;
+      for (let i = 0; i < T; i++) {
+        const w = pesos(i);
+        q.text(String(i), -0.6, 8.6 - (i + 0.5) * a, { size: 11, align: 'center', color: 'gris' });
+        for (let j = 0; j < T; j++) {
+          const anul = conMascara && j > i;
+          q.rect(j * a + 0.04, 8.6 - (i + 1) * a + 0.04, a - 0.08, a - 0.08, { color: i === fila ? 'rojo' : 'tenue', fill: anul ? 'tenue' : 'azul', fillAlpha: anul ? 0.15 : 0.08 + 0.85 * w[j], width: i === fila ? 2 : 1 });
+          q.text(anul ? '0' : w[j].toFixed(2), j * a + a / 2, 8.6 - (i + 0.5) * a, { size: T > 6 ? 9 : 11, align: 'center' });
+        }
+      }
+      for (let j = 0; j < T; j++) q.text(String(j), j * a + a / 2, 8.95, { size: 11, align: 'center', color: 'gris' });
+    };
+    pintar();
+  })();
+
+  (function () { // Lab 2: reparto de dimensiones
+    let d = 12, h = 3;
+    const p = new Viz.Plot2D('#lab-cabezas-lienzo', { xmin: 0, xmax: 10, ymin: 0, ymax: 4, height: 200, axes: false, grid: false });
+    const panel = Viz.panel('#lab-cabezas-panel');
+    panel.select({ label: 'd (números por token)', options: [[12, '12'], [32, '32'], [64, '64'], [128, '128'], [512, '512'], [768, '768']], value: 12, onChange: function (v) { d = Number(v); pintar(); } });
+    panel.slider({ label: 'cabezas $h$', min: 1, max: 16, step: 1, value: h, onInput: function (v) { h = v; pintar(); } });
+    const lec = panel.readouts([['k', '$d_k = d/h$'], ['p', 'Parámetros $4d^2+4d$'], ['c', 'Tablas de pesos por frase'], ['m', 'Mensaje']]);
+    function pintar() {
+      const ok = d % h === 0;
+      lec.set('k', ok ? String(d / h) : (d / h).toFixed(2) + ' (no entero)');
+      lec.set('p', (4 * d * d + 4 * d).toLocaleString('es-ES'));
+      lec.set('c', ok ? String(h) : '—');
+      lec.set('m', ok ? 'Reparto válido' : 'd no es múltiplo de h: view fallaría');
+      p.redraw();
+    }
+    p.draw = function (q) {
+      const ok = d % h === 0;
+      const ancho = 9.6 / h;
+      for (let c = 0; c < h; c++) {
+        q.rect(0.2 + c * ancho, 1.4, ancho - 0.04, 1.2, { color: ok ? c % 8 : 'rojo', fill: ok ? c % 8 : 'rojo', fillAlpha: ok ? 0.5 : 0.15, width: 1 });
+        if (ancho > 0.7) q.text(ok ? String(d / h) : '?', 0.2 + c * ancho + ancho / 2, 2.0, { size: 11, align: 'center' });
+      }
+      q.text('vector de un token: ' + d + ' números en ' + h + (h === 1 ? ' cabeza' : ' cabezas'), 5, 3.3, { size: 12, align: 'center' });
+    };
+    pintar();
+  })();
+});
+</script>
+</body>
+</html>

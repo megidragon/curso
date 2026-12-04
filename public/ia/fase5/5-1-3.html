@@ -1,0 +1,592 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ia-5.1.3 Búsqueda en árbol de Monte Carlo (MCTS) · Redes neuronales e IA</title>
+<link rel="stylesheet" href="../../assets/css/curso.css">
+<script src="../../assets/js/cursos/ia-data.js"></script>
+<script src="../../assets/js/core.js"></script>
+<script src="../../assets/js/num.js"></script>
+<script src="../../assets/js/viz.js"></script>
+<script src="../../assets/js/quiz.js"></script>
+<script src="../../assets/quiz/ia/5-1-3.js"></script>
+</head>
+<body data-id="ia-5.1.3" data-root="../..">
+<main class="contenido">
+<article class="ancho leccion">
+  <header class="leccion-cabecera">
+    <h1>Búsqueda en árbol de Monte Carlo (MCTS)</h1>
+    <p class="subtitulo">En una frase: valorar una jugada jugando muchas partidas al azar a partir de ella, y gastar más partidas en las jugadas que prometen.</p>
+    <div class="chips"><span class="chip">⏱ 2–3 h</span><span class="chip">Nivel: intermedio</span><span class="chip">Necesitas: <a href="5-1-2.html">ia-5.1.2</a> (alfa-beta y Conecta 4), <a href="../fase0/0-2-5.html">ia-0.2.5</a> (probabilidad y frecuencias), <a href="../fase0/0-2-2.html">ia-0.2.2</a> (logaritmos)</span></div>
+  </header>
+  <section class="objetivos"><h2>Al terminar sabrás</h2><ul>
+    <li>Estimar el valor de una jugada con partidas aleatorias y explicar por qué la estimación mejora con más partidas.</li>
+    <li>Describir las cuatro fases de MCTS: selección, expansión, simulación y retropropagación.</li>
+    <li>Calcular a mano la fórmula UCB1 y explicar el reparto entre lo prometedor y lo poco explorado.</li>
+    <li>Programar un MCTS genérico que sirve igual para el tres en raya y para Conecta 4, y enfrentarlo a alfa-beta.</li>
+  </ul></section>
+
+  <section class="etapa" id="para-que" data-corto="¿Para qué?"><h2>¿Para qué sirve?</h2>
+    <p>El jugador de Conecta 4 de <a href="5-1-2.html">ia-5.1.2</a> funciona porque le escribimos a mano una función de evaluación: contar ventanas de cuatro. ¿Y si inventas un juego nuevo y no tienes ni idea de qué posiciones son buenas? ¿O si el juego es como el go, donde los expertos llevaron décadas sin dar con una evaluación fiable?</p>
+    <p>El reto de esta clase: un jugador de Conecta 4 que <strong>no sabe nada del juego salvo las reglas</strong>, sin ninguna puntuación escrita a mano. Al final lo enfrentaremos al alfa-beta de la clase anterior y veremos cuántas simulaciones necesita para plantarle cara.</p>
+  </section>
+
+  <section class="etapa" id="idea" data-corto="La idea"><h2>La idea, sin fórmulas</h2>
+    <p>Imagina que no sabes jugar al ajedrez, pero tienes un amigo incansable. Para decidir entre dos jugadas, le pides que juegue cien partidas a partir de cada una… moviendo totalmente al azar, para los dos bandos. Si tras la jugada A las blancas ganan 60 de 100 y tras la B solo 30, la A parece mejor. Las partidas al azar son malísimas, pero <strong>en promedio</strong> dicen algo: una posición donde es fácil ganar se gana más a menudo, incluso jugando sin pensar.</p>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Simulación (partida aleatoria)</span></div>
+      <p><strong>Qué es:</strong> jugar una partida desde una posición hasta el final eligiendo cada jugada al azar entre las permitidas. En inglés se llama <em>playout</em> o <em>rollout</em>. <strong>Ejemplo:</strong> desde el tablero de Conecta 4 con X en la columna 3, soltar fichas en columnas al azar, alternando, hasta que alguien haga cuatro en raya o se llene el tablero. <strong>Por qué importa aquí:</strong> sustituye a la función de evaluación: solo hacen falta las reglas.</p></div>
+    <p>Eso es el <strong>método de Monte Carlo</strong>: estimar algo difícil de calcular repitiendo un experimento al azar muchas veces y promediando. La segunda idea es no repartir las partidas a ciegas. Si una jugada ya va claramente mal, no tiene sentido seguir gastando partidas en ella; si una apenas se ha probado, merece alguna más por si acaso. Y las partidas extra no se juegan siempre desde la raíz: se va construyendo un <strong>árbol</strong> que crece hacia las jugadas prometedoras.</p>
+    <figure class="figura"><div id="fig-fases"></div><figcaption>Una iteración de MCTS. 1) <strong>Selección</strong>: bajar por el árbol eligiendo hijos con la fórmula UCB1. 2) <strong>Expansión</strong>: añadir un hijo nuevo. 3) <strong>Simulación</strong>: partida al azar desde él (línea discontinua). 4) <strong>Retropropagación</strong>: sumar el resultado en todo el camino de vuelta a la raíz. Los números son victorias/visitas.</figcaption></figure>
+    <p><strong>Hecho a mano con diez partidas.</strong> El bloque 2 juega 10 partidas al azar tras empezar X en la columna central (3) y otras 10 tras empezar en la esquina (0). Con la central X gana 8 de 10; con la esquina, 4 de 10. Estimaciones: 8/10 = 0.8 y 4/10 = 0.4. La central parece mejor, aunque con solo diez partidas la diferencia podría ser casualidad. El bloque 3 repite con mil partidas por columna y la central sigue en cabeza (0.66 frente a 0.52).</p>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Explorar y explotar</span></div>
+      <p><strong>Explotar</strong> es usar lo que ya sabes (jugar la opción que mejor te ha ido); <strong>explorar</strong> es probar opciones poco conocidas por si son mejores. <strong>Ejemplo:</strong> ir siempre a tu restaurante favorito (explotar) o probar uno nuevo (explorar). <strong>Por qué importa aquí:</strong> MCTS reparte las simulaciones equilibrando las dos cosas; lo verás también en <a href="5-2-4.html">ia-5.2.4</a>.</p></div>
+  </section>
+
+  <section class="etapa" id="paso-a-paso" data-corto="Paso a paso"><h2>Paso a paso</h2>
+    <h3 id="s31">3.1 Estimar con partidas al azar</h3>
+    <p>El valor de una jugada para quien la hace se estima como la proporción de victorias en las simulaciones que empiezan con ella.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Método de Monte Carlo</span></div>
+      <div class="ff-formula">$$\hat v = \frac{w}{n}, \qquad \text{error típico} \propto \frac{1}{\sqrt{n}}$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>Una estimación de una probabilidad (aquí, la de ganar tras una jugada) como frecuencia en $n$ experimentos al azar.</dd>
+        <dt>Cada símbolo</dt><dd>$n$ es el número de simulaciones; $w$, cuántas gana quien hizo la jugada (un empate cuenta medio punto); $\hat v$ («v gorro») es la estimación; $\propto$ significa «es proporcional a».</dd>
+        <dt>Cómo trabaja</dt><dd>Con 8 victorias en 10 partidas, $\hat v = 0.8$. Para reducir el error a la mitad hacen falta cuatro veces más partidas, porque $1/\sqrt{4n} = \tfrac{1}{2} \cdot 1/\sqrt{n}$. En el bloque 3, con 10 partidas por columna las estimaciones bailan entre 0.1 y 0.7; con 1000, todas quedan entre 0.51 y 0.66.</dd>
+        <dt>En Python</dt><dd><code>sum(1 for x in r if x == 1) / n</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para valorar jugadas sin función de evaluación.</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Método_de_Montecarlo" target="_blank" rel="noopener">Método de Montecarlo en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <p>El nombre viene del casino de Montecarlo, en Mónaco, porque la ruleta es un generador sencillo de números aleatorios; según la Wikipedia, el método se atribuye a Stanislaw Ulam y John von Neumann, en el contexto de las investigaciones del laboratorio de Los Álamos.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: una jugada ganó 30 de 40 simulaciones. ¿Cuál es su valor estimado?</summary><div><p>$30/40 = 0.75$.</p></div></details>
+
+    <h3 id="s32">3.2 Las cuatro fases de cada iteración</h3>
+    <p>MCTS repite un número fijo de veces (el <strong>presupuesto</strong>) una iteración de cuatro fases. Cada nodo del árbol guarda dos números: $n$, cuántas simulaciones han pasado por él, y $w$, cuántas ha ganado el jugador que hizo la jugada que lleva a ese nodo.</p>
+    <ol>
+      <li><strong>Selección.</strong> Desde la raíz, mientras el nodo tenga todos sus hijos creados, bajar al hijo con mayor UCB1 (apartado 3.3).</li>
+      <li><strong>Expansión.</strong> Si el nodo tiene jugadas sin probar, crear el hijo de una de ellas.</li>
+      <li><strong>Simulación.</strong> Desde ese hijo, partida al azar hasta el final.</li>
+      <li><strong>Retropropagación.</strong> Volver hasta la raíz sumando 1 a $n$ en cada nodo del camino, y a $w$ 1 si ganó quien jugó para llegar ahí, 0.5 si fue empate y 0 si perdió.</li>
+    </ol>
+    <p>Al acabar el presupuesto se juega el hijo de la raíz <strong>más visitado</strong>: es aquel en el que la búsqueda más ha confiado.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: en la retropropagación, ¿por qué no se suma el resultado igual en todos los nodos del camino?</summary><div><p>Porque los nodos alternan jugador: una victoria de X es buena para los nodos a los que se llega con una jugada de X y mala para los de O. Cada nodo cuenta las victorias de quien jugó para llegar a él.</p></div></details>
+
+    <h3 id="s33">3.3 La fórmula que reparte las simulaciones</h3>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">UCB1 aplicada a árboles (UCT)</span></div>
+      <div class="ff-formula">$$\text{UCB1}_i = \frac{w_i}{n_i} + c \sqrt{\frac{\ln N}{n_i}}$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>La puntuación con la que se elige hijo en la fase de selección: el hijo con la mayor UCB1 es el siguiente en recibir una simulación.</dd>
+        <dt>Cada símbolo</dt><dd>$w_i$: victorias del hijo $i$; $n_i$: simulaciones que pasaron por el hijo $i$; $N$: simulaciones que pasaron por el padre; $\ln$: logaritmo natural (<a href="../fase0/0-2-2.html">ia-0.2.2</a>); $c$: parámetro de exploración, en teoría $\sqrt{2} \approx 1.414$, en la práctica se ajusta probando. El primer término es la <strong>explotación</strong> (la tasa de victorias); el segundo, la <strong>exploración</strong> (un premio que crece para los hijos poco visitados).</dd>
+        <dt>Cómo trabaja</dt><dd>Padre con $N = 20$. Hijo A: 6 de 10, tasa 0.600 y premio $1.414\sqrt{\ln 20/10} = 0.774$, total 1.374. Hijo B: 2 de 4, tasa 0.500 y premio 1.224, total 1.724. Hijo C: 4 de 6, tasa 0.667 y premio 0.999, total 1.666. Gana <strong>B</strong>, el de peor tasa, porque está muy poco explorado. Si $n_i = 0$, la fórmula divide entre cero: por eso cada hijo se prueba una vez antes de usarla.</dd>
+        <dt>En Python</dt><dd><code>w / n + c * math.sqrt(math.log(N) / n)</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para que MCTS gaste sus simulaciones donde más información aportan.</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Árbol_de_búsqueda_Monte_Carlo" target="_blank" rel="noopener">Árbol de búsqueda Monte Carlo en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <p>Según la Wikipedia en inglés, esta fórmula, llamada UCT, la introdujeron Levente Kocsis y Csaba Szepesvári en su artículo «Bandit based Monte-Carlo Planning» (ECML 2006), a partir de la fórmula UCB1 de Auer, Cesa-Bianchi y Fischer (2002); ese mismo año, Rémi Coulom acuñó el nombre «búsqueda en árbol de Monte Carlo».</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: si un hijo tiene muchísimas visitas, ¿qué pasa con su premio de exploración?</summary><div><p>Se hace pequeño (hay $n_i$ dividiendo dentro de la raíz): su UCB1 se acerca a su tasa de victorias.</p></div></details>
+
+    <h3 id="s34">3.4 Qué gana y qué pierde MCTS</h3>
+    <p>MCTS no necesita función de evaluación: según la Wikipedia, para explorar el espacio de búsqueda basta con programar las reglas del juego. Además, puedes pararlo en cualquier momento y siempre tiene una jugada. A cambio, las simulaciones al azar ven mal las trampas tácticas: una jugada que pierde en dos movimientos contra un rival preciso puede parecer buena si, al azar, el rival casi nunca encuentra la respuesta. Con pocas simulaciones, este defecto pesa mucho.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿qué parte de alfa-beta sustituye la simulación?</summary><div><p>La función de evaluación: en lugar de puntuar la posición, se juega hasta el final y se mira quién gana.</p></div></details>
+  </section>
+
+  <section class="etapa" id="python" data-corto="Python"><h2>Hazlo en Python</h2>
+    <p>El código completo de la clase está en <a href="../codigo/5-1-3.py" download>5-1-3.py</a>. Las reglas de Conecta 4 y el jugador alfa-beta están copiados de <a href="5-1-2.html">ia-5.1.2</a> (cada archivo es independiente), reescritos para que encajen en una interfaz común.</p>
+    <div class="bloque-py" data-bloque="1" data-titulo="Conecta 4 como «juego» genérico">
+      <p>Para que MCTS sirva para cualquier juego, cada juego es una <strong>clase</strong> con los mismos métodos: <code>inicial</code>, <code>turno</code>, <code>jugadas</code>, <code>jugar</code> y <code>resultado</code>. Una clase agrupa funciones que trabajan sobre lo mismo; <code>self</code> es el propio objeto. Los estados son <strong>tuplas</strong>, listas que no se pueden modificar: <code>jugar</code> devuelve un estado nuevo en lugar de cambiar el viejo. <code>resultado</code> solo mira las cuatro líneas que pasan por la última ficha, que es mucho más rápido que revisar las 69 ventanas.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>class Conecta4:
+    """Estado: (tablero como tupla de 42 casillas, ficha que juega, última casilla)."""
+    F, C = 6, 7
+    def inicial(self):
+        return (tuple([0] * 42), 1, None)
+    def turno(self, s):
+        return s[1]                               # 1 = X, -1 = O
+    def jugadas(self, s):
+        return [c for c in range(7) if s[0][35 + c] == 0]   # columnas no llenas
+    def jugar(self, s, c):
+        t = list(s[0])
+        i = next(f * 7 + c for f in range(6) if t[f * 7 + c] == 0)
+        t[i] = s[1]
+        return (tuple(t), -s[1], i)
+    def resultado(self, s):
+        """1 si gana X, -1 si gana O, 0 si empate, None si sigue."""
+        t, i = s[0], s[2]
+        if i is not None:
+            f, c, yo = i // 7, i % 7, t[i]        # solo puede ganar quien acaba de jugar
+            for df, dc in [(0, 1), (1, 0), (1, 1), (1, -1)]:
+                n = 1
+                for signo in (1, -1):
+                    ff, cc = f + signo * df, c + signo * dc
+                    while 0 &lt;= ff &lt; 6 and 0 &lt;= cc &lt; 7 and t[ff * 7 + cc] == yo:
+                        n += 1; ff += signo * df; cc += signo * dc
+                if n &gt;= 4:
+                    return yo
+        return 0 if 0 not in t[35:] else None
+
+juego = Conecta4()
+s = juego.inicial()
+for c in [3, 3, 4, 4, 5, 5]:
+    s = juego.jugar(s, c)
+print('le toca a', juego.turno(s), '| resultado:', juego.resultado(s))
+print('tras X en la columna 6:', juego.resultado(juego.jugar(s, 6)))</code></pre>
+<pre class="salida">le toca a 1 | resultado: None
+tras X en la columna 6: 1</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> tras seis jugadas (X en 3, 4, 5 y O encima) le toca a X (1) y la partida sigue (<code>None</code>); X en la columna 6 completa la fila y el resultado es 1.</p>
+    </div>
+    <div class="bloque-py" data-bloque="2" data-titulo="Diez partidas al azar para dos jugadas">
+      <p><code>simular</code> juega al azar hasta el final. Usamos el módulo <code>random</code> de Python: <code>random.Random(0)</code> crea un generador propio con semilla 0, y <code>rng.choice(lista)</code> elige un elemento al azar. Es más rápido que NumPy para elegir de uno en uno.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import random
+rng = random.Random(0)                            # generador con semilla
+
+def simular(juego, s, rng):
+    while juego.resultado(s) is None:             # juega al azar hasta el final
+        s = juego.jugar(s, rng.choice(juego.jugadas(s)))
+    return juego.resultado(s)
+
+s = juego.inicial()
+for c in [3, 0]:
+    r = [simular(juego, juego.jugar(s, c), rng) for _ in range(10)]
+    print('X empieza en la columna', c, '→', r)</code></pre>
+<pre class="salida">X empieza en la columna 3 → [1, 1, -1, 1, 1, 1, 1, 1, -1, 1]
+X empieza en la columna 0 → [-1, 1, -1, 1, -1, -1, -1, 1, 1, -1]</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> tras la columna 3 hay ocho 1 (victorias de X) y dos −1; tras la 0, cuatro 1 y seis −1. Las estimaciones son 0.8 y 0.4, las del cálculo a mano de la sección 2.</p>
+    </div>
+    <div class="bloque-py" data-bloque="3" data-titulo="El método de Monte Carlo puro">
+      <p>Estimamos la tasa de victorias de X para cada columna inicial con 10, 100 y 1000 partidas por columna.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>for n in (10, 100, 1000):
+    tasas = []
+    for c in range(7):
+        r = [simular(juego, juego.jugar(s, c), rng) for _ in range(n)]
+        tasas.append(sum(1 for x in r if x == 1) / n)   # proporción de victorias de X
+    print(f'{n:5} partidas por columna:', [round(p, 2) for p in tasas])</code></pre>
+<pre class="salida">   10 partidas por columna: [0.4, 0.7, 0.6, 0.5, 0.4, 0.1, 0.3]
+  100 partidas por columna: [0.5, 0.5, 0.52, 0.69, 0.52, 0.54, 0.46]
+ 1000 partidas por columna: [0.52, 0.54, 0.56, 0.66, 0.56, 0.54, 0.51]</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> con 10 partidas la mejor parece la columna 1 (0.7) y la 5 sale en 0.1: ruido. Con 1000, la central (3) destaca con 0.66 y las demás quedan entre 0.51 y 0.56, simétricas a izquierda y derecha. Más partidas, menos error.</p>
+    </div>
+    <div class="bloque-py" data-bloque="4" data-titulo="La fórmula UCB1, con números">
+      <p>Los tres hijos de la ficha 3.3. <code>math.log</code> es el logaritmo natural y <code>math.sqrt</code>, la raíz cuadrada.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import math
+
+def ucb(w, n, N, c=math.sqrt(2)):
+    return w / n + c * math.sqrt(math.log(N) / n)
+
+N = 20                                            # simulaciones del padre
+for nombre, w, n in [('A', 6, 10), ('B', 2, 4), ('C', 4, 6)]:
+    print(nombre, f'tasa {w / n:.3f} | bonus {ucb(w, n, N) - w / n:.3f} | UCB {ucb(w, n, N):.3f}')</code></pre>
+<pre class="salida">A tasa 0.600 | bonus 0.774 | UCB 1.374
+B tasa 0.500 | bonus 1.224 | UCB 1.724
+C tasa 0.667 | bonus 0.999 | UCB 1.666</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> los números de la ficha. C tiene la mejor tasa (0.667) pero B se lleva la siguiente simulación (1.724) por su gran premio de exploración (1.224).</p>
+    </div>
+    <div class="bloque-py" data-bloque="5" data-titulo="MCTS completo y genérico">
+      <p>Las cuatro fases, una por comentario. Cada <code>Nodo</code> guarda su estado, su padre, sus hijos, las jugadas que faltan por expandir, <code>n</code> y <code>w</code>. <code>lambda h: …</code> es una función de una línea sin nombre, aquí la puntuación de cada hijo para <code>max</code>. Probamos 2000 iteraciones desde el tablero vacío.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>class Nodo:
+    def __init__(self, s, juego, padre=None, jugada=None):
+        self.s, self.padre, self.jugada = s, padre, jugada
+        self.hijos = []
+        self.sin_probar = juego.jugadas(s) if juego.resultado(s) is None else []
+        self.n, self.w = 0, 0.0                   # visitas y victorias de quien jugó para llegar aquí
+
+def mcts(juego, s, iteraciones, rng, c=math.sqrt(2)):
+    raiz = Nodo(s, juego)
+    for _ in range(iteraciones):
+        nodo = raiz
+        while not nodo.sin_probar and nodo.hijos:                 # 1. selección
+            nodo = max(nodo.hijos, key=lambda h: ucb(h.w, h.n, nodo.n, c))
+        if nodo.sin_probar:                                       # 2. expansión
+            m = nodo.sin_probar.pop(rng.randrange(len(nodo.sin_probar)))
+            nodo.hijos.append(Nodo(juego.jugar(nodo.s, m), juego, nodo, m))
+            nodo = nodo.hijos[-1]
+        r = simular(juego, nodo.s, rng)                           # 3. simulación
+        while nodo is not None:                                   # 4. retropropagación
+            nodo.n += 1
+            if nodo.padre is not None:
+                quien = juego.turno(nodo.padre.s)                 # quien hizo la jugada
+                nodo.w += 1 if r == quien else (0.5 if r == 0 else 0)
+            nodo = nodo.padre
+    return max(raiz.hijos, key=lambda h: h.n).jugada, raiz
+
+jugada, raiz = mcts(juego, juego.inicial(), 2000, random.Random(1))
+print('jugada elegida:', jugada)
+for h in sorted(raiz.hijos, key=lambda h: h.jugada):
+    print(f'columna {h.jugada}: visitas {h.n:4} | tasa {h.w / h.n:.3f}')</code></pre>
+<pre class="salida">jugada elegida: 3
+columna 0: visitas  273 | tasa 0.546
+columna 1: visitas  205 | tasa 0.510
+columna 2: visitas  302 | tasa 0.558
+columna 3: visitas  617 | tasa 0.628
+columna 4: visitas  170 | tasa 0.482
+columna 5: visitas  297 | tasa 0.557
+columna 6: visitas  136 | tasa 0.445</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> MCTS elige la columna 3, la que más visitas recibe (617 de 2000). Compara con Monte Carlo puro, que habría repartido 2000/7 ≈ 286 a cada columna: aquí la 6, con la peor tasa (0.445), recibe solo 136 visitas. Las tasas son algo distintas de las del bloque 3 porque ya no vienen de partidas totalmente al azar: dentro del árbol, los dos bandos eligen con UCB1.</p>
+    </div>
+    <div class="bloque-py" data-bloque="6" data-titulo="El mismo MCTS en el tres en raya">
+      <p>Sin tocar <code>mcts</code>, le damos otra clase de juego. Usamos la posición del bloque 6 de <a href="5-1-1.html">ia-5.1.1</a>: X debe tapar en la 7 o pierde.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>class TresEnRaya:
+    LINEAS = [(0, 1, 2), (3, 4, 5), (6, 7, 8), (0, 3, 6), (1, 4, 7), (2, 5, 8), (0, 4, 8), (2, 4, 6)]
+    def inicial(self): return (' ',) * 9
+    def turno(self, s): return 1 if s.count('X') == s.count('O') else -1
+    def jugadas(self, s): return [i for i in range(9) if s[i] == ' ']
+    def jugar(self, s, i):
+        t = list(s); t[i] = 'X' if self.turno(s) == 1 else 'O'; return tuple(t)
+    def resultado(self, s):
+        for a, b, c in self.LINEAS:
+            if s[a] != ' ' and s[a] == s[b] == s[c]:
+                return 1 if s[a] == 'X' else -1
+        return 0 if ' ' not in s else None
+
+ter = TresEnRaya()
+s = tuple('XO  O   X')                            # posición del bloque 6 de ia-5.1.1
+jugada, raiz = mcts(ter, s, 1000, random.Random(2))
+print('jugada elegida:', jugada, '| visitas:', {h.jugada: h.n for h in raiz.hijos})</code></pre>
+<pre class="salida">jugada elegida: 7 | visitas: {2: 61, 6: 69, 7: 754, 3: 56, 5: 60}</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> elige la 7, como minimax, y le dedica 754 de las 1000 simulaciones. Las otras cuatro jugadas reciben unas 60 cada una: suficientes para ver que pierden.</p>
+    </div>
+    <div class="bloque-py" data-bloque="7" data-titulo="El rival: alfa-beta de la clase anterior">
+      <p>La búsqueda alfa-beta con la evaluación por ventanas, reescrita para los estados de este archivo. <code>max(js, key=…)</code> devuelve la columna con mejor valor para quien juega.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>VENT = [[(f + k * df) * 7 + c + k * dc for k in range(4)]
+        for f in range(6) for c in range(7) for df, dc in [(0, 1), (1, 0), (1, 1), (1, -1)]
+        if 0 &lt;= f + 3 * df &lt; 6 and 0 &lt;= c + 3 * dc &lt; 7]
+PUNTOS = [0, 1, 5, 50]
+def evaluar(t):
+    total = 0
+    for v in VENT:
+        x = sum(t[i] == 1 for i in v); o = sum(t[i] == -1 for i in v)
+        total += PUNTOS[x] if x and not o else (-PUNTOS[o] if o and not x else 0)
+    return total
+
+def alfabeta(s, prof, alfa, beta):
+    r = juego.resultado(s)
+    if r is not None:
+        return r * (10**6 + prof)
+    if prof == 0:
+        return evaluar(s[0])
+    for c in [x for x in [3, 2, 4, 1, 5, 0, 6] if x in juego.jugadas(s)]:
+        v = alfabeta(juego.jugar(s, c), prof - 1, alfa, beta)
+        if s[1] == 1: alfa = max(alfa, v)
+        else: beta = min(beta, v)
+        if alfa &gt;= beta: break
+    return alfa if s[1] == 1 else beta
+
+def jugador_ab(prof):
+    def elegir(s, rng):
+        js = [x for x in [3, 2, 4, 1, 5, 0, 6] if x in juego.jugadas(s)]
+        return max(js, key=lambda c: s[1] * alfabeta(juego.jugar(s, c), prof - 1, -math.inf, math.inf))
+    return elegir
+print('alfa-beta a prof. 4 empieza en la columna', jugador_ab(4)(juego.inicial(), None))</code></pre>
+<pre class="salida">alfa-beta a prof. 4 empieza en la columna 3</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> empieza en el centro, como en <a href="5-1-2.html">ia-5.1.2</a>.</p>
+    </div>
+    <div class="bloque-py" data-bloque="8" data-titulo="Torneo: MCTS contra alfa-beta">
+      <p>Seis partidas por presupuesto (50, 200, 800 y 3200 simulaciones por jugada) contra alfa-beta a profundidad 4, alternando colores y con dos primeras jugadas al azar. Pocas partidas y presupuestos pequeños, para que la clase quepa en unos minutos.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def jugador_mcts(iteraciones):
+    return lambda s, rng: mcts(juego, s, iteraciones, rng)[0]
+
+def partida(jx, jo, rng):
+    s = juego.inicial()
+    for k in range(2):                            # dos primeras jugadas al azar, para variar
+        s = juego.jugar(s, rng.choice(juego.jugadas(s)))
+    while juego.resultado(s) is None:
+        s = juego.jugar(s, (jx if s[1] == 1 else jo)(s, rng))
+    return juego.resultado(s)
+
+rng = random.Random(3)
+marcador = {}
+for presupuesto in (50, 200, 800, 3200):
+    res = []
+    for k in range(6):                            # 6 partidas, alternando colores
+        if k % 2 == 0: res.append(partida(jugador_mcts(presupuesto), jugador_ab(4), rng))
+        else: res.append(-partida(jugador_ab(4), jugador_mcts(presupuesto), rng))
+    marcador[presupuesto] = (res.count(1), res.count(0), res.count(-1))
+    print(f'MCTS con {presupuesto:3} simulaciones: gana {res.count(1)}, empata {res.count(0)}, pierde {res.count(-1)}')</code></pre>
+<pre class="salida">MCTS con  50 simulaciones: gana 0, empata 0, pierde 6
+MCTS con 200 simulaciones: gana 1, empata 0, pierde 5
+MCTS con 800 simulaciones: gana 3, empata 0, pierde 3
+MCTS con 3200 simulaciones: gana 4, empata 0, pierde 2</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> con 50 simulaciones MCTS pierde las 6; con 200 gana 1; con 800, 3 de 6; con 3200, 4 de 6. Sin saber nada de Conecta 4, a partir de unos cientos de simulaciones por jugada MCTS ya compite con un alfa-beta que tiene evaluación hecha a mano. Con 6 partidas por presupuesto, cada porcentaje tiene mucho margen de error; la tendencia es lo que cuenta.</p>
+    </div>
+    <div class="bloque-py" data-bloque="9" data-titulo="El marcador, en una gráfica">
+      <p>El porcentaje de victorias de MCTS para cada presupuesto.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import matplotlib.pyplot as plt
+pres = list(marcador)
+gana = [marcador[p][0] / 6 * 100 for p in pres]
+plt.figure(figsize=(6, 3.5))
+plt.bar([str(p) for p in pres], gana, color='tab:green')
+plt.ylim(0, 100)
+plt.xlabel('simulaciones de MCTS por jugada')
+plt.ylabel('% de partidas ganadas por MCTS')
+plt.title('MCTS contra alfa-beta (profundidad 4), 6 partidas por barra')
+plt.show()</code></pre>
+<figure class="salida-fig"><img src="../img/5-1-3-b9-1.png" alt="Gráfica que produce el bloque 9: El marcador, en una gráfica" width="660" height="385" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> 0 %, 17 %, 50 % y 67 %: cada vez que el presupuesto se multiplica por 4, MCTS gana más.</p>
+    </div>
+    <div class="caja aplicacion"><div class="caja-titulo">Cambia esto y observa</div><ul>
+      <li>En el bloque 5, pon <code>c=0.1</code> en la llamada a <code>mcts</code>: casi sin exploración, la columna 4 se lleva 1904 de las 2000 visitas y MCTS elige la 4 en lugar de la 3. Se ha encariñado con la primera jugada a la que le fue bien.</li>
+      <li>En el bloque 6, baja las iteraciones a 20 y prueba las semillas 0 a 9: solo 3 de las 10 eligen la 7. Con tan pocas simulaciones, MCTS no ve la amenaza.</li>
+      <li>En el bloque 8, cambia el rival a <code>jugador_ab(2)</code> y compara el marcador: ¿necesita MCTS menos simulaciones para ganar a un rival que mira menos?</li>
+    </ul></div>
+  </section>
+
+  <section class="etapa" id="laboratorio" data-corto="Laboratorio"><h2>Laboratorio interactivo</h2>
+    <div class="lab" id="lab-ucb">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 1</span><span class="lab-titulo">Reparte simulaciones con UCB1</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-ucb-lienzo"></div><div class="lab-panel" id="lab-ucb-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> tres jugadas con una probabilidad de ganar oculta (la eliges tú). Cada simulación es un «lanzamiento» con esa probabilidad; la jugada a simular la elige UCB1, como en la fase de selección. Las barras son las visitas; los números, la tasa estimada. Usa <code>Num.rng</code> con semilla fija: sus cifras no son las de Python.</p><ul>
+        <li>Con $c = 1.41$ y 500 simulaciones, la mejor jugada se lleva la mayoría de visitas, pero las otras no se abandonan del todo.</li>
+        <li>Pon $c = 0$: solo explota. A veces se queda atascado en una jugada peor que tuvo suerte al principio.</li>
+        <li>Pon $c = 5$: explora tanto que reparte casi a partes iguales.</li>
+        <li>Acerca las probabilidades (0.5, 0.55, 0.6): hacen falta muchas más simulaciones para distinguirlas.</li>
+      </ul></div>
+    </div>
+    <div class="lab" id="lab-mc">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 2</span><span class="lab-titulo">Monte Carlo en el tres en raya</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-mc-lienzo"></div><div class="lab-panel" id="lab-mc-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> elige la primera casilla de X y juega partidas totalmente al azar desde ahí. La curva es la proporción de victorias de X tras cada partida.</p><ul>
+        <li>Al principio la curva salta mucho; después se estabiliza, como predice el error $\propto 1/\sqrt{n}$.</li>
+        <li>Compara centro (4), esquina (0) y borde (1): con partidas al azar, el centro sale mejor (en Python, con 20 000 partidas, salen unos 0.69, 0.60 y 0.54). Recuerda que con juego perfecto las tres llevan al empate (<a href="5-1-1.html">ia-5.1.1</a>): Monte Carlo mide otra cosa, lo fácil que es ganar si el resto se juega al azar.</li>
+      </ul></div>
+    </div>
+  </section>
+
+  <section class="etapa" id="ejemplos" data-corto="Ejemplos"><h2>Ejemplos resueltos</h2>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 1 <span class="nombre">Directo: dos jugadas, diez partidas</span></span></div>
+      <div class="enunciado"><p>Tras la jugada P, X gana 7 de 10 partidas al azar, empata 1 y pierde 2. Tras la Q, gana 5, empata 4 y pierde 1. Contando el empate como medio punto, ¿qué jugada parece mejor?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>P:</strong> $(7 + 0.5)/10 = 0.75$.</p></div>
+        <div class="paso"><p><strong>Q:</strong> $(5 + 0.5 \cdot 4)/10 = 0.70$. <span class="resultado">P parece mejor (0.75 frente a 0.70)</span>, aunque con 10 partidas la diferencia es pequeña frente al error.</p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 2 <span class="nombre">Aplicado: ¿a quién toca la siguiente simulación?</span></span></div>
+      <div class="enunciado"><p>Un nodo con $N = 100$ tiene dos hijos: A con 60 de 90 y B con 4 de 10. Con $c = \sqrt{2}$, ¿cuál se elige?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p>$\ln 100 \approx 4.605$. A: $0.667 + 1.414\sqrt{4.605/90} \approx 0.667 + 0.320 = 0.987$.</p></div>
+        <div class="paso"><p>B: $0.4 + 1.414\sqrt{4.605/10} \approx 0.4 + 0.960 = 1.360$. <span class="resultado">Se elige B</span>: con solo 10 visitas, su tasa de 0.4 es poco fiable y merece otra prueba.</p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 3 <span class="nombre">Al límite: el go</span></span></div>
+      <div class="enunciado"><p>En el go el factor de ramificación medio ronda las 250 jugadas, frente a unas 35 del ajedrez. ¿Por qué ahí MCTS fue un salto y alfa-beta no?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Alfa-beta</strong> necesita mirar cada jugada al menos una vez en cada nivel y una buena evaluación en las hojas. Con $b = 250$, incluso $b^{d/2}$ crece enseguida, y en el go no había una evaluación fiable.</p></div>
+        <div class="paso"><p><strong>MCTS</strong> no necesita evaluación y concentra el árbol en pocas jugadas prometedoras. Según la Wikipedia en inglés, desde 2006 todos los mejores programas de go usan MCTS, y en 2008 el programa MoGo alcanzó el nivel de maestro (dan) en el tablero de 9×9.</p></div>
+        <div class="paso"><p><span class="resultado">MCTS se adapta a árboles enormes sin evaluación.</span> Su limitación son las simulaciones al azar; en <a href="5-4-1.html">ia-5.4.1</a> verás cómo AlphaGo y AlphaZero las sustituyen por una red neuronal.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="etapa" id="errores" data-corto="Errores"><h2>Errores frecuentes y cómo depurarlos</h2>
+    <div class="bloque-py" data-bloque="10" data-titulo="Un error frecuente: UCB de un hijo sin visitas">
+      <p>Si se intenta calcular UCB1 de un hijo que nunca se ha simulado, $n_i = 0$ divide.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>try:
+    print(ucb(0, 0, 10))
+except ZeroDivisionError as e:
+    print('ZeroDivisionError:', e)
+print('por eso cada hijo se visita una vez (expansión) antes de usar UCB')</code></pre>
+<pre class="salida">ZeroDivisionError: division by zero
+por eso cada hijo se visita una vez (expansión) antes de usar UCB</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> división entre cero. Nuestro <code>mcts</code> lo evita porque solo usa UCB1 cuando todos los hijos ya están expandidos, y cada uno recibe su primera simulación al crearse.</p>
+    </div>
+    <div class="tabla-scroll"><table class="tabla-datos tabla-errores"><thead><tr><th>Síntoma</th><th>Causa probable</th><th>Cómo comprobarlo</th><th>Arreglo</th></tr></thead><tbody>
+      <tr><td><code>ZeroDivisionError: division by zero</code> en <code>ucb</code></td><td>Se aplica UCB1 a un hijo con $n_i = 0$</td><td><code>print([h.n for h in nodo.hijos])</code></td><td>Expandir todos los hijos antes de seleccionar con UCB1</td></tr>
+      <tr><td>MCTS juega peor cuantas más simulaciones tiene</td><td>Retropropagación con el signo cambiado: cada nodo cuenta las victorias del rival</td><td>En la posición del bloque 6 debe elegir la 7</td><td>Sumar a <code>w</code> cuando gana quien hizo la jugada que lleva al nodo</td></tr>
+      <tr><td>Elige una jugada con muy pocas visitas</td><td>Se elige el hijo de mayor tasa en lugar del más visitado</td><td>Imprime visitas y tasas de los hijos de la raíz</td><td>Jugar el hijo con mayor <code>n</code></td></tr>
+      <tr><td>Resultados distintos en cada ejecución</td><td>Generador sin semilla</td><td>Ejecuta dos veces el bloque 5</td><td><code>random.Random(semilla)</code> y pasarlo a todas las funciones</td></tr>
+      <tr><td>MCTS siempre prueba la misma jugada y no ve las demás</td><td>$c$ demasiado pequeño (o 0)</td><td>Mira cuántos hijos tienen pocas visitas</td><td>Subir $c$; el valor teórico es $\sqrt{2}$</td></tr>
+    </tbody></table></div>
+  </section>
+
+  <section class="etapa" id="ejercicios" data-corto="Ejercicios"><h2>Ejercicios</h2>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 1</span><span class="nivel nivel-1">básico</span></div>
+      <p>Una jugada ha ganado 12 de 20 simulaciones y ha empatado 4. Contando el empate como medio punto, ¿cuál es su valor estimado?</p>
+      <details class="pista"><summary>Pista</summary><div><p>$w = 12 + 0.5 \cdot 4$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="0.7" data-tol="0.001" data-etiqueta="$\hat v=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$w = 14$ y $14/20 = 0.7$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 2</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Calcula UCB1 de un hijo con $w = 3$, $n = 5$ y padre con $N = 50$, usando $c = \sqrt{2}$.</p>
+      <details class="pista"><summary>Pista</summary><div><p>$\ln 50 \approx 3.912$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="0.6+sqrt(2)*sqrt(ln(50)/5)" data-tol="0.002" data-etiqueta="UCB1 $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$0.6 + 1.414\sqrt{3.912/5} = 0.6 + 1.414 \cdot 0.8845 \approx 0.6 + 1.251 = 1.851$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 3</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Con 100 simulaciones, el error típico de una estimación es de unos 0.05. ¿Cuántas simulaciones harían falta para bajarlo a unos 0.025?</p>
+      <details class="pista"><summary>Pista</summary><div><p>El error va como $1/\sqrt{n}$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="400" data-tol="0.001" data-etiqueta="$n=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>Para dividir el error entre 2 hay que multiplicar $n$ por $2^2 = 4$: 400.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 4</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Predice qué imprime <code>print(round(ucb(5, 5, 5), 3))</code> con la función del bloque 4.</p>
+      <details class="pista"><summary>Pista</summary><div><p>Tasa 1; premio $\sqrt{2}\sqrt{\ln 5/5}$, con $\ln 5 \approx 1.609$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="1.802" data-tol-abs="0.0015" data-etiqueta="salida $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$1 + 1.414\sqrt{0.3219} = 1 + 1.414 \cdot 0.5674 \approx 1.802$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 5</span><span class="nivel nivel-3">avanzado</span></div>
+      <p>En el bloque 5, MCTS hizo 2000 iteraciones desde el tablero vacío. ¿Cuántas visitas tiene la raíz al terminar? ¿Y cuánto suman las visitas de sus siete hijos?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Cada iteración retropropaga hasta la raíz pasando por exactamente un hijo de la raíz.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="2000" data-tol="0.001" data-etiqueta="visitas de la raíz $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>2000, y los hijos suman también 2000: $273 + 205 + 302 + 617 + 170 + 297 + 136 = 2000$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 6</span><span class="nivel nivel-3">abierto</span></div>
+      <p>Haz que <code>mcts</code> devuelva la jugada que gana en el acto si existe, antes de buscar. ¿Mejora el marcador con 50 simulaciones?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Recorre <code>juego.jugadas(s)</code> y mira si <code>juego.resultado(juego.jugar(s, c))</code> es la ficha de quien juega.</p></div></details>
+      <details class="solucion"><summary>Una respuesta posible</summary><div><p>Al principio de <code>mcts</code>: <code>for c in juego.jugadas(s): if juego.resultado(juego.jugar(s, c)) == juego.turno(s): return c, None</code>. Es conocimiento del juego añadido a mano, como hacen los programas reales con simulaciones «pesadas». Ejecuta el torneo para ver el efecto; con 6 partidas, sé prudente con las conclusiones.</p></div></details>
+    </div>
+  </section>
+
+  <section class="etapa" id="evaluacion" data-corto="Cuestionario"><h2>Cuestionario</h2>
+    <p>Con un 70 % la clase queda aprobada.</p>
+    <div class="quiz" data-quiz="ia-5.1.3"></div>
+  </section>
+
+  <section id="resumen"><h2>Resumen y siguiente paso</h2>
+    <ul>
+      <li>Monte Carlo estima el valor de una jugada como la proporción de victorias en partidas al azar; el error baja como $1/\sqrt{n}$.</li>
+      <li>MCTS repite selección, expansión, simulación y retropropagación, y juega el hijo más visitado.</li>
+      <li>UCB1 suma la tasa de victorias y un premio de exploración que favorece a los hijos poco visitados.</li>
+      <li>No necesita función de evaluación: el mismo código juega al tres en raya y al Conecta 4.</li>
+      <li>Contra alfa-beta a profundidad 4, MCTS pasó de 0 de 6 victorias con 50 simulaciones a 4 de 6 con 3200.</li>
+    </ul>
+    <div class="caja definicion"><div class="caja-titulo">Chuleta</div>
+      <p>$\hat v = w/n$ · $\text{UCB1}_i = \dfrac{w_i}{n_i} + c\sqrt{\dfrac{\ln N}{n_i}}$, $c \approx \sqrt{2}$ · selección → expansión → simulación → retropropagación</p>
+      <p><code>rng = random.Random(0)</code> · <code>rng.choice(juego.jugadas(s))</code> · <code>max(nodo.hijos, key=lambda h: ucb(h.w, h.n, nodo.n))</code> · <code>max(raiz.hijos, key=lambda h: h.n).jugada</code></p></div>
+    <p><strong>Volvemos al problema inicial:</strong> el jugador que no sabe nada de Conecta 4 es <code>jugador_mcts(presupuesto)</code>. Con 800 simulaciones por jugada ganó la mitad de sus partidas contra alfa-beta a profundidad 4, y con 3200, 4 de 6; para jugar mejor basta con darle más tiempo, sin escribir ni una línea de estrategia.</p>
+    <p><strong>Lo que viene:</strong> en <a href="5-1-4.html">ia-5.1.4</a> dejamos los juegos de tablero y vemos la IA de los videojuegos: caminos con A* y personajes con comportamiento. Más adelante, en <a href="5-4-1.html">ia-5.4.1</a>, este MCTS será la pieza central de AlphaZero.</p>
+  </section>
+
+  <section id="fuentes"><h2>Fuentes</h2>
+    <ul class="referencias">
+      <li><a href="https://es.wikipedia.org/wiki/Árbol_de_búsqueda_Monte_Carlo" target="_blank" rel="noopener">Wikipedia: Árbol de búsqueda Monte Carlo</a> — definición y las cuatro fases (selección, expansión, simulación, retropropagación).</li>
+      <li><a href="https://en.wikipedia.org/wiki/Monte_Carlo_tree_search" target="_blank" rel="noopener">Wikipedia (en inglés): Monte Carlo tree search</a> — fórmula UCT $w_i/n_i + c\sqrt{\ln N_i/n_i}$ recomendada por Kocsis y Szepesvári («Bandit based Monte-Carlo Planning», ECML 2006), basada en UCB1 de Auer, Cesa-Bianchi y Fischer (2002); $c$ teóricamente $\sqrt{2}$; Rémi Coulom acuñó el nombre en 2006; no necesita función de evaluación explícita; desde 2006 los mejores programas de go usan MCTS y MoGo alcanzó nivel dan en 9×9 en 2008.</li>
+      <li><a href="https://es.wikipedia.org/wiki/Método_de_Montecarlo" target="_blank" rel="noopener">Wikipedia: Método de Montecarlo</a> — método estadístico para aproximar expresiones costosas; nombre del casino de Montecarlo; atribuido a Ulam y von Neumann (Los Álamos); error que decrece con el número de muestras.</li>
+      <li><a href="https://en.wikipedia.org/wiki/Branching_factor" target="_blank" rel="noopener">Wikipedia (en inglés): Branching factor</a> — factor de ramificación medio de unos 35 en ajedrez y 250 en go.</li>
+      <li><a href="https://docs.python.org/es/3/library/random.html" target="_blank" rel="noopener">Documentación de Python: random</a> — <code>random.Random</code> crea generadores independientes; <code>choice</code> y <code>randrange</code>; reproducibilidad con la misma semilla.</li>
+      <li><a href="https://docs.python.org/es/3/library/math.html" target="_blank" rel="noopener">Documentación de Python: math</a> — <code>math.log</code> con un argumento es el logaritmo natural; <code>math.sqrt</code>, la raíz cuadrada.</li>
+    </ul>
+  </section>
+</article>
+</main>
+<script>
+Curso.alCargar(function () {
+  'use strict';
+  (function () { // figura: las cuatro fases
+    const p = new Viz.Plot2D('#fig-fases', { xmin: 0, xmax: 16, ymin: 0, ymax: 5, height: 240, axes: false, grid: false, ticks: false });
+    p.draw = function (q) {
+      const titulos = ['1. Selección', '2. Expansión', '3. Simulación', '4. Retropropagación'];
+      for (let k = 0; k < 4; k++) {
+        const x0 = k * 4 + 2;
+        q.text(titulos[k], x0, 4.7, { size: 12, bold: true });
+        const nodos = [[x0, 4, k === 3 ? '6/11' : '5/10'], [x0 - 1, 2.8, '2/4'], [x0 + 1, 2.8, k === 3 ? '4/7' : '3/6'], [x0 + 0.5, 1.6, k === 3 ? '2/3' : '1/2']];
+        const lineas = [[0, 1], [0, 2], [2, 3]];
+        lineas.forEach(function (l) {
+          const camino = (k === 0 || k === 3) && (l[0] === 0 && l[1] === 2 || l[0] === 2 && l[1] === 3);
+          q.line(nodos[l[0]][0], nodos[l[0]][1], nodos[l[1]][0], nodos[l[1]][1], { color: camino ? (k === 3 ? 'naranja' : 'azul') : 'gris', width: camino ? 3 : 1.5 });
+        });
+        nodos.forEach(function (n) { q.circle(n[0], n[1], 0.38, { color: 'gris', fill: 'gris', fillAlpha: 0.12 }); q.text(n[2], n[0], n[1], { size: 10 }); });
+        if (k >= 1) {
+          q.line(x0 + 0.5, 1.6, x0 + 1.2, 0.7, { color: 'verde', width: 2 });
+          q.circle(x0 + 1.2, 0.7, 0.32, { color: 'verde', fill: 'verde', fillAlpha: 0.2 });
+          q.text(k === 3 ? '1/1' : 'nuevo', x0 + 1.2, 0.7, { size: 9 });
+        }
+        if (k === 2) { q.line(x0 + 1.2, 0.38, x0 + 1.8, 0.05, { color: 'rojo', width: 2, dash: [4, 3] }); q.text('gana', x0 + 2.2, 0.25, { size: 10, color: 'rojo' }); }
+      }
+    };
+  })();
+
+  (function () { // Lab 1: UCB1 con tres jugadas
+    const prob = [0.4, 0.5, 0.6];
+    let c = 1.41, n = [0, 0, 0], w = [0, 0, 0], total = 0, r = Num.rng(7);
+    const p = new Viz.Plot2D('#lab-ucb-lienzo', { xmin: 0.3, xmax: 3.7, ymin: 0, ymax: 1, height: 280, xlabel: 'jugada', ylabel: 'fracción de visitas', xticks: 1 });
+    const panel = Viz.panel('#lab-ucb-panel');
+    ['A', 'B', 'C'].forEach(function (nom, i) {
+      panel.slider({ label: 'Prob. real de ganar con ' + nom, min: 0, max: 1, step: 0.05, value: prob[i], onInput: function (v) { prob[i] = v; reiniciar(); } });
+    });
+    panel.slider({ label: 'Exploración $c$', min: 0, max: 5, step: 0.01, value: c, onInput: function (v) { c = v; reiniciar(); } });
+    panel.buttons([{ label: '+1', onClick: function () { pasos(1); } }, { label: '+100', primary: true, onClick: function () { pasos(100); } }, { label: 'Reiniciar', onClick: function () { reiniciar(); } }]);
+    const lec = panel.readouts([['t', 'Simulaciones'], ['n', 'Visitas A, B, C'], ['e', 'Tasas estimadas'], ['m', 'Más visitada']]);
+    function paso() {
+      let k = -1, mejor = -Infinity;
+      for (let i = 0; i < 3; i++) {
+        if (n[i] === 0) { k = i; break; }
+        const u = w[i] / n[i] + c * Math.sqrt(Math.log(total) / n[i]);
+        if (u > mejor) { mejor = u; k = i; }
+      }
+      n[k]++; total++; if (r() < prob[k]) w[k]++;
+    }
+    function pasos(m) { for (let i = 0; i < m; i++) paso(); pintar(); }
+    function reiniciar() { n = [0, 0, 0]; w = [0, 0, 0]; total = 0; r = Num.rng(7); pintar(); }
+    function pintar() {
+      lec.set('t', String(total)); lec.set('n', n.join(', '));
+      lec.set('e', n.map(function (x, i) { return x ? (w[i] / x).toFixed(3) : '—'; }).join(', '));
+      lec.set('m', total ? ['A', 'B', 'C'][n.indexOf(Math.max.apply(null, n))] : '—');
+      p.redraw();
+    }
+    p.draw = function (q) {
+      const f = n.map(function (x) { return total ? x / total : 0; });
+      q.bars([1, 2, 3], f, 0.6, { color: 0 });
+      for (let i = 0; i < 3; i++) { q.text(['A', 'B', 'C'][i], i + 1, 0.95, { size: 12, bold: true }); if (n[i]) q.text((w[i] / n[i]).toFixed(2), i + 1, Math.min(f[i] + 0.06, 0.88), { size: 11 }); }
+    };
+    pintar();
+  })();
+
+  (function () { // Lab 2: Monte Carlo en el tres en raya
+    const LIN = [[0, 1, 2], [3, 4, 5], [6, 7, 8], [0, 3, 6], [1, 4, 7], [2, 5, 8], [0, 4, 8], [2, 4, 6]];
+    let casilla = 4, N = 1000, r = Num.rng(11), serie = [];
+    function partida() {
+      const t = [0, 0, 0, 0, 0, 0, 0, 0, 0]; t[casilla] = 1; let ficha = -1;
+      for (;;) {
+        for (let k = 0; k < 8; k++) { const l = LIN[k], s = t[l[0]] + t[l[1]] + t[l[2]]; if (s === 3) return 1; if (s === -3) return -1; }
+        const libres = []; for (let i = 0; i < 9; i++) if (!t[i]) libres.push(i);
+        if (!libres.length) return 0;
+        t[libres[Math.floor(r() * libres.length)]] = ficha; ficha = -ficha;
+      }
+    }
+    const p = new Viz.Plot2D('#lab-mc-lienzo', { xmin: 0, xmax: 1000, ymin: 0, ymax: 1, height: 280, xlabel: 'partidas jugadas', ylabel: 'proporción de victorias de X' });
+    const panel = Viz.panel('#lab-mc-panel');
+    panel.select({ label: 'Primera casilla de X', options: [['4', 'centro (4)'], ['0', 'esquina (0)'], ['1', 'borde (1)']], value: '4', onChange: function (v) { casilla = +v; correr(); } });
+    panel.slider({ label: 'Partidas', min: 10, max: 5000, step: 10, value: N, onInput: function (v) { N = v; correr(); } });
+    const lec = panel.readouts([['v', 'Victorias de X'], ['e', 'Empates'], ['d', 'Derrotas de X'], ['p', 'Estimación']]);
+    function correr() {
+      r = Num.rng(11); serie = []; let g = 0, e = 0, d = 0;
+      for (let i = 1; i <= N; i++) { const x = partida(); if (x === 1) g++; else if (x === 0) e++; else d++; serie.push([i, g / i]); }
+      lec.set('v', String(g)); lec.set('e', String(e)); lec.set('d', String(d)); lec.set('p', Curso.fmt(g / N, 3));
+      p.setView(0, N, 0, 1);
+    }
+    p.draw = function (q) { if (serie.length) q.path(serie, { color: 'azul', width: 2 }); };
+    correr();
+  })();
+});
+</script>
+</body>
+</html>

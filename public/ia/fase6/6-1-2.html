@@ -1,0 +1,624 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ia-6.1.2 Modelos de n-gramas y perplejidad · Redes neuronales e IA</title>
+<link rel="stylesheet" href="../../assets/css/curso.css">
+<script src="../../assets/js/cursos/ia-data.js"></script>
+<script src="../../assets/js/core.js"></script>
+<script src="../../assets/js/num.js"></script>
+<script src="../../assets/js/viz.js"></script>
+<script src="../../assets/js/quiz.js"></script>
+<script src="../../assets/quiz/ia/6-1-2.js"></script>
+</head>
+<body data-id="ia-6.1.2" data-root="../..">
+<main class="contenido">
+<article class="ancho leccion">
+  <header class="leccion-cabecera">
+    <h1>Modelos de n-gramas y perplejidad</h1>
+    <p class="subtitulo">En una frase: el modelo de lenguaje más simple es una tabla de frecuencias, y la perplejidad dice entre cuántas opciones duda, de media.</p>
+    <div class="chips"><span class="chip">⏱ 3 h</span><span class="chip">Nivel: intermedio</span><span class="chip">Necesitas: <a href="6-1-1.html">ia-6.1.1</a> (qué es un modelo de lenguaje) y <a href="../fase1/1-2-2.html">ia-1.2.2</a> (entropía cruzada)</span></div>
+  </header>
+  <section class="objetivos"><h2>Al terminar sabrás</h2><ul>
+    <li>Guardar un modelo de bigramas en una matriz de NumPy y convertir sus conteos en probabilidades.</li>
+    <li>Generar texto muestreando fila a fila de esa matriz.</li>
+    <li>Aplicar el suavizado de Laplace para que lo no visto no sea imposible.</li>
+    <li>Calcular a mano y en Python la verosimilitud y la perplejidad de un modelo sobre unos datos.</li>
+    <li>Comparar bigramas y trigramas y explicar por qué la tabla explota al alargar el contexto.</li>
+  </ul></section>
+
+  <section class="etapa" id="para-que" data-corto="¿Para qué?"><h2>¿Para qué sirve?</h2>
+    <p>En <a href="6-1-1.html">ia-6.1.1</a> construimos con un diccionario un modelo que inventa nombres de pueblo a partir de los municipios de España (la relación del INE a 1 de enero de 2025). Funcionaba a medias: salían nombres creíbles como «luñate» y monstruos como «blltorihóncorde», y cualquier nombre con un par de letras no visto recibía probabilidad 0.</p>
+    <p><strong>El problema de esta clase:</strong> mejorar ese generador y, sobre todo, <em>medir</em> si lo hemos mejorado. «Me suenan mejor» no basta: queremos un número que diga cuál de dos modelos predice mejor nombres que <em>no</em> ha visto al entrenar. Ese número es la <strong>perplejidad</strong>, y es la misma medida con la que se compara a los grandes modelos de lenguaje.</p>
+  </section>
+
+  <section class="etapa" id="idea" data-corto="La idea"><h2>La idea, sin fórmulas</h2>
+    <p>Piensa en un concurso en el que tienes que adivinar la siguiente letra de un nombre. Si no sabes nada, dudas entre las 35 opciones (las letras, el espacio y el «fin»). Si sabes que la letra anterior es una «q», no dudas nada: es una «u». La <strong>perplejidad</strong> mide eso: entre cuántas opciones, igual de probables, dudas de media en cada paso. Un modelo perfecto tendría perplejidad 1; uno que no sabe nada, 35.</p>
+    <p>El modelo de hoy es una <strong>tabla</strong>: una fila por cada contexto posible y una columna por cada letra siguiente. En cada casilla, cuántas veces se vio esa combinación. Para predecir, miras la fila de tu contexto. Si el contexto son dos letras en lugar de una, la tabla tiene una fila por cada <em>pareja</em> de letras: muchas más filas, y la mayoría casi vacías.</p>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">n-grama</span></div>
+      <p><strong>Qué es:</strong> un trozo de $n$ tokens seguidos. <strong>Ejemplo:</strong> en «leza», los bigramas ($n=2$) de letras son «le», «ez», «za»; los trigramas ($n=3$), «lez» y «eza». <strong>Por qué importa aquí:</strong> un modelo de n-gramas predice cada token mirando solo los $n-1$ anteriores.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Suavizado</span></div>
+      <p><strong>Qué es:</strong> repartir un poco de probabilidad a lo que nunca se vio. <strong>Ejemplo:</strong> sumar 1 a todas las casillas de la tabla antes de convertirla en probabilidades. <strong>Por qué importa aquí:</strong> sin él, un solo par no visto hace imposible un nombre entero.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Verosimilitud</span></div>
+      <p><strong>Qué es:</strong> la probabilidad que el modelo da a unos datos concretos. <strong>Ejemplo:</strong> la verosimilitud de «leza» es el producto de las probabilidades de sus pasos. <strong>Por qué importa aquí:</strong> un buen modelo da mucha probabilidad a los textos reales; la recordaste en <a href="../fase1/1-2-2.html">ia-1.2.2</a> con la máxima verosimilitud.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Conjunto de prueba</span></div>
+      <p><strong>Qué es:</strong> datos que se apartan antes de entrenar y solo se usan para medir. <strong>Ejemplo:</strong> el 10 % de los nombres, elegidos al azar. <strong>Por qué importa aquí:</strong> medir con los mismos nombres con los que se contó sería hacer trampa: el modelo ya los «ha visto».</p></div>
+    <figure class="figura"><div id="fig-tabla"></div><figcaption>Un trozo de la tabla de bigramas de los municipios, con los conteos reales convertidos en probabilidades: las filas son la letra actual y las columnas la siguiente (el «·» es el fin). Cuanto más oscura la casilla, más probable. Cada fila suma 1 contando también las columnas que no se ven.</figcaption></figure>
+    <h3>Un ejemplo diminuto, a mano</h3>
+    <p>Un modelo que no sabe nada reparte igual: con 35 símbolos, cada uno tiene probabilidad $1/35$. Para cualquier nombre de 4 letras (5 pasos con el fin), la verosimilitud es $(1/35)^5$. Su «duda media» es 35: dudas entre 35 opciones en cada paso. Ahora un modelo que en cada paso da probabilidad $1/2$ a la letra correcta: la verosimilitud de 5 pasos es $(1/2)^5 = 1/32$ y su duda media es 2, como si en cada paso eligieras entre dos opciones igual de probables. La perplejidad generaliza esto cuando cada paso tiene una probabilidad distinta.</p>
+  </section>
+
+  <section class="etapa" id="paso-a-paso" data-corto="Paso a paso"><h2>Paso a paso</h2>
+    <h3 id="s31">3.1 Bigramas, trigramas y n-gramas</h3>
+    <p>En <a href="6-1-1.html">ia-6.1.1</a> vimos que la regla de la cadena es exacta pero que cada factor necesita <em>todo</em> el contexto. Un modelo de n-gramas lo recorta: solo mira los $n-1$ tokens anteriores, y estima la probabilidad contando.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Modelo de n-gramas</span></div>
+      <div class="ff-formula">$$P(x_t \mid x_1,\dots,x_{t-1}) \approx P(x_t \mid x_{t-n+1},\dots,x_{t-1}) = \frac{C(x_{t-n+1},\dots,x_{t-1},x_t)}{C(x_{t-n+1},\dots,x_{t-1})}$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>La receta del modelo más simple: la probabilidad de la siguiente pieza es la fracción de veces que, tras ese mismo contexto corto, vino esa pieza.</dd>
+        <dt>Cada símbolo</dt><dd>$n$ es el tamaño del trozo (2 para bigramas, 3 para trigramas); $x_{t-n+1},\dots,x_{t-1}$ son los $n-1$ tokens de contexto; $C(\cdot)$ es el número de veces que aparece ese trozo en los datos de entrenamiento (como contexto seguido de algo).</dd>
+        <dt>Cómo trabaja</dt><dd>Bigramas ($n=2$) con los municipios: la «l» aparece 8 356 veces seguida de algo, y 649 de ellas la sigue una «e». Así que $P(\text{e} \mid \text{l}) = 649/8356 = 0.0777$. Con $n=1$ (unigramas) no hay contexto: cada letra tiene su frecuencia global. Cuanto mayor $n$, más contexto y más filas en la tabla.</dd>
+        <dt>En Python</dt><dd><code>N[i, j] / N[i].sum()</code> con la matriz de conteos <code>N</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para construir los modelos de bigramas y trigramas de nombres de municipios.</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/N-grama" target="_blank" rel="noopener">N-grama en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <p>Recortar el contexto es suponer que el futuro solo depende del pasado reciente. Esa suposición tiene nombre.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Cadena de Márkov</span></div>
+      <div class="ff-formula">$$P(x_t \mid x_1, \dots, x_{t-1}) = P(x_t \mid x_{t-1}), \qquad \sum_{j} P_{ij} = 1$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>Un proceso que salta de estado en estado, donde la probabilidad del siguiente estado depende solo del actual (la «propiedad de Márkov»). Un modelo de bigramas es una cadena de Márkov cuyos estados son las letras.</dd>
+        <dt>Cada símbolo</dt><dd>$x_t$ es el estado en el paso $t$; $P_{ij}$ es la probabilidad de pasar del estado $i$ al estado $j$, y la tabla de todas ellas es la <em>matriz de transición</em>; la suma de cada fila es 1 porque desde cada estado hay que ir a alguna parte.</dd>
+        <dt>Cómo trabaja</dt><dd>Nuestra matriz de transición tiene $35 \times 35 = 1225$ casillas. Desde el estado «q» la fila tiene un 1 en la columna «u» y ceros en el resto. Un modelo de trigramas es una cadena de Márkov de orden 2: el estado son las dos últimas letras.</dd>
+        <dt>En Python</dt><dd><code>P = N / N.sum(axis=1, keepdims=True)</code>; <code>P.sum(axis=1)</code> da unos</dd>
+        <dt>Para qué la usamos aquí</dt><dd>Generar un nombre es dar un paseo por la cadena: desde el estado inicial «.» hasta volver a «.».</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Cadena_de_Márkov" target="_blank" rel="noopener">Cadena de Márkov en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <p>Según Wikipedia, el matemático ruso Andréi Márkov introdujo estas cadenas en 1906, y la idea de modelar un idioma con n-gramas se remonta a los experimentos de Claude Shannon sobre la entropía de los idiomas. En su artículo de 1948, Shannon generó texto inglés con la estadística de pares de letras («digramas») y de tríos («trigramas»), y observó que se parecía cada vez más al inglés.</p>
+
+    <h3 id="s32">3.2 La tabla como matriz</h3>
+    <p>Un diccionario funciona, pero una matriz de NumPy es más cómoda: la fila $i$ es la letra actual, la columna $j$ la siguiente, y la casilla $(i, j)$ cuenta cuántas veces se vio el par. Para ir de una letra a su número usamos un diccionario <code>indice</code>: «.» es el 0, el espacio el 1, «a» el 2…</p>
+    <p><strong>Cálculo a mano.</strong> La fila de la «q» tiene un único valor distinto de 0: 242 en la columna «u». Al dividir la fila entre su suma (242) queda un 1 en «u» y 0 en todo lo demás.</p>
+
+    <h3 id="s33">3.3 Lo no visto no es imposible: el suavizado</h3>
+    <p>De las 1 225 casillas de la tabla, 557 están a cero (bloque 2). Algunas son ceros de verdad (tras «q» no va «z» en castellano), pero otras son pares raros que simplemente no aparecen en estos nombres. El arreglo más sencillo es fingir que hemos visto cada par unas pocas veces más.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Suavizado de Laplace (aditivo)</span></div>
+      <div class="ff-formula">$$P(j \mid i) = \frac{N_{ij} + \alpha}{\sum_k N_{ik} + \alpha\, V}$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>Sumar un conteo ficticio $\alpha$ a todas las casillas antes de convertirlas en probabilidades. Así ninguna probabilidad es 0. Con $\alpha = 1$ se llama «sumar uno» o regla de sucesión de Laplace.</dd>
+        <dt>Cada símbolo</dt><dd>$N_{ij}$ es el conteo del par (letra $i$, letra $j$); $\sum_k N_{ik}$ es el total de la fila $i$; $\alpha$ es el conteo ficticio (un número mayor que 0; con 0 no hay suavizado); $V$ es el número de columnas, aquí 35, y aparece abajo porque sumamos $\alpha$ en cada una de ellas.</dd>
+        <dt>Cómo trabaja</dt><dd>Fila de la «q» con $\alpha=1$: $P(\text{u} \mid \text{q}) = (242+1)/(242+35) = 243/277 = 0.8773$ y $P(\text{z} \mid \text{q}) = 1/277 = 0.00361$. Casos extremos: con $\alpha \to 0$ vuelven los conteos puros (y los ceros); con $\alpha$ enorme todas las letras tienden a $1/35$ y el modelo deja de saber nada. Las filas con muchos datos apenas cambian; las que tienen pocos cambian mucho.</dd>
+        <dt>En Python</dt><dd><code>M = N + alfa; P = M / M.sum(axis=1, keepdims=True)</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para que ningún nombre de prueba tenga probabilidad 0 y la perplejidad no sea infinita.</dd>
+        <dt>Saber más</dt><dd><a href="https://en.wikipedia.org/wiki/Additive_smoothing" target="_blank" rel="noopener">Additive smoothing en Wikipedia (en inglés)</a></dd>
+      </dl>
+    </div>
+    <p>Wikipedia atribuye la idea a Pierre-Simon Laplace, que la usó para estimar la probabilidad de que el sol salga mañana. Hay suavizados mejores (Wikipedia en español cita el descuento de Good-Turing y la interpolación), pero el de Laplace basta para entender la idea.</p>
+
+    <h3 id="s34">3.4 Generar muestreando de la tabla</h3>
+    <p>Generar es el bucle de <a href="6-1-1.html">ia-6.1.1</a> con la matriz: empezamos en la fila 0 («.»), elegimos una columna al azar con las probabilidades de esa fila, saltamos a la fila de la letra elegida, y repetimos hasta volver a la columna 0. Con trigramas, el estado son las dos últimas letras: una «fila» por cada pareja.</p>
+    <p><strong>Cálculo a mano.</strong> Desde «ñ», con $\alpha = 0$, la probabilidad de generar «ña.» (es decir, «ña» y fin) es $P(\text{a} \mid \text{ñ}) \cdot P(. \mid \text{a}) = 0.516 \cdot 0.1873 \approx 0.097$, usando los números de ia-6.1.1.</p>
+
+    <h3 id="s35">3.5 Medir: verosimilitud y perplejidad</h3>
+    <p>Recuerda la máxima verosimilitud de <a href="../fase1/1-2-2.html">ia-1.2.2</a>: un buen modelo da mucha probabilidad a los datos reales. Para no depender de la longitud (en ia-6.1.1 «madrid» salía peor que «zelá» solo por ser más largo), se toma la media por paso del logaritmo, con el signo cambiado para que sea positiva. Esa media es la <strong>log-verosimilitud negativa media</strong> (NLL), la misma entropía cruzada que usaste como pérdida. Y su exponencial es la perplejidad.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Perplejidad</span></div>
+      <div class="ff-formula">$$\text{PPL} = \exp\!\Big(-\frac{1}{T}\sum_{t=1}^{T} \ln P(x_t \mid \text{contexto}_t)\Big) = \Big(\prod_{t=1}^{T} P(x_t \mid \text{contexto}_t)\Big)^{-1/T}$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>Entre cuántas opciones igual de probables «duda» el modelo, de media, en cada paso. Cuanto más baja, mejor predice. Es la exponencial de la entropía cruzada (NLL media).</dd>
+        <dt>Cada símbolo</dt><dd>$T$ es el número total de pasos de predicción en los datos de prueba (en un nombre de 4 letras hay 5: cuatro letras y el fin); $P(x_t \mid \text{contexto}_t)$ es la probabilidad que el modelo dio al token que de verdad vino; $\ln$ es el logaritmo natural y $\exp$ su inversa; el primer paréntesis es la NLL media.</dd>
+        <dt>Cómo trabaja</dt><dd>Para «leza» con bigramas y $\alpha=1$, las cinco probabilidades son 0.0732, 0.0775, 0.0168, 0.3759 y 0.1869. Sus logaritmos suman $-11.916$; la media cambiada de signo es $\text{NLL} = 2.3832$ y $\text{PPL} = e^{2.3832} = 10.840$ (bloque 6). Casos extremos: si el modelo acierta siempre con probabilidad 1, $\text{PPL}=1$; si reparte por igual entre $V$ opciones, $\text{PPL} = V$; si da probabilidad 0 a algún paso, $\text{PPL} = \infty$. Wikipedia la define con base 2 ($2^{H}$, con $H$ en bits); el resultado es el mismo número.</dd>
+        <dt>En Python</dt><dd><code>np.exp(-np.mean(np.log(probs)))</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para comparar modelos (bigramas frente a trigramas, distintos $\alpha$) con nombres que no vieron al entrenar.</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Perplejidad" target="_blank" rel="noopener">Perplejidad en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <p>¿Por qué medir con nombres que el modelo no ha visto? Porque un modelo que memorizara la lista daría perplejidad bajísima a esos mismos nombres y no sabría nada de los nuevos. Es el sobreajuste de <a href="../fase1/1-1-3.html">ia-1.1.3</a>, ahora con texto.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: un modelo da probabilidad 0.25 a cada uno de los 4 pasos de una palabra. ¿Cuál es su perplejidad sobre esa palabra?</summary><div><p>$\text{NLL} = -\ln 0.25 = 1.386$ y $\text{PPL} = e^{1.386} = 4$. Duda como si eligiera entre 4 opciones iguales en cada paso.</p></div></details>
+
+    <h3 id="s36">3.6 El límite: la tabla explota</h3>
+    <p>Más contexto predice mejor: veremos que los trigramas bajan la perplejidad de prueba de 10.15 a 7.40. ¿Por qué no usar 10 letras de contexto? Porque la tabla necesita una fila por cada contexto posible: $35^{n-1}$ filas de 35 columnas. Con $n = 6$ son $35^6 \approx 1\,838$ millones de casillas, y los nombres solo nos dan unos 25 600 contextos distintos, la mayoría vistos una sola vez (bloque 10). Casi toda la tabla está vacía, y lo poco que hay está estimado con uno o dos ejemplos. Además, la tabla no sabe que «villa» y «vila» se parecen: cada contexto es una fila aislada.</p>
+    <p>Bengio y sus coautores lo llamaron en 2003 la «maldición de la dimensionalidad» del modelado del lenguaje: la frase con la que se prueba el modelo probablemente sea distinta de todas las vistas al entrenar. Su propuesta fue aprender a la vez un vector por palabra y la función de probabilidad, con una red neuronal. Es lo que harás en <a href="6-2-1.html">ia-6.2.1</a>, y los vectores de palabras son el tema de <a href="6-1-4.html">ia-6.1.4</a>.</p>
+  </section>
+
+  <section class="etapa" id="python" data-corto="Python"><h2>Hazlo en Python</h2>
+    <p>El código completo de la clase está en <a href="../codigo/6-1-2.py" download>6-1-2.py</a>. Usa <code>municipios.txt</code> con la misma limpieza que <a href="6-1-1.html">ia-6.1.1</a> (nombres dobles partidos, artículo delante, minúsculas y sin los nombres con letras fuera del alfabeto castellano básico).</p>
+    <div class="bloque-py" data-bloque="1" data-titulo="Los nombres y el alfabeto">
+      <p>Limpiamos los nombres y fijamos el alfabeto: el «.», el espacio y las letras. Cada símbolo recibe un número, su posición en la lista.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import numpy as np
+
+def limpiar(nombre):                        # la misma limpieza que en ia-6.1.1
+    if ', ' in nombre:
+        resto, articulo = nombre.rsplit(', ', 1)
+        nombre = articulo + ('' if articulo.endswith("'") else ' ') + resto
+    return nombre.lower().replace('-', ' ')
+
+PERMITIDAS = set('abcdefghijklmnopqrstuvwxyzñáéíóúü ')
+crudos = open('municipios.txt', encoding='utf-8').read().splitlines()
+nombres = [n for linea in crudos for n in (limpiar(p.strip()) for p in linea.split('/'))
+           if set(n) &lt;= PERMITIDAS]
+
+alfabeto = ['.'] + sorted(PERMITIDAS)       # '.' = principio o final; ' ' = espacio
+indice = {c: i for i, c in enumerate(alfabeto)}   # 'a' -&gt; 2, 'b' -&gt; 3...
+V = len(alfabeto)
+print('nombres:', len(nombres), '| símbolos:', V)
+print(''.join(alfabeto))</code></pre>
+<pre class="salida">nombres: 7961 | símbolos: 35
+. abcdefghijklmnopqrstuvwxyzáéíñóúü</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> 7 961 nombres y 35 símbolos. El primero es el «.», luego el espacio, las 26 letras sin tilde y las vocales con tilde, la «ñ» y la «ü».</p>
+    </div>
+    <div class="bloque-py" data-bloque="2" data-titulo="La tabla de conteos como matriz">
+      <p>Recorremos cada nombre con sus marcas y sumamos 1 en la casilla (letra actual, letra siguiente).</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def contar(lista):
+    N = np.zeros((V, V), dtype=int)         # forma: (35, 35)
+    for n in lista:
+        letras = '.' + n + '.'
+        for a, b in zip(letras, letras[1:]):
+            N[indice[a], indice[b]] += 1    # fila: letra actual; columna: siguiente
+    return N
+
+N = contar(nombres)
+print('forma:', N.shape, '| total de pares:', N.sum())
+print('veces que «a» sigue a «l»:', N[indice['l'], indice['a']])
+print('pares posibles nunca vistos:', (N == 0).sum(), 'de', V * V)</code></pre>
+<pre class="salida">forma: (35, 35) | total de pares: 103237
+veces que «a» sigue a «l»: 2481
+pares posibles nunca vistos: 557 de 1225</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> una matriz de $35 \times 35$ con los mismos 103 237 pares de ia-6.1.1. La «a» sigue a la «l» 2 481 veces. Y 557 de las 1 225 casillas están a cero.</p>
+    </div>
+    <div class="bloque-py" data-bloque="3" data-titulo="La matriz, en una imagen">
+      <p>Pintamos $\log(1 + \text{conteo})$ para que se vean también los pares raros (con el conteo tal cual, solo se verían unas pocas casillas).</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import matplotlib.pyplot as plt
+
+plt.figure(figsize=(7, 6))
+plt.imshow(np.log1p(N), cmap='Blues')       # log(1 + conteo) para ver también los pares raros
+etiquetas = ['·' if c == '.' else ('␣' if c == ' ' else c) for c in alfabeto]
+plt.xticks(range(V), etiquetas, fontsize=7)
+plt.yticks(range(V), etiquetas, fontsize=7)
+plt.xlabel('letra siguiente')
+plt.ylabel('letra actual')
+plt.title('Conteos de bigramas (escala logarítmica)')
+plt.colorbar(shrink=0.8, label='log(1 + conteo)')
+plt.show()</code></pre>
+<figure class="salida-fig"><img src="../img/6-1-2-b3-1.png" alt="Gráfica que produce el bloque 3: La matriz, en una imagen" width="770" height="660" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> las columnas de las vocales y la del fin («·») están llenas: casi cualquier letra puede ir seguida de vocal. Las filas de letras raras («ü», «w», «k») casi vacías: hay pocos datos para ellas.</p>
+    </div>
+    <div class="bloque-py" data-bloque="4" data-titulo="De conteos a probabilidades, con suavizado">
+      <p>Convertimos la matriz en probabilidades sin suavizar ($\alpha=0$) y con $\alpha = 1$, y miramos la fila de la «q».</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def probabilidades(N, alfa):
+    M = N + alfa                            # suavizado de Laplace: alfa ficticio en cada casilla
+    return M / M.sum(axis=1, keepdims=True) # cada fila suma 1; forma: (35, 35)
+
+P0 = probabilidades(N, 0)
+P1 = probabilidades(N, 1)
+fila = indice['q']
+print('suma de cada fila:', P1.sum(axis=1)[:4])
+print('P(u | q) sin suavizar:', P0[fila, indice['u']], '| con alfa=1:', round(P1[fila, indice['u']], 4))
+print('P(z | q) sin suavizar:', P0[fila, indice['z']], '| con alfa=1:', round(P1[fila, indice['z']], 5))</code></pre>
+<pre class="salida">suma de cada fila: [1. 1. 1. 1.]
+P(u | q) sin suavizar: 1.0 | con alfa=1: 0.8773
+P(z | q) sin suavizar: 0.0 | con alfa=1: 0.00361</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> las filas suman 1. Con $\alpha=1$, $P(\text{u}\mid\text{q})$ baja de 1 a 0.8773 y $P(\text{z}\mid\text{q})$ sube de 0 a 0.00361, como en la ficha. La fila de la «q» tenía pocos datos (242), así que el suavizado la cambia mucho.</p>
+    </div>
+    <div class="bloque-py" data-bloque="5" data-titulo="Generar nombres muestreando de la tabla">
+      <p>Empezamos en la fila 0 y saltamos de fila en fila eligiendo con <code>rng.choice(V, p=P[i])</code>, que devuelve un número de 0 a 34 con las probabilidades de la fila.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>rng = np.random.default_rng(42)
+existentes = set(nombres)
+
+def generar(P):
+    i, salida = 0, ''                       # empezamos en '.' (índice 0)
+    while True:
+        i = rng.choice(V, p=P[i])           # siguiente letra según la fila actual
+        if i == 0:
+            return salida
+        salida += alfabeto[i]
+
+for _ in range(12):
+    n = generar(P1)
+    print(f'{n:24s}', '&lt;- existe' if n in existentes else '')</code></pre>
+<pre class="salida">s ro                     
+vio                      
+latmolal rntezural cinyade ce lbrobrrean d 
+santela                  
+pilllela                 
+jague dengujara          
+are deregana             
+báznayore cte de rrollho 
+hala                     
+amatijo                  
+veraldrilabel            
+ts</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> «santela», «amatijo», «vio» o «hala» podrían ser pueblos; «latmolal rntezural cinyade…» no. El modelo de bigramas sigue sin saber cuánto lleva escrito.</p>
+    </div>
+    <div class="bloque-py" data-bloque="6" data-titulo="Verosimilitud y perplejidad">
+      <p>La función suma los logaritmos de las probabilidades de cada paso, divide entre el número de pasos y cambia el signo (la NLL media); la perplejidad es su exponencial. La probamos con «leza».</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def perplejidad(P, lista):
+    log_total, pasos = 0.0, 0
+    for n in lista:
+        letras = '.' + n + '.'
+        for a, b in zip(letras, letras[1:]):
+            log_total += np.log(P[indice[a], indice[b]])   # log-verosimilitud
+            pasos += 1
+    nll = -log_total / pasos                # log-verosimilitud negativa media
+    return nll, np.exp(nll)
+
+nll, ppl = perplejidad(P1, ['leza'])
+print(f'«leza»: NLL media = {nll:.4f}  perplejidad = {ppl:.3f}')
+print('probabilidades paso a paso:', [round(float(P1[indice[a], indice[b]]), 4) for a, b in zip('.leza', 'leza.')])</code></pre>
+<pre class="salida">«leza»: NLL media = 2.3832  perplejidad = 10.840
+probabilidades paso a paso: [0.0732, 0.0775, 0.0168, 0.3759, 0.1869]</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> NLL 2.3832 y perplejidad 10.840, como en la ficha. Para «leza» el modelo duda como si eligiera entre unas 11 letras en cada paso.</p>
+    </div>
+    <div class="bloque-py" data-bloque="7" data-titulo="Entrenar con unos nombres y medir con otros">
+      <p>Barajamos los nombres, contamos solo con el 90 % (entrenamiento) y medimos la perplejidad en los dos grupos para varios valores de $\alpha$.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>orden = rng.permutation(len(nombres))
+corte = int(0.9 * len(nombres))
+entreno = [nombres[i] for i in orden[:corte]]
+prueba = [nombres[i] for i in orden[corte:]]
+N_ent = contar(entreno)
+print('entreno:', len(entreno), '| prueba:', len(prueba))
+print(f'{"alfa":&gt;6s} {"ppl entreno":&gt;12s} {"ppl prueba":&gt;11s}')
+with np.errstate(divide='ignore'):          # log(0) = -inf sin avisos
+    for alfa in [0, 0.01, 0.1, 1, 10, 100]:
+        P = probabilidades(N_ent, alfa)
+        print(f'{alfa:6g} {perplejidad(P, entreno)[1]:12.3f} {perplejidad(P, prueba)[1]:11.3f}')</code></pre>
+<pre class="salida">entreno: 7164 | prueba: 797
+  alfa  ppl entreno  ppl prueba
+     0       10.051         inf
+  0.01       10.052      10.166
+   0.1       10.057      10.149
+     1       10.108      10.177
+    10       10.566      10.614
+   100       13.625      13.672</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> sin suavizado, la perplejidad de prueba es <code>inf</code>: algún nombre de prueba tiene un par que no aparece en entrenamiento. Con $\alpha = 0.1$ sale la mejor de prueba (10.149). Con $\alpha$ grande (100) el modelo empeora en los dos grupos: tanto conteo ficticio ahoga a los conteos reales. En entrenamiento, cuanto menos suavizado, mejor (10.051), pero eso no es lo que nos interesa.</p>
+    </div>
+    <div class="bloque-py" data-bloque="8" data-titulo="Trigramas: dos letras de contexto">
+      <p>Ahora la tabla es un cubo de $35 \times 35 \times 35$: dos letras de contexto y la siguiente. Empezamos cada nombre con dos marcas «..».</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def contar3(lista):
+    T = np.zeros((V, V, V), dtype=int)      # forma: (35, 35, 35)
+    for n in lista:
+        letras = '..' + n + '.'             # dos marcas al principio
+        for a, b, c in zip(letras, letras[1:], letras[2:]):
+            T[indice[a], indice[b], indice[c]] += 1
+    return T
+
+def perplejidad3(T, alfa, lista):
+    P = (T + alfa) / (T + alfa).sum(axis=2, keepdims=True)
+    log_total, pasos = 0.0, 0
+    for n in lista:
+        letras = '..' + n + '.'
+        for a, b, c in zip(letras, letras[1:], letras[2:]):
+            log_total += np.log(P[indice[a], indice[b], indice[c]])
+            pasos += 1
+    return np.exp(-log_total / pasos)
+
+T_ent = contar3(entreno)
+for alfa in [0.01, 0.1, 1]:
+    print(f'trigramas, alfa={alfa}: ppl entreno {perplejidad3(T_ent, alfa, entreno):.3f}'
+          f'  ppl prueba {perplejidad3(T_ent, alfa, prueba):.3f}')</code></pre>
+<pre class="salida">trigramas, alfa=0.01: ppl entreno 6.879  ppl prueba 7.549
+trigramas, alfa=0.1: ppl entreno 6.970  ppl prueba 7.399
+trigramas, alfa=1: ppl entreno 7.539  ppl prueba 7.766</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la perplejidad de prueba baja de 10.149 (bigramas) a 7.399 (trigramas con $\alpha=0.1$). Fíjate en el hueco entre entrenamiento y prueba: con trigramas es mayor (6.879 frente a 7.549 con $\alpha=0.01$). Con más contexto hay más casillas con pocos datos, y el modelo empieza a memorizar.</p>
+    </div>
+    <div class="bloque-py" data-bloque="9" data-titulo="Nombres con trigramas">
+      <p>Generamos con el modelo de trigramas entrenado con todos los nombres ($\alpha = 0.1$). El estado es la pareja de las dos últimas letras.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>T = contar3(nombres)
+P3 = (T + 0.1) / (T + 0.1).sum(axis=2, keepdims=True)
+rng = np.random.default_rng(7)
+for _ in range(12):
+    a, b, salida = 0, 0, ''
+    while True:
+        c = rng.choice(V, p=P3[a, b])
+        if c == 0:
+            break
+        salida += alfabeto[c]
+        a, b = b, c
+    print(f'{salida:24s}', '&lt;- existe' if salida in existentes else '')</code></pre>
+<pre class="salida">osaell                   
+sencehillón              
+za                       
+o bgos de alla ar de silaforera del veros 
+jadavalcárastria         
+villerel arencia         
+agón                     &lt;- existe
+monsierro                
+valmant                  
+ormola depeillaventel riz 
+irón monzada             
+crubilleixampedinos</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> «sencehillón», «villerel arencia», «monsierro» o «jadavalcárastria» suenan bastante más a pueblo que los de bigramas. Uno, «agón», existe de verdad en la lista. Aún salen nombres demasiado largos: dos letras de memoria siguen siendo pocas.</p>
+    </div>
+    <div class="bloque-py" data-bloque="10" data-titulo="La tabla explota al alargar el contexto">
+      <p>Para cada $n$ contamos cuántos contextos distintos de $n-1$ letras aparecen de verdad y cuántos de ellos solo una vez.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>from collections import Counter
+for n in range(2, 7):
+    contextos = Counter()
+    for nombre in nombres:
+        letras = '.' * (n - 1) + nombre + '.'
+        for i in range(len(letras) - n + 1):
+            contextos[letras[i:i + n - 1]] += 1
+    posibles = V ** (n - 1)
+    vistos = len(contextos)
+    una_vez = sum(1 for c in contextos.values() if c == 1)
+    print(f'n={n}: casillas de la tabla {posibles * V:&gt;14,d} | contextos vistos {vistos:6d}'
+          f' de {posibles:&gt;12,d} | vistos una sola vez {una_vez:6d}')</code></pre>
+<pre class="salida">n=2: casillas de la tabla          1,225 | contextos vistos     35 de           35 | vistos una sola vez      1
+n=3: casillas de la tabla         42,875 | contextos vistos    642 de        1,225 | vistos una sola vez     57
+n=4: casillas de la tabla      1,500,625 | contextos vistos   4787 de       42,875 | vistos una sola vez   1341
+n=5: casillas de la tabla     52,521,875 | contextos vistos  15353 de    1,500,625 | vistos una sola vez   7339
+n=6: casillas de la tabla  1,838,265,625 | contextos vistos  25626 de   52,521,875 | vistos una sola vez  16019</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> con $n=6$ la tabla tendría 1 838 millones de casillas, pero solo hemos visto 25 626 contextos de los 52.5 millones posibles, y 16 019 de ellos una sola vez. Estimar una fila con un solo ejemplo es adivinar.</p>
+    </div>
+    <div class="caja aplicacion"><div class="caja-titulo">Cambia esto y observa</div><ul>
+      <li>En el bloque 7 añade <code>0.3</code> a la lista de valores de <code>alfa</code>: la perplejidad de prueba sale 10.150, casi igual que con 0.1 (10.149) y mejor que con 1 (10.177). El mejor $\alpha$ se elige con los datos de prueba (o, mejor, con un tercer grupo de validación).</li>
+      <li>En el bloque 9 cambia 0.1 por 1 en <code>T + 0.1</code>: salen nombres como «figüojavbüqqñxsmámóaniájyvxuújihabus», porque en las muchas filas con pocos datos el suavizado da demasiada probabilidad a combinaciones nunca vistas.</li>
+      <li>En el bloque 6 calcula la perplejidad de <code>['zelá']</code> y de <code>['madrid']</code>: salen 45.24 y 19.93. Al dividir entre los pasos ya no castigamos la longitud, y ahora «madrid» sale mejor que «zelá», al revés que en ia-6.1.1.</li>
+    </ul></div>
+  </section>
+
+  <section class="etapa" id="laboratorio" data-corto="Laboratorio"><h2>Laboratorio interactivo</h2>
+    <p>Los laboratorios usan la matriz de conteos del bloque 2 (los 7 961 nombres), así que con $\alpha=1$ sus números coinciden con los de Python.</p>
+    <div class="lab" id="lab-ppl">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 1</span><span class="lab-titulo">Perplejidad de un nombre, paso a paso</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-ppl-lienzo"></div><div class="lab-panel" id="lab-ppl-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> cada barra es la probabilidad que el modelo de bigramas dio a la letra que de verdad vino.</p><ul>
+        <li>Con «leza» y $\alpha = 1$, la perplejidad es 10.840, como en el bloque 6.</li>
+        <li>Escribe «alqzar»: con $\alpha=1$ la perplejidad es 26.629; baja $\alpha$ a 0.001 y la barra del paso «q→z» casi desaparece y la perplejidad se dispara a 71.165.</li>
+        <li>Sube $\alpha$ hasta 100 con «leza»: las barras se igualan y la perplejidad sube de 10.840 a 15.144. Si $\alpha$ siguiera creciendo, tendería a 35, la de un modelo que no sabe nada.</li>
+        <li>Prueba nombres reales largos («villanueva de la serena») y comprueba que la perplejidad no crece con la longitud.</li>
+      </ul></div>
+    </div>
+    <div class="lab" id="lab-gen">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 2</span><span class="lab-titulo">Generador de bigramas con suavizado</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-gen-lienzo"></div><div class="lab-panel" id="lab-gen-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> el azar del navegador (<code>Num.rng</code>) no es el de NumPy, así que los nombres no son los del bloque 5.</p><ul>
+        <li>Con $\alpha$ pequeño los nombres respetan las combinaciones vistas; con $\alpha = 100$ parecen letras al azar.</li>
+        <li>Mira la longitud media de los nombres generados y compárala con la de los nombres reales (que se muestra también).</li>
+        <li>La gráfica muestra la longitud de cada uno de los nombres generados.</li>
+      </ul></div>
+    </div>
+  </section>
+
+  <section class="etapa" id="ejemplos" data-corto="Ejemplos"><h2>Ejemplos resueltos</h2>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 1 <span class="nombre">Directo: perplejidad a mano</span></span></div>
+      <div class="enunciado"><p>Un modelo da a los tres pasos de la palabra «sí» (s, í, fin) las probabilidades 0.1, 0.2 y 0.5. Calcula su perplejidad.</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> Producto de las probabilidades elevado a $-1/T$, con $T = 3$.</p></div>
+        <div class="paso"><p>Producto: $0.1 \cdot 0.2 \cdot 0.5 = 0.01$. Elevado a $-1/3$: $0.01^{-1/3} = 100^{1/3}$.</p></div>
+        <div class="paso"><p>$100^{1/3} \approx 4.642$. Por logaritmos: $\text{NLL} = -(\ln 0.1 + \ln 0.2 + \ln 0.5)/3 = 1.535$ y $e^{1.535} = 4.642$. <span class="resultado">$\text{PPL} \approx 4.64$</span></p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 2 <span class="nombre">Aplicado: el efecto del suavizado en una fila pequeña</span></span></div>
+      <div class="enunciado"><p>La letra «ü» es rara en los nombres de municipios. Supón que tras ella vinieron 20 «e» y 8 «i» (números inventados para el cálculo). Con $\alpha=1$ y $V=35$, ¿cuánto valen $P(\text{e}\mid\text{ü})$ y $P(\text{a}\mid\text{ü})$?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> Laplace: $(N_{ij}+1)/(\text{total}+35)$.</p></div>
+        <div class="paso"><p>Total de la fila: 28. $P(\text{e}\mid\text{ü}) = 21/63 = 0.333$ (antes, $20/28 = 0.714$). $P(\text{a}\mid\text{ü}) = 1/63 = 0.0159$ (antes, 0).</p></div>
+        <div class="paso"><p>El suavizado ha quitado más de la mitad de la probabilidad a la «e». En una fila con pocos datos, $\alpha=1$ es mucho; por eso en el bloque 7 un $\alpha$ menor dio mejor perplejidad. <span class="resultado">$0.333$ y $0.0159$</span></p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 3 <span class="nombre">Al límite: n-gramas de palabras</span></span></div>
+      <div class="enunciado"><p>El <em>Quijote</em> tiene 22 944 palabras distintas (lo contaremos en <a href="6-1-4.html">ia-6.1.4</a>). ¿Cuántas casillas tendría una tabla de trigramas de palabras? ¿Y cuántas palabras tiene el libro para rellenarla?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> Una fila por cada pareja de palabras de contexto y una columna por palabra: $V^3$ casillas.</p></div>
+        <div class="paso"><p>$22\,944^3 \approx 1.2 \times 10^{13}$ casillas: doce billones. El libro tiene 383 637 palabras (bloque 7 de ia-6.1.1), así que hay como mucho 383 635 trigramas.</p></div>
+        <div class="paso"><p>Aunque todos fueran distintos, quedaría ocupada una casilla de cada 30 millones. Con palabras, la explosión llega ya con $n = 3$. <span class="resultado">$\approx 1.2 \times 10^{13}$ casillas para $\approx 3.8 \times 10^{5}$ datos</span></p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="etapa" id="errores" data-corto="Errores"><h2>Errores frecuentes y cómo depurarlos</h2>
+    <div class="bloque-py" data-bloque="11" data-titulo="Un error al muestrear: probabilidades que no suman 1">
+      <p>Si a <code>rng.choice</code> le pasamos números que no suman 1, NumPy se niega. Capturamos el error con <code>try/except</code> e imprimimos su mensaje; después lo arreglamos normalizando.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>fila_mal = N[indice['q']] / 1000            # conteos divididos por un número cualquiera
+print('la fila suma', fila_mal.sum())
+try:
+    rng.choice(V, p=fila_mal)
+except ValueError as e:
+    print('ValueError:', e)
+print(alfabeto[rng.choice(V, p=fila_mal / fila_mal.sum())])  # arreglo: normalizar</code></pre>
+<pre class="salida">la fila suma 0.242
+ValueError: Probabilities do not sum to 1. See Notes section of docstring for more information.
+u</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la fila dividida entre 1000 suma 0.242, y NumPy responde <code>Probabilities do not sum to 1</code>. Dividiendo entre la suma de la fila, funciona (y sale la «u», claro).</p>
+    </div>
+    <div class="tabla-scroll"><table class="tabla-datos tabla-errores"><thead><tr><th>Síntoma</th><th>Causa probable</th><th>Cómo comprobarlo</th><th>Arreglo</th></tr></thead><tbody>
+      <tr><td><code>ValueError: Probabilities do not sum to 1</code></td><td>La fila no está normalizada (conteos, o normalizada por columnas)</td><td><code>print(P.sum(axis=1))</code></td><td><code>P = M / M.sum(axis=1, keepdims=True)</code></td></tr>
+      <tr><td>La perplejidad de prueba sale <code>inf</code></td><td>Algún paso de prueba tiene probabilidad 0 ($\alpha=0$)</td><td><code>print((P == 0).sum())</code></td><td>Suavizar con $\alpha &gt; 0$</td></tr>
+      <tr><td>La perplejidad sale menor que 1 o negativa</td><td>Olvidaste el signo menos o la exponencial, o usaste conteos en vez de probabilidades</td><td>Imprime la NLL: debe ser positiva</td><td><code>np.exp(-suma_log / pasos)</code></td></tr>
+      <tr><td>Perplejidad de entrenamiento muy baja y de prueba muy alta</td><td>El modelo memoriza: demasiado contexto para los datos</td><td>Compara las dos columnas como en el bloque 8</td><td>Menos contexto, más suavizado o más datos</td></tr>
+      <tr><td>Error de dimensiones: <code>operands could not be broadcast</code></td><td>Dividiste <code>M / M.sum(axis=1)</code> sin <code>keepdims=True</code></td><td><code>print(M.sum(axis=1).shape)</code>: da <code>(35,)</code></td><td>Añadir <code>keepdims=True</code> para que sea <code>(35, 1)</code></td></tr>
+    </tbody></table></div>
+  </section>
+
+  <section class="etapa" id="ejercicios" data-corto="Ejercicios"><h2>Ejercicios</h2>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 1</span><span class="nivel nivel-1">básico</span></div>
+      <p>Un modelo da probabilidad 0.5 a cada uno de los 6 pasos de una palabra. ¿Cuál es su perplejidad?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Si todas las probabilidades son iguales a $p$, la perplejidad es $1/p$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="2" data-tol="0.001" data-etiqueta="PPL $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$(0.5^6)^{-1/6} = 0.5^{-1} = 2$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 2</span><span class="nivel nivel-1">básico</span></div>
+      <p>Con suavizado de Laplace ($\alpha=1$) y $V=35$, una fila tiene total 100 y la casilla que te interesa vale 9. ¿Qué probabilidad queda?</p>
+      <details class="pista"><summary>Pista</summary><div><p>$(9+1)/(100+35)$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="10/135" data-tol="0.005" data-etiqueta="$P=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$10/135 \approx 0.0741$ (sin suavizar era $0.09$).</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 3</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Completa la línea que falta para que <code>P</code> tenga filas que sumen 1. Escribe solo la expresión de la derecha.</p>
+      <pre class="codigo" data-lenguaje="python"><code>M = N + alfa
+P = ______________</code></pre>
+      <details class="pista"><summary>Pista</summary><div><p>Hay que dividir cada fila entre su suma, conservando la forma de columna.</p></div></details>
+      <div class="comprobar" data-tipo="texto" data-respuesta="M / M.sum(axis=1, keepdims=True)" data-aceptar="M / M.sum(axis=1, keepdims=True)|M/M.sum(axis=1,keepdims=True)|M / M.sum(1, keepdims=True)|M/M.sum(1,keepdims=True)" data-etiqueta="P ="></div>
+      <details class="solucion"><summary>Solución</summary><div><p><code>M / M.sum(axis=1, keepdims=True)</code>. <code>axis=1</code> suma a lo largo de cada fila y <code>keepdims=True</code> deja el resultado con forma <code>(35, 1)</code> para que la división se aplique fila a fila.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 4</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>En el bloque 7, ¿cuál es la perplejidad de prueba del modelo de bigramas con $\alpha=1$? Y, comparando con el bloque 8, ¿cuántas «opciones» menos tiene de media el modelo de trigramas con $\alpha=1$ en prueba? Escribe la diferencia.</p>
+      <details class="pista"><summary>Pista</summary><div><p>Busca 10.177 y 7.766 en las salidas.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="2.411" data-tol="0.005" data-etiqueta="diferencia $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$10.177 - 7.766 = 2.411$: el trigrama duda entre unas 2.4 letras menos en cada paso.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 5</span><span class="nivel nivel-3">avanzado</span></div>
+      <p>Un modelo que no sabe nada da $1/V$ a cada símbolo. Si sobre un texto de prueba un modelo tiene NLL media 2.0 (en logaritmo natural), ¿con cuántos símbolos igual de probables equivale su duda? Y si añadimos un único paso con probabilidad 0, ¿cuál es la nueva perplejidad?</p>
+      <details class="pista"><summary>Pista</summary><div><p>$\text{PPL} = e^{\text{NLL}}$. Un $\ln 0$ vale $-\infty$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="exp(2)" data-tol="0.002" data-etiqueta="PPL $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$e^{2} \approx 7.389$ símbolos. Con un paso de probabilidad 0, la suma de logaritmos es $-\infty$ y la perplejidad es infinita: un solo cero arruina la medida entera. Es lo que pasó en el bloque 7 con $\alpha = 0$.</p></div></details>
+    </div>
+  </section>
+
+  <section class="etapa" id="evaluacion" data-corto="Cuestionario"><h2>Cuestionario</h2>
+    <p>Con un 70 % la clase queda aprobada.</p>
+    <div class="quiz" data-quiz="ia-6.1.2"></div>
+  </section>
+
+  <section id="resumen"><h2>Resumen y siguiente paso</h2>
+    <ul>
+      <li>Un modelo de n-gramas predice cada token con los $n-1$ anteriores, contando: es una cadena de Márkov.</li>
+      <li>La tabla se guarda en una matriz; cada fila, normalizada, es un reparto de probabilidad.</li>
+      <li>El suavizado de Laplace suma $\alpha$ a cada casilla para que lo no visto no sea imposible.</li>
+      <li>La perplejidad, $e^{\text{NLL}}$, mide entre cuántas opciones duda el modelo de media; se mide con datos no vistos.</li>
+      <li>Más contexto mejora la predicción hasta que la tabla, con $35^{n-1}$ filas, se queda casi vacía.</li>
+    </ul>
+    <div class="caja definicion"><div class="caja-titulo">Chuleta</div>
+      <p>$P(j\mid i) = \dfrac{N_{ij}+\alpha}{\sum_k N_{ik} + \alpha V}$ · $\text{PPL} = \exp\big(-\tfrac1T \sum_t \ln P(x_t\mid\cdot)\big)$</p>
+      <p><code>N[indice[a], indice[b]] += 1</code> · <code>P = M / M.sum(axis=1, keepdims=True)</code> · <code>rng.choice(V, p=P[i])</code> · <code>np.exp(-np.mean(np.log(probs)))</code></p></div>
+    <p><strong>Volvemos al problema inicial:</strong> ya podemos medir. Con bigramas suavizados, la perplejidad sobre nombres no vistos es 10.15; con trigramas, 7.40. El generador de trigramas inventa nombres como «monsierro» o «villerel arencia», y hasta acierta uno real, «agón». Y sabemos por qué no basta con seguir alargando el contexto.</p>
+    <p><strong>Lo que viene:</strong> las tablas tratan cada palabra como un símbolo aislado. En <a href="6-1-3.html">ia-6.1.3</a> veremos cómo se parte el texto en piezas (tokens) en los modelos de verdad, y en <a href="6-1-4.html">ia-6.1.4</a> cómo dar a cada pieza un vector que capture su parecido con las demás. En <a href="6-2-1.html">ia-6.2.1</a> una red neuronal sustituirá a la tabla y compararemos su perplejidad con la de hoy.</p>
+  </section>
+
+  <section id="fuentes"><h2>Fuentes</h2>
+    <ul class="referencias">
+      <li><a href="https://es.wikipedia.org/wiki/N-grama" target="_blank" rel="noopener">Wikipedia: N-grama</a> — definición, nombres unigrama/bigrama/trigrama, el modelo de n-gramas como cadena de Márkov de orden $n-1$, su origen en los experimentos de Shannon y el problema de las probabilidades cero.</li>
+      <li><a href="https://es.wikipedia.org/wiki/Cadena_de_Márkov" target="_blank" rel="noopener">Wikipedia: Cadena de Márkov</a> — propiedad de Márkov, matriz de transición con filas que suman 1, y su introducción por Andréi Márkov en 1906.</li>
+      <li><a href="https://en.wikipedia.org/wiki/Additive_smoothing" target="_blank" rel="noopener">Wikipedia: Additive smoothing</a> (en inglés) — fórmula del suavizado aditivo, el caso $\alpha = 1$ (regla de sucesión de Laplace) y su origen en el problema de la salida del sol.</li>
+      <li><a href="https://es.wikipedia.org/wiki/Perplejidad" target="_blank" rel="noopener">Wikipedia: Perplejidad</a> — definición como 2 elevado a la entropía cruzada y su interpretación como número de opciones equiprobables.</li>
+      <li><a href="https://es.wikipedia.org/wiki/Modelo_de_lenguaje" target="_blank" rel="noopener">Wikipedia: Modelo de lenguaje</a> — modelos n-grama y técnicas de suavizado («agrega-uno», Good-Turing, interpolación).</li>
+      <li><a href="https://people.math.harvard.edu/~ctm/home/text/others/shannon/entropy/entropy.pdf" target="_blank" rel="noopener">C. E. Shannon (1948), «A Mathematical Theory of Communication»</a> — aproximaciones al inglés con estadísticas de digramas y trigramas de letras.</li>
+      <li><a href="https://www.jmlr.org/papers/v3/bengio03a.html" target="_blank" rel="noopener">Y. Bengio, R. Ducharme, P. Vincent y C. Jauvin (2003), «A Neural Probabilistic Language Model», JMLR 3</a> — la maldición de la dimensionalidad en el modelado del lenguaje y los límites de generalización de los n-gramas.</li>
+      <li><a href="https://numpy.org/doc/stable/reference/random/generated/numpy.random.Generator.choice.html" target="_blank" rel="noopener">Documentación de NumPy: Generator.choice</a> — muestreo con <code>p</code> y el <code>ValueError</code> si no suma 1.</li>
+      <li><a href="https://www.ine.es/dyngs/INEbase/es/operacion.htm?c=Estadistica_C&amp;cid=1254736177031&amp;menu=ultiDatos&amp;idp=1254734710990" target="_blank" rel="noopener">INE: Relación de municipios y sus códigos por provincias</a> — origen de la lista de municipios; el sitio indica que su contenido está bajo licencia Creative Commons (CC BY-SA 4.0).</li>
+    </ul>
+  </section>
+</article>
+</main>
+<script>
+Curso.alCargar(function () {
+  'use strict';
+  const ALFA = ". abcdefghijklmnopqrstuvwxyzáéíñóúü";
+  const N = [[0,0,844,532,927,69,334,243,250,165,79,66,5,584,609,153,186,510,53,238,711,382,70,814,1,14,25,80,6,3,4,0,2,2,0],[0,0,354,208,568,2650,130,105,155,73,67,115,0,656,411,51,96,337,13,300,373,180,21,269,0,3,54,28,16,0,3,0,3,2,0],[2721,1895,0,315,206,501,36,93,263,51,116,153,11,1918,520,1579,21,51,32,1813,1144,286,98,254,0,5,126,156,0,6,10,137,2,5,3],[6,0,665,0,0,4,404,0,0,0,186,0,0,143,0,0,195,0,0,208,1,0,146,0,0,0,0,0,39,16,9,0,14,3,0],[12,1,1257,0,2,0,323,0,0,193,287,0,0,32,1,2,460,0,0,61,5,7,145,0,0,0,0,0,34,10,35,0,36,7,0],[38,24,548,0,0,0,3066,0,0,0,234,0,0,0,1,0,366,0,0,189,0,0,93,0,0,0,0,0,8,11,15,0,35,8,0],[493,2311,183,164,160,388,1,18,261,25,132,226,3,1467,102,790,29,45,26,1392,1075,178,31,181,0,7,57,168,3,0,1,107,13,0,0],[4,0,94,0,0,0,68,0,0,0,30,0,0,17,0,0,90,0,0,134,0,0,136,0,0,0,0,0,2,2,2,0,2,0,0],[14,3,486,0,0,1,93,0,0,0,49,1,0,13,0,3,288,2,0,129,0,0,377,2,0,0,0,0,16,6,8,0,29,4,25],[2,0,98,0,0,0,144,0,0,0,77,0,0,0,0,0,113,0,0,0,0,0,92,0,0,0,0,0,6,1,7,0,10,3,0],[87,37,374,132,109,129,384,14,191,12,0,53,10,1214,67,497,202,18,17,164,149,129,48,49,0,39,0,109,20,23,0,55,40,0,0],[1,0,342,0,0,0,36,0,0,0,25,0,0,0,0,0,236,0,0,0,0,0,85,0,0,0,0,0,9,3,6,0,30,7,0],[0,0,23,0,0,0,3,0,0,0,11,0,0,0,0,0,11,0,0,1,0,0,8,0,0,0,0,0,0,0,0,0,0,0,0],[276,809,2481,168,147,255,649,46,55,17,265,7,1,1654,178,9,742,36,6,8,83,71,103,112,0,2,0,24,51,16,25,0,48,12,0],[11,2,703,81,0,0,316,0,0,0,200,0,0,0,0,0,538,180,0,0,2,1,133,0,0,0,0,0,16,28,3,0,11,4,0],[482,409,848,2,262,240,289,25,115,1,221,18,4,13,6,2,309,1,25,18,70,940,123,5,0,5,47,93,12,12,10,0,7,3,0],[1342,487,65,172,94,75,16,16,51,13,44,63,2,407,143,666,5,40,8,928,1017,116,32,72,0,7,83,120,3,1,3,22,2,0,0],[18,4,245,0,5,2,295,0,0,0,201,0,0,31,2,0,302,0,0,65,3,2,132,0,0,0,0,0,18,6,7,0,2,2,0],[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,242,0,0,0,0,0,0,0,0,0,0,0,0],[381,142,1455,95,191,218,971,6,132,0,694,11,4,36,91,133,711,14,31,837,21,285,230,52,0,4,0,56,38,27,165,0,50,6,0],[1526,812,1070,7,129,4,252,1,24,0,183,1,5,15,21,40,218,88,14,5,52,420,53,6,0,0,0,0,6,5,8,0,6,1,0],[114,121,682,5,6,1,730,1,5,0,308,2,0,2,7,0,539,1,0,226,23,0,79,0,0,26,0,67,20,7,63,0,31,3,0],[60,24,177,113,63,75,1013,8,25,3,177,21,3,78,44,114,3,9,9,263,94,39,0,1,0,6,10,62,2,49,12,69,0,0,0],[0,0,712,0,0,0,328,0,0,0,733,0,0,0,0,0,40,0,0,0,0,0,0,0,0,0,0,0,7,10,22,0,1,0,0],[0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],[35,2,21,0,0,0,27,0,0,0,6,0,0,0,1,0,14,0,0,0,0,1,5,0,0,0,0,0,0,1,4,0,1,1,0],[68,39,85,0,0,0,43,0,0,0,0,0,0,2,1,1,113,0,0,0,4,0,29,0,0,0,0,0,2,7,1,0,8,0,0],[166,73,382,1,8,1,20,0,1,0,23,0,9,1,8,10,123,4,4,0,1,11,101,0,0,0,0,0,15,0,0,0,19,3,0],[10,13,0,18,8,11,0,3,11,0,5,7,0,27,2,131,0,3,2,39,22,4,0,11,0,0,1,11,0,0,0,19,0,0,0],[11,10,0,10,7,2,0,1,2,0,0,17,0,25,3,41,0,2,1,33,70,12,0,12,0,0,0,1,0,0,0,0,0,0,0],[33,13,112,3,4,3,1,0,6,0,0,10,0,8,2,117,73,0,0,6,21,4,0,3,0,1,0,3,0,0,0,3,0,0,0],[0,0,214,0,0,0,48,0,0,0,18,0,0,0,0,0,92,0,0,0,0,0,14,0,0,0,0,0,9,4,2,0,14,0,0],[47,10,0,10,1,4,0,1,1,0,0,3,0,6,9,268,0,1,0,21,23,0,0,10,0,0,0,1,0,0,0,0,0,0,0],[3,0,6,3,13,3,0,0,1,0,0,5,0,6,0,10,0,0,1,8,8,1,0,0,0,0,0,5,0,0,0,3,0,0,0],[0,0,0,0,0,0,17,0,0,0,1,1,0,1,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,6,1,0,0,0,0]];
+  const V = ALFA.length;
+  const ver = function (c) { return c === '.' ? '·' : (c === ' ' ? '␣' : c); };
+  const tot = N.map(function (f) { return f.reduce(function (a, b) { return a + b; }, 0); });
+  function prob(i, j, alfa) { return (N[i][j] + alfa) / (tot[i] + alfa * V); }
+
+  (function () { // figura: trozo de la tabla
+    const filas = ['a', 'e', 'l', 'q', 'z', 'ñ'], cols = ['.', 'a', 'e', 'i', 'o', 'u', 'l', 'n', 'r', 's'];
+    const p = new Viz.Plot2D('#fig-tabla', { xmin: -1.2, xmax: cols.length, ymin: -0.2, ymax: filas.length + 0.9, height: 300, axes: false, grid: false });
+    p.draw = function (q) {
+      filas.forEach(function (a, fi) {
+        const y = filas.length - 1 - fi, i = ALFA.indexOf(a);
+        q.text(a, -0.6, y + 0.5, { align: 'center', size: 14, bold: true });
+        cols.forEach(function (b, cj) {
+          const pr = prob(i, ALFA.indexOf(b), 0);
+          q.polygon([[cj, y], [cj + 0.95, y], [cj + 0.95, y + 0.95], [cj, y + 0.95]], { fill: 'azul', fillAlpha: 0.08 + 0.9 * Math.min(1, pr / 0.5), color: 'tenue' });
+          q.text(pr.toFixed(2), cj + 0.475, y + 0.47, { align: 'center', size: 11 });
+        });
+      });
+      cols.forEach(function (b, cj) { q.text(ver(b), cj + 0.475, filas.length + 0.4, { align: 'center', size: 14, bold: true }); });
+    };
+  })();
+
+  (function () { // Lab 1: perplejidad paso a paso
+    let palabra = 'leza', alfa = 1;
+    const p = new Viz.Plot2D('#lab-ppl-lienzo', { xmin: 0.3, xmax: 10.7, ymin: -0.14, ymax: 1.05, height: 290, ylabel: 'P(letra real | anterior)', xticks: false });
+    const panel = Viz.panel('#lab-ppl-panel');
+    panel.input({ label: 'Nombre', value: palabra, validate: function (t) { return valido(t); }, onChange: function (t, ok) { if (ok) { palabra = t.toLowerCase(); pintar(); } } });
+    panel.slider({ label: 'Suavizado $\\alpha$', min: -3, max: 2, step: 0.05, value: 0, log: false, fmt: function (v) { return Curso.fmt(Math.pow(10, v), 3); }, onInput: function (v) { alfa = Math.pow(10, v); pintar(); } });
+    const lec = panel.readouts([['a', '$\\alpha$'], ['T', 'Pasos $T$'], ['nll', 'NLL media'], ['ppl', 'Perplejidad']]);
+    function valido(t) { t = t.toLowerCase(); if (!t.length) return false; for (const c of t) if (c === '.' || ALFA.indexOf(c) < 0) return false; return true; }
+    function pintar() {
+      const s = '.' + palabra + '.', ps = [], et = [];
+      let sl = 0;
+      for (let k = 0; k + 1 < s.length; k++) { const pr = prob(ALFA.indexOf(s[k]), ALFA.indexOf(s[k + 1]), alfa); ps.push(pr); et.push(ver(s[k]) + '→' + ver(s[k + 1])); sl += Math.log(pr); }
+      const nll = -sl / ps.length;
+      lec.set('a', Curso.fmt(alfa, 3));
+      lec.set('T', String(ps.length));
+      lec.set('nll', isFinite(nll) ? nll.toFixed(4) : '∞');
+      lec.set('ppl', isFinite(nll) ? Math.exp(nll).toFixed(3) : '∞');
+      const w = Math.max(10.7, ps.length + 0.7);
+      p.setView(0.3, w, -0.14, 1.05);
+      p.draw = function (q) {
+        ps.forEach(function (pr, k) { q.bars([k + 1], [pr], 0.7, { color: pr < 0.01 ? 'rojo' : 0 }); q.text(et[k], k + 1, -0.07, { align: 'center', size: 10 }); });
+      };
+    }
+    pintar();
+  })();
+
+  (function () { // Lab 2: generador con suavizado
+    let alfa = 1, semilla = 3;
+    const media = (function () { let L = 0, n = 0; const s0 = tot[0]; L = 0; for (let i = 0; i < V; i++) L += tot[i]; n = s0; return L / n - 1; })();
+    const p = new Viz.Plot2D('#lab-gen-lienzo', { xmin: 0.3, xmax: 10.7, ymin: 0, ymax: 42, height: 260, xlabel: 'nombre generado', ylabel: 'letras', xticks: 1 });
+    const panel = Viz.panel('#lab-gen-panel');
+    panel.slider({ label: 'Suavizado $\\alpha$', min: -3, max: 2, step: 0.05, value: 0, fmt: function (v) { return Curso.fmt(Math.pow(10, v), 3); }, onInput: function (v) { alfa = Math.pow(10, v); generar(); } });
+    panel.buttons([{ label: 'Otros diez', primary: true, onClick: function () { semilla++; generar(); } }]);
+    const lec = panel.readouts([['n', 'Nombres'], ['m', 'Longitud media generada'], ['r', 'Longitud media real']]);
+    let longs = [];
+    function uno(r) {
+      let i = 0, s = '';
+      for (let k = 0; k < 40; k++) {
+        const u = r(); let acc = 0, j = 0;
+        for (j = 0; j < V - 1; j++) { acc += prob(i, j, alfa); if (u < acc) break; }
+        if (j === 0) break;
+        s += ALFA[j]; i = j;
+      }
+      return s;
+    }
+    function generar() {
+      const r = Num.rng(semilla), ns = [];
+      for (let k = 0; k < 10; k++) ns.push(uno(r));
+      longs = ns.map(function (s) { return s.length; });
+      lec.set('n', ns.map(function (s) { return s || '(vacío)'; }).join(', '));
+      lec.set('m', (longs.reduce(function (a, b) { return a + b; }, 0) / 10).toFixed(1));
+      lec.set('r', media.toFixed(1));
+      p.draw = function (q) { q.bars(longs.map(function (_, k) { return k + 1; }), longs, 0.7, { color: 0 }); q.hline(media, { color: 'rojo', width: 2 }); };
+    }
+    generar();
+  })();
+});
+</script>
+</body>
+</html>

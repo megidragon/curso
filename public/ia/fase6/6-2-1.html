@@ -1,0 +1,608 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ia-6.2.1 Un modelo de lenguaje con una red neuronal · Redes neuronales e IA</title>
+<link rel="stylesheet" href="../../assets/css/curso.css">
+<script src="../../assets/js/cursos/ia-data.js"></script>
+<script src="../../assets/js/core.js"></script>
+<script src="../../assets/js/num.js"></script>
+<script src="../../assets/js/viz.js"></script>
+<script src="../../assets/js/quiz.js"></script>
+<script src="../../assets/quiz/ia/6-2-1.js"></script>
+</head>
+<body data-id="ia-6.2.1" data-root="../..">
+<main class="contenido">
+<article class="ancho leccion">
+  <header class="leccion-cabecera">
+    <h1>Un modelo de lenguaje con una red neuronal</h1>
+    <p class="subtitulo">En una frase: sustituir la tabla de frecuencias por una red que generaliza a combinaciones que nunca vio.</p>
+    <div class="chips"><span class="chip">⏱ 3 h</span><span class="chip">Nivel: intermedio</span><span class="chip">Necesitas: <a href="6-1-2.html">ia-6.1.2</a> (n-gramas y perplejidad), <a href="../fase2/2-4-2.html">ia-2.4.2</a> (el bucle de entrenamiento de PyTorch) y <a href="../fase3/3-2-4.html">ia-3.2.4</a> (<code>nn.Embedding</code>)</span></div>
+  </header>
+  <section class="objetivos"><h2>Al terminar sabrás</h2><ul>
+    <li>Explicar las cuatro piezas del modelo de Bengio (2003): ventana de contexto, tabla de <em>embeddings</em>, capa oculta y softmax sobre el vocabulario.</li>
+    <li>Programarlo en PyTorch, primero con tensores sueltos y después como <code>nn.Module</code>, y entrenarlo con nombres de municipios.</li>
+    <li>Pasar de la entropía cruzada a la perplejidad con una exponencial, y comparar la red con el modelo de bigramas.</li>
+    <li>Explicar por qué la red da probabilidad razonable a contextos que nunca vio, y por qué su tamaño no explota al alargar el contexto.</li>
+    <li>Mirar dentro de la red: dibujar los <em>embeddings</em> de las letras en un plano.</li>
+  </ul></section>
+
+  <section class="etapa" id="para-que" data-corto="¿Para qué?"><h2>¿Para qué sirve?</h2>
+    <p>En <a href="6-1-2.html">ia-6.1.2</a> construiste un modelo de bigramas con los nombres de los municipios españoles: una tabla que dice qué letra suele seguir a cada letra. Los pueblos que inventa tienen letras plausibles una a una, pero en conjunto suenan raros, porque el modelo solo mira la última letra. Si miras dos o tres letras, la tabla crece sin control: con 44 símbolos, una tabla que mira tres letras atrás tiene más de tres millones de casillas, y casi todas quedan vacías.</p>
+    <p><strong>El problema de esta clase:</strong> conseguir un modelo de pueblos que mire tres letras atrás, que tenga menos perplejidad que el bigrama en nombres que no ha visto, y que invente nombres con mejor pinta. Lo resolveremos con la idea que Yoshua Bengio y sus coautores publicaron en 2003: una red neuronal pequeña en lugar de la tabla.</p>
+    <p>Los datos son los nombres de la «Relación de municipios y sus códigos por provincias» del INE a 1 de enero de 2025 (archivo <code>municipios.txt</code>, 8 132 líneas). El INE permite reutilizarlos con licencia CC BY 4.0 citando la fuente; aquí los limpiamos, así que la cita correcta es «elaboración propia con datos extraídos del sitio web del INE».</p>
+  </section>
+
+  <section class="etapa" id="idea" data-corto="La idea"><h2>La idea, sin fórmulas</h2>
+    <p>Piensa en cómo adivina un buen lector la letra que falta en «vill_». No recuerda todas las palabras que empiezan por «vill»; sabe que tras «ll» suele venir una vocal, que «villa» es un comienzo muy corriente y que «a» y «e» se comportan parecido en muchos sitios. Generaliza a partir de <strong>parecidos</strong>.</p>
+    <p>Una tabla de n-gramas no sabe nada de parecidos: para ella «a» y «e» son tan distintas como «a» y «x». Si un contexto como «ñaz» nunca apareció, su fila está vacía y solo el suavizado le da algo. El modelo neuronal arregla eso en dos pasos:</p>
+    <ol>
+      <li>Cada letra se convierte en un <strong>vector</strong> corto de números que la red aprende (su <em>embedding</em>). Si dos letras hacen papeles parecidos, la red acaba dándoles vectores parecidos.</li>
+      <li>Una red pequeña recibe los vectores de las últimas letras y devuelve la probabilidad de cada letra posible. Como la red es una función suave, contextos con vectores parecidos reciben predicciones parecidas, aunque uno de ellos no se haya visto nunca.</li>
+    </ol>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Ventana de contexto</span></div>
+      <p><strong>Qué es:</strong> las últimas letras (o palabras) que el modelo mira para predecir la siguiente; su número es fijo. <strong>Ejemplo:</strong> con ventana 3, para predecir la letra que sigue a «prá» en «prádena», el modelo ve «prá»; para la primera letra ve «...», tres marcas de principio. <strong>Por qué importa aquí:</strong> el bigrama tiene ventana 1; nuestra red tendrá ventana 3 sin que el número de pesos se dispare.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Embedding (vector aprendido)</span></div>
+      <p><strong>Qué es:</strong> una tabla con una fila de números por cada símbolo del vocabulario; la red usa la fila del símbolo en lugar del símbolo. Lo viste en <a href="../fase3/3-2-4.html">ia-3.2.4</a> con <code>nn.Embedding</code> y, para palabras, en <a href="6-1-4.html">ia-6.1.4</a>. <strong>Ejemplo:</strong> con 10 números por letra, «a» podría ser $(0.3, -1.2, \dots)$. <strong>Por qué importa aquí:</strong> el artículo de Bengio la llama <em>representación distribuida</em> y es la clave para generalizar.</p></div>
+    <figure class="figura"><div id="fig-bengio"></div><figcaption>El modelo de Bengio con ventana 3: cada letra busca su fila en la misma tabla C, los tres vectores se pegan uno detrás de otro, pasan por una capa oculta con tangente hiperbólica y una capa de salida da una puntuación por cada símbolo; la softmax las convierte en probabilidades.</figcaption></figure>
+    <p><strong>Un ejemplo diminuto, a mano.</strong> Imagina una tabla de <em>embeddings</em> de dos números por letra, inventada para el ejemplo: $a = (1, 0)$, $e = (0.9, 0.1)$ y $t = (-1, 0.5)$. Una tabla de n-gramas que ha visto «la» muchas veces pero nunca «le» no sabe nada de «le». La red recibe para «le» un vector que se diferencia del de «la» en solo $0.1$ por componente, así que su predicción apenas cambia: lo que aprendió de «la» se transfiere a «le». Con «lt», en cambio, el vector es muy distinto y la predicción también.</p>
+  </section>
+
+  <section class="etapa" id="paso-a-paso" data-corto="Paso a paso"><h2>Paso a paso</h2>
+    <h3 id="s31">3.1 De la tabla a la red</h3>
+    <p>Un modelo de lenguaje da la probabilidad del siguiente símbolo dado lo anterior (<a href="6-1-1.html">ia-6.1.1</a>). El bigrama la lee de una tabla de $V\times V$ casillas, donde $V$ es el tamaño del vocabulario. Mirar $n$ símbolos atrás exige una tabla de $V^{n+1}$ casillas: con nuestros $V = 44$ símbolos, $44^2 = 1\,936$ para el bigrama y $44^4 = 3\,748\,096$ para una ventana de 3. Bengio y sus coautores llaman a esto la <strong>maldición de la dimensión</strong>: lo que se ve al probar casi nunca coincide con lo que se vio al entrenar.</p>
+    <p>Su propuesta tiene dos partes. Una función $C$ que lleva cada símbolo a un vector de $m$ números (en la práctica, una matriz de $V\times m$ números libres) y una función $g$, una red, que lleva los vectores del contexto a una distribución de probabilidad sobre el siguiente símbolo. Las dos se ajustan a la vez maximizando la verosimilitud de los datos.</p>
+    <p><strong>Cálculo a mano.</strong> ¿Cuántos números tiene la tabla $C$ con $V = 44$ y $m = 10$? $44\cdot 10 = 440$.</p>
+
+    <h3 id="s32">3.2 La fórmula del modelo</h3>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Modelo de lenguaje neuronal (Bengio, 2003)</span></div>
+      <div class="ff-formula">$$x = \big(C(w_{t-1}), \dots, C(w_{t-n})\big), \qquad P(w_t = i \mid w_{t-n}, \dots, w_{t-1}) = \operatorname{softmax}\big(b + U\tanh(d + Hx)\big)_i$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>La receta de un modelo de lenguaje con una red: buscar los vectores de los últimos $n$ símbolos, pegarlos, pasarlos por una capa oculta y convertir el resultado en probabilidades para el siguiente símbolo.</dd>
+        <dt>Cada símbolo</dt><dd>$w_t$ es el símbolo de la posición $t$ (una letra aquí, una palabra en el artículo); $n$, el tamaño de la ventana; $C(w)$, la fila de la tabla de <em>embeddings</em> del símbolo $w$, un vector de $m$ números; $x$, los $n$ vectores puestos uno detrás de otro, $n\cdot m$ números; $H$ y $d$, los pesos y sesgos de la capa oculta, de $h$ neuronas; $\tanh$, la tangente hiperbólica (<a href="../fase2/2-1-3.html">ia-2.1.3</a>), aplicada a cada número; $U$ y $b$, los pesos y sesgos de la capa de salida, que da $V$ puntuaciones (logits); $\operatorname{softmax}$ (<a href="../fase1/1-2-3.html">ia-1.2.3</a>) las convierte en probabilidades que suman 1; el subíndice $i$ elige la del símbolo $i$. El artículo añade, de forma opcional, conexiones directas $Wx$ de la entrada a la salida; aquí no las usamos.</dd>
+        <dt>Cómo trabaja</dt><dd>Con $V = 44$, $n = 3$, $m = 10$ y $h = 128$: $x$ tiene $3\cdot 10 = 30$ números; $H$ tiene $128\cdot 30 = 3\,840$ pesos y $d$, 128; $U$ tiene $44\cdot 128 = 5\,632$ y $b$, 44. Con los 440 de $C$, el total es $440 + 3\,840 + 128 + 5\,632 + 44 = 10\,084$ parámetros, frente a los 3.7 millones de la tabla. Caso extremo: si todos los logits son iguales, la softmax da $1/44$ a cada símbolo.</dd>
+        <dt>En Python</dt><dd><code>logits = torch.tanh(C[x].reshape(lote, n * m) @ W1 + b1) @ W2 + b2</code> y <code>torch.softmax(logits, dim=1)</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Es el modelo completo de la clase: predice la siguiente letra de un nombre de municipio a partir de las tres anteriores.</dd>
+        <dt>Saber más</dt><dd><a href="https://en.wikipedia.org/wiki/Language_model#Neural_models" target="_blank" rel="noopener">Language model: Neural models, en Wikipedia</a> (en inglés)</dd>
+      </dl>
+    </div>
+    <p>En el artículo, la entrada son palabras y el vocabulario tiene miles de ellas. Aquí lo aplicamos a letras porque así se entrena en segundos, pero la arquitectura es la misma.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: si duplicas la ventana de 3 a 6 letras, ¿qué matrices crecen?</summary><div><p>Solo $H$: pasa de recibir 30 números a recibir 60, así que sus pesos pasan de $128\cdot 30$ a $128\cdot 60$. La tabla $C$ es la misma para todas las posiciones (se comparte) y la capa de salida no cambia. El número de parámetros crece de forma lineal con la ventana, no exponencial.</p></div></details>
+
+    <h3 id="s33">3.3 La pérdida: entropía cruzada</h3>
+    <p>Para cada ejemplo sabemos la letra que de verdad vino. La pérdida es la <a href="../fase1/1-2-2.html">entropía cruzada</a> de <a href="../fase1/1-2-3.html">ia-1.2.3</a>: menos el logaritmo de la probabilidad que el modelo dio a la letra correcta, en media sobre los ejemplos. Es lo que hace <code>nn.functional.cross_entropy(logits, y)</code>, que recibe logits y aplica la softmax por dentro. Minimizarla es lo mismo que maximizar la verosimilitud de los datos, el criterio del artículo.</p>
+    <p><strong>Cálculo a mano.</strong> Antes de entrenar, la red reparte la probabilidad casi a partes iguales entre los 44 símbolos. La pérdida esperada es $-\ln(1/44) = \ln 44 \approx 3.784$. El bloque 4 dará 3.7603, muy cerca.</p>
+
+    <h3 id="s34">3.4 De la entropía cruzada a la perplejidad</h3>
+    <p>En <a href="6-1-2.html">ia-6.1.2</a> definiste la perplejidad como la inversa de la media geométrica de las probabilidades de los símbolos correctos. El artículo de Bengio lo dice así: es la media geométrica de $1/\hat P$, que es también la exponencial de la media de $-\ln \hat P$. Y la media de $-\ln \hat P$ es justo la entropía cruzada. Por tanto:</p>
+    <p>$$\text{perplejidad} = e^{\text{entropía cruzada media (en nats)}}$$</p>
+    <p>Si la entropía cruzada se mide con logaritmos en base 2 (en bits), la perplejidad es $2^{\text{entropía cruzada}}$; Wikipedia la presenta así. Es el mismo número: lo que cambia es la base del logaritmo, y PyTorch usa el natural.</p>
+    <p><strong>Cálculo a mano.</strong> El modelo da a las letras correctas de «sol.» las probabilidades 0.5, 0.25, 0.4 y 0.8. Sus pérdidas son $-\ln 0.5 = 0.693$, $-\ln 0.25 = 1.386$, $-\ln 0.4 = 0.916$ y $-\ln 0.8 = 0.223$; la media, $0.805$; la perplejidad, $e^{0.805} \approx 2.24$. Es como si el modelo dudara, de media, entre algo más de dos letras igual de probables.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿qué perplejidad tiene un modelo que reparte por igual entre los 44 símbolos?</summary><div><p>Su entropía cruzada es $\ln 44$, así que su perplejidad es $e^{\ln 44} = 44$: duda entre todas las opciones.</p></div></details>
+
+    <h3 id="s35">3.5 Por qué generaliza</h3>
+    <p>El artículo lo explica con frases: si el modelo ha visto «The cat is walking in the bedroom» y sabe que «cat» y «dog», o «walking» y «running», hacen papeles parecidos, puede dar probabilidad alta a «A dog was running in a room» sin haberla visto. Dos ingredientes lo permiten: las palabras parecidas acaban con vectores parecidos, y la probabilidad es una función suave de esos vectores, de modo que un cambio pequeño en ellos produce un cambio pequeño en la predicción. Cada frase de entrenamiento enseña algo sobre muchísimas frases vecinas.</p>
+    <p>Con letras pasa lo mismo a menor escala. Un contexto como «ñaz» puede no estar en los datos, pero «ñ», «a» y «z» sí aparecen en otros contextos, y sus vectores llevan lo aprendido allí. En el bloque 9 lo medirás.</p>
+    <p><strong>Cálculo a mano.</strong> Para un contexto que nunca vio, una tabla de 4-gramas con suavizado de Laplace solo tiene los unos que sumó al empezar, así que da $1/44 \approx 0.023$ a cada letra. Cualquier probabilidad mayor para la letra correcta es generalización.</p>
+  </section>
+
+  <section class="etapa" id="python" data-corto="Python"><h2>Hazlo en Python</h2>
+    <p>El código completo está en <a href="../codigo/6-2-1.py" download>6-2-1.py</a>. Se ejecuta en menos de un minuto en un ordenador normal.</p>
+    <div class="bloque-py" data-bloque="1" data-titulo="Los nombres de los municipios, limpios">
+      <p>Leemos <code>municipios.txt</code> y limpiamos cada línea. El INE escribe los nombres oficiales dobles separados por una barra («Agurain/Salvatierra»): los partimos en dos nombres. Y escribe los artículos detrás, tras una coma («Coruña, A»): los ponemos delante («a coruña»), pegados si terminan en apóstrofo («l'alfàs del pi»). Todo en minúsculas, sin repetidos. Separamos un 10 % de los nombres, al azar con semilla, para medir.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import numpy as np
+
+def limpiar(linea):
+    nombres = []
+    for parte in linea.split('/'):                   # 'Agurain/Salvatierra' -&gt; dos nombres
+        if ', ' in parte:                            # 'Coruña, A' -&gt; 'a coruña'
+            nombre, articulo = parte.split(', ', 1)
+            parte = articulo + ('' if articulo.endswith("'") else ' ') + nombre
+        nombres.append(parte.strip().lower())
+    return nombres
+
+lineas = open('municipios.txt', encoding='utf-8').read().split('\n')
+nombres = sorted(set(n for l in lineas if l for n in limpiar(l)))
+rng = np.random.default_rng(0)
+rng.shuffle(nombres)
+n_val = len(nombres) // 10
+validacion, entreno = nombres[:n_val], nombres[n_val:]   # 10 % para medir, 90 % para aprender
+letras = ['.'] + sorted(set(''.join(nombres)))           # '.' marca el principio y el final
+indice = {c: i for i, c in enumerate(letras)}
+V = len(letras)
+print('nombres:', len(nombres), '· entrenamiento:', len(entreno), '· validación:', len(validacion))
+print('ejemplos:', nombres[:6])
+print('vocabulario:', V, 'símbolos ·', ''.join(letras))</code></pre>
+<pre class="salida">nombres: 8243 · entrenamiento: 7419 · validación: 824
+ejemplos: ['araitz', 'martín del río', 'santesteban', 'villardiegua de la ribera', 'ledaña', 'micereces de tera']
+vocabulario: 44 símbolos · . '()-abcdefghijklmnopqrstuvwxyzàáçèéíïñòóúü</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> al partir los nombres dobles salen 8 243 nombres distintos: 7 419 para aprender y 824 para validar. El vocabulario tiene 44 símbolos: el punto, que marcará principio y final; el espacio, el apóstrofo, los paréntesis y el guion; las 26 letras, las vocales con tilde o diéresis, la «ñ» y la «ç».</p>
+    </div>
+    <div class="bloque-py" data-bloque="2" data-titulo="La referencia: el modelo de bigramas">
+      <p>Rehacemos aquí, en pocas líneas, el bigrama de <a href="6-1-2.html">ia-6.1.2</a> con suavizado de Laplace (cada cuenta empieza en 1), para compararlo con la red en los mismos nombres de validación.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def pares(lista):
+    for n in lista:
+        s = '.' + n + '.'
+        for a, b in zip(s, s[1:]):
+            yield indice[a], indice[b]
+
+cuentas = np.ones((V, V))                            # suavizado de Laplace: empezamos en 1
+for a, b in pares(entreno):
+    cuentas[a, b] += 1
+P_bigrama = cuentas / cuentas.sum(axis=1, keepdims=True)     # forma: (V, V), cada fila suma 1
+
+def perplejidad_bigrama(lista):
+    logp = [np.log(P_bigrama[a, b]) for a, b in pares(lista)]
+    return np.exp(-np.mean(logp)), len(logp)
+
+pp_bi, n_pred = perplejidad_bigrama(validacion)
+print('predicciones en validación:', n_pred)
+print(f'perplejidad del bigrama en validación: {pp_bi:.2f}')
+print(f'como referencia, el azar uniforme tendría perplejidad {V}')</code></pre>
+<pre class="salida">predicciones en validación: 10633
+perplejidad del bigrama en validación: 10.37
+como referencia, el azar uniforme tendría perplejidad 44</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> en las 10 633 letras de validación (incluido el punto final de cada nombre), el bigrama tiene perplejidad 10.37: duda, de media, entre unas diez letras. Un modelo que no sabe nada dudaría entre 44. Ese 10.37 es el número que la red tiene que batir.</p>
+    </div>
+    <div class="bloque-py" data-bloque="3" data-titulo="Ejemplos de entrenamiento: tres letras -> la siguiente">
+      <p>Cada nombre da tantos ejemplos como letras tiene, más uno para el final. La ventana empieza con tres puntos y avanza una letra en cada paso.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import torch
+from torch import nn
+
+CONTEXTO = 3
+def ejemplos(lista):
+    X, Y = [], []
+    for n in lista:
+        ventana = [0] * CONTEXTO                     # empezamos con '...'
+        for c in n + '.':
+            X.append(ventana)
+            Y.append(indice[c])
+            ventana = ventana[1:] + [indice[c]]      # la ventana avanza una letra
+    return torch.tensor(X), torch.tensor(Y)
+
+X_ent, Y_ent = ejemplos(entreno)                     # formas: (N, 3) y (N,)
+X_val, Y_val = ejemplos(validacion)
+print('ejemplos de entrenamiento:', tuple(X_ent.shape), '· de validación:', tuple(X_val.shape))
+for x, y in zip(X_ent[:7], Y_ent[:7]):
+    print(' ', ''.join(letras[i] for i in x.tolist()), '-&gt;', letras[y.item()])</code></pre>
+<pre class="salida">ejemplos de entrenamiento: (96932, 3) · de validación: (10633, 3)
+  ... -&gt; p
+  ..p -&gt; r
+  .pr -&gt; á
+  prá -&gt; d
+  rád -&gt; e
+  áde -&gt; n
+  den -&gt; a</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> casi 97 000 ejemplos de entrenamiento, cada uno una fila de tres índices. El primer nombre de la lista de entrenamiento empieza «prádena»: de «...» se predice «p», de «..p» se predice «r», y así.</p>
+    </div>
+    <div class="bloque-py" data-bloque="4" data-titulo="El modelo de Bengio, pieza a pieza">
+      <p>Primero, sin <code>nn.Module</code>, para ver cada pieza de la ficha. <code>C[x]</code> busca en la tabla las filas de los índices de <code>x</code>; <code>reshape</code> pega los tres vectores de cada ejemplo. Los pesos empiezan pequeños para que la primera predicción sea casi uniforme.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>torch.manual_seed(0)
+M, H = 10, 128                                       # tamaño del embedding y de la capa oculta
+C = torch.randn(V, M)                                # la tabla de embeddings: una fila por letra
+W1, b1 = torch.randn(CONTEXTO * M, H) * 0.2, torch.zeros(H)
+W2, b2 = torch.randn(H, V) * 0.01, torch.zeros(V)
+
+x = X_ent[:4]                                        # cuatro contextos, forma: (4, 3)
+e = C[x]                                             # forma: (4, 3, 10): buscar en la tabla
+z = e.reshape(4, CONTEXTO * M)                       # forma: (4, 30): pegar los tres vectores
+h = torch.tanh(z @ W1 + b1)                          # forma: (4, 128)
+logits = h @ W2 + b2                                 # forma: (4, V)
+p = torch.softmax(logits, dim=1)
+print('formas:', tuple(e.shape), tuple(z.shape), tuple(h.shape), tuple(logits.shape))
+print('cada fila de p suma:', p.sum(dim=1).tolist())
+perdida = nn.functional.cross_entropy(logits, Y_ent[:4])
+print(f'pérdida inicial {perdida.item():.4f} · ln(V) = {np.log(V):.4f}')</code></pre>
+<pre class="salida">formas: (4, 3, 10) (4, 30) (4, 128) (4, 44)
+cada fila de p suma: [1.0000001192092896, 0.9999999403953552, 1.0, 1.0]
+pérdida inicial 3.7603 · ln(V) = 3.7842</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> las formas siguen la ficha: (4, 3) índices, (4, 3, 10) vectores, (4, 30) al pegarlos, (4, 128) en la capa oculta y (4, 44) logits. Cada fila de probabilidades suma 1 (con un error de redondeo en el séptimo decimal). La pérdida inicial, 3.7603, está muy cerca de $\ln 44 = 3.7842$, como calculamos en 3.3.</p>
+    </div>
+    <div class="bloque-py" data-bloque="5" data-titulo="El mismo modelo con nn.Module, y a entrenar">
+      <p>Ahora con las piezas de PyTorch: <code>nn.Embedding</code> es la tabla $C$, y dos <code>nn.Linear</code> son las capas. El bucle es la plantilla de <a href="../fase2/2-4-2.html">ia-2.4.2</a>, con lotes de 256 ejemplos sorteados y Adam; en el último tercio bajamos la tasa de aprendizaje, como en <a href="../fase2/2-3-4.html">ia-2.3.4</a>. La función <code>entrenar</code> admite ventanas de cualquier tamaño: la usaremos otra vez en el bloque 9.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>class ModeloBengio(nn.Module):
+    def __init__(self, V, contexto, m, h):
+        super().__init__()
+        self.C = nn.Embedding(V, m)                  # tabla (V, m)
+        self.oculta = nn.Linear(contexto * m, h)
+        self.salida = nn.Linear(h, V)
+    def forward(self, x):                            # x: forma (lote, contexto)
+        z = self.C(x).flatten(1)                     # forma: (lote, contexto * m)
+        return self.salida(torch.tanh(self.oculta(z)))   # logits, forma: (lote, V)
+
+def entrenar(contexto_x, contexto_val, pasos=6000, m=M, h=H, semilla=0, ver=True):
+    torch.manual_seed(semilla)
+    modelo = ModeloBengio(V, contexto_x.shape[1], m, h)
+    opt = torch.optim.Adam(modelo.parameters(), lr=0.01)
+    g = torch.Generator().manual_seed(semilla)
+    for paso in range(1, pasos + 1):
+        if paso == pasos * 2 // 3:
+            opt.param_groups[0]['lr'] = 0.002        # pasos más cortos al final
+        idx = torch.randint(0, len(Y_ent), (256,), generator=g)
+        perdida = nn.functional.cross_entropy(modelo(contexto_x[idx]), Y_ent[idx])
+        opt.zero_grad()
+        perdida.backward()
+        opt.step()
+        if ver and paso % 1500 == 0:
+            with torch.no_grad():
+                p_val = nn.functional.cross_entropy(modelo(contexto_val), Y_val).item()
+            print(f'paso {paso:5d} · pérdida del lote {perdida.item():.3f} · validación {p_val:.3f}')
+    return modelo
+
+modelo = entrenar(X_ent, X_val)
+print('parámetros:', sum(p.numel() for p in modelo.parameters()))</code></pre>
+<pre class="salida">paso  1500 · pérdida del lote 1.769 · validación 1.987
+paso  3000 · pérdida del lote 1.765 · validación 1.955
+paso  4500 · pérdida del lote 1.911 · validación 1.872
+paso  6000 · pérdida del lote 1.856 · validación 1.856
+parámetros: 10084</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la pérdida de validación baja de 1.987 a 1.856. La del lote salta arriba y abajo porque cada lote son solo 256 ejemplos. El modelo tiene 10 084 parámetros, los mismos que contamos en la ficha.</p>
+    </div>
+    <div class="bloque-py" data-bloque="6" data-titulo="Perplejidad: la red frente al bigrama">
+      <p>Medimos la entropía cruzada media en todos los ejemplos de entrenamiento y de validación y la pasamos a perplejidad con la exponencial de 3.4.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>with torch.no_grad():
+    ec_ent = nn.functional.cross_entropy(modelo(X_ent), Y_ent).item()
+    ec_val = nn.functional.cross_entropy(modelo(X_val), Y_val).item()
+print(f'entropía cruzada media · entrenamiento {ec_ent:.4f} · validación {ec_val:.4f}')
+print(f'perplejidad de la red en validación: e^{ec_val:.4f} = {np.exp(ec_val):.2f}')
+print(f'perplejidad del bigrama en validación: {pp_bi:.2f}')</code></pre>
+<pre class="salida">entropía cruzada media · entrenamiento 1.7604 · validación 1.8557
+perplejidad de la red en validación: e^1.8557 = 6.40
+perplejidad del bigrama en validación: 10.37</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la red tiene perplejidad 6.40 en validación, frente a 10.37 del bigrama: duda entre unas seis letras en lugar de diez. La entropía cruzada en entrenamiento (1.7604) es algo menor que en validación (1.8557): la red se ajusta un poco más a los nombres que ha visto, pero la diferencia es pequeña.</p>
+    </div>
+    <div class="bloque-py" data-bloque="7" data-titulo="Pueblos inventados">
+      <p>Para generar, repetimos: calcular las probabilidades, sortear una letra con <code>torch.multinomial</code> (que, según su documentación, sortea índices con las probabilidades de cada fila y acepta un generador con semilla), añadirla y desplazar la ventana, hasta que salga el punto final. Hacemos lo mismo con el bigrama y contamos cuántos nombres inventados existen de verdad.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def generar(modelo, n, semilla):
+    g = torch.Generator().manual_seed(semilla)
+    salida = []
+    with torch.no_grad():
+        for _ in range(n):
+            ventana, nombre = [0] * CONTEXTO, ''
+            while True:
+                p = torch.softmax(modelo(torch.tensor([ventana])), dim=1)
+                i = torch.multinomial(p[0], 1, generator=g).item()   # sortear la siguiente letra
+                if i == 0 or len(nombre) &gt; 40:
+                    break
+                nombre += letras[i]
+                ventana = ventana[1:] + [i]
+            salida.append(nombre)
+    return salida
+
+def generar_bigrama(n, semilla):
+    r = np.random.default_rng(semilla)
+    salida = []
+    for _ in range(n):
+        i, nombre = 0, ''
+        while True:
+            i = r.choice(V, p=P_bigrama[i])
+            if i == 0:
+                break
+            nombre += letras[i]
+        salida.append(nombre)
+    return salida
+
+todos = set(nombres)
+red, bi = generar(modelo, 12, 1), generar_bigrama(12, 1)
+print('red:     ', ', '.join(red))
+print('bigrama: ', ', '.join(bi))
+r200, b200 = generar(modelo, 200, 2), generar_bigrama(200, 2)
+print('de 200 inventados, existen de verdad · red:', sum(n in todos for n in r200), '· bigrama:', sum(n in todos for n in b200))</code></pre>
+<pre class="salida">red:      torítcadalduo, santo, las, la de los del bauro, olmua, cordondeagarta clara, saguz de mata, villanueva riha, flona, el pueyo, navaza delló, moños
+bigrama:  lucuejuel, sabrce de maláñona, ve llivalcantiesallaros, s, aspue antrbantádes hantrto nar paderag, ca, perolorrde ája, coradendesedega dechòyosasce de dearibánas, s, garezerigiz yoencal, lvare s, eómposade
+de 200 inventados, existen de verdad · red: 7 · bigrama: 0</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la red escribe nombres con estructura de pueblo: «santo», «el pueyo», «saguz de mata», «villanueva riha», con artículos y «de» en su sitio. Algunos son raros («torítcadalduo»), pero el bigrama produce cosas como «ve llivalcantiesallaros» o «s». De 200 nombres inventados, 7 de los de la red existen de verdad (puede haberlos memorizado o haberlos reconstruido) y ninguno de los del bigrama.</p>
+    </div>
+    <div class="bloque-py" data-bloque="8" data-titulo="Los embeddings de las letras, en un plano">
+      <p>Cada letra tiene ahora un vector de 10 números. Para dibujarlos los proyectamos en el plano con el análisis de componentes principales de <a href="../fase1/1-3-2.html">ia-1.3.2</a>, calculado con la descomposición en valores singulares de NumPy. Las vocales van en rojo, las consonantes en azul y los signos en gris. Además medimos la <a href="../fase0/0-2-1.html">similitud del coseno</a> entre algunas letras.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import matplotlib.pyplot as plt
+
+E = modelo.C.weight.detach().numpy()                 # forma: (V, 10)
+Ec = E - E.mean(axis=0)
+_, _, Vt = np.linalg.svd(Ec, full_matrices=False)    # PCA: las dos direcciones de más varianza
+P2 = Ec @ Vt[:2].T                                   # forma: (V, 2)
+vocales = set('aeiouáéíóúàèìòùâêîôûäëïöü')
+plt.figure(figsize=(7, 5))
+for i, c in enumerate(letras):
+    color = 'tab:red' if c in vocales else ('tab:gray' if not c.isalpha() else 'tab:blue')
+    plt.scatter(P2[i, 0], P2[i, 1], s=0)
+    plt.text(P2[i, 0], P2[i, 1], repr(c)[1:-1] if c != ' ' else '␣', color=color, fontsize=12, ha='center', va='center')
+plt.xlabel('componente principal 1')
+plt.ylabel('componente principal 2')
+plt.title('Embeddings de las letras (rojo: vocales)')
+plt.show()
+
+def coseno(a, b):
+    return E[indice[a]] @ E[indice[b]] / np.linalg.norm(E[indice[a]]) / np.linalg.norm(E[indice[b]])
+print(f'coseno a-e {coseno("a", "e"):.2f} · a-o {coseno("a", "o"):.2f} · a-t {coseno("a", "t"):.2f} · a-r {coseno("a", "r"):.2f}')</code></pre>
+<pre class="salida">coseno a-e 0.19 · a-o 0.32 · a-t -0.21 · a-r -0.22</pre>
+<figure class="salida-fig"><img src="../img/6-2-1-b8-1.png" alt="Gráfica que produce el bloque 8: Los embeddings de las letras, en un plano" width="770" height="550" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> nadie le dijo a la red qué es una vocal, pero casi todas las vocales quedan en la mitad izquierda del plano y casi todas las consonantes en la derecha; las vocales acentuadas, en el extremo izquierdo. Hay excepciones con sentido: la «u» y la «ü» caen entre las consonantes (en español van a menudo detrás de «q» y «g», en «que» o «güe»), y la «q» queda sola en una esquina, porque casi siempre la sigue una «u» y no se comporta como ninguna otra letra. Las similitudes lo confirman: «a» se parece a «e» (0.19) y a «o» (0.32) y es contraria a «t» (−0.21) y «r» (−0.22). Es la representación distribuida del artículo, en pequeño: las letras que hacen papeles parecidos (ir entre consonantes) acaban con vectores parecidos. Con dos componentes perdemos parte de la información de los 10 números: el dibujo es aproximado.</p>
+    </div>
+    <div class="bloque-py" data-bloque="9" data-titulo="Contextos nunca vistos y contextos más largos">
+      <p>Dos pruebas de las ideas de 3.1 y 3.5. Buscamos los contextos de validación que no aparecen en el entrenamiento y miramos qué probabilidad da la red a la letra correcta. Después entrenamos la misma red con ventanas de 1 y de 5 letras.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>vistos = set(map(tuple, X_ent.tolist()))
+nuevos = torch.tensor([tuple(x) not in vistos for x in X_val.tolist()])
+print('contextos de validación nunca vistos al entrenar:', nuevos.sum().item(), 'de', len(nuevos))
+with torch.no_grad():
+    p_nuevos = torch.softmax(modelo(X_val[nuevos]), 1)[torch.arange(nuevos.sum()), Y_val[nuevos]]
+print(f'probabilidad media que da la red a la letra correcta en ellos: {p_nuevos.mean():.3f}')
+print(f'una tabla de 4-gramas con Laplace les daría a todas 1/V = {1 / V:.3f}')
+for k in (1, 5):
+    CONTEXTO = k
+    Xk, _ = ejemplos(entreno)
+    Xk_val, _ = ejemplos(validacion)
+    mk = entrenar(Xk, Xk_val, ver=False)
+    with torch.no_grad():
+        ek = nn.functional.cross_entropy(mk(Xk_val), Y_val).item()
+    print(f'contexto {k}: perplejidad en validación {np.exp(ek):.2f} · parámetros {sum(p.numel() for p in mk.parameters())} · tabla completa: {V ** (k + 1):.2e} casillas')
+CONTEXTO = 3</code></pre>
+<pre class="salida">contextos de validación nunca vistos al entrenar: 155 de 10633
+probabilidad media que da la red a la letra correcta en ellos: 0.211
+una tabla de 4-gramas con Laplace les daría a todas 1/V = 0.023
+contexto 1: perplejidad en validación 10.35 · parámetros 7524 · tabla completa: 1.94e+03 casillas
+contexto 5: perplejidad en validación 6.12 · parámetros 12644 · tabla completa: 7.26e+09 casillas</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> hay 155 contextos de tres letras en validación que la red nunca vio. A la letra correcta les da, de media, 0.211, nueve veces más que el 0.023 de una tabla suavizada. Con ventana 1 la red se queda en 10.35, casi igual que el bigrama: mirando una sola letra no hay más que aprender. Con ventana 5 baja a 6.12 con solo 12 644 parámetros, cuando la tabla equivalente tendría $7.26\cdot 10^9$ casillas. Fíjate en que de la ventana 3 a la 5 la mejora es pequeña (de 6.40 a 6.12): este modelo aprovecha poco el contexto lejano.</p>
+    </div>
+    <div class="caja aplicacion"><div class="caja-titulo">Cambia esto y observa</div><ul>
+      <li>En el bloque 4, cambia <code>M, H = 10, 128</code> por <code>M, H = 2, 128</code>: con solo dos números por letra, la perplejidad de validación sube a 7.52. Con <code>M, H = 10, 32</code> es 7.08: los dos tamaños importan.</li>
+      <li>En el bloque 7, cambia la semilla de <code>generar(modelo, 12, 1)</code>: salen otros doce pueblos, con el mismo estilo.</li>
+      <li>En el bloque 1, no partas los nombres dobles (quita el <code>split('/')</code>): la barra entra en el vocabulario (45 símbolos) y la red aprende a escribir nombres dobles: 6 de 300 nombres generados con semilla 3 llevan barra, como «mazuan juan/miel».</li>
+    </ul></div>
+  </section>
+
+  <section class="etapa" id="laboratorio" data-corto="Laboratorio"><h2>Laboratorio interactivo</h2>
+    <div class="lab" id="lab-pp">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 1</span><span class="lab-titulo">De probabilidades a perplejidad</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-pp-lienzo"></div><div class="lab-panel" id="lab-pp-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> el modelo predice las cuatro letras de «sol.» (la «s» tras «...», la «o» tras «..s», etc.). Cada deslizador es la probabilidad que da a la letra correcta. Las barras son las pérdidas $-\ln p$ de cada letra; la línea, su media.</p><ul>
+        <li>Con 0.5, 0.25, 0.4 y 0.8 (los valores iniciales), la entropía cruzada es 0.805 y la perplejidad 2.24, como en 3.4.</li>
+        <li>Pon las cuatro a $1/44 \approx 0.023$: la perplejidad es 44, la del azar.</li>
+        <li>Lleva una sola a 0.01 y deja las otras en 0.9: una única letra muy sorprendente dispara la perplejidad. La media de logaritmos castiga mucho las probabilidades cercanas a cero.</li>
+      </ul></div>
+    </div>
+    <div class="lab" id="lab-tam">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 2</span><span class="lab-titulo">Tabla contra red: cuántos números hacen falta</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-tam-lienzo"></div><div class="lab-panel" id="lab-tam-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> la gráfica muestra, en escala logarítmica (cada marca del eje es multiplicar por 10), cuántos números necesita una tabla de n-gramas ($V^{n+1}$) y cuántos la red de la ficha ($Vm + nmh + h + hV + V$), para ventanas de 1 a 8.</p><ul>
+        <li>Con los valores iniciales ($V = 44$, ventana 3, $m = 10$, $h = 128$) la red tiene 10 084 parámetros, como en el bloque 5, y la tabla 3 748 096 casillas. Con ventana 5, 12 644, como en el bloque 9.</li>
+        <li>La curva de la tabla es una recta que sube: crece de forma exponencial. La de la red casi no se mueve.</li>
+        <li>Sube $V$ a 10 000, un vocabulario de palabras: ahora casi todos los parámetros de la red están en $C$ y en la capa de salida, que crecen con $V$. El artículo de Bengio dice que el número de parámetros crece de forma lineal con $V$ y con la ventana.</li>
+      </ul></div>
+    </div>
+  </section>
+
+  <section class="etapa" id="ejemplos" data-corto="Ejemplos"><h2>Ejemplos resueltos</h2>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 1 <span class="nombre">Directo: perplejidad de una palabra</span></span></div>
+      <div class="enunciado"><p>Un modelo da a las letras correctas de «ría.» las probabilidades 0.1, 0.5, 0.5 y 0.4. ¿Cuál es su perplejidad en esa palabra?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Pérdidas.</strong> $-\ln 0.1 = 2.303$, $-\ln 0.5 = 0.693$ (dos veces) y $-\ln 0.4 = 0.916$.</p></div>
+        <div class="paso"><p><strong>Media.</strong> $(2.303 + 0.693 + 0.693 + 0.916)/4 = 4.605/4 = 1.151$.</p></div>
+        <div class="paso"><p><strong>Perplejidad.</strong> $e^{1.151} \approx 3.16$. <span class="resultado">perplejidad $\approx 3.16$</span></p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 2 <span class="nombre">Aplicado: el tamaño de un modelo de palabras</span></span></div>
+      <div class="enunciado"><p>Quieres un modelo de Bengio de palabras con $V = 10\,000$, ventana $n = 4$, $m = 30$ y $h = 100$, sin conexiones directas. ¿Cuántos parámetros tiene? ¿Y la tabla de n-gramas con la misma ventana?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Tabla C.</strong> $10\,000\cdot 30 = 300\,000$.</p></div>
+        <div class="paso"><p><strong>Capa oculta.</strong> Recibe $4\cdot 30 = 120$ números: $120\cdot 100 + 100 = 12\,100$.</p></div>
+        <div class="paso"><p><strong>Salida.</strong> $100\cdot 10\,000 + 10\,000 = 1\,010\,000$. Total: $300\,000 + 12\,100 + 1\,010\,000 = 1\,322\,100$. <span class="resultado">1 322 100 parámetros</span></p></div>
+        <div class="paso"><p><strong>La tabla.</strong> $10\,000^5 = 10^{20}$ casillas. Fíjate en que casi todo el coste de la red está en la capa de salida: el artículo cuenta que calcular la softmax sobre todo el vocabulario era la parte más cara, y que entrenar en el corpus AP News llevó unas tres semanas con 40 procesadores.</p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 3 <span class="nombre">Al límite: ¿y si la ventana fuera de una letra?</span></span></div>
+      <div class="enunciado"><p>En el bloque 9, la red con ventana 1 tuvo perplejidad 10.35 y el bigrama, 10.37. ¿Por qué son casi iguales, si la red generaliza y la tabla no?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Qué contextos hay.</strong> Con ventana 1, el contexto es una letra. Solo hay 44 posibles y todos aparecen muchas veces en los 97 000 ejemplos: no hay contextos nuevos a los que generalizar.</p></div>
+        <div class="paso"><p><strong>Qué puede representar cada uno.</strong> La tabla guarda para cada letra una distribución completa, sin restricciones. La red, con 10 números por letra y 128 neuronas, puede aproximar cualquiera de ellas casi igual de bien.</p></div>
+        <div class="paso"><p><strong>Conclusión.</strong> La ventaja de la red aparece cuando hay más contextos posibles que ejemplos: con ventanas largas o con vocabularios de palabras. <span class="resultado">Con ventana 1 las dos aprenden la misma tabla de bigramas</span></p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="etapa" id="errores" data-corto="Errores"><h2>Errores frecuentes y cómo depurarlos</h2>
+    <div class="bloque-py" data-bloque="10" data-titulo="Un error frecuente: un índice fuera de la tabla">
+      <p>Dos fallos típicos al usar <code>nn.Embedding</code>: pedir una fila que no existe y pasarle números reales en lugar de índices enteros. Usamos <code>try</code> y <code>except</code> para ver los dos mensajes (<a href="../fase2/2-4-2.html">ia-2.4.2</a>).</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>try:
+    modelo(torch.tensor([[0, 5, V]]))                # V no existe: los índices van de 0 a V-1
+except IndexError as error:
+    print('IndexError:', error)
+try:
+    modelo(torch.tensor([[0.0, 5.0, 3.0]]))          # índices como números reales
+except RuntimeError as error:
+    print('RuntimeError:', str(error).split('\n')[0])</code></pre>
+<pre class="salida">IndexError: index out of range in self
+RuntimeError: Expected tensor for argument #1 'indices' to have one of the following scalar types: Long, Int; but got torch.FloatTensor instead (while checking arguments for embedding)</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> el primero dice «index out of range in self»: la tabla tiene filas de 0 a 43 y pedimos la 44. Pasa cuando el vocabulario de generación no es el de entrenamiento, o cuando se olvida reservar el índice 0 para el punto. El segundo dice que los índices deben ser enteros (<code>Long</code> o <code>Int</code>).</p>
+    </div>
+    <div class="tabla-scroll"><table class="tabla-datos tabla-errores"><thead><tr><th>Síntoma</th><th>Causa probable</th><th>Cómo comprobarlo</th><th>Arreglo</th></tr></thead><tbody>
+      <tr><td><code>IndexError: index out of range in self</code></td><td>Un índice mayor o igual que el tamaño de la tabla</td><td><code>print(x.max(), modelo.C.num_embeddings)</code></td><td>Construir el vocabulario con todos los símbolos y crear la tabla con <code>len(letras)</code></td></tr>
+      <tr><td><code>Expected tensor for argument #1 'indices' to have one of the following scalar types: Long, Int</code></td><td>Índices guardados como reales</td><td><code>print(x.dtype)</code></td><td><code>torch.tensor(lista)</code> con enteros, o <code>x.long()</code></td></tr>
+      <tr><td>La pérdida inicial está muy lejos de $\ln V$ (por ejemplo, 15)</td><td>Pesos de salida grandes: la red empieza muy segura de cosas al azar</td><td>Compara la primera pérdida con <code>np.log(V)</code></td><td>Pesos iniciales de salida pequeños, o la inicialización por defecto de <code>nn.Linear</code></td></tr>
+      <tr><td>La perplejidad sale enorme o menor que 1</td><td>Exponencial de una suma en lugar de una media, o base equivocada</td><td>¿Has dividido entre el número de letras? ¿Usas <code>np.exp</code> con logaritmos naturales?</td><td>$e^{\text{media}}$ con <code>ln</code>, o $2^{\text{media}}$ con <code>log2</code></td></tr>
+      <tr><td>Los nombres generados nunca terminan</td><td>El punto final no está en los datos, o la generación no se para al sacarlo</td><td>¿Añades <code>'.'</code> al final de cada nombre en los ejemplos?</td><td>Añadir el final y cortar cuando sale el índice 0 (y poner un largo máximo)</td></tr>
+      <tr><td>La red va bien en entrenamiento y mucho peor en validación</td><td>Sobreajuste: red demasiado grande para los datos</td><td>Compara las dos entropías cruzadas del bloque 6</td><td>Menos neuronas, menos pasos o regularización (<a href="../fase2/2-3-3.html">ia-2.3.3</a>)</td></tr>
+    </tbody></table></div>
+  </section>
+
+  <section class="etapa" id="ejercicios" data-corto="Ejercicios"><h2>Ejercicios</h2>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 1</span><span class="nivel nivel-1">básico</span></div>
+      <p>La entropía cruzada media de un modelo en validación es 2.0 (con logaritmo natural). ¿Cuál es su perplejidad? Da dos decimales.</p>
+      <details class="pista"><summary>Pista</summary><div><p>Perplejidad $= e^{\text{entropía cruzada}}$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="7.389" data-tol="0.01" data-etiqueta="perplejidad $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$e^{2} \approx 7.39$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 2</span><span class="nivel nivel-1">básico</span></div>
+      <p>¿Cuántos parámetros tiene la red de la ficha con $V = 30$, ventana 2, $m = 5$ y $h = 50$?</p>
+      <details class="pista"><summary>Pista</summary><div><p>$Vm + nmh + h + hV + V$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="2230" data-tol="0.0001" data-etiqueta="parámetros $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$30\cdot 5 = 150$; $2\cdot 5\cdot 50 + 50 = 550$; $50\cdot 30 + 30 = 1530$. Total: $150 + 550 + 1530 = 2230$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 3</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Predice la salida: <code>C = nn.Embedding(44, 10)</code> y <code>x = torch.zeros(32, 3, dtype=torch.long)</code>. ¿Qué forma tiene <code>C(x).flatten(1)</code>? Escríbela como <code>(a, b)</code>.</p>
+      <details class="pista"><summary>Pista</summary><div><p><code>C(x)</code> tiene forma (32, 3, 10); <code>flatten(1)</code> junta todo a partir de la dimensión 1.</p></div></details>
+      <div class="comprobar" data-tipo="texto" data-respuesta="(32, 30)" data-aceptar="(32, 30)|(32,30)|32, 30|32 30|[32, 30]" data-etiqueta="forma:"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>(32, 30): para cada uno de los 32 ejemplos, los tres vectores de 10 números puestos uno detrás de otro.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 4</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Un modelo tiene perplejidad 8 en un texto. ¿Qué entropía cruzada media tiene, medida en bits (logaritmo en base 2)?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Con base 2, perplejidad $= 2^{\text{entropía cruzada}}$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="3" data-tol="0.001" data-etiqueta="bits $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$\log_2 8 = 3$ bits. En nats sería $\ln 8 \approx 2.079$: la misma perplejidad.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 5</span><span class="nivel nivel-3">avanzado</span></div>
+      <p>Completa la línea que avanza la ventana en la generación del bloque 7, si <code>i</code> es el índice de la letra que acaba de salir:</p>
+      <pre class="codigo" data-lenguaje="texto"><code>ventana = ______________</code></pre>
+      <details class="pista"><summary>Pista</summary><div><p>Hay que quitar la letra más antigua y añadir la nueva al final.</p></div></details>
+      <div class="comprobar" data-tipo="texto" data-respuesta="ventana[1:] + [i]" data-aceptar="ventana[1:] + [i]|ventana[1:]+[i]|ventana[1:] + [ i ]" data-etiqueta="ventana ="></div>
+      <details class="solucion"><summary>Solución</summary><div><p><code>ventana[1:] + [i]</code>: <code>ventana[1:]</code> son las dos últimas letras, y se añade la nueva.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 6</span><span class="nivel nivel-3">avanzado</span></div>
+      <p>Una tabla de n-gramas con suavizado de Laplace y $V = 44$ ve un contexto nuevo. ¿Qué probabilidad da a la letra correcta? Si la red le da 0.211, ¿cuántas veces más es? Da un decimal.</p>
+      <details class="pista"><summary>Pista</summary><div><p>La fila del contexto nuevo solo tiene los unos del suavizado.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="9.284" data-tol="0.06" data-etiqueta="veces $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$1/44 \approx 0.0227$, y $0.211/(1/44) = 0.211\cdot 44 \approx 9.3$ veces.</p></div></details>
+    </div>
+  </section>
+
+  <section class="etapa" id="evaluacion" data-corto="Cuestionario"><h2>Cuestionario</h2>
+    <p>Con un 70 % la clase queda aprobada.</p>
+    <div class="quiz" data-quiz="ia-6.2.1"></div>
+  </section>
+
+  <section id="resumen"><h2>Resumen y siguiente paso</h2>
+    <ul>
+      <li>El modelo de Bengio (2003): <em>embeddings</em> de los últimos $n$ símbolos, pegados, una capa oculta con $\tanh$ y una softmax sobre el vocabulario.</li>
+      <li>Se entrena con entropía cruzada; la perplejidad es $e^{\text{entropía cruzada}}$.</li>
+      <li>Generaliza porque símbolos parecidos acaban con vectores parecidos y la red es una función suave de ellos.</li>
+      <li>Sus parámetros crecen de forma lineal con la ventana y con el vocabulario; la tabla de n-gramas, de forma exponencial con la ventana.</li>
+      <li>Los <em>embeddings</em> aprenden estructura que nadie les enseñó, como el grupo de las vocales.</li>
+    </ul>
+    <div class="caja definicion"><div class="caja-titulo">Chuleta</div>
+      <p>$P(w_t \mid \text{contexto}) = \operatorname{softmax}(b + U\tanh(d + Hx))$ · perplejidad $= e^{\text{entropía cruzada}}$ · parámetros $= Vm + nmh + h + hV + V$</p>
+      <p><code>self.C = nn.Embedding(V, m)</code> · <code>z = self.C(x).flatten(1)</code> · <code>logits = self.salida(torch.tanh(self.oculta(z)))</code> · <code>np.exp(nn.functional.cross_entropy(logits, y).item())</code> · <code>torch.multinomial(p, 1, generator=g)</code></p>
+    </div>
+    <p><strong>Volvemos al problema inicial:</strong> con ventana 3 y 10 084 parámetros, la red baja la perplejidad en nombres nuevos de 10.37 (bigrama) a 6.40, e inventa pueblos como «saguz de mata» o «el pueyo», con artículos y preposiciones en su sitio; 7 de cada 200 de sus nombres existen de verdad, frente a ninguno del bigrama.</p>
+    <p><strong>Lo que viene:</strong> la ventana sigue siendo fija. En <a href="6-2-2.html">ia-6.2.2</a> sustituimos la ventana por una red recurrente, que en teoría puede recordar todo lo anterior, y la entrenamos con el <em>Quijote</em>.</p>
+  </section>
+
+  <section id="fuentes"><h2>Fuentes</h2>
+    <ul class="referencias">
+      <li><a href="https://www.jmlr.org/papers/volume3/bengio03a/bengio03a.pdf" target="_blank" rel="noopener">Bengio, Ducharme, Vincent y Jauvin (2003): «A Neural Probabilistic Language Model», Journal of Machine Learning Research 3, 1137–1155</a> — la arquitectura (tabla C compartida, capa $\tanh$, softmax, conexiones directas opcionales), la maldición de la dimensión, el ejemplo del gato y el perro, la perplejidad como exponencial de la log-verosimilitud negativa media, el crecimiento lineal de los parámetros, el coste de la softmax y las tres semanas con 40 procesadores en AP News.</li>
+      <li><a href="https://en.wikipedia.org/wiki/Language_model#Neural_models" target="_blank" rel="noopener">Wikipedia: Language model, Neural models</a> (en inglés) — los modelos neuronales como forma de evitar la escasez de datos de los vocabularios grandes.</li>
+      <li><a href="https://es.wikipedia.org/wiki/Perplejidad" target="_blank" rel="noopener">Wikipedia: Perplejidad</a> — la perplejidad como $2^{\text{entropía cruzada}}$ y su lectura como número de opciones igual de probables.</li>
+      <li><a href="https://docs.pytorch.org/docs/2.11/generated/torch.nn.Embedding.html" target="_blank" rel="noopener">PyTorch 2.11: nn.Embedding</a> — tabla de búsqueda, índices enteros (<code>Int</code> o <code>Long</code>) y forma de la salida.</li>
+      <li><a href="https://docs.pytorch.org/docs/2.11/generated/torch.multinomial.html" target="_blank" rel="noopener">PyTorch 2.11: torch.multinomial</a> — sorteo de índices con las probabilidades de cada fila y argumento <code>generator</code>.</li>
+      <li><a href="https://www.ine.es/dyngs/INEbase/es/operacion.htm?c=Estadistica_C&amp;cid=1254736177031&amp;menu=ultiDatos&amp;idp=1254734710990" target="_blank" rel="noopener">INE: Relación de municipios y sus códigos por provincias</a> — origen de <code>municipios.txt</code> (relación a 1 de enero de 2025).</li>
+      <li><a href="https://www.ine.es/dyngs/AYU/index.htm?cid=125" target="_blank" rel="noopener">INE: Aviso legal</a> — reutilización con licencia CC BY 4.0 y forma de citar («elaboración propia con datos extraídos del sitio web del INE»).</li>
+    </ul>
+  </section>
+</article>
+</main>
+<script>
+Curso.alCargar(function () {
+  'use strict';
+
+  (function () { // figura de la sección 2: la arquitectura
+    const p = new Viz.Plot2D('#fig-bengio', { xmin: 0, xmax: 10, ymin: 0, ymax: 6.4, height: 300, axes: false, grid: false });
+    p.draw = function (q) {
+      const letrasCtx = ['p', 'r', 'á'];
+      letrasCtx.forEach(function (c, k) {
+        const x = 2 + 3 * k;
+        q.text('«' + c + '»', x, 0.4, { size: 14, bold: true });
+        q.arrow(x, 0.7, x, 1.2, { color: 'gris', width: 1.2 });
+        q.rect(x - 1.1, 1.25, 2.2, 0.6, { color: 'azul', fill: 'azul', fillAlpha: 0.12, width: 1.3 });
+        q.text('C(' + c + '): 10 números', x, 1.55, { size: 11 });
+        q.arrow(x, 1.9, 5, 2.55, { color: 'gris', width: 1.2 });
+      });
+      q.text('tabla C compartida', 9.3, 1.55, { size: 11, color: 'gris', align: 'center' });
+      q.rect(2.5, 2.6, 5, 0.6, { color: 'verde', fill: 'verde', fillAlpha: 0.12, width: 1.3 });
+      q.text('x: 30 números pegados', 5, 2.9, { size: 11 });
+      q.arrow(5, 3.25, 5, 3.6, { color: 'gris', width: 1.2 });
+      q.rect(2.5, 3.65, 5, 0.6, { color: 'naranja', fill: 'naranja', fillAlpha: 0.12, width: 1.3 });
+      q.text('capa oculta: tanh(d + Hx), 128 números', 5, 3.95, { size: 11 });
+      q.arrow(5, 4.3, 5, 4.65, { color: 'gris', width: 1.2 });
+      q.rect(2.5, 4.7, 5, 0.6, { color: 'rojo', fill: 'rojo', fillAlpha: 0.12, width: 1.3 });
+      q.text('salida + softmax: 44 probabilidades', 5, 5.0, { size: 11 });
+      q.text('P(siguiente = «d» | «prá») = ?', 5, 5.85, { size: 12, bold: true });
+    };
+  })();
+
+  (function () { // Lab 1: perplejidad
+    const p = [0.5, 0.25, 0.4, 0.8], etq = ['s', 'o', 'l', '.'];
+    const g = new Viz.Plot2D('#lab-pp-lienzo', { xmin: 0.4, xmax: 4.6, ymin: 0, ymax: 5, height: 280, xlabel: 'letra de «sol.»', ylabel: '−ln p', xticks: 1 });
+    const panel = Viz.panel('#lab-pp-panel');
+    etq.forEach(function (c, i) {
+      panel.slider({ label: 'p(«' + c + '»)', min: 0.01, max: 1, step: 0.001, value: p[i], fmt: 3, onInput: function (v) { p[i] = v; pintar(); } });
+    });
+    const lec = panel.readouts([['ec', 'Entropía cruzada media'], ['pp', 'Perplejidad']]);
+    function media() { return p.reduce(function (s, x) { return s - Math.log(x); }, 0) / p.length; }
+    function pintar() { const m = media(); lec.set('ec', Curso.fmt(m, 4)); lec.set('pp', Curso.fmt(Math.exp(m), 4)); g.redraw(); }
+    g.draw = function (q) {
+      q.bars([1, 2, 3, 4], p.map(function (x) { return -Math.log(x); }), 0.6, { color: 0 });
+      q.hline(media(), { color: 'rojo', width: 2 });
+      etq.forEach(function (c, i) { q.text('«' + c + '»', i + 1, 4.7, { size: 12 }); });
+    };
+    pintar();
+  })();
+
+  (function () { // Lab 2: tamaño de la tabla y de la red
+    let V = 44, n = 3, m = 10, h = 128;
+    const g = new Viz.Plot2D('#lab-tam-lienzo', { xmin: 0.5, xmax: 8.5, ymin: 0, ymax: 40, height: 300, xlabel: 'ventana n', ylabel: 'log10(números)', xticks: 1 });
+    const panel = Viz.panel('#lab-tam-panel');
+    panel.slider({ label: 'vocabulario V', min: 10, max: 10000, value: V, log: true, fmt: function (v) { return String(Math.round(v)); }, onInput: function (v) { V = Math.round(v); pintar(); } });
+    panel.slider({ label: 'ventana n', min: 1, max: 8, step: 1, value: n, onInput: function (v) { n = v; pintar(); } });
+    panel.slider({ label: 'embedding m', min: 2, max: 30, step: 1, value: m, onInput: function (v) { m = v; pintar(); } });
+    panel.slider({ label: 'capa oculta h', min: 16, max: 512, step: 16, value: h, onInput: function (v) { h = v; pintar(); } });
+    const lec = panel.readouts([['t', 'Tabla V^(n+1)'], ['r', 'Red (parámetros)']]);
+    function red(k) { return V * m + k * m * h + h + h * V + V; }
+    function pintar() {
+      const t = Math.pow(V, n + 1);
+      lec.set('t', t < 1e9 ? String(Math.round(t)) : t.toExponential(2));
+      lec.set('r', String(red(n)));
+      g.redraw();
+    }
+    g.draw = function (q) {
+      const xs = [1, 2, 3, 4, 5, 6, 7, 8];
+      q.path(xs.map(function (k) { return [k, (k + 1) * Math.log10(V)]; }), { color: 'rojo', width: 2.5 });
+      q.path(xs.map(function (k) { return [k, Math.log10(red(k))]; }), { color: 'azul', width: 2.5 });
+      q.point(n, (n + 1) * Math.log10(V), { color: 'rojo', label: 'tabla' });
+      q.point(n, Math.log10(red(n)), { color: 'azul', label: 'red' });
+    };
+    pintar();
+  })();
+});
+</script>
+</body>
+</html>

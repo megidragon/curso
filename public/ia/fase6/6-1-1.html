@@ -1,0 +1,537 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ia-6.1.1 ¿Qué es un modelo de lenguaje? · Redes neuronales e IA</title>
+<link rel="stylesheet" href="../../assets/css/curso.css">
+<script src="../../assets/js/cursos/ia-data.js"></script>
+<script src="../../assets/js/core.js"></script>
+<script src="../../assets/js/num.js"></script>
+<script src="../../assets/js/viz.js"></script>
+<script src="../../assets/js/quiz.js"></script>
+<script src="../../assets/quiz/ia/6-1-1.js"></script>
+</head>
+<body data-id="ia-6.1.1" data-root="../..">
+<main class="contenido">
+<article class="ancho leccion">
+  <header class="leccion-cabecera">
+    <h1>¿Qué es un modelo de lenguaje?</h1>
+    <p class="subtitulo">En una frase: una máquina que, dado un trozo de texto, dice con qué probabilidad viene cada posible continuación.</p>
+    <div class="chips"><span class="chip">⏱ 2–3 h</span><span class="chip">Nivel: intermedio</span><span class="chip">Necesitas: <a href="../fase0/0-2-5.html">ia-0.2.5</a> (probabilidad condicionada) y <a href="../fase1/1-2-3.html">ia-1.2.3</a> (softmax: repartir el 100 % entre opciones)</span></div>
+  </header>
+  <section class="objetivos"><h2>Al terminar sabrás</h2><ul>
+    <li>Explicar qué es un modelo de lenguaje: una tabla o una red que da la probabilidad de la siguiente pieza de texto dado lo anterior.</li>
+    <li>Calcular la probabilidad de una palabra o una frase entera multiplicando probabilidades condicionadas (la regla de la cadena).</li>
+    <li>Contar en Python qué letra sigue a cada letra en una lista de nombres y convertir esos conteos en probabilidades.</li>
+    <li>Generar texto nuevo con el ciclo «predecir, elegir, añadir y repetir».</li>
+    <li>Razonar por qué predecir bien la siguiente palabra obliga a saber gramática y hechos del mundo.</li>
+  </ul></section>
+
+  <section class="etapa" id="para-que" data-corto="¿Para qué?"><h2>¿Para qué sirve?</h2>
+    <p>Escribe en el móvil «nos vemos en la» y el teclado te propone tres palabras: quizá «puerta», «plaza» y «estación». No ha leído tu mente. Ha aprendido, de mucho texto, qué palabras suelen venir después de «nos vemos en la», y te ofrece las más probables. Ese programa es, en pequeño, un <strong>modelo de lenguaje</strong>. Los grandes asistentes de texto que conoces hacen lo mismo a una escala enorme: dado lo escrito hasta ahora, calculan qué viene después.</p>
+    <p><strong>El problema de esta clase:</strong> tienes la lista oficial de los 8 132 municipios de España, la «Relación de municipios y códigos» del INE a 1 de enero de 2025. Queremos un programa que <em>invente nombres de pueblo nuevos</em> con aire español, y que además sepa decir si un nombre como «Leza» le parece más probable que «Zelá». Lo resolveremos con la idea más sencilla posible: contar qué letra sigue a cada letra. Al final de la clase tendrás tu primer generador de texto.</p>
+    <p>Esta clase abre la Fase 6. En ella pasaremos de contar letras a construir, en <a href="6-3-4.html">ia-6.3.4</a> y <a href="6-3-5.html">ia-6.3.5</a>, un pequeño modelo tipo GPT. La idea de fondo no cambiará: <em>predecir lo que viene después</em>.</p>
+  </section>
+
+  <section class="etapa" id="idea" data-corto="La idea"><h2>La idea, sin fórmulas</h2>
+    <p>Imagina un juego de mesa con un mazo de cartas para cada letra. En el mazo de la «q» todas las cartas dicen «u». En el mazo de la «a» hay muchas cartas «l», muchas «r», bastantes «n», y unas pocas de casi todas las demás letras. Para inventar un nombre empiezas por el mazo «principio de nombre», sacas una carta (por ejemplo, «c»), vas al mazo de la «c», sacas otra («a»), vas al mazo de la «a»… y así hasta que sale la carta «fin». Cada mazo resume lo que has visto en los nombres reales: si tras la «a» venía una «l» muchas veces, el mazo de la «a» tiene muchas «l».</p>
+    <p>Ese juego <em>es</em> un modelo de lenguaje: para cada situación (la letra en la que estás), un reparto de probabilidades sobre lo que puede venir. Construirlo es contar; usarlo es sacar cartas.</p>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Modelo de lenguaje</span></div>
+      <p><strong>Qué es:</strong> un programa que, dado un trozo de texto, da la probabilidad de cada posible continuación. <strong>Ejemplo:</strong> tras «don», en el <em>Quijote</em>, la palabra «Quijote» viene el 82 % de las veces (lo calcularemos en el bloque 7). <strong>Por qué importa aquí:</strong> es lo que son, por dentro, todos los sistemas que generan texto.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Token</span></div>
+      <p><strong>Qué es:</strong> la pieza mínima de texto con la que trabaja el modelo. <strong>Ejemplo:</strong> en esta clase cada token es una letra (o el espacio); en otras será una palabra o un trozo de palabra. <strong>Por qué importa aquí:</strong> «predecir la siguiente pieza» significa predecir el siguiente token. Cómo se parte el texto en tokens es el tema de <a href="6-1-3.html">ia-6.1.3</a>.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Contexto</span></div>
+      <p><strong>Qué es:</strong> lo que el modelo mira para predecir: los tokens anteriores. <strong>Ejemplo:</strong> para adivinar la letra que sigue a «madri», el contexto puede ser solo la última letra («i») o todo «madri». <strong>Por qué importa aquí:</strong> cuanto más contexto mira el modelo, mejor predice, pero más cuesta. Hoy usaremos el contexto más corto: una sola letra.</p></div>
+    <figure class="figura"><div id="fig-mazos"></div><figcaption>El «mazo» de la letra «ñ», con los conteos reales de los nombres de municipios: qué letra vino después de cada «ñ». La barra más alta es la «a» (51.6 % de las veces).</figcaption></figure>
+    <h3>Un ejemplo diminuto, a mano</h3>
+    <p>Supón que solo conocemos tres nombres inventados: «ana», «ama» y «ala». Contamos qué sigue a cada letra (con «.» marcando principio y final):</p>
+    <ul>
+      <li>Tras el principio «.» viene siempre «a» (3 de 3).</li>
+      <li>Tras «a» viene: «n» una vez, «m» una vez, «l» una vez y el final «.» tres veces. En total 6.</li>
+      <li>Tras «n», «m» y «l» viene siempre «a».</li>
+    </ul>
+    <p>Así que, tras una «a», la probabilidad de terminar es $3/6 = 0.5$ y la de cada consonante $1/6$. ¿Qué probabilidad da este modelo al nombre «ana»? Hay que recorrer cuatro pasos: «.→a» (1), «a→n» (1/6), «n→a» (1), «a→.» (1/2). Multiplicando: $1 \cdot \tfrac16 \cdot 1 \cdot \tfrac12 = \tfrac{1}{12} \approx 0.083$. Y al nombre «a» (una sola letra): $1 \cdot \tfrac12 = 0.5$. Este modelo diminuto prefiere los nombres cortos, porque la mitad de las veces tras una «a» elige terminar.</p>
+  </section>
+
+  <section class="etapa" id="paso-a-paso" data-corto="Paso a paso"><h2>Paso a paso</h2>
+    <h3 id="s31">3.1 La probabilidad de la siguiente pieza</h3>
+    <p>Recuerda de <a href="../fase0/0-2-5.html">ia-0.2.5</a> la probabilidad condicionada: $P(B \mid A)$ es la probabilidad de $B$ sabiendo que ha pasado $A$. Un modelo de lenguaje es exactamente eso, aplicado al texto: la probabilidad de que el siguiente token sea $x_t$ sabiendo cuáles han sido los anteriores.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Modelo de lenguaje</span></div>
+      <div class="ff-formula">$$P(x_t \mid x_1, x_2, \dots, x_{t-1})$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>Lo que calcula un modelo de lenguaje: para cada posible siguiente token, su probabilidad dado todo lo anterior. Para cada contexto, esas probabilidades suman 1.</dd>
+        <dt>Cada símbolo</dt><dd>$x_1, \dots, x_{t-1}$ son los tokens ya escritos (el contexto); $x_t$ es el token que queremos predecir; la barra $\mid$ se lee «sabiendo que»; $P$ es la probabilidad.</dd>
+        <dt>Cómo trabaja</dt><dd>Con los nombres de municipios y un contexto de una sola letra: tras «ñ» vino «a» en el 51.6 % de los casos, «o» en el 22.2 % y «e» en el 11.6 % (bloque 4). Así que $P(\text{a} \mid \text{ñ}) = 0.516$. Caso extremo: tras «q» siempre vino «u», así que $P(\text{u} \mid \text{q}) = 1$ y cualquier otra letra tiene probabilidad 0.</dd>
+        <dt>En Python</dt><dd><code>pares[(a, b)] / total_de_a</code>: el conteo del par dividido entre las veces que aparece la letra <code>a</code> seguida de algo.</dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para predecir la siguiente letra de un nombre y, encadenando predicciones, para generar nombres nuevos.</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Modelo_de_lenguaje" target="_blank" rel="noopener">Modelo de lenguaje en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <p>Un modelo de verdad miraría todo el contexto: no es lo mismo la «a» que sigue a «madrid» que la que sigue a «bad». El nuestro solo mira la última letra. Es una simplificación enorme, y aun así veremos que aprende cosas.</p>
+    <p><strong>Cálculo a mano.</strong> En los nombres limpios, tras el principio de nombre vinieron 7 961 letras (una por nombre), y 927 de ellas fueron «c». Así que $P(\text{c} \mid \text{principio}) = 927/7961 \approx 0.116$: más de uno de cada nueve municipios empieza por «c».</p>
+
+    <h3 id="s32">3.2 La probabilidad de una frase entera: la regla de la cadena</h3>
+    <p>¿Qué probabilidad tiene el nombre «leza» entero? Piensa en cómo lo generaría el juego de cartas: primero tiene que salir «l» desde el principio, <em>y luego</em> «e» desde la «l», <em>y luego</em> «z» desde la «e», y así. La probabilidad de que pasen varias cosas seguidas, cada una sabiendo las anteriores, es el producto de sus probabilidades. Eso tiene nombre.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Regla de la cadena de la probabilidad</span></div>
+      <div class="ff-formula">$$P(x_1, x_2, \dots, x_n) = P(x_1)\, P(x_2 \mid x_1)\, P(x_3 \mid x_1, x_2) \cdots P(x_n \mid x_1, \dots, x_{n-1}) = \prod_{t=1}^{n} P(x_t \mid x_1, \dots, x_{t-1})$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>La forma de calcular la probabilidad de una secuencia entera a partir de las probabilidades de «la siguiente pieza». Es exacta: no es una aproximación.</dd>
+        <dt>Cada símbolo</dt><dd>$x_1, \dots, x_n$ son los tokens de la secuencia, en orden; $n$ es cuántos hay; $\prod$ («productorio») significa multiplicar todos los factores, igual que $\sum$ significa sumarlos; $t$ recorre las posiciones de 1 a $n$.</dd>
+        <dt>Cómo trabaja</dt><dd>Para «leza» con nuestro modelo de una letra de contexto, los cinco factores son $P(\text{l}\mid .) = 584/7961 = 0.0734$, $P(\text{e}\mid \text{l}) = 649/8356 = 0.0777$, $P(\text{z}\mid \text{e}) = 168/10037 = 0.0167$, $P(\text{a}\mid \text{z}) = 382/984 = 0.3882$ y $P(.\mid \text{a}) = 2721/14527 = 0.1873$. Su producto es $6.93 \times 10^{-6}$. Casos extremos: si un solo factor vale 0, la secuencia entera tiene probabilidad 0; y cada token más multiplica por un número menor que 1, así que las secuencias largas tienen probabilidades diminutas.</dd>
+        <dt>En Python</dt><dd><code>p = 1.0</code> y, para cada paso, <code>p *= prob_siguiente(a, b)</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para puntuar nombres enteros («leza» frente a «zelá») y, en la próxima clase, para medir lo bueno que es un modelo.</dd>
+        <dt>Saber más</dt><dd><a href="https://en.wikipedia.org/wiki/Chain_rule_(probability)" target="_blank" rel="noopener">Chain rule (probability) en Wikipedia (en inglés)</a></dd>
+      </dl>
+    </div>
+    <p>Nuestro modelo cambia cada factor $P(x_t \mid x_1, \dots, x_{t-1})$ por $P(x_t \mid x_{t-1})$: solo la letra anterior. Por eso es una aproximación. La regla de la cadena es exacta; lo aproximado es nuestro modelo de cada factor.</p>
+    <p><strong>El truco del logaritmo.</strong> Multiplicar muchos números pequeños da números minúsculos, difíciles de leer y que el ordenador acaba redondeando a 0. Por eso se suele trabajar con el logaritmo (recuerda <a href="../fase0/0-2-2.html">ia-0.2.2</a>): el logaritmo de un producto es la suma de los logaritmos. Para «leza», $\ln(6.93 \times 10^{-6}) = -11.88$. Cuanto más cerca de 0, más probable.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: con el modelo diminuto de «ana», «ama» y «ala», ¿qué probabilidad tiene «anala»?</summary><div><p>Pasos: «.→a» (1), «a→n» (1/6), «n→a» (1), «a→l» (1/6), «l→a» (1), «a→.» (1/2). Producto: $\tfrac16 \cdot \tfrac16 \cdot \tfrac12 = \tfrac{1}{72} \approx 0.0139$. El modelo nunca vio «anala», pero le da probabilidad: cada paso por separado sí lo había visto.</p></div></details>
+
+    <h3 id="s33">3.3 Generar es predecir, elegir, añadir y repetir</h3>
+    <p>Con un modelo de lenguaje, generar texto es un bucle de cuatro pasos:</p>
+    <ol>
+      <li><strong>Predecir:</strong> calcular las probabilidades de cada posible siguiente token dado el contexto.</li>
+      <li><strong>Elegir:</strong> sacar uno al azar según esas probabilidades (o quedarse con el más probable).</li>
+      <li><strong>Añadir:</strong> pegarlo al final del texto.</li>
+      <li><strong>Repetir</strong> con el texto ya alargado, hasta que salga el token de «fin».</li>
+    </ol>
+    <p>¿Por qué elegir al azar y no siempre lo más probable? Haz la prueba a mano: desde el principio lo más probable es «c» (0.116); tras la «c», «a»; tras la «a», el final «.» (es lo que más veces sigue a una «a»). Saldría siempre «ca». Con azar, cada vez sale un nombre distinto, y los más frecuentes salen más a menudo.</p>
+    <p><strong>Cálculo a mano.</strong> Si estás en la «q», la única opción es «u» (probabilidad 1): el paso «elegir» no tiene nada que elegir. Si estás en la «ñ», sacas «a» con probabilidad 0.516: lanzarías un número al azar entre 0 y 1 y, si sale por debajo de 0.516, eliges «a».</p>
+
+    <h3 id="s34">3.4 Por qué una tarea tan simple enseña tanto</h3>
+    <p>Predecir la siguiente pieza parece una tarea menor. Pero piensa en qué hace falta para hacerlo <em>muy</em> bien:</p>
+    <ul>
+      <li><strong>Gramática.</strong> Tras «las casas», lo probable es «son» y no «es». Un modelo que lo acierta ha aprendido, sin que nadie se lo explique, la concordancia.</li>
+      <li><strong>Hechos.</strong> En el <em>Quijote</em>, tras «don» viene «Quijote» el 82.2 % de las veces, «Fernando» el 4.8 % y «Antonio» el 2.3 % (bloque 7). Un modelo que predice bien ese texto «sabe» quiénes son sus personajes. En un texto general, tras «la capital de Francia es» la palabra correcta es un hecho del mundo.</li>
+      <li><strong>Algo de razonamiento.</strong> Para continuar «tengo tres manzanas y me como una; me quedan» hay que hacer una resta.</li>
+    </ul>
+    <p>Esto no es solo una intuición. El artículo de OpenAI que presentó GPT-3 (Brown y otros, 2020) describe un modelo de lenguaje autorregresivo (que genera token a token, como nuestro bucle) de 175 000 millones de parámetros que, solo con ejemplos escritos en el texto de entrada, consigue resultados en traducción, respuesta a preguntas y aritmética de tres cifras. Nuestro modelo de letras está a años luz de eso, pero el principio es el mismo.</p>
+    <div class="caja historia"><div class="caja-titulo">Un poco de historia</div>
+      <p>En 1948, Claude Shannon, en «A Mathematical Theory of Communication», generó texto en inglés eligiendo cada letra según la anterior (lo llamó «aproximación de segundo orden»), luego según las dos anteriores, y después con palabras. Comprobó que el parecido con el inglés real aumentaba a cada paso. Es exactamente lo que haremos en esta clase y en la siguiente.</p></div>
+  </section>
+
+  <section class="etapa" id="python" data-corto="Python"><h2>Hazlo en Python</h2>
+    <p>El código completo de la clase está en <a href="../codigo/6-1-1.py" download>6-1-1.py</a>. Los datos son <code>municipios.txt</code>: los nombres de la relación del INE a 1 de enero de 2025, uno por línea, tal como los escribe el INE.</p>
+    <div class="bloque-py" data-bloque="1" data-titulo="Leer y limpiar la lista de municipios">
+      <p>El INE escribe algunos nombres de forma que no nos sirve tal cual: nombres dobles en dos lenguas separados por «/» («Agurain/Salvatierra») y artículos pospuestos tras una coma («Ballestero, El»). Decidimos: partir los nombres dobles en dos, poner el artículo delante («el ballestero»), pasar a minúsculas y cambiar el guion por un espacio. Además, para tener un alfabeto pequeño, <strong>descartamos</strong> los nombres con signos que no son del castellano básico (como «à», «ç» o el apóstrofo). Es una decisión nuestra y tiene un coste: perdemos nombres catalanes.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>with open('municipios.txt', encoding='utf-8') as f:
+    crudos = f.read().splitlines()          # una línea por municipio
+print('municipios en el archivo:', len(crudos))
+print(crudos[:3], [c for c in crudos if ', ' in c][:2])
+
+PERMITIDAS = set('abcdefghijklmnopqrstuvwxyzñáéíóúü ')
+
+def limpiar(nombre):
+    """'Coruña, A' -&gt; 'a coruña'; 'Oyón-Oion' -&gt; 'oyón oion'."""
+    if ', ' in nombre:                      # artículo pospuesto: lo ponemos delante
+        resto, articulo = nombre.rsplit(', ', 1)
+        separador = '' if articulo.endswith("'") else ' '
+        nombre = articulo + separador + resto
+    return nombre.lower().replace('-', ' ')
+
+nombres, descartados = [], []
+for linea in crudos:
+    for parte in linea.split('/'):          # 'Agurain/Salvatierra' son dos nombres
+        n = limpiar(parte.strip())
+        (nombres if set(n) &lt;= PERMITIDAS else descartados).append(n)
+print('nombres limpios:', len(nombres), '| descartados:', len(descartados))
+print(nombres[:4], descartados[:3])</code></pre>
+<pre class="salida">municipios en el archivo: 8132
+['Agurain/Salvatierra', 'Alegría-Dulantzi', 'Amurrio'] ['Ballestero, El', 'Bonillo, El']
+nombres limpios: 7961 | descartados: 299
+['agurain', 'salvatierra', 'alegría dulantzi', 'amurrio'] ["l'alfàs del pi", "l'alqueria d'asnar", "l'atzúbia"]</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> de 8 132 líneas salen 7 961 nombres limpios y 299 descartados (la suma pasa de 8 132 porque los nombres dobles cuentan dos veces). Entre los descartados están los que llevan «l'» o «à».</p>
+    </div>
+    <div class="bloque-py" data-bloque="2" data-titulo="Contar pares de letras con un diccionario">
+      <p>Añadimos un «.» al principio y al final de cada nombre, para que el modelo aprenda también cómo empiezan y cómo acaban. Luego recorremos cada nombre con <code>zip(letras, letras[1:])</code>, que empareja cada letra con la siguiente, y sumamos 1 en un diccionario. <code>pares.get(clave, 0)</code> devuelve 0 si la clave aún no está.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>FIN = '.'                                   # marca de principio y de final de nombre
+pares = {}                                  # pares[('m', 'a')] = cuántas veces 'a' sigue a 'm'
+for n in nombres:
+    letras = FIN + n + FIN                  # 'leza' -&gt; '.leza.'
+    for a, b in zip(letras, letras[1:]):    # ('.', 'l'), ('l', 'e'), ...
+        pares[(a, b)] = pares.get((a, b), 0) + 1
+
+print('pares distintos:', len(pares), '| pares en total:', sum(pares.values()))
+mas_frecuentes = sorted(pares.items(), key=lambda kv: kv[1], reverse=True)
+for (a, b), c in mas_frecuentes[:8]:
+    print(f'{a!r} -&gt; {b!r}: {c}')</code></pre>
+<pre class="salida">pares distintos: 668 | pares en total: 103237
+'d' -&gt; 'e': 3066
+'a' -&gt; '.': 2721
+' ' -&gt; 'd': 2650
+'l' -&gt; 'a': 2481
+'e' -&gt; ' ': 2311
+'a' -&gt; 'l': 1918
+'a' -&gt; ' ': 1895
+'a' -&gt; 'r': 1813</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> hay 668 pares distintos y 103 237 pares en total. El más frecuente es «de» (por los muchos «de» de «Villanueva de…»), seguido de «a» final: muchísimos municipios terminan en «a».</p>
+    </div>
+    <div class="bloque-py" data-bloque="3" data-titulo="Los pares más frecuentes, en una gráfica">
+      <p>Ordenamos los pares de más a menos frecuente y dibujamos los quince primeros.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import matplotlib.pyplot as plt
+
+top = mas_frecuentes[:15]
+etiquetas = [a + b for (a, b), _ in top]    # '.' marca el principio o el final
+alturas = [c for _, c in top]
+plt.figure(figsize=(8, 3.5))
+plt.bar(etiquetas, alturas)
+plt.xlabel('par de letras (el punto es principio o final de nombre)')
+plt.ylabel('veces que aparece')
+plt.title('Los 15 pares más frecuentes en los nombres de municipios')
+plt.show()</code></pre>
+<figure class="salida-fig"><img src="../img/6-1-1-b3-1.png" alt="Gráfica que produce el bloque 3: Los pares más frecuentes, en una gráfica" width="880" height="385" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> varios de los pares más frecuentes llevan el espacio o el punto: el modelo tendrá que aprender dónde acaban las palabras, no solo qué letras van juntas.</p>
+    </div>
+    <div class="bloque-py" data-bloque="4" data-titulo="¿Qué letra suele seguir a una letra dada?">
+      <p>Para una letra, nos quedamos con sus pares, sumamos sus conteos y dividimos cada uno entre la suma: así obtenemos probabilidades que suman 1.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def siguientes(letra):
+    """Probabilidad de cada letra que puede seguir a `letra`, de mayor a menor."""
+    cuenta = {b: c for (a, b), c in pares.items() if a == letra}
+    total = sum(cuenta.values())
+    return sorted(((b, c / total) for b, c in cuenta.items()), key=lambda x: -x[1])
+
+for letra in ['q', 'ñ', '.']:
+    print(letra, '-&gt;', [(b, round(p, 3)) for b, p in siguientes(letra)[:4]])</code></pre>
+<pre class="salida">q -&gt; [('u', 1.0)]
+ñ -&gt; [('a', 0.516), ('o', 0.222), ('e', 0.116), ('i', 0.043)]
+. -&gt; [('c', 0.116), ('a', 0.106), ('v', 0.102), ('s', 0.089)]</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> tras «q», «u» con probabilidad 1.0. Tras «ñ», sobre todo «a» (0.516) y «o» (0.222). Desde el principio de nombre, la letra más probable es la «c» (0.116), luego la «a» y la «v».</p>
+    </div>
+    <div class="bloque-py" data-bloque="5" data-titulo="La probabilidad de un nombre entero">
+      <p>Aplicamos la regla de la cadena: multiplicamos la probabilidad de cada paso. Probamos «leza» (un municipio real de la lista), «lezo», «zelá» y «madrid».</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import math
+
+def prob_siguiente(a, b):
+    cuenta_a = sum(c for (x, _), c in pares.items() if x == a)
+    return pares.get((a, b), 0) / cuenta_a
+
+def prob_nombre(nombre):
+    letras = FIN + nombre + FIN
+    p = 1.0
+    for a, b in zip(letras, letras[1:]):    # una probabilidad por cada paso
+        p *= prob_siguiente(a, b)
+    return p
+
+for n in ['leza', 'lezo', 'zelá', 'madrid']:
+    p = prob_nombre(n)
+    print(f'{n:8s} p = {p:.3e}   log p = {math.log(p) if p &gt; 0 else float("-inf"):.2f}')</code></pre>
+<pre class="salida">leza     p = 6.935e-06   log p = -11.88
+lezo     p = 2.616e-06   log p = -12.85
+zelá     p = 5.089e-09   log p = -19.10
+madrid   p = 8.034e-10   log p = -20.94</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> «leza» sale con $6.935 \times 10^{-6}$, igual que en la ficha. «Zelá» es más de mil veces menos probable: empezar por «z» y terminar en «á» es raro en los nombres españoles. Y «madrid», un nombre real, sale aún menos probable que «zelá», porque es más largo: cada letra extra multiplica por un número menor que 1. Comparar probabilidades de nombres de distinta longitud es injusto; en <a href="6-1-2.html">ia-6.1.2</a> lo arreglaremos dividiendo entre el número de pasos.</p>
+    </div>
+    <div class="bloque-py" data-bloque="6" data-titulo="Generar: predecir, elegir, añadir y repetir">
+      <p>El bucle de la sección 3.3 en código. <code>rng.choice(letras, p=probs)</code> elige una letra al azar con las probabilidades dadas. La semilla fija hace que siempre salgan los mismos diez nombres; al final comprobamos si alguno existe de verdad en la lista.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import numpy as np
+
+rng = np.random.default_rng(0)              # semilla fija: siempre los mismos nombres
+
+def generar():
+    nombre, actual = '', FIN
+    while True:
+        opciones = siguientes(actual)       # predecir: probabilidades de la siguiente
+        letras = [b for b, _ in opciones]
+        probs = [p for _, p in opciones]
+        actual = rng.choice(letras, p=probs)  # elegir una al azar según esas probabilidades
+        if actual == FIN:                   # ¿ha elegido terminar?
+            return nombre
+        nombre += actual                    # añadir y repetir
+
+existentes = set(nombres)
+for _ in range(10):
+    n = generar()
+    print(f'{n:22s}', 'existe' if n in existentes else '')</code></pre>
+<pre class="salida">pe dode                
+luñate                 
+atosa                  
+anesakenen             
+as detíaresa gant vi   
+ca                     
+mpe la                 
+bantía                 
+blltorihóncorde        
+tzaspániáilóveregón lue</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> salen cosas como «luñate», «atosa» o «bantía», que suenan a pueblo, junto a otras imposibles como «blltorihóncorde». Ninguno de los diez existe en la lista. Con una sola letra de memoria el modelo no sabe que ya ha puesto dos «l» seguidas ni cuánto lleva escrito. Es el modelo más simple; en la próxima clase le daremos más memoria.</p>
+    </div>
+    <div class="bloque-py" data-bloque="7" data-titulo="Lo mismo con palabras: ¿qué sigue a «don» en el Quijote?">
+      <p>Un modelo de lenguaje puede trabajar con palabras en lugar de letras. Leemos el <em>Quijote</em> entero (<code>quijote.txt</code>), lo partimos en palabras con una expresión regular (<code>re.findall</code> devuelve todos los trozos de letras seguidas) y contamos qué palabra sigue a «don» con un <code>Counter</code>, un diccionario de conteos de la biblioteca estándar.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>from collections import Counter
+import re
+
+texto = open('quijote.txt', encoding='utf-8').read().lower()
+palabras = re.findall(r'[a-záéíóúüñ]+', texto)     # forma: lista de palabras
+print('palabras del Quijote:', len(palabras))
+tras_don = Counter(b for a, b in zip(palabras, palabras[1:]) if a == 'don')
+total = sum(tras_don.values())
+for palabra, c in tras_don.most_common(5):
+    print(f'don {palabra:10s} {c:5d}  ({c / total:.3f})')</code></pre>
+<pre class="salida">palabras del Quijote: 383637
+don quijote     2232  (0.822)
+don fernando     131  (0.048)
+don antonio       62  (0.023)
+don luis          36  (0.013)
+don diego         29  (0.011)</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> de 383 637 palabras, tras «don» viene «quijote» el 82.2 % de las veces. Esa tabla contiene un «hecho» del libro: su protagonista.</p>
+    </div>
+    <div class="caja aplicacion"><div class="caja-titulo">Cambia esto y observa</div><ul>
+      <li>En el bloque 6 cambia la semilla de <code>default_rng(0)</code> a <code>default_rng(1)</code>: salen otros diez nombres, igual de variados.</li>
+      <li>En el bloque 7 cambia <code>'don'</code> por <code>'sancho'</code> o <code>'dijo'</code> y mira qué palabras siguen.</li>
+      <li>En el bloque 5 prueba tu pueblo o tu ciudad. ¿Sale más o menos probable que «leza»? ¿Es por la longitud?</li>
+    </ul></div>
+  </section>
+
+  <section class="etapa" id="laboratorio" data-corto="Laboratorio"><h2>Laboratorio interactivo</h2>
+    <p>Los dos laboratorios usan la misma tabla de conteos que el bloque 2 (los 7 961 nombres limpios), así que sus probabilidades coinciden con las de Python.</p>
+    <div class="lab" id="lab-sig">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 1</span><span class="lab-titulo">Escribe el principio de un nombre y mira qué letra predice</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-sig-lienzo"></div><div class="lab-panel" id="lab-sig-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong></p><ul>
+        <li>Escribe «q»: una sola barra, la «u», con probabilidad 1.</li>
+        <li>Escribe «leza»: la probabilidad del nombre completo es $6.935 \times 10^{-6}$, como en el bloque 5. Cambia la última letra a «o» y compara.</li>
+        <li>Escribe «villanueva» y «villanuevb». ¿Qué pasa con la probabilidad del nombre cuando aparece un par que nunca se vio?</li>
+        <li>Fíjate en que «madri» y «bri» dan exactamente las mismas barras: el modelo solo mira la última letra.</li>
+      </ul></div>
+    </div>
+    <div class="lab" id="lab-gen">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 2</span><span class="lab-titulo">Genera un nombre letra a letra</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-gen-lienzo"></div><div class="lab-panel" id="lab-gen-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> el azar del navegador (<code>Num.rng</code>) no es el generador de NumPy, así que los nombres no serán los del bloque 6, aunque las probabilidades sí son las mismas.</p><ul>
+        <li>Pulsa «Siguiente letra» varias veces y mira la barra resaltada: a veces sale una letra poco probable. Eso es «elegir al azar».</li>
+        <li>Activa «elegir siempre la más probable» y genera: sale siempre el mismo nombre. ¿Cuál?</li>
+        <li>Cuenta cuántas letras tienen los nombres que salen. ¿Son tan largos como los reales?</li>
+      </ul></div>
+    </div>
+  </section>
+
+  <section class="etapa" id="ejemplos" data-corto="Ejemplos"><h2>Ejemplos resueltos</h2>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 1 <span class="nombre">Directo: de conteos a probabilidades</span></span></div>
+      <div class="enunciado"><p>En una lista, tras la letra «t» vinieron: «a» 30 veces, «e» 20, «o» 40 y el final 10. ¿Cuál es $P(\text{o} \mid \text{t})$?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> La probabilidad condicionada es el conteo del par entre el total de pares que empiezan por «t».</p></div>
+        <div class="paso"><p>Total: $30 + 20 + 40 + 10 = 100$. Así que $P(\text{o} \mid \text{t}) = 40/100$. <span class="resultado">$P(\text{o} \mid \text{t}) = 0.4$</span></p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 2 <span class="nombre">Aplicado: comparar dos nombres</span></span></div>
+      <div class="enunciado"><p>Con el modelo de los municipios, «leza» y «lezo» comparten los tres primeros pasos. ¿Cuántas veces más probable es «leza»? Usa los conteos: tras «z» vinieron 984 letras, 382 «a» y 123 «o»; tras «a» vinieron 14 527, de ellas 2 721 finales; tras «o» vinieron 6 115, de ellas 1 342 finales.</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> Los factores comunes se cancelan al dividir. Solo cuentan los dos últimos pasos.</p></div>
+        <div class="paso"><p>«leza»: $\tfrac{382}{984} \cdot \tfrac{2721}{14527} = 0.3882 \cdot 0.1873 = 0.0727$. «lezo»: $\tfrac{123}{984} \cdot \tfrac{1342}{6115} = 0.1250 \cdot 0.2195 = 0.0274$.</p></div>
+        <div class="paso"><p>Cociente: $0.0727 / 0.0274 \approx 2.65$. Coincide con el bloque 5: $6.935 \times 10^{-6} / 2.616 \times 10^{-6} = 2.65$. <span class="resultado">«leza» es unas 2.65 veces más probable</span></p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 3 <span class="nombre">Al límite: el par que nunca se vio</span></span></div>
+      <div class="enunciado"><p>¿Qué probabilidad da nuestro modelo a un municipio inventado llamado «alqzar»? ¿Y si el INE creara mañana un municipio con ese nombre, qué diría el modelo?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> Por la regla de la cadena, basta un factor 0 para que todo el producto sea 0.</p></div>
+        <div class="paso"><p>El par «qz» no aparece nunca (tras «q» siempre viene «u»), así que $P(\text{z} \mid \text{q}) = 0$. El bloque 8 lo confirma: el par ni siquiera está en el diccionario.</p></div>
+        <div class="paso"><p>El modelo diría que ese nombre es <em>imposible</em>, aunque exista. Es un defecto grave de contar sin más: lo no visto no es lo imposible. En <a href="6-1-2.html">ia-6.1.2</a> lo arreglaremos con el <em>suavizado</em>. <span class="resultado">$P(\text{alqzar}) = 0$</span></p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="etapa" id="errores" data-corto="Errores"><h2>Errores frecuentes y cómo depurarlos</h2>
+    <div class="bloque-py" data-bloque="8" data-titulo="Un par que no se ha visto nunca">
+      <p>Si pedimos a un diccionario normal una clave que no tiene, Python no devuelve 0: se queja. Este bloque falla a propósito.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>print(pares[('q', 'z')])                    # ¿cuántas veces sigue 'z' a 'q'?</code></pre>
+<pre class="salida error">Traceback (most recent call last):
+  File "6-1-1.py", line 117, in &lt;module&gt;
+    print(pares[('q', 'z')])                    # ¿cuántas veces sigue 'z' a 'q'?
+          ~~~~~^^^^^^^^^^^^
+KeyError: ('q', 'z')</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> <code>KeyError: ('q', 'z')</code> dice que esa clave no existe. Por eso en el bloque 2 usamos <code>pares.get((a, b), 0)</code>. Un <code>Counter</code> devuelve 0 para las claves que no tiene, sin error.</p>
+    </div>
+    <div class="tabla-scroll"><table class="tabla-datos tabla-errores"><thead><tr><th>Síntoma</th><th>Causa probable</th><th>Cómo comprobarlo</th><th>Arreglo</th></tr></thead><tbody>
+      <tr><td><code>KeyError</code> al consultar un par</td><td>El par nunca apareció y el diccionario no lo tiene</td><td><code>print((a, b) in pares)</code></td><td><code>pares.get((a, b), 0)</code> o usar <code>Counter</code></td></tr>
+      <tr><td>Los nombres generados nunca terminan o son larguísimos</td><td>Olvidaste añadir el «.» final a cada nombre, así que el modelo nunca vio el token «fin»</td><td>Mira si <code>('a', '.')</code> está en <code>pares</code></td><td>Recorrer <code>'.' + nombre + '.'</code>, no <code>nombre</code></td></tr>
+      <tr><td>«Madrid» y «madrid» cuentan como pares distintos; aparecen mayúsculas en lo generado</td><td>No pasaste el texto a minúsculas</td><td><code>print(sorted(set(''.join(nombres))))</code></td><td><code>.lower()</code> al limpiar</td></tr>
+      <tr><td>La probabilidad de una frase larga sale exactamente <code>0.0</code> aunque todos los pares existan</td><td>El producto de muchos números pequeños se sale del rango de los decimales del ordenador</td><td>Imprime los factores uno a uno</td><td>Sumar logaritmos: <code>suma += math.log(p)</code></td></tr>
+      <tr><td><code>ValueError: probabilities do not sum to 1</code> al generar</td><td>Pasaste conteos en lugar de probabilidades a <code>rng.choice</code></td><td><code>print(sum(probs))</code></td><td>Dividir cada conteo entre el total de su fila</td></tr>
+    </tbody></table></div>
+  </section>
+
+  <section class="etapa" id="ejercicios" data-corto="Ejercicios"><h2>Ejercicios</h2>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 1</span><span class="nivel nivel-1">básico</span></div>
+      <p>Con el modelo diminuto de «ana», «ama» y «ala» (sección 2), ¿qué probabilidad tiene el nombre «ama»?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Cuatro pasos: «.→a», «a→m», «m→a», «a→.».</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="1/12" data-tol="0.01" data-etiqueta="$P(\text{ama})=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$1 \cdot \tfrac16 \cdot 1 \cdot \tfrac12 = \tfrac{1}{12} \approx 0.0833$, igual que «ana»: el modelo no distingue entre las tres consonantes.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 2</span><span class="nivel nivel-1">básico</span></div>
+      <p>Adivina la siguiente palabra de estas frases y escribe tus tres candidatas para cada una: «En un lugar de la…», «Me duele la…», «Dos más dos son…», «El agua hierve a cien…». Pide a otra persona que haga lo mismo sin ver tus respuestas. Después, contesta: en la frase en la que más coincidisteis, ¿cuál fue la probabilidad «de consenso» de la palabra más votada si cada uno de los dos dio el mismo peso a sus tres candidatas?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Si cada persona reparte su 100 % a partes iguales entre tres palabras, cada palabra recibe $1/3$. Una palabra que aparece en las dos listas recibe $1/3$ de cada persona; la media de las dos personas es $1/3$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="1/3" data-tol="0.01" data-etiqueta="probabilidad $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>Si la palabra está en las dos listas, la media es $(\tfrac13 + \tfrac13)/2 = \tfrac13 \approx 0.333$. Lo interesante es la experiencia: en «dos más dos son…» casi todo el mundo pone «cuatro» (un hecho), en «me duele la…» hay mucha variedad (cabeza, espalda, barriga…). Un modelo de lenguaje es esto mismo, aprendido de millones de personas a través de sus textos.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 3</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>En el <em>Quijote</em>, «don» va seguido de otra palabra 2 714 veces (añade <code>print(total)</code> al bloque 7 para verlo), y 131 de ellas esa palabra es «fernando». ¿Cuánto vale $P(\text{fernando} \mid \text{don})$ en un modelo de palabras? Da tres decimales.</p>
+      <details class="pista"><summary>Pista</summary><div><p>Conteo del par entre el total de pares que empiezan por «don».</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="131/2714" data-tol="0.01" data-etiqueta="$P=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$131 / 2714 \approx 0.048$, el 0.048 que imprime el bloque 7. Del mismo modo, $2232/2714 \approx 0.822$ para «quijote».</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 4</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Predice la salida sin ejecutarla. ¿Qué imprime este código?</p>
+      <pre class="codigo" data-lenguaje="python"><code>pares = {}
+for n in ['oso', 'ojo']:
+    letras = '.' + n + '.'
+    for a, b in zip(letras, letras[1:]):
+        pares[(a, b)] = pares.get((a, b), 0) + 1
+print(pares[('o', '.')], len(pares))</code></pre>
+      <details class="pista"><summary>Pista</summary><div><p>Escribe los pares de «.oso.»: (.,o), (o,s), (s,o), (o,.). Luego los de «.ojo.» y cuenta cuáles se repiten.</p></div></details>
+      <div class="comprobar" data-tipo="texto" data-respuesta="2 6" data-aceptar="2 6|2, 6|(2, 6)" data-etiqueta="salida:"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>Pares de «.oso.»: (.,o), (o,s), (s,o), (o,.). De «.ojo.»: (.,o), (o,j), (j,o), (o,.). El par (o,.) sale 2 veces. Distintos: (.,o), (o,s), (s,o), (o,.), (o,j), (j,o): 6. Imprime <code>2 6</code>.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 5</span><span class="nivel nivel-3">avanzado</span></div>
+      <p>Con el modelo diminuto («ana», «ama», «ala»), cada nombre generado tiene la forma «a», «aXa», «aXaXa»…, donde tras cada «a» se termina con probabilidad 1/2. ¿Cuál es la longitud media (en letras) de los nombres generados?</p>
+      <details class="pista"><summary>Pista 1</summary><div><p>Tras cada «a», con probabilidad 1/2 se para y con 1/2 se añaden dos letras (consonante y «a»). El número de «vueltas» antes de parar sigue una distribución geométrica: de media, 1 vuelta.</p></div></details>
+      <details class="pista"><summary>Pista 2</summary><div><p>Longitud = 1 + 2 · (vueltas). Media de vueltas: $\sum_k k (1/2)^{k+1} = 1$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="3" data-tol="0.001" data-etiqueta="longitud media $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>Longitud media $= 1 + 2 \cdot 1 = 3$ letras, justo la de los nombres de entrenamiento. Pero el modelo genera también «a» (con probabilidad 1/2) y nombres de 5, 7, 9 letras: acierta la media y no la forma. Es lo mismo que vimos con los municipios: sin memoria, el modelo no sabe cuánto lleva escrito.</p></div></details>
+    </div>
+  </section>
+
+  <section class="etapa" id="evaluacion" data-corto="Cuestionario"><h2>Cuestionario</h2>
+    <p>Con un 70 % la clase queda aprobada.</p>
+    <div class="quiz" data-quiz="ia-6.1.1"></div>
+  </section>
+
+  <section id="resumen"><h2>Resumen y siguiente paso</h2>
+    <ul>
+      <li>Un modelo de lenguaje da la probabilidad de cada posible siguiente token dado el contexto.</li>
+      <li>La regla de la cadena convierte esas probabilidades en la de una secuencia entera: se multiplican (o se suman sus logaritmos).</li>
+      <li>El modelo más simple usa una letra de contexto y se construye contando pares.</li>
+      <li>Generar es repetir «predecir, elegir al azar, añadir» hasta el token de fin.</li>
+      <li>Predecir bien exige gramática y hechos: por eso los grandes modelos aprenden tanto con una tarea tan simple.</li>
+    </ul>
+    <div class="caja definicion"><div class="caja-titulo">Chuleta</div>
+      <p>$P(x_1,\dots,x_n) = \prod_t P(x_t \mid x_1,\dots,x_{t-1})$ · $\log P = \sum_t \log P(x_t \mid \dots)$</p>
+      <p><code>for a, b in zip(s, s[1:]): pares[(a, b)] = pares.get((a, b), 0) + 1</code> · <code>Counter(...).most_common(5)</code> · <code>rng.choice(opciones, p=probs)</code></p></div>
+    <p><strong>Volvemos al problema inicial:</strong> ya tenemos un programa que inventa nombres de pueblo («luñate», «atosa», «bantía») y que puntúa nombres: «leza» le parece unas mil veces más probable que «zelá». Pero también genera monstruos como «blltorihóncorde» y declara imposible cualquier nombre con un par no visto.</p>
+    <p><strong>Lo que viene:</strong> en <a href="6-1-2.html">ia-6.1.2</a> guardaremos la tabla en una matriz de NumPy, le daremos dos letras de memoria (trigramas), arreglaremos los ceros con el suavizado y aprenderemos a medir con un solo número, la <em>perplejidad</em>, lo bueno que es un modelo.</p>
+  </section>
+
+  <section id="fuentes"><h2>Fuentes</h2>
+    <ul class="referencias">
+      <li><a href="https://www.ine.es/dyngs/INEbase/es/operacion.htm?c=Estadistica_C&amp;cid=1254736177031&amp;menu=ultiDatos&amp;idp=1254734710990" target="_blank" rel="noopener">INE: Relación de municipios y sus códigos por provincias</a> — origen de la lista de municipios (relación referida al 1 de enero de cada año, con las denominaciones del Registro de Entidades Locales); el pie del sitio del INE indica que su contenido está bajo licencia Creative Commons (CC BY-SA 4.0), que permite reutilizarlo citando la fuente.</li>
+      <li><a href="https://www.ine.es/daco/daco42/codmun/codmun00i.htm" target="_blank" rel="noopener">INE: Relación de municipios, descripción</a> — de dónde salen las denominaciones de los municipios y cómo se publica la relación.</li>
+      <li><a href="https://es.wikipedia.org/wiki/Modelo_de_lenguaje" target="_blank" rel="noopener">Wikipedia: Modelo de lenguaje</a> — definición como predicción de la siguiente palabra o carácter y descomposición en probabilidades condicionadas.</li>
+      <li><a href="https://en.wikipedia.org/wiki/Chain_rule_(probability)" target="_blank" rel="noopener">Wikipedia: Chain rule (probability)</a> (en inglés) — enunciado de la regla de la cadena para variables aleatorias.</li>
+      <li><a href="https://people.math.harvard.edu/~ctm/home/text/others/shannon/entropy/entropy.pdf" target="_blank" rel="noopener">C. E. Shannon (1948), «A Mathematical Theory of Communication»</a> — sección «The series of approximations to English»: texto generado letra a letra con estadísticas de digramas y trigramas, y con palabras.</li>
+      <li><a href="https://arxiv.org/abs/2005.14165" target="_blank" rel="noopener">T. Brown y otros (2020), «Language Models are Few-Shot Learners», arXiv:2005.14165</a> — GPT-3: modelo de lenguaje autorregresivo de 175 000 millones de parámetros y sus resultados en traducción, preguntas y aritmética de tres cifras.</li>
+      <li><a href="https://docs.python.org/es/3/library/collections.html#collections.Counter" target="_blank" rel="noopener">Documentación de Python: collections.Counter</a> — <code>Counter</code>, <code>most_common</code> y el 0 para claves ausentes.</li>
+      <li><a href="https://numpy.org/doc/stable/reference/random/generated/numpy.random.Generator.choice.html" target="_blank" rel="noopener">Documentación de NumPy: Generator.choice</a> — muestreo con el parámetro <code>p</code>, que debe sumar 1.</li>
+    </ul>
+  </section>
+</article>
+</main>
+<script>
+Curso.alCargar(function () {
+  'use strict';
+  const ALFA = ". abcdefghijklmnopqrstuvwxyzáéíñóúü";
+  const N = [[0,0,844,532,927,69,334,243,250,165,79,66,5,584,609,153,186,510,53,238,711,382,70,814,1,14,25,80,6,3,4,0,2,2,0],[0,0,354,208,568,2650,130,105,155,73,67,115,0,656,411,51,96,337,13,300,373,180,21,269,0,3,54,28,16,0,3,0,3,2,0],[2721,1895,0,315,206,501,36,93,263,51,116,153,11,1918,520,1579,21,51,32,1813,1144,286,98,254,0,5,126,156,0,6,10,137,2,5,3],[6,0,665,0,0,4,404,0,0,0,186,0,0,143,0,0,195,0,0,208,1,0,146,0,0,0,0,0,39,16,9,0,14,3,0],[12,1,1257,0,2,0,323,0,0,193,287,0,0,32,1,2,460,0,0,61,5,7,145,0,0,0,0,0,34,10,35,0,36,7,0],[38,24,548,0,0,0,3066,0,0,0,234,0,0,0,1,0,366,0,0,189,0,0,93,0,0,0,0,0,8,11,15,0,35,8,0],[493,2311,183,164,160,388,1,18,261,25,132,226,3,1467,102,790,29,45,26,1392,1075,178,31,181,0,7,57,168,3,0,1,107,13,0,0],[4,0,94,0,0,0,68,0,0,0,30,0,0,17,0,0,90,0,0,134,0,0,136,0,0,0,0,0,2,2,2,0,2,0,0],[14,3,486,0,0,1,93,0,0,0,49,1,0,13,0,3,288,2,0,129,0,0,377,2,0,0,0,0,16,6,8,0,29,4,25],[2,0,98,0,0,0,144,0,0,0,77,0,0,0,0,0,113,0,0,0,0,0,92,0,0,0,0,0,6,1,7,0,10,3,0],[87,37,374,132,109,129,384,14,191,12,0,53,10,1214,67,497,202,18,17,164,149,129,48,49,0,39,0,109,20,23,0,55,40,0,0],[1,0,342,0,0,0,36,0,0,0,25,0,0,0,0,0,236,0,0,0,0,0,85,0,0,0,0,0,9,3,6,0,30,7,0],[0,0,23,0,0,0,3,0,0,0,11,0,0,0,0,0,11,0,0,1,0,0,8,0,0,0,0,0,0,0,0,0,0,0,0],[276,809,2481,168,147,255,649,46,55,17,265,7,1,1654,178,9,742,36,6,8,83,71,103,112,0,2,0,24,51,16,25,0,48,12,0],[11,2,703,81,0,0,316,0,0,0,200,0,0,0,0,0,538,180,0,0,2,1,133,0,0,0,0,0,16,28,3,0,11,4,0],[482,409,848,2,262,240,289,25,115,1,221,18,4,13,6,2,309,1,25,18,70,940,123,5,0,5,47,93,12,12,10,0,7,3,0],[1342,487,65,172,94,75,16,16,51,13,44,63,2,407,143,666,5,40,8,928,1017,116,32,72,0,7,83,120,3,1,3,22,2,0,0],[18,4,245,0,5,2,295,0,0,0,201,0,0,31,2,0,302,0,0,65,3,2,132,0,0,0,0,0,18,6,7,0,2,2,0],[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,242,0,0,0,0,0,0,0,0,0,0,0,0],[381,142,1455,95,191,218,971,6,132,0,694,11,4,36,91,133,711,14,31,837,21,285,230,52,0,4,0,56,38,27,165,0,50,6,0],[1526,812,1070,7,129,4,252,1,24,0,183,1,5,15,21,40,218,88,14,5,52,420,53,6,0,0,0,0,6,5,8,0,6,1,0],[114,121,682,5,6,1,730,1,5,0,308,2,0,2,7,0,539,1,0,226,23,0,79,0,0,26,0,67,20,7,63,0,31,3,0],[60,24,177,113,63,75,1013,8,25,3,177,21,3,78,44,114,3,9,9,263,94,39,0,1,0,6,10,62,2,49,12,69,0,0,0],[0,0,712,0,0,0,328,0,0,0,733,0,0,0,0,0,40,0,0,0,0,0,0,0,0,0,0,0,7,10,22,0,1,0,0],[0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],[35,2,21,0,0,0,27,0,0,0,6,0,0,0,1,0,14,0,0,0,0,1,5,0,0,0,0,0,0,1,4,0,1,1,0],[68,39,85,0,0,0,43,0,0,0,0,0,0,2,1,1,113,0,0,0,4,0,29,0,0,0,0,0,2,7,1,0,8,0,0],[166,73,382,1,8,1,20,0,1,0,23,0,9,1,8,10,123,4,4,0,1,11,101,0,0,0,0,0,15,0,0,0,19,3,0],[10,13,0,18,8,11,0,3,11,0,5,7,0,27,2,131,0,3,2,39,22,4,0,11,0,0,1,11,0,0,0,19,0,0,0],[11,10,0,10,7,2,0,1,2,0,0,17,0,25,3,41,0,2,1,33,70,12,0,12,0,0,0,1,0,0,0,0,0,0,0],[33,13,112,3,4,3,1,0,6,0,0,10,0,8,2,117,73,0,0,6,21,4,0,3,0,1,0,3,0,0,0,3,0,0,0],[0,0,214,0,0,0,48,0,0,0,18,0,0,0,0,0,92,0,0,0,0,0,14,0,0,0,0,0,9,4,2,0,14,0,0],[47,10,0,10,1,4,0,1,1,0,0,3,0,6,9,268,0,1,0,21,23,0,0,10,0,0,0,1,0,0,0,0,0,0,0],[3,0,6,3,13,3,0,0,1,0,0,5,0,6,0,10,0,0,1,8,8,1,0,0,0,0,0,5,0,0,0,3,0,0,0],[0,0,0,0,0,0,17,0,0,0,1,1,0,1,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,6,1,0,0,0,0]];
+  const V = ALFA.length;
+  const fila = function (c) { return N[ALFA.indexOf(c)]; };
+  const sumaFila = function (c) { return fila(c).reduce(function (a, b) { return a + b; }, 0); };
+  const ver = function (c) { return c === '.' ? '·' : (c === ' ' ? '␣' : c); };
+  function opciones(c) { // [[letra, prob]] de mayor a menor
+    const f = fila(c), s = sumaFila(c), r = [];
+    for (let j = 0; j < V; j++) if (f[j] > 0) r.push([ALFA[j], f[j] / s]);
+    r.sort(function (a, b) { return b[1] - a[1]; });
+    return r;
+  }
+  function dibujarBarras(q, ops, resaltar) {
+    const k = Math.min(ops.length, 12);
+    for (let i = 0; i < k; i++) {
+      q.bars([i + 1], [ops[i][1]], 0.7, { color: ops[i][0] === resaltar ? 'rojo' : 0 });
+      q.text(ver(ops[i][0]), i + 1, -0.06, { align: 'center', size: 13, bold: true });
+    }
+  }
+
+  (function () { // figura: el mazo de la ñ
+    const ops = opciones('ñ');
+    const p = new Viz.Plot2D('#fig-mazos', { xmin: 0.3, xmax: 12.7, ymin: -0.12, ymax: 0.6, height: 230, ylabel: 'probabilidad tras «ñ»', xticks: false });
+    p.draw = function (q) { dibujarBarras(q, ops, null); };
+  })();
+
+  (function () { // Lab 1
+    let texto = 'lez';
+    const p = new Viz.Plot2D('#lab-sig-lienzo', { xmin: 0.3, xmax: 12.7, ymin: -0.12, ymax: 1.05, height: 280, ylabel: 'probabilidad de la siguiente', xticks: false });
+    const panel = Viz.panel('#lab-sig-panel');
+    panel.input({ label: 'Principio del nombre', value: texto, validate: function (t) { return limpio(t) !== null; }, onChange: function (t, ok) { if (ok) { texto = limpio(t); pintar(); } } });
+    const lec = panel.readouts([['ult', 'Contexto (última letra)'], ['top', 'Más probable'], ['pnom', 'P(nombre completo)'], ['logp', 'ln P(nombre)']]);
+    function limpio(t) { t = t.toLowerCase(); for (const c of t) if (c === '.' || ALFA.indexOf(c) < 0) return null; return t; }
+    function pintar() {
+      const ult = texto.length ? texto[texto.length - 1] : '.';
+      const ops = opciones(ult);
+      lec.set('ult', texto.length ? '«' + ver(ult) + '»' : 'principio de nombre');
+      lec.set('top', ops.length ? '«' + ver(ops[0][0]) + '» (' + Curso.fmt(ops[0][1], 3) + ')' : '—');
+      const s = '.' + texto + '.';
+      let pr = 1;
+      for (let i = 0; i + 1 < s.length; i++) { const a = s[i], b = s[i + 1]; const tot = sumaFila(a); pr *= tot ? fila(a)[ALFA.indexOf(b)] / tot : 0; }
+      lec.set('pnom', pr === 0 ? '0 (hay un par nunca visto)' : pr.toExponential(3));
+      lec.set('logp', pr === 0 ? '−∞' : Curso.fmt(Math.log(pr), 4));
+      p.draw = function (q) { dibujarBarras(q, ops, null); };
+    }
+    pintar();
+  })();
+
+  (function () { // Lab 2
+    let semilla = 1, r = Num.rng(semilla), nombre = '', actual = '.', elegida = null, ultimas = [], terminado = false, codicioso = false;
+    const p = new Viz.Plot2D('#lab-gen-lienzo', { xmin: 0.3, xmax: 12.7, ymin: -0.12, ymax: 1.05, height: 280, ylabel: 'probabilidad', xticks: false });
+    const panel = Viz.panel('#lab-gen-panel');
+    panel.buttons([{ label: 'Siguiente letra', primary: true, onClick: paso }, { label: 'Nombre completo', onClick: function () { let k = 0; while (!terminado && k++ < 60) paso(); } }, { label: 'Nuevo nombre', onClick: reiniciar }]);
+    panel.checkbox({ label: 'elegir siempre la más probable', value: false, onChange: function (v) { codicioso = v; reiniciar(); } });
+    const lec = panel.readouts([['nom', 'Nombre'], ['ult', 'Letra elegida'], ['pe', 'Su probabilidad'], ['hist', 'Últimos nombres']]);
+    function paso() {
+      if (terminado) reiniciar();
+      ultimas = opciones(actual);
+      let i = 0;
+      if (!codicioso) { const u = r(); let acc = 0; for (i = 0; i < ultimas.length - 1; i++) { acc += ultimas[i][1]; if (u < acc) break; } }
+      elegida = ultimas[i];
+      if (elegida[0] === '.') { terminado = true; lecHist(); } else { nombre += elegida[0]; actual = elegida[0]; }
+      pintar();
+    }
+    const historial = [];
+    function lecHist() { historial.unshift(nombre || '(vacío)'); if (historial.length > 4) historial.pop(); }
+    function reiniciar() { if (codicioso) r = Num.rng(semilla); nombre = ''; actual = '.'; elegida = null; ultimas = opciones('.'); terminado = false; pintar(); }
+    function pintar() {
+      lec.set('nom', '«' + nombre + (terminado ? '» (fin)' : '…»'));
+      lec.set('ult', elegida ? '«' + ver(elegida[0]) + '»' : '—');
+      lec.set('pe', elegida ? Curso.fmt(elegida[1], 3) : '—');
+      lec.set('hist', historial.join(', ') || '—');
+      const ops = ultimas.length ? ultimas : opciones('.');
+      p.draw = function (q) { dibujarBarras(q, ops, elegida ? elegida[0] : null); };
+    }
+    reiniciar();
+  })();
+});
+</script>
+</body>
+</html>

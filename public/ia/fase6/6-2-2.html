@@ -1,0 +1,616 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ia-6.2.2 Modelos de lenguaje recurrentes · Redes neuronales e IA</title>
+<link rel="stylesheet" href="../../assets/css/curso.css">
+<script src="../../assets/js/cursos/ia-data.js"></script>
+<script src="../../assets/js/core.js"></script>
+<script src="../../assets/js/num.js"></script>
+<script src="../../assets/js/viz.js"></script>
+<script src="../../assets/js/quiz.js"></script>
+<script src="../../assets/quiz/ia/6-2-2.js"></script>
+</head>
+<body data-id="ia-6.2.2" data-root="../..">
+<main class="contenido">
+<article class="ancho leccion">
+  <header class="leccion-cabecera">
+    <h1>Modelos de lenguaje recurrentes</h1>
+    <p class="subtitulo">En una frase: una red que lee el texto letra a letra y lleva consigo un resumen de todo lo leído, sin ventana fija.</p>
+    <div class="chips"><span class="chip">⏱ 3 h</span><span class="chip">Nivel: intermedio</span><span class="chip">Necesitas: <a href="6-2-1.html">ia-6.2.1</a> (el modelo de lenguaje neuronal) y <a href="../fase3/3-2-3.html">ia-3.2.3</a> (LSTM)</span></div>
+  </header>
+  <section class="objetivos"><h2>Al terminar sabrás</h2><ul>
+    <li>Usar una LSTM como modelo de lenguaje de caracteres: entrada, estado, logits para cada posición.</li>
+    <li>Preparar un texto largo en trozos y entrenar con ellos en PyTorch.</li>
+    <li>Generar texto arrastrando el estado de un paso al siguiente, y controlar el azar con la temperatura.</li>
+    <li>Describir qué aprende el modelo primero, qué después y qué no llega a aprender, con datos de tu propio entrenamiento.</li>
+    <li>Explicar por qué una red recurrente es difícil de paralelizar.</li>
+  </ul></section>
+
+  <section class="etapa" id="para-que" data-corto="¿Para qué?"><h2>¿Para qué sirve?</h2>
+    <p>El modelo de <a href="6-2-1.html">ia-6.2.1</a> miraba siempre las mismas tres letras. Para escribir texto de verdad hace falta más: saber que se abrió una exclamación y hay que cerrarla, que la frase empezó con «Dijo don Quijote», que se está a mitad de una palabra larga. Alargar la ventana ayuda poco y no tiene fin: ¿cinco letras, cincuenta, quinientas?</p>
+    <p><strong>El problema de esta clase:</strong> entrenar, en el tiempo de una clase y en un ordenador normal, un modelo que escriba «al estilo del <em>Quijote</em>», y ver qué aprende tras una, diez y cincuenta pasadas por el texto. Usaremos la red recurrente del módulo <a href="../fase3/3-2-1.html">ia-3.2</a>, que no tiene ventana: lleva consigo un estado que resume todo lo leído.</p>
+    <p>El texto es <em>El ingenioso hidalgo don Quijote de la Mancha</em>, de Miguel de Cervantes, en la edición del Proyecto Gutenberg (libro número 2000), que la propia ficha del libro declara de dominio público en Estados Unidos. Nuestro archivo <code>quijote.txt</code> no lleva la cabecera ni la licencia de Gutenberg. Como entrenar con los 2.1 millones de caracteres no cabe en el tiempo de la clase, usaremos los primeros 200 000 caracteres de la novela, desde «En un lugar de la Mancha».</p>
+  </section>
+
+  <section class="etapa" id="idea" data-corto="La idea"><h2>La idea, sin fórmulas</h2>
+    <p>Imagina que lees una novela en voz alta a alguien que, de vez en cuando, tiene que adivinar la letra siguiente. No recuerda cada letra leída: lleva en la cabeza un resumen («estamos en un diálogo», «la palabra empieza por "caba"», «se abrió un paréntesis»). Con cada letra nueva actualiza ese resumen y vuelve a apostar.</p>
+    <p>Eso es una red recurrente usada como modelo de lenguaje. En <a href="../fase3/3-2-1.html">ia-3.2.1</a> viste que guarda un <strong>estado</strong>, un vector que se actualiza con cada dato de la secuencia; en <a href="../fase3/3-2-3.html">ia-3.2.3</a>, que la LSTM tiene puertas que deciden qué guardar y qué olvidar, y por eso recuerda más tiempo. Ahora el dato es una letra, y después de leer cada letra la red da una probabilidad para cada letra posible siguiente.</p>
+    <figure class="figura"><div id="fig-rnn"></div><figcaption>La LSTM leyendo «Mancha». En cada paso recibe una letra y el estado anterior, actualiza el estado y predice la letra siguiente: tras «M», la «a»; tras «Ma», la «n». Las flechas horizontales llevan el estado de un paso al siguiente; por eso cada paso tiene que esperar al anterior.</figcaption></figure>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Modelo de lenguaje de caracteres</span></div>
+      <p><strong>Qué es:</strong> un modelo de lenguaje cuyo vocabulario son los caracteres (letras, signos, espacios, saltos de línea). <strong>Ejemplo:</strong> en el <em>Quijote</em> hay 92 caracteres distintos. <strong>Por qué importa aquí:</strong> el vocabulario es pequeño y nunca aparece una «palabra desconocida», a cambio de que las secuencias sean largas. En <a href="6-1-3.html">ia-6.1.3</a> ves la alternativa: trozos de palabra.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Pasada (época)</span></div>
+      <p><strong>Qué es:</strong> recorrer una vez todo el texto de entrenamiento. <strong>Ejemplo:</strong> con 200 000 caracteres en trozos de 100 y lotes de 64, una pasada son 32 pasos del optimizador. <strong>Por qué importa aquí:</strong> compararemos lo que escribe el modelo tras 1, 10 y 50 pasadas.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Temperatura</span></div>
+      <p><strong>Qué es:</strong> un número que, al generar, hace más o menos «atrevido» el sorteo de la siguiente letra. <strong>Ejemplo:</strong> con temperatura baja casi siempre sale la letra más probable; con temperatura alta salen también letras poco probables. <strong>Por qué importa aquí:</strong> el mismo modelo escribe textos repetitivos o disparatados según la temperatura. Lo verás en 3.4.</p></div>
+    <p><strong>Un ejemplo diminuto, a mano.</strong> La red ha leído «En un lug». Su estado resume que está a mitad de una palabra que empieza por «lug». Si ha aprendido algo, dará mucha probabilidad a la «a» (de «lugar»). Sorteamos, sale la «a», se la damos como entrada y su estado pasa a resumir «En un luga»; ahora la «r» es la favorita. Nunca se le vuelve a dar el texto entero: solo la letra nueva y su propio estado.</p>
+  </section>
+
+  <section class="etapa" id="paso-a-paso" data-corto="Paso a paso"><h2>Paso a paso</h2>
+    <p>Usaremos las fichas de la <a href="../fase3/3-2-3.html">celda LSTM</a>, de la <a href="../fase1/1-2-3.html">softmax</a> y de la <a href="../fase1/1-2-2.html">entropía cruzada</a>, y la perplejidad de <a href="6-1-2.html">ia-6.1.2</a>. La única fórmula nueva es la softmax con temperatura.</p>
+
+    <h3 id="s31">3.1 La red recurrente como modelo de lenguaje</h3>
+    <p>El modelo tiene tres piezas: una tabla de <em>embeddings</em> que convierte cada carácter en un vector (<a href="6-2-1.html">ia-6.2.1</a>), una LSTM que lee esos vectores uno a uno y actualiza su estado, y una capa lineal que, en cada posición, convierte el estado en 92 logits. Con <code>batch_first=True</code>, la documentación de <code>nn.LSTM</code> dice que la entrada tiene forma (lote, pasos, características) y la salida, (lote, pasos, tamaño del estado); el estado final se devuelve aparte, como el par <code>(h_n, c_n)</code>, y si no se le pasa estado inicial empieza en ceros.</p>
+    <p>La gran diferencia con el modelo de ventana: una sola pasada de la LSTM por un trozo de 100 letras da <strong>100 predicciones</strong>, una tras cada letra, y cada una usa todo lo leído antes en el trozo.</p>
+    <p><strong>Cálculo a mano.</strong> Un lote de 8 trozos de 100 letras con 92 símbolos da logits de forma (8, 100, 92): $8\cdot 100 = 800$ predicciones de 92 números cada una.</p>
+
+    <h3 id="s32">3.2 Entrenar por trozos</h3>
+    <p>No podemos darle a la red los 200 000 caracteres de una vez: la retropropagación en el tiempo (<a href="../fase3/3-2-2.html">ia-3.2.2</a>) tendría que guardar 200 000 pasos. Cortamos el texto en <strong>trozos</strong> de 100 caracteres. La entrada es el trozo y el objetivo, el mismo trozo desplazado una letra: para «En un lugar» el objetivo es «n un lugar » (la letra que sigue a cada una). Cada trozo empieza con el estado a cero.</p>
+    <p>En cada pasada cortamos en un sitio distinto (desplazamos el comienzo entre 0 y 99 letras al azar) y barajamos los trozos, para que la red no vea siempre los mismos cortes.</p>
+    <p><strong>Cálculo a mano.</strong> Con 200 000 caracteres y trozos de 100, caben $(200\,000 - 1)/100 = 1\,999$ trozos enteros (hace falta una letra extra para el último objetivo). En lotes de 64: $1\,999/64 = 31.2$, así que 32 lotes por pasada y $50\cdot 32 = 1\,600$ pasos en 50 pasadas.</p>
+
+    <h3 id="s33">3.3 Generar arrastrando el estado</h3>
+    <p>Para generar se da un comienzo («En un lugar de la Mancha»), se toma la predicción tras la última letra, se sortea una letra con esas probabilidades y se le da a la red <strong>solo esa letra junto con el estado</strong> que devolvió. Así cada paso cuesta lo mismo, por largo que sea el texto ya escrito. Al entrenar, en cambio, cada trozo empieza de cero: la red nunca practicó con más de 100 letras de memoria.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: al generar, ¿por qué no le damos a la red todo el texto escrito en cada paso?</summary><div><p>Porque su estado ya lo resume. Darle el texto entero daría el mismo resultado (la LSTM lo leería de nuevo desde cero hasta el mismo estado) pero cada paso costaría más que el anterior.</p></div></details>
+
+    <h3 id="s34">3.4 La temperatura</h3>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Softmax con temperatura</span></div>
+      <div class="ff-formula">$$p_i = \frac{e^{z_i/T}}{\sum_{j} e^{z_j/T}}$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>La softmax de siempre, pero dividiendo antes los logits entre un número $T$. Sirve para decidir cuánto se arriesga el modelo al sortear la siguiente letra.</dd>
+        <dt>Cada símbolo</dt><dd>$z_i$ es el logit del símbolo $i$; $T &gt; 0$ es la temperatura; $p_i$, la probabilidad con la que se sortea el símbolo $i$; la suma recorre todos los símbolos $j$ del vocabulario, para que las $p_i$ sumen 1. Con $T = 1$ es la softmax normal.</dd>
+        <dt>Cómo trabaja</dt><dd>Con logits $(2, 1, 0)$: con $T = 1$ salen $(0.665, 0.245, 0.090)$; con $T = 0.5$ (logits $(4, 2, 0)$), $(0.867, 0.117, 0.016)$, más concentrada; con $T = 2$ (logits $(1, 0.5, 0)$), $(0.506, 0.307, 0.186)$, más repartida. Casos extremos: si $T \to 0$ toda la probabilidad va al logit mayor (elegir siempre el más probable); si $T \to \infty$ todas se igualan (azar uniforme). Dividir entre $T$ no cambia el orden de las opciones.</dd>
+        <dt>En Python</dt><dd><code>torch.softmax(logits / T, dim=0)</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para generar textos con temperatura 0.2, 0.8 y 1.5 con el mismo modelo y comparar.</dd>
+        <dt>Saber más</dt><dd><a href="https://en.wikipedia.org/wiki/Softmax_function" target="_blank" rel="noopener">Softmax function en Wikipedia</a> (en inglés): una temperatura alta da una distribución más uniforme y una baja, una más afilada.</dd>
+      </dl>
+    </div>
+    <p><strong>Cálculo a mano.</strong> Con los mismos logits $(2, 1, 0)$ y $T = 0.2$, se dividen entre 0.2: $(10, 5, 0)$. La primera opción recibe $e^{10}/(e^{10} + e^5 + 1) \approx 0.993$: casi siempre sale ella.</p>
+
+    <h3 id="s35">3.5 Qué aprende, en qué orden, y por qué cuesta paralelizar</h3>
+    <p>Alex Graves mostró en 2013 que una LSTM que predice un dato cada vez puede generar secuencias complejas con estructura a larga distancia, texto incluido. Aquí lo comprobaremos en pequeño y mediremos en cada momento qué fracción de las palabras generadas existen en el <em>Quijote</em>. Esperamos ver primero la ortografía (letras frecuentes, espacios, comas), después palabras, y echaremos de menos la coherencia de una frase a la siguiente: el modelo nunca entrenó con más de 100 letras de memoria.</p>
+    <p>El otro problema es la velocidad. Vaswani y sus coautores lo explican en «Attention Is All You Need» (2017): los modelos recurrentes calculan el estado de la posición $t$ a partir del de la posición $t-1$, y esa naturaleza secuencial impide paralelizar dentro de cada ejemplo, lo que pesa más cuanto más largas son las secuencias. Un trozo de 1 000 letras son 1 000 pasos que no se pueden hacer a la vez. Ese es el motivo del Transformer de <a href="6-3-3.html">ia-6.3.3</a>.</p>
+    <p><strong>Cálculo a mano.</strong> Generar 250 letras con la LSTM cuesta 250 pasos seguidos. Si cada paso tardara 1 ms, serían 0.25 s, y no habría forma de repartirlos entre varios núcleos: el paso 2 necesita el estado del paso 1.</p>
+  </section>
+
+  <section class="etapa" id="python" data-corto="Python"><h2>Hazlo en Python</h2>
+    <p>El código completo está en <a href="../codigo/6-2-2.py" download>6-2-2.py</a>. El entrenamiento de los bloques 5 a 7 tarda alrededor de un minuto en un ordenador normal.</p>
+    <div class="bloque-py" data-bloque="1" data-titulo="El Quijote, letra a letra">
+      <p>Leemos la novela, buscamos el comienzo del primer capítulo y separamos 200 000 caracteres para entrenar y los 20 000 siguientes para validar. El vocabulario sale de la obra entera, para que no falte ningún carácter.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import numpy as np
+
+texto = open('quijote.txt', encoding='utf-8').read()
+inicio = texto.find('En un lugar de la Mancha')         # saltamos los preliminares
+fragmento = texto[inicio:inicio + 200_000]               # lo que cabe en el tiempo de la clase
+validacion = texto[inicio + 200_000:inicio + 220_000]    # los 20 000 caracteres siguientes
+simbolos = sorted(set(texto))                            # todos los caracteres de la obra
+indice = {c: i for i, c in enumerate(simbolos)}
+V = len(simbolos)
+print('caracteres de la obra:', len(texto), '· fragmento:', len(fragmento), '· validación:', len(validacion))
+print('vocabulario:', V, 'símbolos')
+print(fragmento[:150])</code></pre>
+<pre class="salida">caracteres de la obra: 2110705 · fragmento: 200000 · validación: 20000
+vocabulario: 92 símbolos
+En un lugar de la Mancha, de cuyo nombre no quiero acordarme, no ha mucho
+tiempo que vivía un hidalgo de los de lanza en astillero, adarga antigua,
+ro</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la obra tiene 2 110 705 caracteres y 92 símbolos distintos: mayúsculas, minúsculas, vocales con tilde, signos de puntuación, el salto de línea… Entrenaremos con algo menos del 10 % del libro.</p>
+    </div>
+    <div class="bloque-py" data-bloque="2" data-titulo="Trozos de texto para entrenar">
+      <p>Convertimos cada carácter en su índice y cortamos el texto en trozos de 100. La función <code>trozos</code> admite un desplazamiento para cortar en otro sitio.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import torch
+from torch import nn
+
+datos = torch.tensor([indice[c] for c in fragmento])     # forma: (200000,)
+datos_val = torch.tensor([indice[c] for c in validacion])
+LARGO = 100                                              # caracteres por trozo
+
+def trozos(serie, desplazamiento=0):
+    n = (len(serie) - desplazamiento - 1) // LARGO
+    bloque = serie[desplazamiento:desplazamiento + n * LARGO + 1]
+    x = bloque[:-1].reshape(n, LARGO)                    # forma: (n, 100)
+    y = bloque[1:].reshape(n, LARGO)                     # lo mismo, una letra más adelante
+    return x, y
+
+x, y = trozos(datos)
+x_val, y_val = trozos(datos_val)
+print('trozos de entrenamiento:', tuple(x.shape), '· de validación:', tuple(x_val.shape))
+a_texto = lambda fila: ''.join(simbolos[i] for i in fila.tolist())
+print('entrada :', repr(a_texto(x[0, :40])))
+print('objetivo:', repr(a_texto(y[0, :40])))</code></pre>
+<pre class="salida">trozos de entrenamiento: (1999, 100) · de validación: (199, 100)
+entrada : 'En un lugar de la Mancha, de cuyo nombre'
+objetivo: 'n un lugar de la Mancha, de cuyo nombre '</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> 1 999 trozos de entrenamiento y 199 de validación, como en el cálculo de 3.2. El objetivo es la entrada corrida una letra: donde la entrada dice «E», el objetivo dice «n».</p>
+    </div>
+    <div class="bloque-py" data-bloque="3" data-titulo="El modelo: embedding, LSTM y una capa de salida">
+      <p>Vectores de 32 números para cada carácter, una LSTM con estado de 192 y una capa lineal hasta los 92 logits. Probamos con 8 trozos y miramos las formas, la pérdida inicial y los parámetros de la LSTM.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>class ModeloLSTM(nn.Module):
+    def __init__(self, V, m=32, h=192):
+        super().__init__()
+        self.emb = nn.Embedding(V, m)
+        self.lstm = nn.LSTM(m, h, batch_first=True)
+        self.salida = nn.Linear(h, V)
+    def forward(self, x, estado=None):                   # x: forma (lote, pasos)
+        z, estado = self.lstm(self.emb(x), estado)       # z: forma (lote, pasos, h)
+        return self.salida(z), estado                    # logits: forma (lote, pasos, V)
+
+torch.manual_seed(0)
+modelo = ModeloLSTM(V)
+logits, (h, c) = modelo(x[:8])
+print('logits:', tuple(logits.shape), '· estado h:', tuple(h.shape), '· celda c:', tuple(c.shape))
+perdida = nn.functional.cross_entropy(logits.transpose(1, 2), y[:8])
+print(f'pérdida inicial {perdida.item():.4f} · ln(V) = {np.log(V):.4f}')
+for nombre, p in modelo.lstm.named_parameters():
+    print(f'{nombre:12s} {tuple(p.shape)}')
+print('parámetros:', sum(p.numel() for p in modelo.parameters()))</code></pre>
+<pre class="salida">logits: (8, 100, 92) · estado h: (1, 8, 192) · celda c: (1, 8, 192)
+pérdida inicial 4.5284 · ln(V) = 4.5218
+weight_ih_l0 (768, 32)
+weight_hh_l0 (768, 192)
+bias_ih_l0   (768,)
+bias_hh_l0   (768,)
+parámetros: 194268</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> los logits tienen forma (8, 100, 92), como en 3.1, y el estado, (1, 8, 192): una capa, ocho trozos. La pérdida inicial, 4.5284, está pegada a $\ln 92 = 4.5218$: la red aún no prefiere ninguna letra. La LSTM guarda sus pesos en matrices de 768 filas, $4\cdot 192$: una porción de 192 por cada una de las cuatro partes de la celda de <a href="../fase3/3-2-3.html">ia-3.2.3</a> (las tres puertas y el candidato), y dos vectores de sesgo. En total, 194 268 parámetros.</p>
+    </div>
+    <div class="bloque-py" data-bloque="4" data-titulo="Generar con temperatura">
+      <p>La función de 3.3: lee el comienzo, y después sortea una letra cada vez, dividiendo los logits entre la temperatura y dándole a la red solo la letra nueva y su estado. La probamos con la red sin entrenar.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def generar(modelo, comienzo, n=250, temperatura=1.0, semilla=0):
+    g = torch.Generator().manual_seed(semilla)
+    with torch.no_grad():
+        logits, estado = modelo(torch.tensor([[indice[c] for c in comienzo]]))
+        salida = comienzo
+        for _ in range(n):
+            p = torch.softmax(logits[0, -1] / temperatura, dim=0)   # la temperatura divide los logits
+            i = torch.multinomial(p, 1, generator=g).item()
+            salida += simbolos[i]
+            logits, estado = modelo(torch.tensor([[i]]), estado)    # un paso, con el estado de antes
+    return salida
+
+print(generar(modelo, 'En un lugar de la Mancha', n=120))</code></pre>
+<pre class="salida">En un lugar de la ManchamÉvMxCùi¿Ó4se«aíXRPúCsTq)ui«y0?
+of7Hjl7 COÚpU?WóI';
+.5vÉUù4á?lbOúyu—M4?UÚMÚYíÚAp0g:sbb0v"D-ùü5cW.MBQGùh!ÉÓ—íLrs p.AQPyàü</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> tras «En un lugar de la Mancha», la red sin entrenar escribe una sopa de símbolos de todo el vocabulario: mayúsculas, números, rayas y comillas sin orden. Es lo que se espera de probabilidades casi uniformes entre 92 opciones.</p>
+    </div>
+    <div class="bloque-py" data-bloque="5" data-titulo="Una pasada por el fragmento">
+      <p>El bucle de <a href="../fase2/2-4-2.html">ia-2.4.2</a> sobre los trozos barajados, con Adam y el recorte del gradiente de <a href="../fase3/3-2-2.html">ia-3.2.2</a>. Al terminar cada pasada medimos la pérdida de validación y, al llegar a la pasada pedida, generamos 250 letras.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>historia, muestras = [], {}
+opt = torch.optim.Adam(modelo.parameters(), lr=0.004)
+g_lotes = torch.Generator().manual_seed(1)
+
+def una_pasada():
+    modelo.train()
+    desp = torch.randint(0, LARGO, (1,), generator=g_lotes).item()   # cortes distintos en cada pasada
+    xs, ys = trozos(datos, desp)
+    orden = torch.randperm(len(xs), generator=g_lotes)
+    total = 0.0
+    for i in range(0, len(xs), 64):
+        lote = orden[i:i + 64]
+        logits, _ = modelo(xs[lote])                     # cada trozo empieza con el estado a cero
+        perdida = nn.functional.cross_entropy(logits.transpose(1, 2), ys[lote])
+        opt.zero_grad()
+        perdida.backward()
+        nn.utils.clip_grad_norm_(modelo.parameters(), 1.0)
+        opt.step()
+        total += perdida.item() * len(lote)
+    modelo.eval()
+    with torch.no_grad():
+        p_val = nn.functional.cross_entropy(modelo(x_val)[0].transpose(1, 2), y_val).item()
+    historia.append((total / len(xs), p_val))
+
+def entrenar_hasta(pasadas):
+    while len(historia) &lt; pasadas:
+        una_pasada()
+        k = len(historia)
+        if k % 10 == 0 or k in (1, 5):
+            print(f'pasada {k:2d} · pérdida entreno {historia[-1][0]:.3f} · validación {historia[-1][1]:.3f}')
+    muestras[pasadas] = generar(modelo, 'En un lugar de la Mancha', semilla=3)
+    print(muestras[pasadas])
+
+entrenar_hasta(1)</code></pre>
+<pre class="salida">pasada  1 · pérdida entreno 3.006 · validación 2.491
+En un lugar de la Mancha
+tq pe cuenan.nlo
+bcabiderelpo e,se
+de ho,
+bent,s ade dag le e lisimiaslene dianallos cuzanese ouc dal Arb quor oasbdot cidon bso phserícs,uiñlcgùhalNa Ro ceroí dr uln yas Penó bce cuqe qo pe coras pi panio
+ degdartstan sos aalasadccos aues reno, ta</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> tras una sola pasada (32 pasos), la pérdida de validación es 2.491, lejos ya de 4.52. El texto ha cambiado mucho: casi todo son minúsculas, hay espacios cada pocas letras y saltos de línea, y aparecen trozos como «de», «le», «ta» o «Ro», pero casi ninguna palabra entera. La red ha aprendido primero las frecuencias de las letras y dónde van los espacios.</p>
+    </div>
+    <div class="bloque-py" data-bloque="6" data-titulo="Diez pasadas">
+      <p>Seguimos entrenando el mismo modelo hasta completar diez pasadas.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>entrenar_hasta(10)</code></pre>
+<pre class="salida">pasada  5 · pérdida entreno 1.942 · validación 1.905
+pasada 10 · pérdida entreno 1.715 · validación 1.721
+En un lugar de la Mancha
+traié comemesesteblabaderel, y es de mí Antentura
+de dago, señor
+
+Pano, no diando la cuzando donces, que
+no sino con tan de dos creserías, y la chás de la dejía
+y una y de lo
+Secercile que me hizsó y parinción de las
+que mutala; de tasa que dijo tal</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la pérdida de validación baja a 1.721 (perplejidad $e^{1.721} \approx 5.6$). Ahora hay palabras reales («señor», «dijo», «que», «sino», «una») y estructura de frase: comas, «y» entre cláusulas. Pero muchas palabras están a medio inventar («cuzando», «creserías»).</p>
+    </div>
+    <div class="bloque-py" data-bloque="7" data-titulo="Cincuenta pasadas">
+      <p>Y hasta cincuenta, que es lo que cabe en el tiempo de la clase.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>entrenar_hasta(50)</code></pre>
+<pre class="salida">pasada 20 · pérdida entreno 1.509 · validación 1.571
+pasada 30 · pérdida entreno 1.396 · validación 1.513
+pasada 40 · pérdida entreno 1.319 · validación 1.501
+pasada 50 · pérdida entreno 1.259 · validación 1.495
+En un lugar de la Mancha
+
+quién cuento
+los caballeros andantes hecha, que adonde llegada,
+se aclene diablo de cuzgarse a cada que
+no se osibá tan detirse por que eran con su amar al día, y la falta de la acabez depado estambiendo más gentes,
+que me alabada.
+
+A los resolitad</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la pérdida de validación queda en 1.495 (perplejidad $\approx 4.5$) y la de entrenamiento, 1.259: entre las pasadas 40 y 50 la validación apenas mejora (de 1.501 a 1.495) mientras el entrenamiento sigue bajando, señal de que empieza a memorizar el fragmento. El texto suena al libro: «los caballeros andantes», «al día», «más gentes». Pero las frases no dicen nada y saltan de una idea a otra: no hay coherencia más allá de unas pocas palabras.</p>
+    </div>
+    <div class="bloque-py" data-bloque="8" data-titulo="Qué ha aprendido: curvas y palabras de verdad">
+      <p>Contamos, en las tres muestras, cuántas palabras generadas (sin el comienzo que dimos) aparecen en algún sitio de la novela, y dibujamos las curvas de pérdida.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import re
+import matplotlib.pyplot as plt
+
+palabras_obra = set(re.findall(r'[a-záéíóúüñ]+', texto.lower()))
+def reales(muestra, saltar=24):
+    p = re.findall(r'[a-záéíóúüñ]+', muestra[saltar:].lower())   # sin el comienzo que dimos
+    return sum(w in palabras_obra for w in p), len(p)
+for k in (1, 10, 50):
+    r, t = reales(muestras[k])
+    print(f'tras {k:2d} pasadas: {r} de {t} palabras existen en el Quijote ({r / t:.0%})')
+pasadas = range(1, len(historia) + 1)
+plt.figure(figsize=(7, 3.5))
+plt.plot(pasadas, [h[0] for h in historia], label='entrenamiento')
+plt.plot(pasadas, [h[1] for h in historia], label='validación')
+plt.xlabel('pasada')
+plt.ylabel('entropía cruzada (nats)')
+plt.legend()
+plt.show()</code></pre>
+<pre class="salida">tras  1 pasadas: 7 de 47 palabras existen en el Quijote (15%)
+tras 10 pasadas: 35 de 50 palabras existen en el Quijote (70%)
+tras 50 pasadas: 38 de 46 palabras existen en el Quijote (83%)</pre>
+<figure class="salida-fig"><img src="../img/6-2-2-b8-1.png" alt="Gráfica que produce el bloque 8: Qué ha aprendido: curvas y palabras de verdad" width="770" height="385" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> tras una pasada, el 15 % de las «palabras» existen (casi todas cortas, como «de»); tras diez, el 70 %; tras cincuenta, el 83 %. Las curvas cuentan la misma historia: una caída enorme en las primeras pasadas (la ortografía), una bajada más lenta después (las palabras) y casi un estancamiento de la validación al final, con la curva de entrenamiento separándose por debajo.</p>
+    </div>
+    <div class="bloque-py" data-bloque="9" data-titulo="Tres temperaturas">
+      <p>El mismo modelo, el mismo comienzo y la misma semilla, con temperaturas 0.2, 0.8 y 1.5.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>for T in (0.2, 0.8, 1.5):
+    print(f'--- temperatura {T}')
+    muestra = generar(modelo, 'Dijo don Quijote', n=200, temperatura=T, semilla=5)
+    r, t = reales(muestra, saltar=16)
+    print(muestra)
+    print(f'({r} de {t} palabras existen en el Quijote)')</code></pre>
+<pre class="salida">--- temperatura 0.2
+Dijo don Quijote de la caballería, y a los arrieros y deseos de la venta y de la caballería, y a los deseo de las aventuras, y no se le había de ser en el castillo de los caballeros andantes que en ella se le había d
+(44 de 44 palabras existen en el Quijote)
+--- temperatura 0.8
+Dijo don Quijote de la cazada.
+¡Des Lá estaban
+por entendándonar la figura de nuestro trendó su mal aquella caballería, y desde aquella ser todo términ, todos las vidas, desespada, de bueno, no se proía, y con su hué
+(28 de 36 palabras existen en el Quijote)
+--- temperatura 1.5
+Dijo don Quijote don Quijote, ya que y ápotes,
+porque todán en lo que isfipa,
+ni
+buenatre discurmel Fospacía —repida; y aún,
+dentenes. ¡Hermedanzo en sido, ni tan empeño de estaba, de
+báescrugen ocasos y me duestraví
+(21 de 34 palabras existen en el Quijote)</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> con 0.2, todas las palabras existen (44 de 44), pero el texto da vueltas sobre lo mismo: «de la caballería», «de la venta», «de los caballeros andantes». Con 0.8 hay más variedad y más palabras inventadas (28 de 36 existen). Con 1.5 el texto se deshace: «isfipa», «discurmel», «báescrugen» (21 de 34). La temperatura cambia el equilibrio entre repetir lo seguro y arriesgarse.</p>
+    </div>
+    <div class="bloque-py" data-bloque="10" data-titulo="Por qué cuesta paralelizar">
+      <p>Medimos el tiempo de la LSTM en dos casos con la misma cantidad de trabajo: un texto de 1 000 letras, que debe leerse en orden, y 1 000 textos de una letra, que se procesan a la vez en un único paso. La salida cambia en cada ejecución: los tiempos dependen del ordenador.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import time
+for pasos in (250, 500, 1000):
+    en_fila = torch.randn(1, pasos, 32)                  # un texto de «pasos» letras
+    sueltas = torch.randn(pasos, 1, 32)                  # «pasos» textos de una letra
+    with torch.no_grad():
+        t0 = time.perf_counter()
+        modelo.lstm(en_fila)                             # cada paso espera al anterior
+        t1 = time.perf_counter()
+        modelo.lstm(sueltas)                             # todos a la vez, en un solo paso
+        t2 = time.perf_counter()
+    print(f'{pasos:4d} letras · en fila {1000 * (t1 - t0):6.2f} ms · a la vez {1000 * (t2 - t1):5.2f} ms')</code></pre>
+<pre class="salida"> 250 letras · en fila  33.74 ms · a la vez  3.20 ms
+ 500 letras · en fila  20.35 ms · a la vez  4.52 ms
+1000 letras · en fila  47.74 ms · a la vez  6.10 ms</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> en las dos columnas las cuentas son las mismas, pero el texto en fila tarda varias veces más: sus pasos no se pueden repartir. Y su tiempo crece con la longitud del texto, porque cada letra más es un paso más en la fila.</p>
+    </div>
+    <div class="caja aplicacion"><div class="caja-titulo">Cambia esto y observa</div><ul>
+      <li>En el bloque 9, cambia el comienzo por <code>'—¡Válame Dios!'</code> (con temperatura 0.8 y semilla 5): el modelo sigue con un diálogo, «—respondió el cura—», y abre otra intervención con una raya en línea nueva.</li>
+      <li>Con el modelo ya entrenado, genera con <code>temperatura=0.01</code>: es casi elegir siempre la letra más probable, y tras «En un lugar de la Mancha, y de los caballeros andantes que» el texto entra en un bucle: «aquellos que aquellos que aquellos que…».</li>
+      <li>En el bloque 3, pon <code>ModeloLSTM(V, h=96)</code>: el modelo baja a 61 788 parámetros y tras 50 pasadas su pérdida de validación es 1.594, frente a 1.495. Su texto tiene más palabras inventadas.</li>
+    </ul></div>
+  </section>
+
+  <section class="etapa" id="laboratorio" data-corto="Laboratorio"><h2>Laboratorio interactivo</h2>
+    <div class="lab" id="lab-temp">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 1</span><span class="lab-titulo">La temperatura sobre unos logits</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-temp-lienzo"></div><div class="lab-panel" id="lab-temp-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> unos logits inventados para la letra que sigue a «don Quij» (barras claras) y las probabilidades con la temperatura elegida (barras oscuras). El botón sortea 20 letras con esas probabilidades usando <code>Num.rng</code>; no son los sorteos de PyTorch.</p><ul>
+        <li>Con $T = 1$ la «o» gana con claridad, pero las otras letras aún salen alguna vez.</li>
+        <li>Baja a $T = 0.2$: la «o» se lleva casi toda la probabilidad. Sube a $T = 3$: las barras se igualan y el sorteo trae letras absurdas.</li>
+        <li>Fíjate en que el orden de las barras nunca cambia: la temperatura solo acerca o aleja las probabilidades.</li>
+      </ul></div>
+    </div>
+    <div class="lab" id="lab-trozos">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 2</span><span class="lab-titulo">Cortar el texto en trozos</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-trozos-lienzo"></div><div class="lab-panel" id="lab-trozos-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> el comienzo del <em>Quijote</em> cortado en trozos como en el bloque 2. Cada fila es un trozo (entrada); debajo, en gris, su objetivo, una letra más adelante. Las lecturas cuentan trozos, lotes y pasos para el fragmento completo de 200 000 caracteres.</p><ul>
+        <li>Con trozos de 100, desplazamiento 0 y lotes de 64: 1 999 trozos y 32 lotes por pasada, como en 3.2.</li>
+        <li>Mueve el desplazamiento: los cortes caen en sitios distintos, así que la red ve otras fronteras entre trozos; con trozos de 100 el número de trozos no cambia.</li>
+        <li>Con trozos de 10 hay muchos más pasos por pasada, pero la red nunca ve más de 10 letras seguidas al entrenar.</li>
+      </ul></div>
+    </div>
+  </section>
+
+  <section class="etapa" id="ejemplos" data-corto="Ejemplos"><h2>Ejemplos resueltos</h2>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 1 <span class="nombre">Directo: entrada y objetivo</span></span></div>
+      <div class="enunciado"><p>Con trozos de 6 caracteres, ¿qué entrada y qué objetivo da el comienzo «Sancho Panza»?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p>Hacen falta 7 caracteres: los 6 de la entrada y uno más para el último objetivo: «Sancho» y el espacio.</p></div>
+        <div class="paso"><p>Entrada: «Sancho». Objetivo: la misma secuencia una letra más adelante, «ancho » (con el espacio al final). <span class="resultado">entrada «Sancho», objetivo «ancho »</span></p></div>
+        <div class="paso"><p>El siguiente trozo empieza donde acabó la entrada: « Panza» con objetivo «Panza» y la letra que siga.</p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 2 <span class="nombre">Aplicado: de pérdida a perplejidad</span></span></div>
+      <div class="enunciado"><p>Tras 50 pasadas, la pérdida de validación fue 1.495. ¿Entre cuántas letras «duda» el modelo, de media? ¿Cuánto ha mejorado desde que no sabía nada?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Perplejidad.</strong> $e^{1.495} \approx 4.46$: duda entre unas cuatro letras y media.</p></div>
+        <div class="paso"><p><strong>Al empezar.</strong> La pérdida era $\approx \ln 92$, perplejidad 92.</p></div>
+        <div class="paso"><p><strong>Mejora.</strong> $92/4.46 \approx 20.6$: el modelo está unas veinte veces menos indeciso. <span class="resultado">perplejidad $\approx 4.5$, unas 20 veces menor</span></p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 3 <span class="nombre">Al límite: ¿y si el texto fuera infinito?</span></span></div>
+      <div class="enunciado"><p>En teoría, el estado de una LSTM puede recordar todo lo anterior. ¿Por qué nuestro modelo no mantiene un tema durante un párrafo?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Lo que vio al entrenar.</strong> Cada trozo empezaba con el estado a cero y tenía 100 letras: la red nunca recibió un error que dependiera de algo ocurrido 300 letras antes. No tuvo motivo para aprender a guardarlo.</p></div>
+        <div class="paso"><p><strong>Lo que puede guardar.</strong> El estado son 192 números más los 192 de la celda. Todo lo leído tiene que caber ahí, y la red aprende a guardar lo que más ayuda a la siguiente letra: en qué palabra está, si se abrió un diálogo.</p></div>
+        <div class="paso"><p><strong>Lo que costaría.</strong> Trozos más largos, más estado y muchas más horas de cálculo, y los pasos siguen siendo en fila. <span class="resultado">El contexto ilimitado es teórico: el entrenamiento y el tamaño del estado lo limitan</span></p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="etapa" id="errores" data-corto="Errores"><h2>Errores frecuentes y cómo depurarlos</h2>
+    <div class="bloque-py" data-bloque="11" data-titulo="Un error frecuente: arrastrar el estado sin cortarlo">
+      <p>Si quieres que cada trozo empiece con el estado en que acabó el anterior, no basta con pasárselo: su grafo de cálculo pertenece al trozo anterior, que ya se derivó. Lo vemos con <code>try</code> y <code>except</code> y después lo arreglamos con <code>detach()</code>, el corte de <a href="../fase3/3-2-2.html">ia-3.2.2</a>.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>estado = None
+try:
+    for i in range(2):
+        logits, estado = modelo(x[i:i + 1], estado)      # el estado viene del trozo anterior...
+        perdida = nn.functional.cross_entropy(logits.transpose(1, 2), y[i:i + 1])
+        perdida.backward()                               # ...y su grafo ya se liberó
+except RuntimeError as error:
+    print('RuntimeError:', str(error).split('.')[0])
+estado = None
+for i in range(2):
+    logits, estado = modelo(x[i:i + 1], estado)
+    estado = tuple(s.detach() for s in estado)           # cortar: el gradiente no viaja más atrás
+    nn.functional.cross_entropy(logits.transpose(1, 2), y[i:i + 1]).backward()
+print('con detach() funciona')</code></pre>
+<pre class="salida">RuntimeError: Trying to backward through the graph a second time (or directly access saved tensors after they have already been freed)
+con detach() funciona</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> el mensaje dice que intentamos recorrer hacia atrás el grafo por segunda vez: la pérdida del segundo trozo depende, a través del estado, del grafo del primero, que se liberó tras su <code>backward</code>. Con <code>detach()</code> el estado conserva sus números pero se olvida de cómo se calculó, y el gradiente se detiene en el borde del trozo.</p>
+    </div>
+    <div class="tabla-scroll"><table class="tabla-datos tabla-errores"><thead><tr><th>Síntoma</th><th>Causa probable</th><th>Cómo comprobarlo</th><th>Arreglo</th></tr></thead><tbody>
+      <tr><td><code>RuntimeError: Trying to backward through the graph a second time</code></td><td>Se pasa el estado de un trozo al siguiente sin cortarlo</td><td>¿Hay un <code>estado</code> que sobrevive entre dos <code>backward</code>?</td><td><code>estado = tuple(s.detach() for s in estado)</code>, o empezar cada trozo con <code>None</code></td></tr>
+      <tr><td><code>Expected target size (8, 92), got torch.Size([8, 100])</code> o parecido</td><td>Logits de forma (lote, pasos, V) pasados tal cual a <code>cross_entropy</code></td><td><code>print(logits.shape, y.shape)</code></td><td><code>cross_entropy(logits.transpose(1, 2), y)</code>, como en <a href="../fase3/3-2-4.html">ia-3.2.4</a></td></tr>
+      <tr><td>Al generar, el texto no tiene nada que ver con el comienzo</td><td>Se descarta el estado y en cada paso se empieza de cero</td><td>¿Pasas <code>estado</code> a <code>modelo(..., estado)</code> en el bucle?</td><td>Guardar y pasar el estado que devuelve cada llamada</td></tr>
+      <tr><td>El texto generado repite la misma frase una y otra vez</td><td>Temperatura demasiado baja, o elegir siempre la letra más probable</td><td>Mira el valor de la temperatura</td><td>Subir la temperatura (0.7–1.0 suele ir bien en este modelo)</td></tr>
+      <tr><td>La pérdida de entrenamiento baja y la de validación sube</td><td>Sobreajuste: el modelo memoriza el fragmento</td><td>Compara las dos curvas del bloque 8</td><td>Más texto, menos pasadas, menos estado o <em>dropout</em> (<a href="../fase2/2-3-3.html">ia-2.3.3</a>)</td></tr>
+      <tr><td><code>KeyError</code> al codificar el texto de validación o un comienzo</td><td>Un carácter que no está en el vocabulario</td><td>Busca el carácter que falla en <code>indice</code></td><td>Construir el vocabulario con todo el texto, como en el bloque 1</td></tr>
+    </tbody></table></div>
+  </section>
+
+  <section class="etapa" id="ejercicios" data-corto="Ejercicios"><h2>Ejercicios</h2>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 1</span><span class="nivel nivel-1">básico</span></div>
+      <p>¿Cuántos trozos de 50 caracteres caben en un texto de 10 000 caracteres, si cada trozo necesita además una letra extra para su último objetivo y no se solapan?</p>
+      <details class="pista"><summary>Pista</summary><div><p>$(10\,000 - 1)/50$, parte entera.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="199" data-tol="0.001" data-etiqueta="trozos $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$9\,999/50 = 199.98$, así que 199 trozos.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 2</span><span class="nivel nivel-1">básico</span></div>
+      <p>Con logits $(2, 1, 0)$ y temperatura $T = 1$, ¿qué probabilidad recibe la primera opción? Tres decimales.</p>
+      <details class="pista"><summary>Pista</summary><div><p>$e^2/(e^2 + e^1 + e^0)$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="0.665" data-tol="0.002" data-etiqueta="$p_1 =$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$7.389/(7.389 + 2.718 + 1) = 7.389/11.107 \approx 0.665$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 3</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Predice la salida: <code>modelo = ModeloLSTM(92)</code> y <code>logits, (h, c) = modelo(torch.zeros(4, 30, dtype=torch.long))</code>. ¿Qué forma tiene <code>logits</code>?</p>
+      <details class="pista"><summary>Pista</summary><div><p>(lote, pasos, V).</p></div></details>
+      <div class="comprobar" data-tipo="texto" data-respuesta="(4, 30, 92)" data-aceptar="(4, 30, 92)|(4,30,92)|4, 30, 92|4 30 92|[4, 30, 92]" data-etiqueta="forma:"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>(4, 30, 92): 4 trozos, 30 posiciones y 92 logits en cada una.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 4</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Completa la línea de la función <code>generar</code> que calcula las probabilidades de la siguiente letra con temperatura <code>temperatura</code> a partir de <code>logits[0, -1]</code>:</p>
+      <pre class="codigo" data-lenguaje="texto"><code>p = ______________</code></pre>
+      <details class="pista"><summary>Pista</summary><div><p>Divide los logits y aplica la softmax en la única dimensión.</p></div></details>
+      <div class="comprobar" data-tipo="texto" data-respuesta="torch.softmax(logits[0, -1] / temperatura, dim=0)" data-aceptar="torch.softmax(logits[0, -1] / temperatura, dim=0)|torch.softmax(logits[0,-1]/temperatura, dim=0)|torch.softmax(logits[0, -1] / temperatura, 0)|torch.softmax(logits[0,-1]/temperatura,dim=0)|torch.softmax(logits[0, -1]/temperatura, dim=0)" data-etiqueta="p ="></div>
+      <details class="solucion"><summary>Solución</summary><div><p><code>torch.softmax(logits[0, -1] / temperatura, dim=0)</code>.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 5</span><span class="nivel nivel-3">avanzado</span></div>
+      <p>¿Cuántos parámetros tiene una <code>nn.LSTM(32, 192)</code>? Usa lo que dice el bloque 3: cuatro porciones de 192 filas en cada matriz y dos vectores de sesgo de $4\cdot 192$.</p>
+      <details class="pista"><summary>Pista</summary><div><p>Matriz de la entrada: $768\times 32$; del estado: $768\times 192$; sesgos: $2\cdot 768$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="173568" data-tol="0.0001" data-etiqueta="parámetros $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$768\cdot 32 + 768\cdot 192 + 2\cdot 768 = 24\,576 + 147\,456 + 1\,536 = 173\,568$. Con la tabla ($92\cdot 32 = 2\,944$) y la salida ($192\cdot 92 + 92 = 17\,756$), los 194 268 del bloque 3.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 6</span><span class="nivel nivel-3">avanzado</span></div>
+      <p>Con logits $(2, 1, 0)$, ¿qué temperatura hace que la primera opción tenga exactamente el doble de probabilidad que la segunda? Da tres decimales.</p>
+      <details class="pista"><summary>Pista</summary><div><p>El cociente $p_1/p_2 = e^{(2-1)/T}$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="1.4427" data-tol="0.002" data-etiqueta="$T =$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$e^{1/T} = 2$, así que $1/T = \ln 2$ y $T = 1/\ln 2 \approx 1.443$.</p></div></details>
+    </div>
+  </section>
+
+  <section class="etapa" id="evaluacion" data-corto="Cuestionario"><h2>Cuestionario</h2>
+    <p>Con un 70 % la clase queda aprobada.</p>
+    <div class="quiz" data-quiz="ia-6.2.2"></div>
+  </section>
+
+  <section id="resumen"><h2>Resumen y siguiente paso</h2>
+    <ul>
+      <li>Una LSTM como modelo de lenguaje lee una letra cada vez, lleva un estado y predice la siguiente letra en cada posición.</li>
+      <li>Se entrena con trozos de texto: entrada y objetivo desplazado una letra, entropía cruzada en todas las posiciones.</li>
+      <li>Se genera dándole solo la letra nueva y su estado; la temperatura divide los logits y regula el riesgo.</li>
+      <li>Aprende primero la ortografía, después palabras; no llega a la coherencia a larga distancia.</li>
+      <li>Cada paso espera al anterior: no se puede paralelizar a lo largo del texto.</li>
+    </ul>
+    <div class="caja definicion"><div class="caja-titulo">Chuleta</div>
+      <p>$p_i = e^{z_i/T}/\sum_j e^{z_j/T}$ · perplejidad $= e^{\text{pérdida}}$</p>
+      <p><code>nn.LSTM(m, h, batch_first=True)</code> · <code>z, estado = self.lstm(self.emb(x), estado)</code> · <code>cross_entropy(logits.transpose(1, 2), y)</code> · <code>torch.softmax(logits[0, -1] / T, dim=0)</code> · <code>estado = tuple(s.detach() for s in estado)</code></p>
+    </div>
+    <p><strong>Volvemos al problema inicial:</strong> con 200 000 caracteres del <em>Quijote</em>, 194 268 parámetros y unas 50 pasadas en un minuto de CPU, el modelo escribe «los caballeros andantes» y frases con el ritmo del libro; el 83 % de sus palabras existen en la novela. Lo que no consigue es decir algo con sentido: no hay coherencia más allá de unas palabras. Para eso harían falta mucho más texto, modelos mucho mayores y una forma de mirar lejos que no dependa de pasar todo por un estado pequeño.</p>
+    <p><strong>Lo que viene:</strong> en <a href="6-2-3.html">ia-6.2.3</a>, la atención: en lugar de resumir toda la entrada en un vector, consultar todas sus posiciones en cada paso.</p>
+  </section>
+
+  <section id="fuentes"><h2>Fuentes</h2>
+    <ul class="referencias">
+      <li><a href="https://arxiv.org/abs/1308.0850" target="_blank" rel="noopener">Graves (2013): «Generating Sequences With Recurrent Neural Networks», arXiv:1308.0850</a> — una LSTM que predice un dato cada vez genera secuencias con estructura a larga distancia, texto incluido.</li>
+      <li><a href="https://arxiv.org/abs/1706.03762" target="_blank" rel="noopener">Vaswani y otros (2017): «Attention Is All You Need», arXiv:1706.03762</a> — la naturaleza secuencial de los modelos recurrentes impide paralelizar dentro de cada ejemplo (sección 1).</li>
+      <li><a href="https://docs.pytorch.org/docs/2.11/generated/torch.nn.LSTM.html" target="_blank" rel="noopener">PyTorch 2.11: nn.LSTM</a> — argumentos y valores por defecto, <code>batch_first</code>, formas de la entrada, de la salida y de <code>(h_n, c_n)</code>, estado inicial en ceros.</li>
+      <li><a href="https://en.wikipedia.org/wiki/Softmax_function" target="_blank" rel="noopener">Wikipedia: Softmax function</a> (en inglés) — la temperatura: alta da una distribución más uniforme, baja una más afilada.</li>
+      <li><a href="https://docs.pytorch.org/docs/2.11/generated/torch.multinomial.html" target="_blank" rel="noopener">PyTorch 2.11: torch.multinomial</a> — sorteo con las probabilidades de cada fila y generador con semilla.</li>
+      <li><a href="https://web.archive.org/web/2025/https://www.gutenberg.org/ebooks/2000" target="_blank" rel="noopener">Proyecto Gutenberg: Don Quijote, libro n.º 2000</a> (copia de Internet Archive; la web de Gutenberg estaba en mantenimiento al escribir esta clase) — autor, idioma, número del libro y estado de los derechos («Public domain in the USA»).</li>
+      <li><a href="https://en.wikipedia.org/wiki/Language_model" target="_blank" rel="noopener">Wikipedia: Language model</a> (en inglés) — las redes recurrentes como modelos de lenguaje que conservan información de las palabras anteriores.</li>
+    </ul>
+  </section>
+</article>
+</main>
+<script>
+Curso.alCargar(function () {
+  'use strict';
+
+  (function () { // figura de la sección 2: la LSTM desenrollada
+    const ent = ['M', 'a', 'n', 'c', 'h'], sal = ['a', 'n', 'c', 'h', 'a'];
+    const p = new Viz.Plot2D('#fig-rnn', { xmin: 0, xmax: 10.5, ymin: 0, ymax: 4.2, height: 240, axes: false, grid: false });
+    p.draw = function (q) {
+      ent.forEach(function (c, k) {
+        const x = 1.2 + 2 * k;
+        q.text('«' + c + '»', x, 0.4, { size: 14, bold: true });
+        q.arrow(x, 0.7, x, 1.4, { color: 'gris', width: 1.2 });
+        q.rect(x - 0.6, 1.45, 1.2, 0.9, { color: 'azul', fill: 'azul', fillAlpha: 0.14, width: 1.4 });
+        q.text('LSTM', x, 1.9, { size: 12, bold: true });
+        q.arrow(x, 2.4, x, 3.1, { color: 'gris', width: 1.2 });
+        q.text('P(«' + sal[k] + '») alta', x, 3.4, { size: 11, color: 'rojo' });
+        if (k < ent.length - 1) q.arrow(x + 0.62, 1.9, x + 1.38, 1.9, { color: 'verde', width: 2 });
+      });
+      q.text('estado', 2.2, 2.15, { size: 10, color: 'verde' });
+    };
+  })();
+
+  (function () { // Lab 1: temperatura
+    const letras = ['o', 'u', 'a', 'e', 'i', 'x', 'Q', '9'];
+    const z = [4, 1.5, 1, 0.5, 0.3, -1, -2, -3];
+    let T = 1, semilla = 1;
+    const g = new Viz.Plot2D('#lab-temp-lienzo', { xmin: 0.4, xmax: 8.6, ymin: 0, ymax: 1, height: 280, ylabel: 'probabilidad', xticks: 1 });
+    const panel = Viz.panel('#lab-temp-panel');
+    panel.slider({ label: 'temperatura T', min: 0.05, max: 5, value: T, log: true, onInput: function (v) { T = v; pintar(); } });
+    panel.buttons([{ label: 'Sortear 20 letras', primary: true, onClick: function () { semilla++; pintar(); } }]);
+    const lec = panel.readouts([['p', 'p(«o»)'], ['m', 'Muestra']]);
+    function probs() {
+      const e = z.map(function (v) { return Math.exp(v / T); });
+      const s = e.reduce(function (a, b) { return a + b; }, 0);
+      return e.map(function (v) { return v / s; });
+    }
+    function pintar() {
+      const p = probs(), r = Num.rng(semilla);
+      let m = '';
+      for (let k = 0; k < 20; k++) {
+        let u = r(), i = 0;
+        while (i < p.length - 1 && u > p[i]) { u -= p[i]; i++; }
+        m += letras[i];
+      }
+      lec.set('p', Curso.fmt(p[0], 4));
+      lec.set('m', '<code>' + m + '</code>');
+      g.redraw();
+    }
+    g.draw = function (q) {
+      const p = probs();
+      const e1 = z.map(function (v) { return Math.exp(v); }), s1 = e1.reduce(function (a, b) { return a + b; }, 0);
+      q.bars([1, 2, 3, 4, 5, 6, 7, 8], e1.map(function (v) { return v / s1; }), 0.7, { color: 'gris' });
+      q.bars([1, 2, 3, 4, 5, 6, 7, 8], p, 0.4, { color: 0 });
+      letras.forEach(function (c, i) { q.text('«' + c + '»', i + 1, 0.95, { size: 12 }); });
+    };
+    pintar();
+  })();
+
+  (function () { // Lab 2: trozos
+    const texto = 'En un lugar de la Mancha, de cuyo nombre no quiero acordarme, no ha mucho tiempo que vivía un hidalgo de los de lanza en astillero, adarga antigua, rocín flaco y galgo corredor.';
+    let L = 20, d = 0, B = 64;
+    const g = new Viz.Plot2D('#lab-trozos-lienzo', { xmin: 0, xmax: 10, ymin: 0, ymax: 10, height: 300, axes: false, grid: false });
+    const panel = Viz.panel('#lab-trozos-panel');
+    panel.slider({ label: 'largo del trozo', min: 5, max: 100, step: 1, value: L, onInput: function (v) { L = v; pintar(); } });
+    panel.slider({ label: 'desplazamiento', min: 0, max: 99, step: 1, value: d, onInput: function (v) { d = v; pintar(); } });
+    panel.slider({ label: 'lote', min: 8, max: 256, step: 8, value: B, onInput: function (v) { B = v; pintar(); } });
+    const lec = panel.readouts([['t', 'Trozos (200 000 caracteres)'], ['l', 'Lotes por pasada'], ['p', 'Pasos en 50 pasadas']]);
+    function pintar() {
+      const n = Math.floor((200000 - Math.min(d, L - 1) - 1) / L);
+      const nl = Math.ceil(n / B);
+      lec.set('t', String(n)); lec.set('l', String(nl)); lec.set('p', String(50 * nl));
+      g.redraw();
+    }
+    g.draw = function (q) {
+      const dd = Math.min(d, L - 1);
+      let fila = 0;
+      for (let i = dd; i + L < texto.length && fila < 4; i += L, fila++) {
+        const ent = texto.slice(i, i + L).replace(/ /g, '·'), obj = texto.slice(i + 1, i + L + 1).replace(/ /g, '·');
+        const y = 9.2 - fila * 2.3;
+        q.text(ent.length > 46 ? ent.slice(0, 46) + '…' : ent, 0.2, y, { size: 13, align: 'left', bold: true });
+        q.text(obj.length > 46 ? obj.slice(0, 46) + '…' : obj, 0.2, y - 0.8, { size: 13, align: 'left', color: 'gris' });
+      }
+    };
+    pintar();
+  })();
+});
+</script>
+</body>
+</html>

@@ -1,0 +1,606 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ia-6.1.3 Tokenización: partir el texto en piezas · Redes neuronales e IA</title>
+<link rel="stylesheet" href="../../assets/css/curso.css">
+<script src="../../assets/js/cursos/ia-data.js"></script>
+<script src="../../assets/js/core.js"></script>
+<script src="../../assets/js/num.js"></script>
+<script src="../../assets/js/viz.js"></script>
+<script src="../../assets/js/quiz.js"></script>
+<script src="../../assets/quiz/ia/6-1-3.js"></script>
+<style>
+  .fichas-tok { line-height: 2.1; font-family: var(--fuente-codigo, monospace); font-size: 0.95rem; }
+  .fichas-tok span { border: 1px solid currentColor; border-radius: 4px; padding: 1px 3px; margin: 0 1px; white-space: pre; }
+  .fichas-tok span.par { opacity: 0.75; }
+  .fichas-tok span.desconocido { text-decoration: line-through; }
+</style>
+</head>
+<body data-id="ia-6.1.3" data-root="../..">
+<main class="contenido">
+<article class="ancho leccion">
+  <header class="leccion-cabecera">
+    <h1>Tokenización: partir el texto en piezas</h1>
+    <p class="subtitulo">En una frase: antes de predecir nada, un modelo de lenguaje parte el texto en piezas de un vocabulario fijo y cambia cada pieza por un número.</p>
+    <div class="chips"><span class="chip">⏱ 3 h</span><span class="chip">Nivel: intermedio</span><span class="chip">Necesitas: <a href="6-1-1.html">ia-6.1.1</a> (qué es un modelo de lenguaje) y <a href="6-1-2.html">ia-6.1.2</a> (por qué la tabla explota)</span></div>
+  </header>
+  <section class="objetivos"><h2>Al terminar sabrás</h2><ul>
+    <li>Comparar las tres formas de partir un texto (caracteres, palabras y subpalabras) y decir qué falla en cada una.</li>
+    <li>Aplicar a mano el algoritmo de codificación por pares de bytes (BPE) durante varias fusiones.</li>
+    <li>Programar un BPE desde cero: entrenar, codificar y decodificar.</li>
+    <li>Entrenar un BPE con la biblioteca <code>tokenizers</code> y usar los tokenizadores de <code>tiktoken</code>.</li>
+    <li>Explicar con ejemplos por qué a los modelos de lenguaje les cuesta contar letras y hacer cuentas.</li>
+  </ul></section>
+
+  <section class="etapa" id="para-que" data-corto="¿Para qué?"><h2>¿Para qué sirve?</h2>
+    <p>Pregunta a un asistente de texto cuántas «r» tiene la palabra inglesa <em>strawberry</em>. Un artículo de 2024 (Fu y otros, «Why Do Large Language Models (LLMs) Struggle to Count Letters?») señala que los modelos de lenguaje fallan a menudo en tareas así, y lo estudia: los modelos reconocen las letras, pero fallan al contarlas, sobre todo cuando una letra aparece más de dos veces. ¿Cómo puede fallar algo tan simple un sistema que escribe ensayos?</p>
+    <p>Parte de la respuesta está en el primer paso de todo modelo de lenguaje: el modelo nunca ve letras. Ve números, cada uno de los cuales representa una <em>pieza</em> de texto. Al tokenizador que usan GPT-4 y GPT-3.5 (según la documentación de <code>tiktoken</code>), la palabra <em>strawberry</em> sin espacio delante le llega en tres piezas: «str», «aw», «berry» (lo comprobaremos en el bloque 10).</p>
+    <p><strong>El problema de esta clase:</strong> en <a href="6-1-1.html">ia-6.1.1</a> partimos el texto en letras y en <a href="6-1-2.html">ia-6.1.2</a> vimos que la tabla explota al alargar el contexto. Si partimos en palabras enteras, el <em>Quijote</em> solo ya tiene casi 23 000 distintas. Queremos una forma de partir el texto del <em>Quijote</em> que use un vocabulario pequeño, que no deje ninguna palabra fuera y que produzca pocas piezas. La respuesta es el algoritmo BPE, y lo programarás tú.</p>
+  </section>
+
+  <section class="etapa" id="idea" data-corto="La idea"><h2>La idea, sin fórmulas</h2>
+    <p>Piensa en cómo tomas apuntes deprisa. Al principio escribes todo letra a letra. Pronto notas que escribes «que» a cada rato y lo abrevias «q». Luego ves que «q» va muchas veces seguida de « el» y te inventas otra abreviatura. Al cabo de un tiempo tienes un pequeño diccionario de abreviaturas para lo más frecuente, y lo raro lo sigues escribiendo letra a letra. Eso es BPE: empezar con letras y crear, una a una, «abreviaturas» para los pares más frecuentes.</p>
+    <p>Hay tres maneras de partir un texto, y cada una tiene un problema:</p>
+    <ul>
+      <li><strong>Caracteres.</strong> Vocabulario pequeño (unas decenas de símbolos) y nunca hay piezas desconocidas. Pero las secuencias son larguísimas: «En un lugar de la Mancha» son 24 piezas, y el modelo tiene que aprender a juntar letras en palabras antes de entender nada.</li>
+      <li><strong>Palabras.</strong> Secuencias cortas. Pero el vocabulario es enorme (el <em>Quijote</em> tiene 22 944 palabras distintas pasado a minúsculas, como contaremos en <a href="6-1-4.html">ia-6.1.4</a>), y cualquier palabra que no estaba al entrenar («desfacedor» si no salió, un nombre nuevo, una errata) queda <em>fuera del vocabulario</em>.</li>
+      <li><strong>Subpalabras.</strong> El término medio: las palabras frecuentes son una sola pieza («casa»), las raras se parten en trozos conocidos («electro» + «ence» + «fal» + «ograf» + «ista»). Vocabulario de tamaño fijo y ninguna palabra imposible.</li>
+    </ul>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Tokenizador</span></div>
+      <p><strong>Qué es:</strong> el programa que parte el texto en tokens y da a cada uno su número, y que sabe hacer el camino de vuelta. <strong>Ejemplo:</strong> «En un lugar» → «En», « un», « lugar» → 21, 54, 152 (con nuestro BPE). <strong>Por qué importa aquí:</strong> es la puerta de entrada y de salida de todo modelo de lenguaje.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Vocabulario</span></div>
+      <p><strong>Qué es:</strong> la lista cerrada de todos los tokens que el tokenizador conoce, cada uno con su número. <strong>Ejemplo:</strong> el de GPT-4 (<code>cl100k_base</code>) llega al número 100 276; el nuestro tendrá 685 piezas. <strong>Por qué importa aquí:</strong> el modelo solo puede leer y escribir tokens de su vocabulario.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Fusión</span></div>
+      <p><strong>Qué es:</strong> la regla «cada vez que veas la pieza A seguida de la pieza B, júntalas en la pieza AB». <strong>Ejemplo:</strong> («q», «ue») → «que». <strong>Por qué importa aquí:</strong> entrenar BPE es aprender una lista ordenada de fusiones; tokenizar es aplicarlas en ese orden.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Token especial</span></div>
+      <p><strong>Qué es:</strong> un token reservado que no sale de partir texto, sino que marca algo. <strong>Ejemplo:</strong> <code>&lt;|endoftext|&gt;</code> (fin de documento) en los tokenizadores de OpenAI; <code>[UNK]</code> (desconocido) o <code>[MASK]</code> (tapado) en otros. <strong>Por qué importa aquí:</strong> son el «.» de inicio y fin de ia-6.1.1, en versión profesional.</p></div>
+    <figure class="figura"><div id="fig-tres"></div><figcaption>La misma frase partida de tres formas: en caracteres (60 piezas), con nuestro BPE de 600 fusiones (21 piezas, bloque 4) y en palabras con sus signos (13 piezas, con el patrón del bloque 2). Las barras muestran el número de piezas.</figcaption></figure>
+  </section>
+
+  <section class="etapa" id="paso-a-paso" data-corto="Paso a paso"><h2>Paso a paso</h2>
+    <h3 id="s31">3.1 Qué es tokenizar</h3>
+    <p>Un modelo de lenguaje trabaja con números. Según el artículo de Wikipedia sobre los grandes modelos de lenguaje, convertir el texto en números tiene tres pasos: elegir un vocabulario, dar a cada elemento un número entero (arbitrario pero único) y asociar un vector a cada número. El tercero, los vectores, es el tema de <a href="6-1-4.html">ia-6.1.4</a>. Hoy, los dos primeros.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Tokenización</span></div>
+      <div class="ff-formula">$$\text{texto} \;\xrightarrow{\;\text{codificar}\;}\; (t_1, t_2, \dots, t_m),\; t_i \in \{0, 1, \dots, |\mathcal{V}|-1\} \;\xrightarrow{\;\text{decodificar}\;}\; \text{texto}, \qquad \text{compresión} = \frac{\text{caracteres}}{m}$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>Convertir un texto en una lista de números de un vocabulario fijo, de forma que se pueda recuperar el texto exacto. La compresión dice cuántos caracteres cubre cada token de media.</dd>
+        <dt>Cada símbolo</dt><dd>$t_1, \dots, t_m$ son los identificadores de los tokens; $m$ es cuántos tokens salen; $\mathcal{V}$ es el vocabulario y $|\mathcal{V}|$ su tamaño; las flechas son las dos funciones del tokenizador.</dd>
+        <dt>Cómo trabaja</dt><dd>«En un lugar de la Mancha, de cuyo nombre no quiero acordarme» tiene 60 caracteres. Con caracteres sueltos, $m = 60$ y la compresión es 1. Con nuestro BPE de 685 piezas, $m = 21$ y la compresión es $60/21 = 2.86$. Con el tokenizador <code>o200k_base</code> de <code>tiktoken</code>, $m = 14$ ($60/14 = 4.29$). La documentación de <code>tiktoken</code> dice que, de media, cada token cubre unos 4 bytes.</dd>
+        <dt>En Python</dt><dd><code>ids = enc.encode(texto)</code>; <code>enc.decode(ids) == texto</code>; <code>len(texto) / len(ids)</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para comparar tokenizadores: cuántas piezas producen y si se puede volver atrás sin pérdida.</dd>
+        <dt>Saber más</dt><dd><a href="https://en.wikipedia.org/wiki/Large_language_model#Tokenization" target="_blank" rel="noopener">Large language model: Tokenization, en Wikipedia (en inglés)</a></dd>
+      </dl>
+    </div>
+    <p>¿Por qué importa la compresión? Porque un modelo de lenguaje mira un número fijo de tokens hacia atrás (su <em>ventana de contexto</em>) y cada token le cuesta cálculo. Con más caracteres por token, el modelo «ve» más texto con el mismo esfuerzo.</p>
+
+    <h3 id="s32">3.2 BPE: fusionar el par más frecuente, una y otra vez</h3>
+    <p>La codificación por pares de bytes (BPE, <em>byte pair encoding</em>) nació como método de compresión: Philip Gage la describió en 1994, según Wikipedia, como sustituir el par de bytes más frecuente por un byte que no se usaba. En 2015, Sennrich, Haddow y Birch la adaptaron para partir palabras en subpalabras en traducción automática, porque «la traducción es un problema de vocabulario abierto». La versión de los modelos de lenguaje no busca comprimir al máximo: busca un vocabulario de tamaño fijo.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Codificación por pares de bytes (BPE)</span></div>
+      <div class="ff-formula">$$(a^*, b^*) = \arg\max_{(a,b)} C(a, b), \qquad \text{sustituir } a^*\,b^* \to [a^*b^*], \qquad |\mathcal{V}| = |\text{alfabeto}| + \text{fusiones}$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>El algoritmo de entrenamiento: empezar con cada carácter como pieza, contar todos los pares de piezas vecinas, fusionar el par más frecuente en una pieza nueva, y repetir hasta tener el vocabulario deseado.</dd>
+        <dt>Cada símbolo</dt><dd>$C(a, b)$ es cuántas veces aparece la pieza $a$ seguida de la pieza $b$; $\arg\max$ significa «el par que da el valor máximo»; $[a^*b^*]$ es la pieza nueva; cada fusión añade una pieza al vocabulario.</dd>
+        <dt>Cómo trabaja</dt><dd>Con «la casa, la masa y la casona» (28 caracteres): el par más frecuente es «a» + espacio (4 veces) y se fusiona: quedan 24 piezas. Luego «l» + «a␣» (3 veces): 21 piezas. Luego «a» + «s» (3): 18. Luego «la␣» + «c» (2): 16 (bloque 1). En el ejemplo de Wikipedia, «aaabdaaabac» se convierte, fusionando «aa» y luego «ab», en «ZYdZYac». Casos extremos: con 0 fusiones el BPE es un tokenizador de caracteres; con fusiones sin límite acabaría con una pieza por cada palabra distinta.</dd>
+        <dt>En Python</dt><dd><code>par = max(pares, key=pares.get)</code> y <code>piezas = fusionar(piezas, par)</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para construir nuestro tokenizador del <em>Quijote</em> y entender cómo trocean el texto los tokenizadores reales.</dd>
+        <dt>Saber más</dt><dd><a href="https://en.wikipedia.org/wiki/Byte_pair_encoding" target="_blank" rel="noopener">Byte pair encoding en Wikipedia (en inglés)</a></dd>
+      </dl>
+    </div>
+    <p>Dos detalles prácticos. Primero, los tokenizadores reales no dejan que una pieza cruce de una palabra a otra: antes de contar pares, parten el texto en palabras (la <em>pretokenización</em>). La documentación de <code>tokenizers</code> lo explica: sin ese paso podría aparecer un token como «it is». Nosotros dejamos el espacio pegado delante de la palabra (« lugar»), como hacen los tokenizadores de GPT. Segundo, para entrenar no hace falta recorrer el texto entero en cada fusión: basta con la lista de palabras distintas y cuántas veces sale cada una.</p>
+    <p><strong>Cálculo a mano.</strong> Aplica BPE a «el lelo» durante dos fusiones. Piezas iniciales: e, l, ␣, l, e, l, o (7). Pares: «el» 2 veces (posiciones 1-2 y 5-6), «l␣» 1, «␣l» 1, «le» 1, «lo» 1. Primera fusión: «el» → e l ␣ l e l o pasa a «el», «␣», «l», «el», «o» (5 piezas). Pares ahora: «el␣» 1, «␣l» 1, «lel» 1, «elo» 1: todos empatan, y se elige el primero que aparece, «el␣»: quedan 4 piezas, «el␣», «l», «el», «o».</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: en «ababab», ¿cuál es la primera fusión y cuántas piezas quedan?</summary><div><p>Pares: «ab» 3 veces y «ba» 2. Se fusiona «ab» y quedan 3 piezas: «ab», «ab», «ab». La segunda fusión sería «abab» (2 veces): quedan «abab», «ab».</p></div></details>
+
+    <h3 id="s33">3.3 Codificar y decodificar</h3>
+    <p>Una vez entrenado, tokenizar un texto nuevo es repetir las fusiones aprendidas <em>en el mismo orden</em> en que se aprendieron: primero la 1, luego la 2… Decodificar es más fácil: pegar las piezas de cada número. Si cada carácter del texto estaba en el alfabeto inicial, la vuelta es exacta.</p>
+    <p>¿Y si aparece un carácter que nunca se vio, como un emoji? Hay dos soluciones. La de la biblioteca <code>tokenizers</code> en su ejemplo es un token especial <code>[UNK]</code> (desconocido): se pierde información. La de GPT-2 y sus sucesores es el <strong>BPE de bytes</strong>: el alfabeto inicial no son los caracteres sino los 256 posibles bytes de la codificación UTF-8, así que cualquier texto se puede codificar. Wikipedia cita GPT-2, RoBERTa, BART y DeBERTa entre los modelos que lo usan.</p>
+    <p><strong>Cálculo a mano.</strong> Con las fusiones de la sección 3.2 («a␣», «l»+«a␣», «a»+«s», «la␣»+«c»), codifica «la cosa». Inicial: l, a, ␣, c, o, s, a (7). Fusión 1: «a␣» → l, «a␣», c, o, s, a. Fusión 2: «la␣» → «la␣», c, o, s, a. Fusión 3 («as»): no hay «a» seguida de «s». Fusión 4: «la␣c» → «la␣c», o, s, a. Resultado: 4 piezas.</p>
+
+    <h3 id="s34">3.4 Por qué a los modelos les cuesta contar letras y hacer cuentas</h3>
+    <p>Un modelo recibe «strawberry» como tres números. Para saber cuántas «r» hay, tendría que haber aprendido de qué letras está hecho cada token, y luego sumar. Fu y otros (2024) encuentran que los errores al contar crecen con el número de letras y de tokens de la palabra, y que la mayoría de modelos falla con letras que aparecen más de dos veces. Ellos mismos matizan la explicación habitual: la frecuencia de los tokens no influye de forma significativa; lo que más pesa es cuántos tokens y letras tiene la palabra.</p>
+    <p>Con los números pasa algo parecido. Singh y Strouse (2024) observan que GPT-3.5 y GPT-4 tienen tokens distintos para números de 1, 2 y 3 cifras, que se parten de izquierda a derecha: 1234567 queda como «123», «456», «7» (bloque 9). Pero las cuentas se hacen de derecha a izquierda (unidades, decenas…). Según su artículo, si se fuerza a partir los números desde la derecha (escribiéndolos con comas de miles, «1,234,567»), la aritmética de esos modelos mejora mucho, y la diferencia se reduce en los modelos más grandes.</p>
+  </section>
+
+  <section class="etapa" id="python" data-corto="Python"><h2>Hazlo en Python</h2>
+    <p>El código completo de la clase está en <a href="../codigo/6-1-3.py" download>6-1-3.py</a>. El texto es <code>quijote.txt</code>, el <em>Quijote</em> del Proyecto Gutenberg (libro n.º 2000) sin la cabecera ni la licencia de Gutenberg. Entrenamos con sus primeros 300 000 caracteres (una séptima parte del libro) para que el entrenamiento quepa en unos segundos, y medimos con otro trozo.</p>
+    <div class="bloque-py" data-bloque="1" data-titulo="BPE a mano: cuatro fusiones sobre una frase corta">
+      <p>La función <code>fusionar</code> recorre la lista de piezas y junta cada aparición del par elegido. <code>Counter(zip(piezas, piezas[1:]))</code> cuenta los pares vecinos y <code>most_common(1)</code> devuelve el más frecuente; si hay empate, el que apareció primero.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>from collections import Counter
+
+frase = 'la casa, la masa y la casona'
+piezas = list(frase)                        # empezamos con caracteres sueltos
+print(len(piezas), piezas[:8])
+
+def fusionar(piezas, par):
+    """Sustituye cada aparición del par (a, b) por la pieza a+b."""
+    nuevas, i = [], 0
+    while i &lt; len(piezas):
+        if i + 1 &lt; len(piezas) and (piezas[i], piezas[i + 1]) == par:
+            nuevas.append(piezas[i] + piezas[i + 1])
+            i += 2
+        else:
+            nuevas.append(piezas[i])
+            i += 1
+    return nuevas
+
+for paso in range(1, 5):
+    pares = Counter(zip(piezas, piezas[1:]))
+    par, veces = pares.most_common(1)[0]    # el par más frecuente (empate: el primero visto)
+    piezas = fusionar(piezas, par)
+    print(f'fusión {paso}: {par} x{veces} -&gt; {len(piezas)} piezas: {piezas}')</code></pre>
+<pre class="salida">28 ['l', 'a', ' ', 'c', 'a', 's', 'a', ',']
+fusión 1: ('a', ' ') x4 -&gt; 24 piezas: ['l', 'a ', 'c', 'a', 's', 'a', ',', ' ', 'l', 'a ', 'm', 'a', 's', 'a ', 'y', ' ', 'l', 'a ', 'c', 'a', 's', 'o', 'n', 'a']
+fusión 2: ('l', 'a ') x3 -&gt; 21 piezas: ['la ', 'c', 'a', 's', 'a', ',', ' ', 'la ', 'm', 'a', 's', 'a ', 'y', ' ', 'la ', 'c', 'a', 's', 'o', 'n', 'a']
+fusión 3: ('a', 's') x3 -&gt; 18 piezas: ['la ', 'c', 'as', 'a', ',', ' ', 'la ', 'm', 'as', 'a ', 'y', ' ', 'la ', 'c', 'as', 'o', 'n', 'a']
+fusión 4: ('la ', 'c') x2 -&gt; 16 piezas: ['la c', 'as', 'a', ',', ' ', 'la ', 'm', 'as', 'a ', 'y', ' ', 'la c', 'as', 'o', 'n', 'a']</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> de 28 piezas pasamos a 16 en cuatro fusiones, las mismas que en la ficha. La pieza «la c» cruza el espacio entre palabras: sin pretokenización, BPE junta lo que más se repite, sea o no una palabra.</p>
+    </div>
+    <div class="bloque-py" data-bloque="2" data-titulo="El texto de entrenamiento, partido en palabras">
+      <p>La expresión regular <code>PATRON</code> parte el texto en palabras con su espacio delante (<code>' ?\w+'</code>: un espacio opcional y una o más letras o cifras), en grupos de signos y en espacios o saltos de línea. Contamos cuántas veces sale cada palabra.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import re
+
+texto = open('quijote.txt', encoding='utf-8').read()
+entreno = texto[:300_000]                   # los primeros 300 000 caracteres
+prueba = texto[1_000_000:1_100_000]         # otro trozo, para medir
+PATRON = re.compile(r' ?\w+| ?[^\w\s]+|\s+')    # palabra con su espacio delante, signos, saltos
+
+def palabras(t):
+    return PATRON.findall(t)
+
+frec = Counter(palabras(entreno))           # cada palabra distinta y cuántas veces sale
+print('caracteres:', len(entreno), '| palabras:', sum(frec.values()), '| distintas:', len(frec))
+print(palabras('En un lugar de la Mancha, de cuyo nombre'))
+alfabeto = sorted(set(entreno))
+print('caracteres distintos (vocabulario inicial):', len(alfabeto))</code></pre>
+<pre class="salida">caracteres: 300000 | palabras: 67765 | distintas: 9296
+['En', ' un', ' lugar', ' de', ' la', ' Mancha', ',', ' de', ' cuyo', ' nombre']
+caracteres distintos (vocabulario inicial): 85</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> 67 765 palabras, 9 296 distintas, y 85 caracteres distintos: letras con y sin tilde, mayúsculas, signos y saltos de línea. Ese es el vocabulario inicial.</p>
+    </div>
+    <div class="bloque-py" data-bloque="3" data-titulo="Entrenar BPE: fusionar una y otra vez el par más frecuente">
+      <p>Cada palabra distinta se guarda como una tupla de piezas. En cada vuelta contamos los pares de todas las palabras, pesados por la frecuencia de la palabra, fusionamos el más frecuente y lo apuntamos. Seiscientas vueltas.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def entrenar_bpe(frec, n_fusiones):
+    trozos = {p: tuple(p) for p in frec}    # cada palabra como tupla de piezas
+    fusiones = []
+    for _ in range(n_fusiones):
+        pares = Counter()
+        for p, t in trozos.items():
+            for par in zip(t, t[1:]):
+                pares[par] += frec[p]       # un par cuenta tantas veces como su palabra
+        if not pares:
+            break
+        par = max(pares, key=pares.get)
+        fusiones.append(par)
+        for p, t in trozos.items():
+            if par[0] in t:
+                trozos[p] = tuple(fusionar(list(t), par))
+    return fusiones
+
+fusiones = entrenar_bpe(frec, 600)
+print('fusiones aprendidas:', len(fusiones))
+print('primeras 10:', [a + b for a, b in fusiones[:10]])
+print('vocabulario:', len(alfabeto) + len(fusiones), 'piezas')
+largas = sorted({a + b for a, b in fusiones}, key=lambda s: (-len(s), s))
+print('piezas más largas:', largas[:8])</code></pre>
+<pre class="salida">fusiones aprendidas: 600
+primeras 10: [' d', 'ue', 'en', ' l', ' a', ' de', 'os', ' s', 'que', 'er']
+vocabulario: 685 piezas
+piezas más largas: [' caballeros', ' Rocinante', ' caballero', ' aventura', ' caballer', ' historia', 'respondió', ' Quijote']</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> las primeras fusiones son « d», «ue», «en», « l»: trozos frecuentísimos del castellano. En la fusión 6 ya aparece « de» y en la 9 «que». Al final hay palabras enteras como piezas: « caballeros», « Rocinante», « aventura». El vocabulario tiene $85 + 600 = 685$ piezas.</p>
+    </div>
+    <div class="bloque-py" data-bloque="4" data-titulo="Codificar y decodificar">
+      <p>Codificar: partir en palabras, aplicar a cada una las 600 fusiones en orden y cambiar cada pieza por su número. Decodificar: cambiar cada número por su pieza y pegarlas.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>vocab = alfabeto + [a + b for a, b in fusiones]
+id_de = {pieza: i for i, pieza in enumerate(vocab)}   # pieza -&gt; número
+
+def codificar(t):
+    ids = []
+    for p in palabras(t):
+        piezas = list(p)
+        for par in fusiones:                # mismas fusiones, en el mismo orden
+            piezas = fusionar(piezas, par)
+        ids += [id_de[x] for x in piezas]
+    return ids
+
+def decodificar(ids):
+    return ''.join(vocab[i] for i in ids)
+
+ejemplo = 'En un lugar de la Mancha, de cuyo nombre no quiero acordarme'
+ids = codificar(ejemplo)
+print(len(ejemplo), 'caracteres -&gt;', len(ids), 'tokens')
+print(ids[:12])
+print([vocab[i] for i in ids])
+print('vuelta atrás exacta:', decodificar(ids) == ejemplo)</code></pre>
+<pre class="salida">60 caracteres -&gt; 21 tokens
+[21, 54, 152, 518, 337, 90, 113, 639, 7, 90, 155, 637]
+['E', 'n', ' un', ' lu', 'gar', ' de', ' la', ' Mancha', ',', ' de', ' cu', 'yo', ' no', 'mbre', ' no', ' qui', 'ero', ' ac', 'or', 'dar', 'me']
+vuelta atrás exacta: True</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> 60 caracteres se quedan en 21 tokens. Las palabras frecuentes del libro son una pieza (« Mancha», « de», « la»); las demás se parten («mbre», « qui» + «ero»). La vuelta atrás es exacta: <code>True</code>.</p>
+    </div>
+    <div class="bloque-py" data-bloque="5" data-titulo="Cuánto comprime según el número de fusiones">
+      <p>Medimos los caracteres por token sobre 20 000 caracteres de una parte del libro que el BPE no ha visto, usando solo las primeras $k$ fusiones. La línea del tiempo cambia de una ejecución a otra.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import time
+import matplotlib.pyplot as plt
+
+t0 = time.perf_counter()
+muestra = prueba[:20_000]                   # texto que el BPE no ha visto
+ks = [0, 50, 100, 200, 400, 600]
+ratios = []
+for k in ks:
+    guardadas = fusiones
+    fusiones = guardadas[:k]                # usamos solo las k primeras
+    ratios.append(len(muestra) / len(codificar(muestra)))
+    fusiones = guardadas
+print('caracteres por token:', [round(r, 2) for r in ratios])
+print(f'tiempo: {time.perf_counter() - t0:.1f} s')
+plt.figure(figsize=(6, 3.5))
+plt.plot(ks, ratios, marker='o')
+plt.xlabel('número de fusiones')
+plt.ylabel('caracteres por token')
+plt.title('BPE propio sobre texto no visto del Quijote')
+plt.grid(alpha=0.3)
+plt.show()</code></pre>
+<pre class="salida">caracteres por token: [1.0, 1.58, 1.8, 2.05, 2.35, 2.55]
+tiempo: 4.6 s</pre>
+<figure class="salida-fig"><img src="../img/6-1-3-b5-1.png" alt="Gráfica que produce el bloque 5: Cuánto comprime según el número de fusiones" width="660" height="385" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> sin fusiones, 1 carácter por token; con 50, ya 1.58; con 600, 2.55. Cada fusión nueva ayuda menos que la anterior: las primeras juntan los pares más frecuentes.</p>
+    </div>
+    <div class="bloque-py" data-bloque="6" data-titulo="Un carácter que el BPE no ha visto nunca">
+      <p>Codificamos dos textos; el segundo lleva un emoji, que no está en los 85 caracteres del alfabeto inicial. Capturamos el error con <code>try/except</code>.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>for t in ['Sancho', 'Sancho 😀']:
+    try:
+        print(t, '-&gt;', [vocab[i] for i in codificar(t)])
+    except KeyError as e:
+        print(t, '-&gt; KeyError:', e)</code></pre>
+<pre class="salida">Sancho -&gt; ['S', 'an', 'cho']
+Sancho 😀 -&gt; KeyError: '😀'</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> «Sancho» se parte en «S», «an», «cho»; con el emoji, nuestro diccionario <code>id_de</code> no lo encuentra: <code>KeyError</code>. Es el problema que resuelven <code>[UNK]</code> y el BPE de bytes.</p>
+    </div>
+    <div class="bloque-py" data-bloque="7" data-titulo="El mismo BPE con la biblioteca tokenizers">
+      <p>Seguimos la guía rápida de la documentación de <code>tokenizers</code>: un modelo <code>BPE</code> con token desconocido <code>[UNK]</code>, un pretokenizador <code>Whitespace</code> (que parte por espacios y signos) y un entrenador <code>BpeTrainer</code>. Pedimos el mismo tamaño de vocabulario que el nuestro, 685, y entrenamos con el mismo texto.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>from tokenizers import Tokenizer
+from tokenizers.models import BPE
+from tokenizers.trainers import BpeTrainer
+from tokenizers.pre_tokenizers import Whitespace
+
+tok = Tokenizer(BPE(unk_token='[UNK]'))
+tok.pre_tokenizer = Whitespace()            # parte por espacios y signos
+entrenador = BpeTrainer(vocab_size=len(vocab), special_tokens=['[UNK]'], show_progress=False)
+tok.train_from_iterator([entreno], trainer=entrenador)
+salida = tok.encode(ejemplo + ' 😀')
+print('vocabulario:', tok.get_vocab_size())
+print(salida.tokens)
+print(salida.ids[:8])
+print('tokens en el texto de prueba:', len(tok.encode(muestra).ids), '| el nuestro:', len(codificar(muestra)))</code></pre>
+<pre class="salida">vocabulario: 685
+['En', 'un', 'lugar', 'de', 'la', 'Mancha', ',', 'de', 'cu', 'yo', 'nombre', 'no', 'qui', 'ero', 'a', 'cor', 'dar', 'me', '[UNK]']
+[510, 109, 610, 85, 91, 532, 6, 85]
+tokens en el texto de prueba: 6939 | el nuestro: 7830</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> los trozos se parecen a los nuestros («cu» + «yo», «qui» + «ero»), pero los tokens no llevan espacios: el pretokenizador <code>Whitespace</code> los ha quitado, así que con estos tokens no se sabe dónde había un espacio. El emoji sale como <code>[UNK]</code>. Sobre el texto de prueba produce 6 939 tokens frente a los 7 830 nuestros: menos piezas, en parte porque su vocabulario no gasta piezas en variantes con espacio delante.</p>
+    </div>
+    <div class="bloque-py" data-bloque="8" data-titulo="Un tokenizador de verdad: tiktoken">
+      <p><code>tiktoken</code> es, según su documentación, el tokenizador BPE de los modelos de OpenAI. Cargamos dos codificaciones: <code>cl100k_base</code>, la de GPT-4 y GPT-3.5-turbo, y <code>o200k_base</code>, la de GPT-4o. <code>decode_single_token_bytes</code> devuelve los bytes de un token, que pasamos a texto para verlos.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import tiktoken
+
+for nombre in ['cl100k_base', 'o200k_base']:
+    enc = tiktoken.get_encoding(nombre)
+    ids = enc.encode(ejemplo)
+    print(nombre, '| vocabulario:', enc.n_vocab, '| tokens:', len(ids),
+          '| caracteres por token en la prueba:', round(len(muestra) / len(enc.encode(muestra)), 2))
+    print('  ', [enc.decode_single_token_bytes(i).decode('utf-8', 'replace') for i in ids])</code></pre>
+<pre class="salida">cl100k_base | vocabulario: 100277 | tokens: 17 | caracteres por token en la prueba: 3.21
+   ['En', ' un', ' lugar', ' de', ' la', ' Man', 'cha', ',', ' de', ' c', 'uyo', ' nombre', ' no', ' quiero', ' ac', 'ord', 'arme']
+o200k_base | vocabulario: 200019 | tokens: 14 | caracteres por token en la prueba: 3.6
+   ['En', ' un', ' lugar', ' de', ' la', ' Mancha', ',', ' de', ' cuyo', ' nombre', ' no', ' quiero', ' acord', 'arme']</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> <code>n_vocab</code> (el número más alto de token más uno) es 100 277 y 200 019. Con el vocabulario mayor, «Mancha», «cuyo» y «acord» son una sola pieza: 14 tokens frente a 17. Sobre el texto de prueba, 3.21 y 3.60 caracteres por token, mejor que nuestro 2.55, aunque esos tokenizadores no se entrenaron solo con español.</p>
+    </div>
+    <div class="bloque-py" data-bloque="9" data-titulo="Palabras comunes, raras, números y emojis">
+      <p>Vemos cuántos tokens de <code>cl100k_base</code> ocupa cada texto, con un espacio delante como si estuviera en mitad de una frase.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>enc = tiktoken.get_encoding('cl100k_base')
+
+def trozos(t):
+    return [enc.decode_single_token_bytes(i) for i in enc.encode(t)]
+
+for t in [' the', ' casa', ' hidalgo', ' desfacedor', ' electroencefalografista',
+          ' 2025', ' 1234567', ' 😀', ' strawberry', ' fresa']:
+    print(f'{t!r:28s} {len(enc.encode(t))} tokens: {trozos(t)}')</code></pre>
+<pre class="salida">' the'                       1 tokens: [b' the']
+' casa'                      1 tokens: [b' casa']
+' hidalgo'                   3 tokens: [b' h', b'idal', b'go']
+' desfacedor'                4 tokens: [b' des', b'f', b'aced', b'or']
+' electroencefalografista'   5 tokens: [b' electro', b'ence', b'fal', b'ograf', b'ista']
+' 2025'                      3 tokens: [b' ', b'202', b'5']
+' 1234567'                   4 tokens: [b' ', b'123', b'456', b'7']
+' 😀'                         1 tokens: [b' \xf0\x9f\x98\x80']
+' strawberry'                1 tokens: [b' strawberry']
+' fresa'                     2 tokens: [b' f', b'resa']</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> « the» y « casa» son un token; « hidalgo», tres; la palabra inventada « desfacedor», cuatro; « electroencefalografista», cinco. Los números se parten en trozos de hasta tres cifras desde la izquierda: « 2025» queda en «202» y «5». El emoji 😀 con su espacio es un solo token (sus cuatro bytes UTF-8 se ven como <code>\xf0\x9f\x98\x80</code>).</p>
+    </div>
+    <div class="bloque-py" data-bloque="10" data-titulo="Contar letras y sumar, vistos con los ojos del modelo">
+      <p>Comparamos el número de letras con los tokens que ve el modelo.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>for t in ['strawberry', 'fresa', '123456789', '123,456,789']:
+    print(f'{t:12s} letras: {len(t):2d} | tokens: {[b.decode() for b in trozos(t)]}')
+print('¿cuántas «r» hay en strawberry?', 'strawberry'.count('r'))</code></pre>
+<pre class="salida">strawberry   letras: 10 | tokens: ['str', 'aw', 'berry']
+fresa        letras:  5 | tokens: ['f', 'resa']
+123456789    letras:  9 | tokens: ['123', '456', '789']
+123,456,789  letras: 11 | tokens: ['123', ',', '456', ',', '789']
+¿cuántas «r» hay en strawberry? 3</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> «strawberry» son 10 letras pero 3 tokens; dos de las tres «r» están dentro de «berry». El modelo no ve las letras: tendría que saber de memoria cómo se deletrea cada token. «123456789» se parte en grupos de tres desde la izquierda; con comas de miles, los grupos coinciden con los de las cifras: es el truco del artículo de Singh y Strouse.</p>
+    </div>
+    <div class="caja aplicacion"><div class="caja-titulo">Cambia esto y observa</div><ul>
+      <li>En el bloque 3 cambia <code>600</code> por <code>1200</code>: el entrenamiento tarda bastante más (en nuestra prueba, 39 s), el vocabulario pasa a 1 285 piezas, la compresión sobre el texto de prueba sube a 2.90 caracteres por token, aparecen piezas como « caballerías» y « Grisóstomo», y la frase del bloque 4 baja de 21 a 17 tokens.</li>
+      <li>En el bloque 1 cambia la frase por la tuya y mira qué pares se fusionan primero.</li>
+      <li>En el bloque 9 añade tu nombre y tu calle. ¿Cuántos tokens ocupan?</li>
+    </ul></div>
+  </section>
+
+  <section class="etapa" id="laboratorio" data-corto="Laboratorio"><h2>Laboratorio interactivo</h2>
+    <div class="lab" id="lab-bpe">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 1</span><span class="lab-titulo">Entrena BPE sobre tu propio texto</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-bpe-lienzo"><div class="fichas-tok" id="lab-bpe-fichas"></div><div id="lab-bpe-grafica"></div></div><div class="lab-panel" id="lab-bpe-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> el algoritmo es el del bloque 1 (sin pretokenizar, y con el mismo desempate: gana el par que aparece primero).</p><ul>
+        <li>Con la frase inicial y 4 fusiones obtienes las 16 piezas del bloque 1.</li>
+        <li>Sube las fusiones hasta el máximo: ¿cuándo deja de haber pares repetidos?</li>
+        <li>Escribe «ababababab» y mira cómo las piezas se duplican de tamaño.</li>
+        <li>Escribe una frase con palabras que se repiten mucho y otra sin repeticiones: compara la compresión.</li>
+      </ul></div>
+    </div>
+    <div class="lab" id="lab-qui">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 2</span><span class="lab-titulo">El tokenizador del Quijote, en tu navegador</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-qui-lienzo"><div class="fichas-tok" id="lab-qui-fichas"></div></div><div class="lab-panel" id="lab-qui-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> son las 600 fusiones aprendidas en el bloque 3, aplicadas con la misma pretokenización. Los caracteres que no están en el alfabeto inicial salen tachados (en Python darían <code>KeyError</code>).</p><ul>
+        <li>Con la frase inicial y 600 fusiones salen los 21 tokens del bloque 4.</li>
+        <li>Escribe «a Rocinante» y «a rocinante»: « Rocinante» es una sola pieza y « rocinante» se parte en « ro» + «cinante». ¿Por qué? (Pista: ¿cómo aparece casi siempre ese nombre en el libro?) Prueba también «Quijote» a principio de frase, sin espacio delante.</li>
+        <li>Escribe una frase en inglés: compara la compresión con la de una frase del <em>Quijote</em>.</li>
+        <li>Baja las fusiones a 0, 50 y 200 y mira cómo crecen las piezas.</li>
+      </ul></div>
+    </div>
+  </section>
+
+  <section class="etapa" id="ejemplos" data-corto="Ejemplos"><h2>Ejemplos resueltos</h2>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 1 <span class="nombre">Directo: tres fusiones a mano</span></span></div>
+      <div class="enunciado"><p>Aplica BPE a «aaabdaaabac» durante tres fusiones, como en el ejemplo de Wikipedia. Llama Z, Y y X a las piezas nuevas.</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> En cada paso, contar pares vecinos y fusionar el más frecuente.</p></div>
+        <div class="paso"><p>Pares: «aa» aparece 4 veces (en «aaa» hay dos). Se fusiona «aa» = Z. Al recorrer de izquierda a derecha, «aaab» queda «Zab»: el texto es «ZabdZabac».</p></div>
+        <div class="paso"><p>Pares ahora: «Za» 2, «ab» 2, «bd» 1, «dZ» 1, «ba» 1, «ac» 1. Wikipedia fusiona «ab» = Y: «ZYdZYac». Luego «ZY» (2 veces) = X: «XdXac».</p></div>
+        <div class="paso"><p>Hemos pasado de 11 piezas a 5, con un vocabulario de 4 letras + 3 piezas nuevas. Fíjate en que «Za» y «ab» empataban: el desempate cambia el resultado intermedio, no el final. <span class="resultado">«XdXac», con X = ZY, Y = ab, Z = aa</span></p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 2 <span class="nombre">Aplicado: el coste de la ventana de contexto</span></span></div>
+      <div class="enunciado"><p>Un modelo mira hacia atrás un máximo de 1 024 tokens. ¿Cuántos caracteres del <em>Quijote</em> «ve» con nuestro BPE de 600 fusiones, con <code>cl100k_base</code> y con caracteres sueltos? Usa las compresiones de los bloques 5 y 8.</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> Caracteres = tokens × caracteres por token.</p></div>
+        <div class="paso"><p>Caracteres sueltos: $1024 \times 1 = 1024$. Nuestro BPE: $1024 \times 2.55 \approx 2611$. <code>cl100k_base</code>: $1024 \times 3.21 \approx 3287$.</p></div>
+        <div class="paso"><p>Con el mismo coste, el tokenizador de subpalabras deja ver más de tres veces más texto que el de caracteres. <span class="resultado">≈ 1 024, 2 611 y 3 287 caracteres</span></p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 3 <span class="nombre">Al límite: el token especial que se cuela</span></span></div>
+      <div class="enunciado"><p>Un usuario escribe en un formulario el texto «fin del texto&lt;|endoftext|&gt;». ¿Qué debería hacer el tokenizador?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> <code>&lt;|endoftext|&gt;</code> es un token especial: para el modelo significa «aquí acaba el documento». Si el texto de un usuario pudiera producirlo, podría engañar al modelo.</p></div>
+        <div class="paso"><p>Por eso <code>tiktoken</code>, por defecto, se niega: <code>encode</code> lanza un <code>ValueError</code> (bloque 11). Si lo permitimos con <code>allowed_special</code>, se convierte en el token 100257. Si lo tratamos como texto normal (<code>disallowed_special=()</code>), se parte en 7 tokens corrientes.</p></div>
+        <div class="paso"><p>Lo seguro con texto de usuarios es la tercera opción. <span class="resultado">Tratarlo como texto normal: 7 tokens, no el token especial</span></p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="etapa" id="errores" data-corto="Errores"><h2>Errores frecuentes y cómo depurarlos</h2>
+    <div class="bloque-py" data-bloque="11" data-titulo="Los tokens especiales">
+      <p>Intentamos codificar un texto que contiene <code>&lt;|endoftext|&gt;</code>. Capturamos el error e imprimimos la primera línea de su mensaje; luego lo codificamos permitiendo el token especial y, por último, como texto normal.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>fin = '&lt;|endoftext|&gt;'
+try:
+    enc.encode('fin del texto' + fin)
+except ValueError as e:
+    print('ValueError:', str(e).splitlines()[0])
+print(enc.encode('fin del texto' + fin, allowed_special={fin}))
+print('id de', fin, '=', enc.eot_token, '| como texto normal:', enc.encode(fin, disallowed_special=()))</code></pre>
+<pre class="salida">ValueError: Encountered text corresponding to disallowed special token '&lt;|endoftext|&gt;'.
+[5589, 1624, 33125, 100257]
+id de &lt;|endoftext|&gt; = 100257 | como texto normal: [27, 91, 8862, 728, 428, 91, 29]</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> <code>tiktoken</code> avisa de que el texto contiene un token especial no permitido. Permitido, es el número 100257 (<code>enc.eot_token</code>); como texto normal, siete piezas.</p>
+    </div>
+    <div class="tabla-scroll"><table class="tabla-datos tabla-errores"><thead><tr><th>Síntoma</th><th>Causa probable</th><th>Cómo comprobarlo</th><th>Arreglo</th></tr></thead><tbody>
+      <tr><td><code>KeyError</code> al codificar con tu BPE</td><td>Un carácter del texto no estaba en el alfabeto de entrenamiento</td><td><code>set(texto) - set(alfabeto)</code></td><td>Añadir un token <code>[UNK]</code> o usar BPE de bytes</td></tr>
+      <tr><td><code>decode(encode(t)) != t</code></td><td>El pretokenizador tira información (espacios) o hay <code>[UNK]</code></td><td>Imprime las piezas y busca los espacios</td><td>Pegar el espacio a la palabra, como en <code>PATRON</code></td></tr>
+      <tr><td>Codificar da piezas distintas de las de la ficha</td><td>Aplicas las fusiones en otro orden (por ejemplo, por frecuencia o de un conjunto)</td><td>Compara con las primeras de <code>fusiones</code></td><td>Recorrer la lista de fusiones en el orden en que se aprendieron</td></tr>
+      <tr><td><code>ValueError: Encountered text corresponding to disallowed special token</code></td><td>El texto contiene un token especial como <code>&lt;|endoftext|&gt;</code></td><td>Busca <code>&lt;|</code> en el texto</td><td><code>allowed_special={...}</code> si es tuyo, o <code>disallowed_special=()</code> si viene de usuarios</td></tr>
+      <tr><td>El entrenamiento de BPE tarda muchísimo</td><td>Recorres el texto entero en cada fusión</td><td>Cronometra una fusión</td><td>Contar sobre las palabras distintas con su frecuencia, como en el bloque 3</td></tr>
+      <tr><td>El contador de tokens no cuadra con el de una web</td><td>Usas otra codificación (<code>cl100k_base</code> frente a <code>o200k_base</code>)</td><td><code>tiktoken.encoding_for_model('gpt-4o')</code></td><td>Usar la codificación del modelo que te interesa</td></tr>
+    </tbody></table></div>
+  </section>
+
+  <section class="etapa" id="ejercicios" data-corto="Ejercicios"><h2>Ejercicios</h2>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 1</span><span class="nivel nivel-1">básico</span></div>
+      <p>Un BPE empieza con un alfabeto de 85 caracteres y aprende 1 200 fusiones. ¿Cuántas piezas tiene su vocabulario?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Cada fusión añade exactamente una pieza.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="1285" data-tol="0.0001" data-etiqueta="$|\mathcal{V}|=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$85 + 1200 = 1285$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 2</span><span class="nivel nivel-1">básico</span></div>
+      <p>Aplica una fusión de BPE a «banana». ¿Cuántas piezas quedan?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Pares: «ba», «an», «na», «an», «na». ¿Cuál es el más frecuente y cuál aparece primero?</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="4" data-tol="0.0001" data-etiqueta="piezas $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>«an» y «na» empatan a 2; gana «an», que aparece primero. Queda b, «an», «an», a: 4 piezas.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 3</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Predice la salida sin ejecutarla, usando la función <code>fusionar</code> del bloque 1:</p>
+      <pre class="codigo" data-lenguaje="python"><code>print(fusionar(list('aaaa'), ('a', 'a')))</code></pre>
+      <details class="pista"><summary>Pista</summary><div><p>La función avanza dos posiciones cuando fusiona: no reutiliza la segunda «a».</p></div></details>
+      <div class="comprobar" data-tipo="texto" data-respuesta="['aa', 'aa']" data-aceptar="['aa', 'aa']|['aa','aa']|aa aa" data-etiqueta="salida:"></div>
+      <details class="solucion"><summary>Solución</summary><div><p><code>['aa', 'aa']</code>. Fusiona las posiciones 0-1, salta a la 2 y fusiona 2-3. Por eso en «aaab» del ejemplo 1 queda «aa» + «a» + «b».</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 4</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Según el bloque 8, la frase del bloque 4 (60 caracteres) ocupa 17 tokens con <code>cl100k_base</code>. ¿Cuántos caracteres por token son? Da dos decimales.</p>
+      <details class="pista"><summary>Pista</summary><div><p>Caracteres entre tokens.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="60/17" data-tol="0.005" data-etiqueta="caracteres/token $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$60/17 \approx 3.53$: algo más que la media de 3.21 sobre el texto de prueba, porque la frase tiene palabras muy comunes.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 5</span><span class="nivel nivel-3">avanzado</span></div>
+      <p>Con <code>cl100k_base</code>, los números se parten en trozos de hasta tres cifras desde la izquierda. ¿En cuántos tokens queda «12345678901» (sin espacio delante)? Después compruébalo añadiéndolo a la lista del bloque 10.</p>
+      <details class="pista"><summary>Pista</summary><div><p>11 cifras: grupos de 3, 3, 3 y lo que sobre.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="4" data-tol="0.0001" data-etiqueta="tokens $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>«123», «456», «789», «01»: 4 tokens. Las unidades («1») quedan mezcladas con las decenas («0») en el último trozo, y las centenas de millar en otro: alinear cifras para sumar es más difícil así.</p></div></details>
+    </div>
+  </section>
+
+  <section class="etapa" id="evaluacion" data-corto="Cuestionario"><h2>Cuestionario</h2>
+    <p>Con un 70 % la clase queda aprobada.</p>
+    <div class="quiz" data-quiz="ia-6.1.3"></div>
+  </section>
+
+  <section id="resumen"><h2>Resumen y siguiente paso</h2>
+    <ul>
+      <li>Tokenizar es convertir texto en números de un vocabulario fijo, con vuelta atrás exacta.</li>
+      <li>Caracteres: vocabulario mínimo y secuencias largas. Palabras: secuencias cortas y palabras desconocidas. Subpalabras: el término medio.</li>
+      <li>BPE empieza con caracteres (o bytes) y fusiona una y otra vez el par más frecuente; codificar es aplicar las fusiones en orden.</li>
+      <li>Los tokens especiales marcan inicio, fin o desconocido, y no deben salir del texto de un usuario.</li>
+      <li>El modelo ve tokens, no letras ni cifras: por eso contar letras y hacer cuentas le cuesta.</li>
+    </ul>
+    <div class="caja definicion"><div class="caja-titulo">Chuleta</div>
+      <p>$(a^*, b^*) = \arg\max C(a,b)$ · $|\mathcal{V}| = |\text{alfabeto}| + \text{fusiones}$ · compresión $= \text{caracteres}/\text{tokens}$</p>
+      <p><code>Counter(zip(p, p[1:])).most_common(1)</code> · <code>Tokenizer(BPE(unk_token='[UNK]'))</code> · <code>BpeTrainer(vocab_size=…, special_tokens=[…])</code> · <code>tiktoken.get_encoding('cl100k_base').encode(t)</code></p></div>
+    <p><strong>Volvemos al problema inicial:</strong> nuestro BPE de 685 piezas parte cualquier frase del <em>Quijote</em> en unos 2.55 caracteres por token, sin perder nada, con palabras enteras para lo frecuente («Rocinante», «caballeros») y trozos para lo raro. Y ahora sabes por qué <em>strawberry</em> es difícil: el modelo recibe «str», «aw», «berry», no diez letras.</p>
+    <p><strong>Lo que viene:</strong> cada token es ahora un número, pero el número 152 no se parece en nada al 153. En <a href="6-1-4.html">ia-6.1.4</a> daremos a cada token un vector, de forma que las piezas parecidas queden cerca.</p>
+  </section>
+
+  <section id="fuentes"><h2>Fuentes</h2>
+    <ul class="referencias">
+      <li><a href="https://en.wikipedia.org/wiki/Byte_pair_encoding" target="_blank" rel="noopener">Wikipedia: Byte pair encoding</a> (en inglés) — el algoritmo original de Philip Gage (1994), el ejemplo «aaabdaaabac», la versión modificada para modelos de lenguaje y el BPE de bytes (GPT-2, RoBERTa, BART, DeBERTa).</li>
+      <li><a href="https://en.wikipedia.org/wiki/Large_language_model#Tokenization" target="_blank" rel="noopener">Wikipedia: Large language model, sección Tokenization</a> (en inglés) — los tres pasos para pasar de texto a números, BPE y los tokens especiales <code>[MASK]</code> y <code>[UNK]</code>.</li>
+      <li><a href="https://arxiv.org/abs/1508.07909" target="_blank" rel="noopener">R. Sennrich, B. Haddow y A. Birch (2015), «Neural Machine Translation of Rare Words with Subword Units», arXiv:1508.07909</a> — adaptación de BPE para partir palabras en subpalabras.</li>
+      <li><a href="https://github.com/openai/tiktoken" target="_blank" rel="noopener">tiktoken (repositorio oficial de OpenAI)</a> — qué es <code>tiktoken</code>, <code>get_encoding</code>, <code>encode</code>, <code>decode</code>, y las propiedades de BPE (reversible, funciona con cualquier texto, unos 4 bytes por token).</li>
+      <li><a href="https://github.com/openai/tiktoken/blob/main/tiktoken/model.py" target="_blank" rel="noopener">tiktoken: model.py</a> — qué modelos usan <code>cl100k_base</code> (GPT-4, GPT-3.5-turbo) y <code>o200k_base</code> (GPT-4o, entre otros).</li>
+      <li><a href="https://huggingface.co/docs/tokenizers/quicktour" target="_blank" rel="noopener">Documentación de tokenizers: Quicktour</a> — <code>Tokenizer(BPE(unk_token="[UNK]"))</code>, <code>BpeTrainer</code> con <code>special_tokens</code> y <code>vocab_size</code>, el pretokenizador <code>Whitespace</code> y por qué hace falta.</li>
+      <li><a href="https://arxiv.org/abs/2412.18626" target="_blank" rel="noopener">T. Fu y otros (2024), «Why Do Large Language Models (LLMs) Struggle to Count Letters?», arXiv:2412.18626</a> — los errores al contar letras y su relación con el número de letras y de tokens.</li>
+      <li><a href="https://arxiv.org/abs/2402.14903" target="_blank" rel="noopener">A. K. Singh y DJ Strouse (2024), «Tokenization counts: the impact of tokenization on arithmetic in frontier LLMs», arXiv:2402.14903</a> — tokens de 1 a 3 cifras en GPT-3.5 y GPT-4 y la mejora al partir los números de derecha a izquierda.</li>
+    </ul>
+  </section>
+</article>
+</main>
+<script>
+Curso.alCargar(function () {
+  'use strict';
+  const BPE = {"alfabeto":["\n"," ","!","\"","'","(",")",",","-",".","0","1","4","6",":",";","?","A","B","C","D","E","F","G","H","I","J","L","M","N","O","P","Q","R","S","T","U","V","X","Y","Z","]","a","b","c","d","e","f","g","h","i","j","l","m","n","o","p","q","r","s","t","u","v","x","y","z","¡","«","»","¿","Á","É","Í","Ñ","Ó","Ú","á","é","í","ï","ñ","ó","ú","ü","—"],"fusiones":[[" ","d"],["u","e"],["e","n"],[" ","l"],[" ","a"],[" d","e"],["o","s"],[" ","s"],["q","ue"],["e","r"],[" ","c"],["e","s"],["a","n"],[" ","p"],[" ","que"],["a","s"],["o","n"],[" ","y"],[" ","m"],["a","r"],["o","r"],[" ","t"],["d","o"],["e","l"],["a","l"],["a","b"],[" ","h"],[" ","en"],[" l","a"],[" ","v"],[" ","n"],[" ","es"],["r","a"],["t","e"],[" ","el"],["i","n"],["u","n"],[" s","e"],["r","e"],["c","i"],["a","d"],["\n","\n"],[" s","u"],["t","o"],["c","h"],[" c","on"],["u","i"],[" n","o"],["t","a"],["o","m"],["í","a"],[" ","f"],["j","o"],["d","i"],[" a","l"],[" l","e"],[" ","b"],[" p","or"],[" l","os"],["a","m"],["r","o"],[" ","o"],["i","en"],["er","o"],["i","s"],["d","e"],["l","e"],[" ","un"],["al","l"],["ue","s"],[" c","u"],["g","o"],[" d","i"],[" de","l"],[" l","o"],[" d","on"],["r","i"],[" l","as"],["ch","o"],["l","a"],["t","i"],[" de","s"],["d","a"],[" c","om"],["Q","ui"],["c","e"],["á","s"],["er","a"],[" p","ar"],["Qui","jo"],["Quijo","te"],[" t","o"],[" c","ab"],[" h","a"],[" es","t"],[" m","e"],["ab","a"],[" ","g"],[" ","S"],[" ","Quijote"],["q","ui"],["l","o"],["a","do"],["r","es"],[" s","i"],["en","t"],["ó","n"],["t","ra"],[" m","u"],["an","do"],["z","a"],["r","os"],[" h","ab"],["c","u"],[" s","in"],[" cab","all"],["s","e"],["o","l"],[" t","an"],[" ","—"],["d","os"],["m","o"],[" com","o"],[" m","ás"],["ad","a"],[" ","qui"],[" ","P"],["t","es"],["é","l"],["v","i"],["ue","r"],["ue","n"],[" S","an"],["c","o"],["d","ad"],["r","as"],[" a","n"],[" m","i"],["e","m"],[" San","cho"],[" ","re"],[" v","i"],["u","s"],["l","os"],["g","un"],["c","a"],["que","l"],["an","te"],[" ","D"],[" p","o"],["t","ro"],["c","er"],["b","re"],[" t","en"],[" ","él"],[" ","A"],[" s","er"],["i","g"],[" m","an"],[" n","i"],["b","i"],[" a","quel"],["t","or"],["ñ","or"],[" y","o"],["di","ó"],["t","os"],[" s","o"],["á","n"],["i","b"],[" su","s"],["q","u"],["os","o"],["i","m"],[" f","ue"],[" a","s"],["é","n"],[" ","M"],["m","e"],["t","u"],["p","on"],[" a","r"],[" un","a"],["i","r"],["l","as"],[" v","en"],[" se","ñor"],[" v","er"],[" a","m"],["c","es"],[" c","os"],["t","en"],["res","pon"],["t","as"],["p","o"],["d","as"],["r","an"],["en","te"],[" por","que"],[" par","a"],["ues","tra"],["ci","a"],[" a","c"],["er","os"],["ch","a"],[" p","as"],["ci","ón"],[" hab","ía"],[" h","i"],["in","o"],["u","ra"],[" to","do"],["ce","d"],["í","an"],[" cu","al"],[" ","j"],["an","za"],[" ","in"],["respon","dió"],["n","o"],[" b","ien"],[" caball","ero"],[" b","uen"],[" l","le"],[" ","E"],[" ","Y"],[" es","to"],["d","es"],["g","a"],["l","i"],[" ","era"],["g","u"],["t","ar"],[" ","e"],[" c","as"],["i","a"],["ab","an"],[" m","er"],["er","on"],[" ","r"],["—",","],[" m","al"],["é","s"],["p","a"],[" as","í"],[" ","C"],["d","ar"],[" v","uestra"],[" en","t"],["v","ent"],[" mu","y"],["di","jo"],["g","ar"],["er","m"],[" c","or"],[" par","e"],["z","o"],[" c","am"],[" al","gun"],[" l","ib"],["i","o"],[" t","ra"],["ú","n"],["v","o"],[" l","l"],["an","tes"],[" t","u"],["m","a"],[" to","dos"],["p","e"],["d","er"],[" m","en"],["s","i"],[" p","ues"],[" ","L"],["p","ar"],["es","e"],[" mer","ced"],[" g","ran"],["c","in"],[" h","e"],["ien","to"],["c","on"],[" a","un"],[" di","jo"],[" ","¿"],[" v","e"],[" es","ta"],[" s","ab"],[" an","d"],[" de","j"],[" c","a"],["en","do"],["ien","do"],["v","e"],[" p","en"],[" ","T"],["on","es"],["t","ad"],[" m","í"],["t","ó"],["or","a"],[" p","a"],[" ","R"],[" t","i"],["t","ros"],["s","o"],[" t","al"],[" cu","ando"],["c","om"],["t","ras"],["c","ía"],["r","ar"],[" p","i"],["c","ar"],["p","er"],[" sin","o"],["v","er"],["d","en"],[" d","os"],["an","a"],["ci","o"],[" ","im"],[" es","cu"],["qu","é"],[" t","e"],["p","or"],["i","go"],[" ha","cer"],["c","an"],["ta","do"],[" p","ro"],["d","r"],["on","de"],[" a","vent"],["ti","l"],[" don","de"],["m","as"],[" qui","en"],["j","os"],["g","ún"],[" p","u"],[" ","os"],["ad","os"],["ra","z"],[" m","o"],[" m","a"],["t","er"],[" h","all"],["c","as"],[" p","ue"],[" es","te"],["ri","m"],["g","ra"],[" y","a"],["ues","tro"],["i","os"],[" o","tra"],["i","l"],[" s","al"],[" ll","am"],[" v","al"],[" p","er"],[" v","ent"],["c","el"],[" m","es"],["an","o"],["c","en"],[" ","N"],[" p","ero"],[" est","aba"],["ch","e"],[" d","u"],[" h","u"],[" de","b"],["d","el"],[" ver","dad"],[" cos","a"],[" c","i"],[" t","r"],[" p","r"],["do","le"],[" P","anza"],["is","tor"],[" ","G"],[" p","e"],["é","is"],[" p","on"],[" ha","y"],[" aun","que"],["ci","r"],["c","ab"],["ar","a"],["in","a"],["or","es"],["ue","go"],["ar","on"],["am","os"],["í","as"],["p","i"],[" so","bre"],["c","ó"],[" a","qu"],["ue","l"],[" c","uen"],["f","i"],["p","li"],[" al","l"],["s","u"],["ch","as"],["j","e"],["u","l"],["ñ","a"],[" o","tro"],[" h","as"],[" es","p"],["t","an"],[" ","or"],["j","a"],[" d","is"],["erm","os"],[" caball","er"],[" d","ar"],[" de","cir"],[" m","is"],["ad","as"],[" el","la"],[" f","al"],[" v","o"],["a","t"],[" v","is"],[" algun","a"],["en","to"],[" l","u"],[" lle","g"],[" ","B"],[" po","co"],["un","do"],["uer","te"],[" ","V"],[" est","á"],[" a","p"],[" ","qué"],["í","do"],[" all","í"],["er","ra"],[" pen","s"],["i","do"],["dos","e"],["D","e"],["ñ","o"],[" R","o"],["ien","e"],[" v","ol"],[" a","b"],[" ","¡"],[" cos","as"],["istor","ia"],["as","e"],["cin","ante"],[" ","ro"],["ch","os"],[" lle","v"],[" par","te"],["r","is"],[" D","ios"],[" di","o"],["er","an"],[" c","o"],["m","bre"],["ri","b"],[" man","era"],["í","s"],["d","or"],["l","ar"],[" ten","ía"],[" s","on"],[" caball","eros"],[" M","an"],[" un","o"],[" di","cho"],[" a","h"],[" aqu","í"],["d","ía"],[" p","rim"],["un","to"],["l","es"],[" m","undo"],["m","ente"],[" t","om"],["en","z"],[" ten","go"],[" a","mo"],[" aquel","la"],[" ven","ta"],["v","en"],[" ti","em"],[" N","o"],[" l","uego"],["ci","endo"],["D","onde"],[" n","uestro"],["a","g"],["d","ero"],[" ent","re"],[" to","da"],["m","os"],[" lib","ros"],[" Ro","cinante"],[" avent","ura"],[" o","tros"],[" E","s"],["er","e"],["í","n"],["m","b"],["el","o"],[" lib","ro"],[" cu","ra"],["ar","b"],[" vi","o"],[" ","raz"],["c","re"],["cab","all"],["z","as"],[" c","an"],[" ","go"],["am","ente"],["da","do"],[" p","al"],["c","or"],["u","ras"],[" p","re"],[" señor","a"],[" has","ta"],[" to","das"],[" l","es"],["ci","ó"],[" mu","cho"],[" com","enz"],["e","g"],[" mes","mo"],[" am","igo"],[" s","é"],[" man","o"],[" me","j"],["é","r"],["d","ó"],[" gran","de"],[" f","in"],[" o","tras"],[" h","istoria"],["i","ón"],["y","o"],["gu","a"],[" Man","cha"],[" cuen","ta"],["v","a"],[" c","ar"],[" f","uer"],[" f","a"],[" cam","ino"],[" tan","to"],[" h","om"],[" n","a"],[" n","in"],[" h","an"],["em","p"],[" buen","a"],[" es","o"],["r","ó"],["til","lo"],["j","as"],[" tiem","po"],["r","al"],["m","i"],["m","ás"],[" s","ol"],["om","e"],["Q","ue"],[" su","ce"],[" es","c"],[" ar","mas"],["c","os"],["e","a"],["i","dad"],[" men","os"],[" c","re"],["bi","én"],["v","an"],[" mu","cha"],[" m","ol"],[" pas","tor"],["d","on"],["uer","to"],["e","b"],[" s","a"],[" a","d"],["m","iento"],[" des","ta"],["an","to"]]};
+  function esc(s) { return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
+  function verPieza(s) { return esc(s.replace(/ /g, '␣').replace(/\n/g, '↵')); }
+  function fusionar(p, a, b) {
+    const r = [];
+    for (let i = 0; i < p.length;) { if (i + 1 < p.length && p[i] === a && p[i + 1] === b) { r.push(a + b); i += 2; } else { r.push(p[i]); i += 1; } }
+    return r;
+  }
+  function pintarFichas(el, piezas, malas) {
+    el.innerHTML = piezas.map(function (s, i) { return '<span class="' + (malas && malas[i] ? 'desconocido' : (i % 2 ? 'par' : '')) + '">' + verPieza(s) + '</span>'; }).join('');
+  }
+
+  (function () { // figura: tres formas de partir
+    const p = new Viz.Plot2D('#fig-tres', { xmin: 0.3, xmax: 3.7, ymin: 0, ymax: 66, height: 230, ylabel: 'piezas', xticks: false });
+    p.draw = function (q) {
+      q.bars([1, 2, 3], [60, 21, 13], 0.6, { color: 0 });
+      [['caracteres', 60], ['BPE (600 fusiones)', 21], ['palabras y signos', 13]].forEach(function (d, i) { q.text(d[0], i + 1, d[1] + 3, { align: 'center', size: 12 }); });
+    };
+  })();
+
+  (function () { // Lab 1: BPE sobre texto propio
+    let texto = 'la casa, la masa y la casona', k = 4;
+    const panel = Viz.panel('#lab-bpe-panel');
+    panel.input({ label: 'Texto', value: texto, onChange: function (t) { texto = t; pintar(); } });
+    const sl = panel.slider({ label: 'Fusiones', min: 0, max: 20, step: 1, value: k, onInput: function (v) { k = v; pintar(); } });
+    const lec = panel.readouts([['n', 'Piezas'], ['v', 'Vocabulario'], ['c', 'Caracteres por pieza'], ['f', 'Fusiones hechas']]);
+    const graf = new Viz.Plot2D('#lab-bpe-grafica', { xmin: 0, xmax: 20, ymin: 0, ymax: 30, height: 200, xlabel: 'fusiones', ylabel: 'piezas', xticks: 5 });
+    // Entrena hasta 20 fusiones (gana el par más frecuente; en empate, el primero que aparece)
+    function entrenar() {
+      let p = Array.from(texto);
+      const pasos = [{ piezas: p, fusion: null }];
+      for (let f = 0; f < 20; f++) {
+        const cuenta = new Map();
+        for (let i = 0; i + 1 < p.length; i++) { const s = p[i] + '\u0000' + p[i + 1]; cuenta.set(s, (cuenta.get(s) || 0) + 1); }
+        let mejor = null, mv = 0;
+        cuenta.forEach(function (v, s) { if (v > mv) { mv = v; mejor = s; } });
+        if (!mejor) break;
+        const ab = mejor.split('\u0000');
+        p = fusionar(p, ab[0], ab[1]);
+        pasos.push({ piezas: p, fusion: '«' + verPieza(ab[0] + ab[1]) + '» ×' + mv });
+      }
+      return pasos;
+    }
+    function pintar() {
+      const pasos = entrenar();
+      const kk = Math.min(k, pasos.length - 1);
+      const p = pasos[kk].piezas, n0 = pasos[0].piezas.length;
+      const hechas = pasos.slice(1, kk + 1).map(function (s) { return s.fusion; });
+      pintarFichas(document.getElementById('lab-bpe-fichas'), p);
+      lec.set('n', String(p.length));
+      lec.set('v', String(new Set(pasos[0].piezas).size + kk));
+      lec.set('c', p.length ? (n0 / p.length).toFixed(2) : '—');
+      lec.set('f', hechas.length ? hechas.slice(-3).join(', ') + (hechas.length > 3 ? ' …' : '') : 'ninguna');
+      const curva = pasos.map(function (s, i) { return [i, s.piezas.length]; });
+      graf.setView(0, 20, 0, Math.max(5, n0 * 1.05));
+      graf.draw = function (q) { q.path(curva, { color: 0, width: 2 }); curva.forEach(function (c) { q.point(c[0], c[1], { r: 2.5, color: 0 }); }); q.vline(kk, { color: 'rojo', dash: [4, 4] }); };
+    }
+    pintar();
+  })();
+
+  (function () { // Lab 2: el tokenizador del Quijote
+    let texto = 'En un lugar de la Mancha, de cuyo nombre no quiero acordarme', k = BPE.fusiones.length;
+    const alfabeto = new Set(BPE.alfabeto);
+    const PATRON = / ?[\p{L}\p{N}_]+| ?[^\p{L}\p{N}_\s]+|\s+/gu;
+    const panel = Viz.panel('#lab-qui-panel');
+    panel.input({ label: 'Texto', value: texto, onChange: function (t) { texto = t; pintar(); } });
+    panel.slider({ label: 'Fusiones usadas', min: 0, max: BPE.fusiones.length, step: 10, value: k, onInput: function (v) { k = v; pintar(); } });
+    const lec = panel.readouts([['c', 'Caracteres'], ['t', 'Tokens'], ['r', 'Caracteres por token'], ['u', 'Caracteres desconocidos']]);
+    function pintar() {
+      const piezas = [], malas = [];
+      let desconocidos = 0;
+      (texto.match(PATRON) || []).forEach(function (w) {
+        let p = Array.from(w);
+        for (let f = 0; f < k; f++) { const fu = BPE.fusiones[f]; if (p.length > 1) p = fusionar(p, fu[0], fu[1]); }
+        p.forEach(function (s) { piezas.push(s); const mala = Array.from(s).length === 1 && !alfabeto.has(s); malas.push(mala); if (mala) desconocidos++; });
+      });
+      pintarFichas(document.getElementById('lab-qui-fichas'), piezas, malas);
+      const nc = Array.from(texto).length;
+      lec.set('c', String(nc));
+      lec.set('t', String(piezas.length));
+      lec.set('r', piezas.length ? (nc / piezas.length).toFixed(2) : '—');
+      lec.set('u', String(desconocidos));
+    }
+    pintar();
+  })();
+});
+</script>
+</body>
+</html>

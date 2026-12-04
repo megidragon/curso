@@ -1,0 +1,721 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ia-5.1.2 Poda alfa-beta y funciones de evaluación · Redes neuronales e IA</title>
+<link rel="stylesheet" href="../../assets/css/curso.css">
+<script src="../../assets/js/cursos/ia-data.js"></script>
+<script src="../../assets/js/core.js"></script>
+<script src="../../assets/js/num.js"></script>
+<script src="../../assets/js/viz.js"></script>
+<script src="../../assets/js/quiz.js"></script>
+<script src="../../assets/quiz/ia/5-1-2.js"></script>
+</head>
+<body data-id="ia-5.1.2" data-root="../..">
+<main class="contenido">
+<article class="ancho leccion">
+  <header class="leccion-cabecera">
+    <h1>Poda alfa-beta y funciones de evaluación</h1>
+    <p class="subtitulo">En una frase: cómo buscar más hondo sin mirar todas las jugadas, y cómo puntuar una partida que todavía no ha terminado.</p>
+    <div class="chips"><span class="chip">⏱ 2–3 h</span><span class="chip">Nivel: intermedio</span><span class="chip">Necesitas: <a href="5-1-1.html">ia-5.1.1</a> (minimax), <a href="../fase0/0-1-2.html">ia-0.1.2</a> (listas y funciones)</span></div>
+  </header>
+  <section class="objetivos"><h2>Al terminar sabrás</h2><ul>
+    <li>Podar a mano un árbol pequeño, marcando qué ramas se descartan y por qué.</li>
+    <li>Explicar por qué la poda alfa-beta da exactamente el mismo valor que minimax.</li>
+    <li>Diseñar una función de evaluación para Conecta 4 y usarla con un límite de profundidad.</li>
+    <li>Medir con un contador cuántas posiciones ahorra la poda y cuánto ayuda ordenar las jugadas.</li>
+  </ul></section>
+
+  <section class="etapa" id="para-que" data-corto="¿Para qué?"><h2>¿Para qué sirve?</h2>
+    <p>El minimax de <a href="5-1-1.html">ia-5.1.1</a> resolvió el tres en raya entero. Ahora queremos un rival de <strong>Conecta 4</strong>: un tablero vertical de 7 columnas y 6 filas en el que cada jugador deja caer fichas, que bajan hasta la casilla libre más baja de la columna; gana quien alinea cuatro en horizontal, vertical o diagonal. Según la Wikipedia, el tablero clásico admite 4 531 985 219 092 posiciones distintas: billones. Recorrer el árbol entero en cada jugada es impensable.</p>
+    <p>El reto de esta clase es construir un jugador de Conecta 4 que piense <strong>seis jugadas por delante</strong> y decida en una fracción de segundo, en Python puro. Al final sabremos cuántas posiciones necesita mirar para decidir y si juega mejor que uno que mira solo dos.</p>
+  </section>
+
+  <section class="etapa" id="idea" data-corto="La idea"><h2>La idea, sin fórmulas</h2>
+    <p>Imagina que eliges restaurante con un amigo que siempre escoge el peor plato del menú para ti. Miras el primer restaurante: su peor plato es aceptable, un 3. Pasas al segundo, abres la carta y el primer plato que ves es un 2. No necesitas leer el resto: tu amigo podría pedirte ese 2 (o algo peor), así que este restaurante vale <em>como mucho</em> 2, y ya tienes asegurado un 3. Cierras la carta. Eso es la <strong>poda alfa-beta</strong>: dejar de mirar una rama en cuanto se sabe que no se va a elegir.</p>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Poda</span></div>
+      <p><strong>Qué es:</strong> saltarse una parte del árbol de juego sin perder información útil. <strong>Ejemplo:</strong> en el árbol de abajo no hace falta mirar la hoja 8 ni la 20. <strong>Por qué importa aquí:</strong> cada rama podada es un subárbol entero que no se recorre, y el ahorro se multiplica en árboles profundos.</p></div>
+    <figure class="figura"><div id="fig-poda"></div><figcaption>El árbol de <a href="5-1-1.html">ia-5.1.1</a> recorrido de izquierda a derecha con poda. Las hojas tachadas (8 y 20) no se miran: en cuanto MIN encuentra un valor menor o igual que el 3 que MAX ya tiene asegurado, esa rama queda descartada.</figcaption></figure>
+    <p><strong>Podado a mano.</strong> Recorremos de izquierda a derecha. Rama A: el rival elige entre 3 y 12, así que A vale 3; ya tengo asegurado un 3. Rama B: la primera hoja es 2. El rival podrá dejarme en 2 o menos, y 2 es peor que mi 3: <strong>B queda descartada sin mirar el 8</strong>. Rama C: la primera hoja es 1, peor que 3: <strong>descartada sin mirar el 20</strong>. Resultado: juego A y valgo 3, igual que con minimax, pero mirando 4 hojas de 6.</p>
+    <p>La segunda idea de la clase resuelve otro problema: en Conecta 4 ni siquiera con poda llegamos al final de la partida. Así que paramos a cierta profundidad y <strong>estimamos</strong> cómo de buena es la posición, como hace un jugador humano: «tengo tres en línea con hueco, esto pinta bien».</p>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Profundidad</span></div>
+      <p><strong>Qué es:</strong> cuántas jugadas por delante mira la búsqueda, contando las de los dos jugadores. <strong>Ejemplo:</strong> profundidad 2 es «yo juego, el rival contesta, y ahí paro». <strong>Por qué importa aquí:</strong> más profundidad suele dar mejores decisiones, pero el árbol crece muy deprisa.</p></div>
+  </section>
+
+  <section class="etapa" id="paso-a-paso" data-corto="Paso a paso"><h2>Paso a paso</h2>
+    <h3 id="s31">3.1 El árbol crece demasiado rápido</h3>
+    <p>Si en cada posición hay $b$ jugadas y miramos $d$ jugadas por delante, el número de hojas se multiplica por $b$ en cada nivel.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Factor de ramificación</span></div>
+      <div class="ff-formula">$$\text{hojas} = b^{\,d}, \qquad \text{nodos} = 1 + b + b^2 + \dots + b^{\,d}$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>El número de hijos de cada nodo del árbol, $b$, y lo que implica para el tamaño de la búsqueda.</dd>
+        <dt>Cada símbolo</dt><dd>$b$ es el factor de ramificación (jugadas por posición); $d$ es la profundidad; $b^d$ es $b$ multiplicado por sí mismo $d$ veces.</dd>
+        <dt>Cómo trabaja</dt><dd>En Conecta 4, al principio $b = 7$ (una jugada por columna). A profundidad 4 hay $7^4 = 2401$ hojas y $1 + 7 + 49 + 343 + 2401 = 2801$ nodos; a profundidad 6, $7^6 = 117\,649$ hojas y $137\,257$ nodos. En el ajedrez se suele citar $b \approx 35$ y en el go $b \approx 250$.</dd>
+        <dt>En Python</dt><dd><code>sum(7**k for k in range(d + 1))</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para entender por qué hay que podar y cortar la búsqueda. El bloque 7 comprueba estos recuentos.</dd>
+        <dt>Saber más</dt><dd><a href="https://en.wikipedia.org/wiki/Branching_factor" target="_blank" rel="noopener">Branching factor en Wikipedia (en inglés)</a></dd>
+      </dl>
+    </div>
+    <details class="pista"><summary>Comprueba que lo has entendido: con $b = 10$, ¿cuántas hojas hay a profundidad 3?</summary><div><p>$10^3 = 1000$.</p></div></details>
+
+    <h3 id="s32">3.2 Alfa y beta: dos cotas que viajan por el árbol</h3>
+    <p>La poda del restaurante necesita recordar «lo que ya tengo asegurado». Como hay dos jugadores, se guardan dos números mientras se recorre el árbol:</p>
+    <ul>
+      <li>$\alpha$ (alfa): el mejor valor que <strong>MAX</strong> ya se ha asegurado por algún camino. Empieza en $-\infty$ y solo sube.</li>
+      <li>$\beta$ (beta): el mejor valor (el más bajo) que <strong>MIN</strong> ya se ha asegurado. Empieza en $+\infty$ y solo baja.</li>
+    </ul>
+    <p>Si en algún nodo $\alpha \ge \beta$, uno de los dos jugadores ya tiene una alternativa mejor en otra parte del árbol y nunca dejará que la partida llegue aquí: el resto de hijos de ese nodo se poda.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Poda alfa-beta</span></div>
+      <div class="ff-formula">$$\text{podar cuando } \alpha \ge \beta, \qquad \text{nodos} \approx b^{\,d/2} \text{ con el mejor orden}$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>La regla para dejar de explorar los hijos de un nodo y, debajo, cuánto se puede ahorrar en el mejor caso.</dd>
+        <dt>Cada símbolo</dt><dd>$\alpha$: valor mínimo que MAX ya tiene garantizado. $\beta$: valor máximo que MIN ya tiene garantizado (MAX no podrá sacar más). $b$ y $d$: ramificación y profundidad, como en 3.1.</dd>
+        <dt>Cómo trabaja</dt><dd>En el árbol de la figura, tras la rama A, $\alpha = 3$. En el nodo B, la hoja 2 hace $\beta = 2$; como $3 \ge 2$, se poda el 8. Si las mejores jugadas se miran primero, los nodos bajan de unos $b^d$ a unos $b^{d/2}$: con $b = 7$ y $d = 6$, de $117\,649$ hojas a unas $7^3 = 343$. Si el orden es el peor posible, no se poda nada.</dd>
+        <dt>En Python</dt><dd><code>if alfa &gt;= beta: break</code> (bloques 2 y 6)</dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para que el jugador de Conecta 4 pueda mirar seis jugadas por delante.</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Poda_alfa-beta" target="_blank" rel="noopener">Poda alfa-beta en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <details class="pista"><summary>Comprueba que lo has entendido: MAX tiene asegurado $\alpha = 5$. En otra rama, MIN encuentra una hoja de valor 4. ¿Se poda el resto de esa rama?</summary><div><p>Sí: esa rama vale como mucho 4, y $5 \ge 4$. MAX nunca la elegirá.</p></div></details>
+
+    <h3 id="s33">3.3 Por qué el resultado es exactamente el de minimax</h3>
+    <p>La poda solo descarta ramas que <strong>no pueden cambiar la decisión</strong>. En el nodo B, mirar el 8 solo podría servir para que B valiese más de 2; pero el rival elige el mínimo, así que B nunca valdrá más de 2, y 2 es peor que el 3 de A. Sea cual sea el valor tachado, la raíz sigue valiendo 3. El bloque 2 lo comprueba en el tres en raya entero: sin poda y con poda sale el mismo valor, 0, mirando muchos menos nodos.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: en la figura, si la hoja tachada de C valiera 1000, ¿cambiaría el valor de la raíz?</summary><div><p>No: C ya vale como mucho 1 por su primera hoja, y el rival nunca dejaría que MAX cogiera el 1000.</p></div></details>
+
+    <h3 id="s34">3.4 Cortar a media partida: la función de evaluación</h3>
+    <p>Cuando la búsqueda llega a la profundidad máxima sin que la partida haya terminado, necesitamos un número para esa posición. Lo da una <strong>función de evaluación</strong>, una «nota» rápida que no mira jugadas futuras. Para Conecta 4 usamos <strong>ventanas</strong>: los 69 grupos de cuatro casillas en línea donde se puede ganar. Una ventana con fichas de los dos ya no sirve a nadie; una ventana con solo fichas de X es una oportunidad para X, y más cuantas más fichas tenga.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Función de evaluación de Conecta 4</span></div>
+      <div class="ff-formula">$$E(s) = \sum_{\text{ventanas sin fichas de O}} p[n_X] \;-\; \sum_{\text{ventanas sin fichas de X}} p[n_O], \qquad p = [0, 1, 5, 50]$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>Una puntuación de una posición sin terminar: positiva si favorece a X, negativa si favorece a O.</dd>
+        <dt>Cada símbolo</dt><dd>$s$ es la posición; $n_X$ y $n_O$, cuántas fichas de X y de O hay en una ventana; $p[n]$, los puntos por tener $n$ fichas en una ventana libre del rival (elegidos a mano: 3 fichas valen mucho más que 2).</dd>
+        <dt>Cómo trabaja</dt><dd>Una sola X en la casilla central de abajo está en 7 ventanas (4 horizontales, 1 vertical y 2 diagonales), así que $E = 7 \cdot p[1] = 7$. La misma X en la esquina de abajo está en 3 ventanas: $E = 3$. El centro vale más porque participa en más líneas. Una victoria no la puntúa $E$: se detecta antes y vale $\pm 10^6$.</dd>
+        <dt>En Python</dt><dd><code>evaluar(t)</code> en el bloque 5</dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para puntuar las hojas cuando cortamos la búsqueda a profundidad fija.</dd>
+        <dt>Saber más</dt><dd><a href="https://en.wikipedia.org/wiki/Evaluation_function" target="_blank" rel="noopener">Evaluation function en Wikipedia (en inglés)</a></dd>
+      </dl>
+    </div>
+    <p>Es la misma idea que usan los programas de ajedrez: según la Wikipedia, suelen sumar términos con pesos, el más importante el material (peón 1, caballo o alfil 3, torre 5, dama 9). Claude Shannon propuso en 1950 limitar la profundidad y usar una evaluación heurística, según el artículo sobre minimax.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿cuánto vale una ventana con dos X y una O?</summary><div><p>Nada: tiene fichas de los dos, nadie puede completarla.</p></div></details>
+
+    <h3 id="s35">3.5 Ordenar las jugadas para podar más</h3>
+    <p>La poda depende del orden: si la mejor jugada se mira primero, $\alpha$ sube enseguida y las demás ramas se descartan pronto. En Conecta 4 las columnas centrales suelen ser las mejores, así que las probamos en el orden 3, 2, 4, 1, 5, 0, 6. No cambia el valor, solo el trabajo.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: en la figura, si recorriéramos las ramas en el orden C, B, A, ¿se podaría algo?</summary><div><p>C vale 1 tras mirar sus dos hojas (α = 1). En B, la hoja 2 no es ≤ 1, así que se mira también el 8 (B = 2, α = 2). En A, el 3 no es ≤ 2 y se mira el 12. Se miran las 6 hojas: con el peor orden no se poda nada.</p></div></details>
+  </section>
+
+  <section class="etapa" id="python" data-corto="Python"><h2>Hazlo en Python</h2>
+    <p>El código completo de la clase está en <a href="../codigo/5-1-2.py" download>5-1-2.py</a>. El tres en raya del bloque 2 está copiado en versión compacta de <a href="5-1-1.html">ia-5.1.1</a>, porque cada archivo de clase es independiente.</p>
+    <div class="bloque-py" data-bloque="1" data-titulo="El árbol de la clase anterior, con poda">
+      <p>El árbol de la figura. <code>alfa</code> es lo que MAX ya tiene asegurado; en cada rama, el nodo MIN deja de mirar hojas en cuanto su valor baja hasta <code>alfa</code>. <code>float('-inf')</code> es «menos infinito».</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code># Árbol inventado de ia-5.1.1: MAX elige entre A, B y C; MIN responde con dos hojas.
+arbol = {'A': [3, 12], 'B': [2, 8], 'C': [1, 20]}
+
+def alfabeta_arbol(arbol):
+    alfa = float('-inf')                 # lo mejor que MAX ya tiene asegurado
+    miradas = []
+    for jugada, hojas in arbol.items():
+        valor = float('inf')             # nodo MIN: empieza en +infinito
+        for h in hojas:
+            miradas.append(h)
+            valor = min(valor, h)
+            if valor &lt;= alfa:            # MIN ya me deja en algo no mejor que alfa
+                break                    # poda: el resto de hojas no importa
+        print(jugada, 'vale como mucho', valor)
+        alfa = max(alfa, valor)
+    return alfa, miradas
+
+v, miradas = alfabeta_arbol(arbol)
+print('valor:', v, '| hojas miradas:', miradas, 'de 6')</code></pre>
+<pre class="salida">A vale como mucho 3
+B vale como mucho 2
+C vale como mucho 1
+valor: 3 | hojas miradas: [3, 12, 2, 1] de 6</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> el valor es 3, como con minimax, y solo se han mirado las hojas 3, 12, 2 y 1. B y C se descartan en su primera hoja.</p>
+    </div>
+    <div class="bloque-py" data-bloque="2" data-titulo="Alfa-beta en el tres en raya completo">
+      <p>Minimax con las dos cotas. Con <code>podar=False</code> la función es el minimax de siempre; así medimos los dos con el mismo contador.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code># Reglas del tres en raya copiadas (en versión compacta) de la clase ia-5.1.1.
+LINEAS = [(0, 1, 2), (3, 4, 5), (6, 7, 8), (0, 3, 6), (1, 4, 7), (2, 5, 8), (0, 4, 8), (2, 4, 6)]
+def resultado3(t):
+    for a, b, c in LINEAS:
+        if t[a] != ' ' and t[a] == t[b] == t[c]:
+            return 1 if t[a] == 'X' else -1
+    return 0 if ' ' not in t else None
+
+def alfabeta3(t, alfa, beta, juega_x, cuenta, podar=True):
+    cuenta[0] += 1
+    r = resultado3(t)
+    if r is not None:
+        return r
+    mejor = -2 if juega_x else 2
+    for i in range(9):
+        if t[i] == ' ':
+            t[i] = 'X' if juega_x else 'O'
+            v = alfabeta3(t, alfa, beta, not juega_x, cuenta, podar)
+            t[i] = ' '
+            if juega_x:
+                mejor, alfa = max(mejor, v), max(alfa, v)
+            else:
+                mejor, beta = min(mejor, v), min(beta, v)
+            if podar and alfa &gt;= beta:
+                break                    # poda
+    return mejor
+
+for podar in (False, True):
+    cuenta = [0]
+    v = alfabeta3([' '] * 9, -2, 2, True, cuenta, podar)
+    print('con poda' if podar else 'sin poda', '| valor:', v, '| nodos visitados:', cuenta[0])</code></pre>
+<pre class="salida">sin poda | valor: 0 | nodos visitados: 549946
+con poda | valor: 0 | nodos visitados: 18297</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> mismo valor (0, empate) en los dos casos; sin poda se visitan 549 946 nodos y con poda 18 297, unas 30 veces menos.</p>
+    </div>
+    <div class="bloque-py" data-bloque="3" data-titulo="El tablero de Conecta 4">
+      <p>Guardamos las 42 casillas en una lista: la casilla de la fila $f$ (0 abajo) y la columna $c$ está en la posición <code>f*7 + c</code>. X es 1 y O es −1, así una suma de cuatro casillas vale 4 o −4 si hay cuatro iguales. <code>soltar</code> busca el primer hueco de la columna desde abajo.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>FILAS, COLS = 6, 7
+# Casilla de la fila f (0 = abajo) y columna c: índice f*7 + c. Fichas: 1 (X), -1 (O), 0 vacío.
+def nuevo():
+    return [0] * (FILAS * COLS)
+
+def jugadas(t, orden=range(COLS)):
+    return [c for c in orden if t[(FILAS - 1) * COLS + c] == 0]   # columnas no llenas
+
+def soltar(t, c, ficha):
+    for f in range(FILAS):
+        if t[f * COLS + c] == 0:
+            t[f * COLS + c] = ficha
+            return f * COLS + c          # devolvemos la casilla para poder deshacer
+
+def mostrar(t):
+    simbolo = {0: '.', 1: 'X', -1: 'O'}
+    for f in range(FILAS - 1, -1, -1):
+        print(' '.join(simbolo[t[f * COLS + c]] for c in range(COLS)))
+    print('0 1 2 3 4 5 6')
+
+t = nuevo()
+for c, ficha in [(3, 1), (3, -1), (4, 1), (2, -1), (5, 1)]:
+    soltar(t, c, ficha)
+mostrar(t)
+print('jugadas posibles:', jugadas(t))</code></pre>
+<pre class="salida">. . . . . . .
+. . . . . . .
+. . . . . . .
+. . . . . . .
+. . . O . . .
+. . O X X X .
+0 1 2 3 4 5 6
+jugadas posibles: [0, 1, 2, 3, 4, 5, 6]</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> las fichas «caen»: la O de la columna 3 queda encima de la X. Ninguna columna está llena, así que hay 7 jugadas.</p>
+    </div>
+    <div class="bloque-py" data-bloque="4" data-titulo="Ventanas de cuatro y ganador">
+      <p>Generamos todas las ventanas recorriendo cada casilla y cada una de las cuatro direcciones, y nos quedamos con las que caben en el tablero.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>VENTANAS = []                            # todos los grupos de 4 casillas en línea
+for f in range(FILAS):
+    for c in range(COLS):
+        for df, dc in [(0, 1), (1, 0), (1, 1), (1, -1)]:          # → ↑ ↗ ↖
+            celdas = [(f + k * df, c + k * dc) for k in range(4)]
+            if all(0 &lt;= ff &lt; FILAS and 0 &lt;= cc &lt; COLS for ff, cc in celdas):
+                VENTANAS.append([ff * COLS + cc for ff, cc in celdas])
+
+def ganador(t):
+    for v in VENTANAS:
+        s = t[v[0]] + t[v[1]] + t[v[2]] + t[v[3]]
+        if s == 4 or s == -4:
+            return s // 4                # 1 si gana X, -1 si gana O
+    return 0
+
+print('ventanas de 4:', len(VENTANAS), '| ganador ahora:', ganador(t))
+soltar(t, 6, 1)                          # X completa la fila de abajo: 3, 4, 5, 6
+print('ganador tras X en la columna 6:', ganador(t))</code></pre>
+<pre class="salida">ventanas de 4: 69 | ganador ahora: 0
+ganador tras X en la columna 6: 1</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> hay 69 ventanas. Con X en 3, 4 y 5 aún no hay ganador; al soltar X en la columna 6, la ventana de abajo 3-4-5-6 suma 4 y gana X (1).</p>
+    </div>
+    <div class="bloque-py" data-bloque="5" data-titulo="Una función de evaluación">
+      <p>La fórmula de la ficha 3.4. En Python, <code>True</code> suma como 1 y <code>False</code> como 0, así que <code>(t[i] == 1) + …</code> cuenta las X de la ventana. <code>evaluar_nula</code> es un jugador «ciego» que no sabe puntuar nada.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>PUNTOS = [0, 1, 5, 50]                   # puntos por ventana con 0, 1, 2 o 3 fichas propias
+
+def evaluar(t):
+    """Puntuación de una posición sin terminar: positiva si es buena para X."""
+    total = 0
+    for v in VENTANAS:
+        x = (t[v[0]] == 1) + (t[v[1]] == 1) + (t[v[2]] == 1) + (t[v[3]] == 1)
+        o = (t[v[0]] == -1) + (t[v[1]] == -1) + (t[v[2]] == -1) + (t[v[3]] == -1)
+        if x and not o:
+            total += PUNTOS[x]           # ventana que solo puede usar X
+        elif o and not x:
+            total -= PUNTOS[o]           # ventana que solo puede usar O
+    return total
+
+def evaluar_nula(t):
+    return 0                             # no sabe nada: solo ve victorias y derrotas
+
+t = nuevo()
+for c, ficha in [(3, 1), (3, -1), (4, 1), (2, -1), (5, 1)]:
+    soltar(t, c, ficha)
+print('evaluación de la posición del bloque 3:', evaluar(t))
+print('tablero vacío:', evaluar(nuevo()))</code></pre>
+<pre class="salida">evaluación de la posición del bloque 3: 42
+tablero vacío: 0</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la posición del bloque 3 (antes de la victoria) vale 42 para X: sus tres fichas seguidas en la fila de abajo suman mucho. El tablero vacío vale 0, como debe ser en una posición simétrica.</p>
+    </div>
+    <div class="bloque-py" data-bloque="6" data-titulo="Alfa-beta con límite de profundidad">
+      <p>La búsqueda completa: si alguien ha ganado devuelve $\pm(10^6 + \text{prof})$, para preferir las victorias rápidas; si el tablero está lleno, 0; si se acaba la profundidad, la evaluación. El parámetro <code>orden</code> decide en qué orden se prueban las columnas.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>INF = float('inf')
+GANA = 10**6
+CENTRO = [3, 2, 4, 1, 5, 0, 6]           # orden de jugadas: del centro hacia fuera
+
+def buscar(t, prof, alfa, beta, ficha, cuenta, evaluar, podar=True, orden=range(COLS)):
+    cuenta[0] += 1
+    g = ganador(t)
+    if g:
+        return g * (GANA + prof)         # ganar pronto vale más que ganar tarde
+    js = jugadas(t, orden)
+    if not js:
+        return 0                         # tablero lleno: empate
+    if prof == 0:
+        return evaluar(t)                # no seguimos: estimamos
+    mejor = -INF if ficha == 1 else INF
+    for c in js:
+        i = soltar(t, c, ficha)
+        v = buscar(t, prof - 1, alfa, beta, -ficha, cuenta, evaluar, podar, orden)
+        t[i] = 0                         # deshacer
+        if ficha == 1:
+            mejor, alfa = max(mejor, v), max(alfa, v)
+        else:
+            mejor, beta = min(mejor, v), min(beta, v)
+        if podar and alfa &gt;= beta:
+            break
+    return mejor
+
+cuenta = [0]
+print('valor a profundidad 4:', buscar(nuevo(), 4, -INF, INF, 1, cuenta, evaluar), '| nodos:', cuenta[0])</code></pre>
+<pre class="salida">valor a profundidad 4: -2 | nodos: 954</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> mirando cuatro jugadas por delante desde el tablero vacío, la posición vale −2 según la evaluación (casi igualada), y para saberlo se han visitado 954 posiciones.</p>
+    </div>
+    <div class="bloque-py" data-bloque="7" data-titulo="Contar posiciones con y sin poda">
+      <p>Repetimos la búsqueda desde el tablero vacío a profundidades 1 a 6, de tres maneras: sin poda (minimax), con poda en el orden natural de columnas y con poda probando primero el centro.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>tabla = []
+for prof in range(1, 7):
+    fila = [prof]
+    for podar, orden in [(False, range(COLS)), (True, range(COLS)), (True, CENTRO)]:
+        cuenta = [0]
+        v = buscar(nuevo(), prof, -INF, INF, 1, cuenta, evaluar, podar, orden)
+        fila += [v, cuenta[0]]
+    tabla.append(fila)
+print('prof | minimax (valor, nodos) | alfa-beta | alfa-beta + centro primero')
+for f in tabla:
+    print(f'{f[0]:4} | {f[1]:5} {f[2]:7} | {f[3]:5} {f[4]:6} | {f[5]:5} {f[6]:6}')</code></pre>
+<pre class="salida">prof | minimax (valor, nodos) | alfa-beta | alfa-beta + centro primero
+   1 |     7       8 |     7      8 |     7      8
+   2 |    -3      57 |    -3     42 |    -3     24
+   3 |    11     400 |    11    205 |    11     76
+   4 |    -2    2801 |    -2    954 |    -2    236
+   5 |    17   19608 |    17   3191 |    17   1027
+   6 |    -2  137257 |    -2  15996 |    -2   1517</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> en cada fila los tres valores coinciden: la poda no cambia el resultado. Los nodos sí cambian: a profundidad 6, minimax visita 137 257 (justo $1 + 7 + \dots + 7^6$, porque nadie puede ganar en seis jugadas), alfa-beta 15 996 y alfa-beta con el centro primero 1 517, unas 90 veces menos que minimax.</p>
+    </div>
+    <div class="bloque-py" data-bloque="8" data-titulo="El ahorro, en una gráfica">
+      <p>Dibujamos los recuentos con el eje vertical en escala logarítmica (cada marca multiplica por 10), donde un crecimiento como $7^d$ se ve como una recta.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import numpy as np
+import matplotlib.pyplot as plt
+T = np.array(tabla)                      # forma: (6, 7)
+profs = T[:, 0]
+plt.figure(figsize=(7, 4))
+plt.semilogy(profs, T[:, 2], 'o-', label='minimax')
+plt.semilogy(profs, T[:, 4], 's-', label='alfa-beta')
+plt.semilogy(profs, T[:, 6], '^-', label='alfa-beta, centro primero')
+plt.semilogy(profs, 7.0 ** profs, 'k:', label='$7^d$')
+plt.xlabel('profundidad $d$ (jugadas por delante)')
+plt.ylabel('posiciones visitadas (escala log)')
+plt.legend()
+plt.show()</code></pre>
+<figure class="salida-fig"><img src="../img/5-1-2-b8-1.png" alt="Gráfica que produce el bloque 8: El ahorro, en una gráfica" width="770" height="440" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> minimax sigue la recta de $7^d$; las curvas con poda suben con menos pendiente, y la ordenada todavía menos: es como tener un factor de ramificación mucho menor.</p>
+    </div>
+    <div class="bloque-py" data-bloque="9" data-titulo="Jugadores y partidas">
+      <p><code>jugador(prof, evaluar)</code> fabrica una función que elige columna: prueba cada una, busca con alfa-beta y se queda con la de mayor valor para quien juega (multiplicar por <code>ficha</code> da la vuelta al signo para O). <code>partida</code> juega las dos primeras jugadas al azar, para que no todas las partidas sean idénticas.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def jugador(prof, evaluar):
+    def elegir(t, ficha):
+        mejor_c, mejor_v = None, -INF
+        for c in jugadas(t, CENTRO):
+            i = soltar(t, c, ficha)
+            v = ficha * buscar(t, prof - 1, -INF, INF, -ficha, [0], evaluar, True, CENTRO)
+            t[i] = 0
+            if v &gt; mejor_v:              # valor visto desde quien juega
+                mejor_c, mejor_v = c, v
+        return mejor_c
+    return elegir
+
+def partida(j1, j2, rng, aperturas=2):
+    t, ficha = nuevo(), 1
+    for k in range(FILAS * COLS):
+        if k &lt; aperturas:
+            c = int(rng.choice(jugadas(t)))      # primeras jugadas al azar, para variar
+        else:
+            c = (j1 if ficha == 1 else j2)(t, ficha)
+        soltar(t, c, ficha)
+        if ganador(t):
+            return ganador(t)
+        ficha = -ficha
+    return 0                                     # tablero lleno: empate
+
+rng = np.random.default_rng(1)
+print('ganador de una partida de prueba:', partida(jugador(4, evaluar), jugador(4, evaluar_nula), rng))</code></pre>
+<pre class="salida">ganador de una partida de prueba: 1</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> en esta partida de prueba gana X (1), el jugador con la función de evaluación.</p>
+    </div>
+    <div class="bloque-py" data-bloque="10" data-titulo="¿Mejora la función de evaluación?">
+      <p>Diez partidas entre dos jugadores que miran 4 jugadas por delante: uno con <code>evaluar</code> y otro con <code>evaluar_nula</code>. Alternan quién empieza.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def torneo(ja, jb, n, rng):
+    gana_a = empates = 0
+    for k in range(n):
+        if k % 2 == 0:
+            r = partida(ja, jb, rng)             # A juega con X
+        else:
+            r = -partida(jb, ja, rng)            # A juega con O
+        gana_a += (r == 1)
+        empates += (r == 0)
+    return gana_a, empates, n - gana_a - empates
+
+rng = np.random.default_rng(2)
+print('evaluar contra evaluar_nula, ambos a prof. 4 (A, empates, B):',
+      torneo(jugador(4, evaluar), jugador(4, evaluar_nula), 10, rng))</code></pre>
+<pre class="salida">evaluar contra evaluar_nula, ambos a prof. 4 (A, empates, B): (7, 0, 3)</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> el jugador con evaluación gana 7 de 10 y el ciego 3. Con la misma profundidad, saber puntuar posiciones a medias marca la diferencia, aunque diez partidas son pocas para medirlo con precisión.</p>
+    </div>
+    <div class="bloque-py" data-bloque="11" data-titulo="Un jugador que ve seis jugadas por delante">
+      <p>El jugador del problema inicial: profundidad 6 con poda y el centro primero, contra uno de profundidad 2.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>rng = np.random.default_rng(3)
+print('prof. 6 contra prof. 2 (A, empates, B):',
+      torneo(jugador(6, evaluar), jugador(2, evaluar), 6, rng))
+cuenta = [0]
+buscar(nuevo(), 6, -INF, INF, 1, cuenta, evaluar, True, CENTRO)
+print('posiciones para decidir la primera jugada a prof. 6:', cuenta[0])</code></pre>
+<pre class="salida">prof. 6 contra prof. 2 (A, empates, B): (4, 1, 1)
+posiciones para decidir la primera jugada a prof. 6: 1517</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> de 6 partidas, el jugador de profundidad 6 gana 4, empata 1 y pierde 1: ver más lejos ayuda, pero las aperturas al azar y una evaluación sencilla dejan sitio a sorpresas. Para decidir su primera jugada mira 1 517 posiciones; en Python puro cabe de sobra en el tiempo de la clase, así que la profundidad 6 es la que usamos.</p>
+    </div>
+    <div class="caja aplicacion"><div class="caja-titulo">Cambia esto y observa</div><ul>
+      <li>En el bloque 7, cambia <code>range(1, 7)</code> por <code>range(1, 8)</code>: minimax a profundidad 7 visita 960 793 posiciones (en nuestra máquina, unos 35 segundos), mientras alfa-beta con el centro primero visita 9 347 (unas décimas de segundo). Los dos dan el mismo valor, 24.</li>
+      <li>En el bloque 5, cambia <code>PUNTOS</code> a <code>[0, 1, 1, 1]</code> (todas las ventanas valen igual) y repite el torneo del bloque 10: la evaluación ya no distingue una amenaza de tres de una ficha suelta.</li>
+      <li>Pon una X abajo en la columna 3 y una O encima, y llama a <code>evaluar</code>: sale −3. La O encima de la X le quita la ventana vertical y gana muchas ventanas nuevas en la fila 1.</li>
+    </ul></div>
+  </section>
+
+  <section class="etapa" id="laboratorio" data-corto="Laboratorio"><h2>Laboratorio interactivo</h2>
+    <div class="lab" id="lab-poda">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 1</span><span class="lab-titulo">Poda un árbol</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-poda-lienzo"></div><div class="lab-panel" id="lab-poda-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> las hojas tachadas no se miran. Cambia los valores y el orden de las ramas.</p><ul>
+        <li>Con el orden A, B, C se miran 4 hojas; con C, B, A se miran las 6. El valor de la raíz es el mismo.</li>
+        <li>Sube la hoja tachada de B hasta 30: el valor de la raíz no cambia. Ahora sube la primera hoja de B por encima de 3 y mira qué pasa.</li>
+        <li>Desactiva la poda: el contador de hojas miradas vuelve a 6 y el valor sigue igual.</li>
+      </ul></div>
+    </div>
+    <div class="lab" id="lab-c4">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 2</span><span class="lab-titulo">Juega al Conecta 4 contra alfa-beta</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-c4-lienzo"></div><div class="lab-panel" id="lab-c4-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> pulsa una columna para soltar tu ficha (X, empiezas tú). El programa usa la misma búsqueda y la misma evaluación que el bloque 9, con la profundidad que elijas.</p><ul>
+        <li>A profundidad 2 es fácil tenderle una trampa de dos amenazas; a profundidad 6 cuesta mucho más.</li>
+        <li>Mira el contador de posiciones visitadas: compáralo con la tabla del bloque 7 (al principio de la partida deben salir cifras del mismo orden).</li>
+        <li>La lectura «evaluación» es el valor que la búsqueda da a la jugada elegida. Si ves un número de un millón o más, el programa ya ha visto una victoria o una derrota forzada.</li>
+      </ul></div>
+    </div>
+  </section>
+
+  <section class="etapa" id="ejemplos" data-corto="Ejemplos"><h2>Ejemplos resueltos</h2>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 1 <span class="nombre">Directo: podar a mano</span></span></div>
+      <div class="enunciado"><p>MAX tiene tres jugadas. A lleva a un nodo MIN con hojas 5 y 9; B, a hojas 4 y 7; C, a hojas 6 y 2. Recorre de izquierda a derecha con poda. ¿Qué hojas no se miran y cuál es el valor?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>A.</strong> $\min(5, 9) = 5$, así que $\alpha = 5$.</p></div>
+        <div class="paso"><p><strong>B.</strong> Primera hoja 4: B vale como mucho 4 y $5 \ge 4$. Se poda el 7.</p></div>
+        <div class="paso"><p><strong>C.</strong> Primera hoja 6: no es $\le 5$, hay que seguir. Segunda hoja 2: C vale 2. <span class="resultado">Solo se poda el 7; la raíz vale 5 (jugada A).</span></p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 2 <span class="nombre">Aplicado: evaluar una posición</span></span></div>
+      <div class="enunciado"><p>Tablero de Conecta 4 vacío salvo una X en la casilla de abajo de la columna 3. ¿Cuánto vale con nuestra $E$?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> Contar las ventanas que contienen esa casilla; todas tienen una sola X y ninguna O, así que cada una suma $p[1] = 1$.</p></div>
+        <div class="paso"><p>Horizontales de la fila de abajo que incluyen la columna 3: empiezan en las columnas 0, 1, 2 y 3, son 4. Vertical: la que empieza en esa casilla, 1. Diagonales: una hacia arriba a la derecha y otra hacia arriba a la izquierda, 2.</p></div>
+        <div class="paso"><p><span class="resultado">$E = 4 + 1 + 2 = 7$.</span> Con <code>t = nuevo(); soltar(t, 3, 1); evaluar(t)</code> sale 7. En la columna 0 sale 3.</p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 3 <span class="nombre">Al límite: ¿cuánto se puede podar?</span></span></div>
+      <div class="enunciado"><p>A profundidad 6 desde el tablero vacío, el mejor caso teórico de alfa-beta ronda las $7^3 = 343$ hojas. Nuestro jugador con el centro primero visita 1 517 posiciones en total. ¿Por qué no llega a 343, y qué significaría resolver el Conecta 4 entero?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> El mejor caso exige mirar <em>siempre</em> primero la mejor jugada, y nuestro orden fijo (centro primero) es solo una buena apuesta. Además, 1 517 cuenta todos los nodos, no solo las hojas.</p></div>
+        <div class="paso"><p>Resolver el juego entero es otra escala: hay unos 4.5 billones de posiciones. Aun así se resolvió: según la Wikipedia, James Dow Allen (1 de octubre de 1988) y Victor Allis (16 de octubre de 1988), de forma independiente, demostraron que el primer jugador gana con juego perfecto, empezando por la columna central.</p></div>
+        <div class="paso"><p><span class="resultado">Nuestro jugador no es perfecto: ve seis jugadas y estima el resto.</span> Contra un rival que vea más hondo, puede caer en trampas que se cierran más allá de su horizonte.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="etapa" id="errores" data-corto="Errores"><h2>Errores frecuentes y cómo depurarlos</h2>
+    <div class="bloque-py" data-bloque="12" data-titulo="Un error frecuente: soltar en una columna llena">
+      <p>Si <code>soltar</code> no encuentra hueco, la función termina sin <code>return</code> y Python devuelve <code>None</code>. Al intentar deshacer con <code>t[i] = 0</code>, falla.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>t = nuevo()
+for k in range(FILAS):
+    soltar(t, 0, 1 if k % 2 == 0 else -1)        # llenamos la columna 0
+i = soltar(t, 0, 1)                              # una séptima ficha no cabe
+print('soltar devolvió:', i)
+try:
+    t[i] = 0                                     # intentamos «deshacer»
+except TypeError as e:
+    print('TypeError:', e)
+print('columnas válidas:', jugadas(t))</code></pre>
+<pre class="salida">soltar devolvió: None
+TypeError: list indices must be integers or slices, not NoneType
+columnas válidas: [1, 2, 3, 4, 5, 6]</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> <code>None</code> no sirve como índice de una lista. El arreglo es no proponer nunca columnas llenas: <code>jugadas(t)</code> ya no incluye la 0.</p>
+    </div>
+    <div class="tabla-scroll"><table class="tabla-datos tabla-errores"><thead><tr><th>Síntoma</th><th>Causa probable</th><th>Cómo comprobarlo</th><th>Arreglo</th></tr></thead><tbody>
+      <tr><td><code>TypeError: list indices must be integers or slices, not NoneType</code></td><td>Se ha soltado una ficha en una columna llena</td><td><code>print(jugadas(t))</code> antes de soltar</td><td>Elegir solo entre <code>jugadas(t)</code></td></tr>
+      <tr><td>Con poda sale un valor distinto que sin poda</td><td>Se actualiza <code>alfa</code> en un nodo MIN o <code>beta</code> en uno MAX, o se poda con <code>&gt;</code> mal colocado</td><td>Compara con <code>podar=False</code> en varias posiciones, como en el bloque 7</td><td>MAX sube alfa, MIN baja beta; podar si <code>alfa &gt;= beta</code></td></tr>
+      <tr><td>La poda casi no ahorra nada</td><td>Las mejores jugadas se miran al final</td><td>Cuenta nodos con dos órdenes distintos</td><td>Probar primero las jugadas prometedoras (el centro)</td></tr>
+      <tr><td>El programa no remata una victoria clara y la alarga</td><td>Todas las victorias valen lo mismo, esté cerca o lejos</td><td>Mira el valor de las jugadas en una posición con victoria inmediata</td><td>Sumar la profundidad restante al valor de victoria</td></tr>
+      <tr><td>El programa juega al revés con O</td><td>Elige el máximo del valor sin cambiar de signo</td><td>Pon al programa a jugar con O en una posición con victoria en una jugada</td><td>Multiplicar el valor por <code>ficha</code> antes de comparar</td></tr>
+    </tbody></table></div>
+  </section>
+
+  <section class="etapa" id="ejercicios" data-corto="Ejercicios"><h2>Ejercicios</h2>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 1</span><span class="nivel nivel-1">básico</span></div>
+      <p>En el Ejemplo 1 (hojas 5, 9 | 4, 7 | 6, 2), ¿cuántas hojas se miran en total?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Solo se poda una.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="5" data-tol="0.001" data-etiqueta="hojas $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>Se miran 5, 9, 4, 6 y 2: cinco hojas. El 7 se poda.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 2</span><span class="nivel nivel-1">básico</span></div>
+      <p>¿Cuántas ventanas de cuatro hay en un tablero de 7 columnas y 6 filas? Cuenta horizontales, verticales y diagonales.</p>
+      <details class="pista"><summary>Pista</summary><div><p>En cada fila caben 4 ventanas horizontales; en cada columna, 3 verticales; cada dirección diagonal tiene 3 · 4 posiciones de inicio.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="69" data-tol="0.001" data-etiqueta="ventanas $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>Horizontales $6 \cdot 4 = 24$; verticales $7 \cdot 3 = 21$; diagonales $2 \cdot 3 \cdot 4 = 24$. Total 69, lo que imprime el bloque 4.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 3</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Predice la salida de <code>t = nuevo(); soltar(t, 0, 1); print(evaluar(t))</code>.</p>
+      <details class="pista"><summary>Pista</summary><div><p>Una esquina está en pocas ventanas: una horizontal, una vertical, una diagonal.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="3" data-tol="0.001" data-etiqueta="salida $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>La casilla de abajo a la izquierda está en 3 ventanas con una sola X: $3 \cdot p[1] = 3$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 4</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>¿Cuántas hojas tiene el árbol de Conecta 4 a profundidad 4 desde el tablero vacío, sin poda?</p>
+      <details class="pista"><summary>Pista</summary><div><p>$b = 7$ y nadie puede ganar en cuatro jugadas.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="2401" data-tol="0.001" data-etiqueta="hojas $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$7^4 = 2401$. Con los nodos interiores, $2801$, que es lo que cuenta el bloque 7.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 5</span><span class="nivel nivel-3">avanzado</span></div>
+      <p>Según la estimación del mejor caso, $b^{d/2}$, ¿cuántas hojas miraría alfa-beta con orden perfecto a profundidad 8 en Conecta 4 al principio de la partida?</p>
+      <details class="pista"><summary>Pista</summary><div><p>$d/2 = 4$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="2401" data-tol="0.001" data-etiqueta="hojas $\approx$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$7^{8/2} = 7^4 = 2401$: en el mejor caso, alfa-beta mira a profundidad 8 lo mismo que minimax a profundidad 4. Por eso se dice que permite buscar el doble de hondo.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 6</span><span class="nivel nivel-3">abierto</span></div>
+      <p>Mejora <code>evaluar</code>: añade un término que premie las fichas de la columna central (por ejemplo, +3 por cada X y −3 por cada O en la columna 3) y enfréntala a la original con <code>torneo</code>.</p>
+      <details class="pista"><summary>Pista</summary><div><p><code>sum(t[f*7 + 3] for f in range(6))</code> da (fichas de X − fichas de O) en la columna 3.</p></div></details>
+      <details class="solucion"><summary>Una respuesta posible</summary><div><p><code>def evaluar2(t): return evaluar(t) + 3 * sum(t[f*7 + 3] for f in range(6))</code>. Juega al menos 20 partidas alternando colores antes de sacar conclusiones: con 10 partidas, una diferencia de una o dos victorias puede ser casualidad.</p></div></details>
+    </div>
+  </section>
+
+  <section class="etapa" id="evaluacion" data-corto="Cuestionario"><h2>Cuestionario</h2>
+    <p>Con un 70 % la clase queda aprobada.</p>
+    <div class="quiz" data-quiz="ia-5.1.2"></div>
+  </section>
+
+  <section id="resumen"><h2>Resumen y siguiente paso</h2>
+    <ul>
+      <li>El árbol crece como $b^d$: con 7 columnas, a profundidad 6 ya hay 117 649 hojas.</li>
+      <li>Alfa-beta poda cuando $\alpha \ge \beta$: esa rama no puede cambiar la decisión, así que el valor es exactamente el de minimax.</li>
+      <li>Ordenar bien las jugadas multiplica la poda: 1 517 nodos frente a 137 257 a profundidad 6.</li>
+      <li>Para cortar a media partida hace falta una función de evaluación; la nuestra cuenta ventanas de cuatro libres.</li>
+      <li>Una buena evaluación gana partidas a la misma profundidad; más profundidad, también.</li>
+    </ul>
+    <div class="caja definicion"><div class="caja-titulo">Chuleta</div>
+      <p>hojas $= b^d$ · mejor caso de alfa-beta $\approx b^{d/2}$ · podar si $\alpha \ge \beta$ · $E(s) = \sum p[n_X] - \sum p[n_O]$</p>
+      <p><code>mejor, alfa = max(mejor, v), max(alfa, v)</code> · <code>if alfa &gt;= beta: break</code> · <code>if prof == 0: return evaluar(t)</code> · <code>CENTRO = [3, 2, 4, 1, 5, 0, 6]</code></p></div>
+    <p><strong>Volvemos al problema inicial:</strong> el jugador de Conecta 4 que pedíamos es <code>jugador(6, evaluar)</code>: alfa-beta a profundidad 6, el centro primero y la evaluación por ventanas. Decide su primera jugada mirando 1 517 posiciones en lugar de 137 257, con el mismo valor que minimax, y ganó 4 de 6 partidas (1 empate) a un rival de profundidad 2.</p>
+    <p><strong>Lo que viene:</strong> todo esto depende de una buena función de evaluación escrita a mano. ¿Y si no sabemos escribirla? En <a href="5-1-3.html">ia-5.1.3</a> la sustituimos por partidas jugadas al azar: la búsqueda en árbol de Monte Carlo.</p>
+  </section>
+
+  <section id="fuentes"><h2>Fuentes</h2>
+    <ul class="referencias">
+      <li><a href="https://es.wikipedia.org/wiki/Poda_alfa-beta" target="_blank" rel="noopener">Wikipedia: Poda alfa-beta</a> — reduce los nodos evaluados por minimax sin influir en la decisión final; con el mejor orden necesita unos $b^{d/2}$ estados en lugar de $b^d$; importancia de examinar primero los sucesores que probablemente serán los mejores.</li>
+      <li><a href="https://en.wikipedia.org/wiki/Evaluation_function" target="_blank" rel="noopener">Wikipedia (en inglés): Evaluation function</a> — función que estima el valor de una posición en las hojas de la búsqueda; combinación lineal de términos con pesos; valores del material en ajedrez (peón 1, caballo y alfil 3, torre 5, dama 9).</li>
+      <li><a href="https://en.wikipedia.org/wiki/Branching_factor" target="_blank" rel="noopener">Wikipedia (en inglés): Branching factor</a> — definición; factor medio de unos 35 en ajedrez y 250 en go.</li>
+      <li><a href="https://en.wikipedia.org/wiki/Connect_Four" target="_blank" rel="noopener">Wikipedia (en inglés): Connect Four</a> — tablero de 7 columnas y 6 filas, las fichas caen a la casilla libre más baja; 4 531 985 219 092 posiciones; resuelto por James Dow Allen (1 de octubre de 1988) y Victor Allis (16 de octubre de 1988): gana el primer jugador empezando por el centro.</li>
+      <li><a href="https://es.wikipedia.org/wiki/Minimax" target="_blank" rel="noopener">Wikipedia: Minimax</a> — Claude Shannon (1950) propuso limitar la profundidad de búsqueda y usar una función de evaluación heurística.</li>
+    </ul>
+  </section>
+</article>
+</main>
+<script>
+Curso.alCargar(function () {
+  'use strict';
+  // ---------- Árbol de dos niveles con poda (figura y Lab 1) ----------
+  function podarArbol(hojas, orden, podar) {
+    // hojas: [[a1,a2],[b1,b2],[c1,c2]]; devuelve valores, hojas miradas y raíz
+    let alfa = -Infinity, miradas = 0;
+    const mirada = [[false, false], [false, false], [false, false]], valor = [null, null, null], cota = [false, false, false];
+    orden.forEach(function (k) {
+      let v = Infinity;
+      for (let j = 0; j < 2; j++) {
+        mirada[k][j] = true; miradas++;
+        v = Math.min(v, hojas[k][j]);
+        if (podar && v <= alfa && j < 1) { cota[k] = true; break; }
+      }
+      valor[k] = v; alfa = Math.max(alfa, v);
+    });
+    return { mirada: mirada, valor: valor, cota: cota, raiz: alfa, miradas: miradas };
+  }
+  function dibujar(q, hojas, r) {
+    const xs = [1.5, 4.5, 7.5], nombres = ['A', 'B', 'C'];
+    for (let k = 0; k < 3; k++) {
+      const elegida = r.valor[k] === r.raiz && !r.cota[k];
+      q.line(4.5, 3, xs[k], 1.8, { color: elegida ? 'verde' : 'tenue', width: elegida ? 3 : 1.5 });
+      q.text(nombres[k], (4.5 + xs[k]) / 2 - 0.3, 2.45, { size: 13, bold: true });
+      for (let j = 0; j < 2; j++) {
+        const xh = xs[k] - 0.7 + 1.4 * j, m = r.mirada[k][j];
+        q.line(xs[k], 1.8, xh, 0.6, { color: m ? 'gris' : 'tenue', width: 1.5, dash: m ? null : [4, 4] });
+        q.rect(xh - 0.35, 0.15, 0.7, 0.45, { color: m ? 'gris' : 'tenue', fill: 'gris', fillAlpha: m ? 0.15 : 0.03, width: 1 });
+        q.text(String(hojas[k][j]), xh, 0.375, { size: 13, color: m ? 'texto' : 'tenue' });
+        if (!m) { q.line(xh - 0.35, 0.15, xh + 0.35, 0.6, { color: 'rojo', width: 2 }); q.line(xh - 0.35, 0.6, xh + 0.35, 0.15, { color: 'rojo', width: 2 }); }
+      }
+      q.circle(xs[k], 1.8, 0.34, { color: 'rojo', fill: 'rojo', fillAlpha: 0.15 });
+      q.text((r.cota[k] ? '≤' : '') + r.valor[k], xs[k], 1.8, { size: 13, bold: true });
+    }
+    q.circle(4.5, 3.1, 0.34, { color: 'azul', fill: 'azul', fillAlpha: 0.15 });
+    q.text(String(r.raiz), 4.5, 3.1, { size: 14, bold: true });
+    q.text('MAX', 0.2, 3.1, { size: 12, align: 'left', color: 'azul' });
+    q.text('MIN', 0.2, 1.8, { size: 12, align: 'left', color: 'rojo' });
+  }
+  const opArbol = { xmin: -0.2, xmax: 9, ymin: 0, ymax: 3.6, height: 250, axes: false, grid: false, ticks: false };
+
+  (function () {
+    const H = [[3, 12], [2, 8], [1, 20]];
+    const p = new Viz.Plot2D('#fig-poda', opArbol);
+    p.draw = function (q) { dibujar(q, H, podarArbol(H, [0, 1, 2], true)); };
+  })();
+
+  (function () { // Lab 1
+    const H = [[3, 12], [2, 8], [1, 20]];
+    let orden = [0, 1, 2], podar = true, r = null;
+    const p = new Viz.Plot2D('#lab-poda-lienzo', Object.assign({}, opArbol, { height: 280 }));
+    const panel = Viz.panel('#lab-poda-panel');
+    const etq = ['A, hoja 1', 'A, hoja 2', 'B, hoja 1', 'B, hoja 2', 'C, hoja 1', 'C, hoja 2'];
+    etq.forEach(function (e, i) {
+      panel.slider({ label: e, min: -5, max: 30, step: 1, value: H[i >> 1][i & 1], onInput: function (x) { H[i >> 1][i & 1] = x; pintar(); } });
+    });
+    panel.select({ label: 'Orden de las ramas', options: [['012', 'A, B, C'], ['210', 'C, B, A'], ['120', 'B, C, A']], value: '012', onChange: function (v) { orden = v.split('').map(Number); pintar(); } });
+    panel.checkbox({ label: 'Podar', value: true, onChange: function (v) { podar = v; pintar(); } });
+    const lec = panel.readouts([['m', 'Hojas miradas'], ['r', 'Valor de la raíz']]);
+    function pintar() { r = podarArbol(H, orden, podar); lec.set('m', r.miradas + ' de 6'); lec.set('r', String(r.raiz)); p.redraw(); }
+    p.draw = function (q) { if (r) dibujar(q, H, r); };
+    pintar();
+  })();
+
+  (function () { // Lab 2: Conecta 4
+    const F = 6, C = 7, GANA = 1e6, PUNTOS = [0, 1, 5, 50], CENTRO = [3, 2, 4, 1, 5, 0, 6];
+    const V = [];
+    for (let f = 0; f < F; f++) for (let c = 0; c < C; c++) [[0, 1], [1, 0], [1, 1], [1, -1]].forEach(function (d) {
+      const w = []; for (let k = 0; k < 4; k++) { const ff = f + k * d[0], cc = c + k * d[1]; if (ff < 0 || ff >= F || cc < 0 || cc >= C) return; w.push(ff * C + cc); }
+      V.push(w);
+    });
+    function jugadas(t) { return CENTRO.filter(function (c) { return t[(F - 1) * C + c] === 0; }); }
+    function soltar(t, c, fi) { for (let f = 0; f < F; f++) if (t[f * C + c] === 0) { t[f * C + c] = fi; return f * C + c; } return -1; }
+    function ganador(t) { for (let k = 0; k < V.length; k++) { const w = V[k], s = t[w[0]] + t[w[1]] + t[w[2]] + t[w[3]]; if (s === 4) return 1; if (s === -4) return -1; } return 0; }
+    function evaluar(t) {
+      let tot = 0;
+      for (let k = 0; k < V.length; k++) {
+        const w = V[k]; let x = 0, o = 0;
+        for (let j = 0; j < 4; j++) { if (t[w[j]] === 1) x++; else if (t[w[j]] === -1) o++; }
+        if (x && !o) tot += PUNTOS[x]; else if (o && !x) tot -= PUNTOS[o];
+      }
+      return tot;
+    }
+    let nodos = 0;
+    function buscar(t, prof, alfa, beta, fi) {
+      nodos++;
+      const g = ganador(t); if (g) return g * (GANA + prof);
+      const js = jugadas(t); if (!js.length) return 0;
+      if (prof === 0) return evaluar(t);
+      let mejor = fi === 1 ? -Infinity : Infinity;
+      for (let k = 0; k < js.length; k++) {
+        const i = soltar(t, js[k], fi), v = buscar(t, prof - 1, alfa, beta, -fi); t[i] = 0;
+        if (fi === 1) { mejor = Math.max(mejor, v); alfa = Math.max(alfa, v); } else { mejor = Math.min(mejor, v); beta = Math.min(beta, v); }
+        if (alfa >= beta) break;
+      }
+      return mejor;
+    }
+    function elegir(t, fi, prof) {
+      let mc = null, mv = -Infinity;
+      jugadas(t).forEach(function (c) { const i = soltar(t, c, fi); const v = fi * buscar(t, prof - 1, -Infinity, Infinity, -fi); t[i] = 0; if (v > mv) { mv = v; mc = c; } });
+      return { c: mc, v: mv };
+    }
+    let t = null, prof = 6, fin = false;
+    const p = new Viz.Plot2D('#lab-c4-lienzo', { xmin: -0.5, xmax: 6.5, ymin: -0.5, ymax: 5.5, equal: true, height: 320, axes: false, grid: false, ticks: false });
+    const panel = Viz.panel('#lab-c4-panel');
+    panel.slider({ label: 'Profundidad del programa', min: 1, max: 7, step: 1, value: prof, onInput: function (v) { prof = v; } });
+    panel.buttons([{ label: 'Nueva partida', primary: true, onClick: function () { nueva(); } }]);
+    const lec = panel.readouts([['e', 'Estado'], ['n', 'Posiciones visitadas'], ['v', 'Evaluación (para O)'], ['u', 'Última columna del programa']]);
+    function estado() { const g = ganador(t); if (g === 1) return 'ganas tú'; if (g === -1) return 'gana el programa'; if (!jugadas(t).length) return 'empate'; return 'te toca (X)'; }
+    function nueva() { t = new Array(F * C).fill(0); fin = false; lec.set('n', '—'); lec.set('v', '—'); lec.set('u', '—'); lec.set('e', estado()); p.redraw(); }
+    p.onClick(function (x) {
+      const c = Math.round(x);
+      if (fin || c < 0 || c >= C || t[(F - 1) * C + c] !== 0) return;
+      soltar(t, c, 1);
+      if (!ganador(t) && jugadas(t).length) {
+        nodos = 0; const r = elegir(t, -1, prof); soltar(t, r.c, -1);
+        lec.set('n', String(nodos)); lec.set('v', Curso.fmt(r.v, 6)); lec.set('u', String(r.c));
+      }
+      const e = estado(); lec.set('e', e); fin = e !== 'te toca (X)'; p.redraw();
+    });
+    p.draw = function (q) {
+      q.rect(-0.5, -0.5, 7, 6, { color: 'azul', fill: 'azul', fillAlpha: 0.12, width: 1 });
+      if (!t) return;
+      for (let f = 0; f < F; f++) for (let c = 0; c < C; c++) {
+        const v = t[f * C + c];
+        q.circle(c, f, 0.4, { color: v === 1 ? 'rojo' : (v === -1 ? 'naranja' : 'tenue'), fill: v === 1 ? 'rojo' : (v === -1 ? 'naranja' : 'tenue'), fillAlpha: v ? 0.85 : 0.15 });
+      }
+      for (let c = 0; c < C; c++) q.text(String(c), c, -0.5, { size: 10, color: 'gris', dy: 8 });
+    };
+    nueva();
+  })();
+});
+</script>
+</body>
+</html>

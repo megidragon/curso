@@ -1,0 +1,625 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ia-5.1.1 Los juegos como árboles: el algoritmo minimax · Redes neuronales e IA</title>
+<link rel="stylesheet" href="../../assets/css/curso.css">
+<script src="../../assets/js/cursos/ia-data.js"></script>
+<script src="../../assets/js/core.js"></script>
+<script src="../../assets/js/num.js"></script>
+<script src="../../assets/js/viz.js"></script>
+<script src="../../assets/js/quiz.js"></script>
+<script src="../../assets/quiz/ia/5-1-1.js"></script>
+</head>
+<body data-id="ia-5.1.1" data-root="../..">
+<main class="contenido">
+<article class="ancho leccion">
+  <header class="leccion-cabecera">
+    <h1>Los juegos como árboles: el algoritmo minimax</h1>
+    <p class="subtitulo">En una frase: para jugar bien hay que imaginar lo que hará el rival, y si el juego es pequeño, un programa puede imaginarlo todo.</p>
+    <div class="chips"><span class="chip">⏱ 2–3 h</span><span class="chip">Nivel: inicial</span><span class="chip">Necesitas: <a href="../fase0/0-1-2.html">ia-0.1.2</a> (listas, funciones y diccionarios), <a href="../fase0/0-1-3.html">ia-0.1.3</a> (generador de azar con semilla)</span></div>
+  </header>
+  <section class="objetivos"><h2>Al terminar sabrás</h2><ul>
+    <li>Describir un juego como estados, jugadas y resultados, y dibujar su árbol de juego.</li>
+    <li>Resolver a mano un árbol de dos niveles con minimax y decir qué jugada conviene.</li>
+    <li>Programar en Python un tres en raya con un jugador minimax recursivo que nunca pierde.</li>
+    <li>Contar con código el tamaño del árbol del tres en raya y demostrar que, bien jugado, acaba en empate.</li>
+  </ul></section>
+
+  <section class="etapa" id="para-que" data-corto="¿Para qué?"><h2>¿Para qué sirve?</h2>
+    <p>Quieres programar un rival de tres en raya para una aplicación infantil. Si el programa juega al azar, cualquier niño le gana y se aburre. Si juega «con reglas a mano» («si puedes ganar, gana; si no, tapa al rival»), pronto aparece una trampa que no habías previsto. Queremos algo mejor: <strong>un programa que no pierda nunca</strong> y que sepamos, con una prueba y no con una impresión, que no puede perder.</p>
+    <p>La herramienta es el algoritmo <strong>minimax</strong>, la base de casi toda la IA de juegos de tablero que verás en este módulo. Al final de la clase tendremos ese rival y sabremos qué resultado se merece la posición inicial del tres en raya.</p>
+  </section>
+
+  <section class="etapa" id="idea" data-corto="La idea"><h2>La idea, sin fórmulas</h2>
+    <p>Piensa en cómo juegas al ajedrez o a las damas cuando te concentras: «si muevo aquí, él puede contestar esto o aquello; si contesta esto, yo hago lo otro…». Estás recorriendo mentalmente un <strong>árbol</strong> de posibilidades. Y das por hecho algo importante: <em>el rival no va a ayudarte</em>. De todas sus respuestas, esperas la que peor te venga.</p>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Estado, jugada y resultado</span></div>
+      <p><strong>Estado</strong> (o posición): una foto completa de la partida en un momento, incluido a quién le toca. <strong>Jugada</strong>: una acción permitida que lleva de un estado a otro. <strong>Resultado</strong>: lo que vale una partida terminada. <strong>Ejemplo:</strong> en el tres en raya, un estado es el tablero con sus X y O; una jugada es poner tu ficha en una casilla libre; los resultados son «gana X», «empate» y «gana O». <strong>Por qué importa aquí:</strong> el programa solo necesita saber esas tres cosas para jugar.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Árbol de juego</span></div>
+      <p><strong>Qué es:</strong> un dibujo en el que cada punto (<strong>nodo</strong>) es una posición y cada flecha que sale de él es una jugada. Arriba está la <strong>raíz</strong>, la posición actual; abajo, las <strong>hojas</strong>, posiciones donde la partida ha terminado. <strong>Ejemplo:</strong> desde el tablero vacío salen 9 flechas, una por casilla. <strong>Por qué importa aquí:</strong> pensar jugadas por adelantado es recorrer este árbol.</p></div>
+    <p>Para jugar bien basta con poner un número en cada nodo, el <strong>valor</strong> de la posición: lo que acabará pasando si los dos juegan lo mejor posible desde ahí. En las hojas el valor es el resultado. Hacia arriba se rellena así:</p>
+    <ul>
+      <li>En los nodos donde me toca a mí, me quedo con el hijo de <strong>mayor</strong> valor (por eso a mí me llaman <strong>MAX</strong>).</li>
+      <li>En los nodos donde le toca al rival, supongo que elegirá el de <strong>menor</strong> valor para mí (el rival es <strong>MIN</strong>).</li>
+    </ul>
+    <p>De ahí el nombre: alternar <em>máximos</em> y <em>mínimos</em>. Mira el árbol de dos niveles de la figura. Yo tengo tres jugadas, A, B y C; el rival puede responder de dos maneras a cada una; las hojas dicen cuántos puntos me llevo (números inventados para el ejemplo).</p>
+    <figure class="figura"><div id="fig-arbol"></div><figcaption>Un árbol de dos niveles resuelto con minimax. Abajo, los puntos que gano en cada final; en medio, lo que me deja el rival (el mínimo); arriba, lo que elijo yo (el máximo).</figcaption></figure>
+    <p><strong>Resuelto a mano.</strong> Si juego A, el rival elige entre 3 y 12: me deja en 3. Si juego B, elige entre 2 y 8: me deja en 2. Si juego C, entre 1 y 20: me deja en 1. Yo elijo el máximo de 3, 2 y 1: <strong>juego A y me aseguro 3 puntos</strong>. Fíjate en la trampa: C tiene la hoja más jugosa (20), pero un rival que no se equivoca nunca me la dejará coger.</p>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Juego de suma cero</span></div>
+      <p><strong>Qué es:</strong> un juego en el que lo que gana uno lo pierde exactamente el otro. <strong>Ejemplo:</strong> si en el tres en raya contamos +1 cuando gana X, entonces para O esa misma partida vale −1; un empate vale 0 para los dos. <strong>Por qué importa aquí:</strong> así un solo número basta para describir cada final, y «lo mejor para el rival» es lo mismo que «lo peor para mí».</p></div>
+  </section>
+
+  <section class="etapa" id="paso-a-paso" data-corto="Paso a paso"><h2>Paso a paso</h2>
+    <h3 id="s31">3.1 El árbol de juego y su tamaño</h3>
+    <p>En el tres en raya, X pone la primera ficha en una de 9 casillas; O contesta en una de las 8 que quedan; X sigue en una de 7… Si ninguna partida terminase antes de llenar el tablero, habría $9 \times 8 \times 7 \times \dots \times 1$ partidas distintas. Como muchas acaban antes (alguien hace tres en raya), hay menos. Contarlas a mano es imposible; en el bloque 3 lo hará Python.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Árbol de juego (cota de su tamaño)</span></div>
+      <div class="ff-formula">$$\text{partidas} \;\le\; 9! = 9 \cdot 8 \cdot 7 \cdots 2 \cdot 1$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>Un límite superior del número de partidas distintas del tres en raya, es decir, de las hojas de su árbol de juego.</dd>
+        <dt>Cada símbolo</dt><dd>$9!$ («nueve factorial») es el producto de los números del 1 al 9. Cada factor es el número de casillas libres en ese turno: 9 en el primero, 8 en el segundo, y así.</dd>
+        <dt>Cómo trabaja</dt><dd>Tras dos jugadas hay $9 \cdot 8 = 72$ secuencias posibles; tras tres, $9 \cdot 8 \cdot 7 = 504$; con el tablero lleno, $9! = 362\,880$. El número real de partidas es menor, $255\,168$, porque muchas terminan antes (lo cuenta el bloque 3).</dd>
+        <dt>En Python</dt><dd><code>math.factorial(9)</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para ver que el árbol del tres en raya es grande pero recorrible por un ordenador.</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Árbol_de_juego" target="_blank" rel="noopener">Árbol de juego en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿cuántas posiciones distintas puede haber justo después de la primera jugada de X?</summary><div><p>Nueve: una por cada casilla donde puede poner su ficha.</p></div></details>
+
+    <h3 id="s32">3.2 Suma cero: un solo número por partida</h3>
+    <p>Medimos todo desde el punto de vista de X: +1 si gana X, 0 si empatan, −1 si gana O. A O le basta con ese número, porque su ganancia es la contraria.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Juego de suma cero</span></div>
+      <div class="ff-formula">$$u_X + u_O = 0 \quad\Longleftrightarrow\quad u_O = -u_X$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>La condición de que las ganancias de los dos jugadores siempre se compensen.</dd>
+        <dt>Cada símbolo</dt><dd>$u_X$ es lo que gana X al terminar la partida; $u_O$, lo que gana O. La letra $u$ viene de «utilidad», el nombre que se da a esa ganancia.</dd>
+        <dt>Cómo trabaja</dt><dd>Si gana X, $u_X = 1$ y $u_O = -1$: suman 0. En un empate, $0 + 0 = 0$. Si gana O, $u_X = -1$ y $u_O = 1$. En cualquier final, la suma es cero.</dd>
+        <dt>En Python</dt><dd><code>u_o = -u_x</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para guardar un solo valor por posición: X intenta que sea alto y O que sea bajo.</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Juego_de_suma_cero" target="_blank" rel="noopener">Juego de suma cero en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <details class="pista"><summary>Comprueba que lo has entendido: en un juego de suma cero, si X gana 5 puntos, ¿cuánto gana O?</summary><div><p>−5: pierde exactamente lo que gana X.</p></div></details>
+
+    <h3 id="s33">3.3 La regla minimax</h3>
+    <p>Ya tenemos todo para escribir la regla que hiciste a mano con el árbol de la figura.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Minimax</span></div>
+      <div class="ff-formula">$$V(s) = \begin{cases} \text{resultado}(s) & \text{si la partida ha terminado en } s \\ \max\limits_{s' \text{ hijo de } s} V(s') & \text{si en } s \text{ le toca a MAX} \\ \min\limits_{s' \text{ hijo de } s} V(s') & \text{si en } s \text{ le toca a MIN} \end{cases}$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>La receta para calcular el valor de una posición suponiendo que los dos jugadores juegan perfecto.</dd>
+        <dt>Cada símbolo</dt><dd>$s$ es una posición (un nodo del árbol); $s'$ recorre sus hijos, las posiciones a las que se llega con una jugada; $V(s)$ es el valor de $s$; $\max$ y $\min$ eligen el mayor y el menor de los valores de los hijos.</dd>
+        <dt>Cómo trabaja</dt><dd>En el árbol de la figura: $V(A) = \min(3, 12) = 3$, $V(B) = \min(2, 8) = 2$, $V(C) = \min(1, 20) = 1$ y en la raíz $V = \max(3, 2, 1) = 3$. Caso extremo: si una jugada lleva a una hoja ganadora, su valor ya es el máximo posible y MAX la elige.</dd>
+        <dt>En Python</dt><dd><code>max(valores) if turno(t) == 'X' else min(valores)</code> (bloque 4)</dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para que el programa elija siempre la jugada que mejor resultado le garantiza.</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Minimax" target="_blank" rel="noopener">Minimax en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <p>La definición se usa a sí misma: para saber $V(s)$ necesito los $V(s')$ de los hijos, y para cada uno, los de sus hijos, hasta llegar a las hojas. Eso, en programación, se llama <strong>recursión</strong>.</p>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Función recursiva</span></div>
+      <p><strong>Qué es:</strong> una función que, para resolver un problema, se llama a sí misma con un problema más pequeño, hasta llegar a un caso que sabe resolver directamente (el <strong>caso base</strong>). <strong>Ejemplo:</strong> «la suma de 1 a $n$ es $n$ más la suma de 1 a $n-1$; la suma de 1 a 1 es 1». <strong>Por qué importa aquí:</strong> minimax es recursivo; el caso base es una partida terminada.</p></div>
+    <details class="pista"><summary>Comprueba que lo has entendido: un nodo MIN tiene hijos con valores 7, 3 y 9. ¿Cuál es su valor?</summary><div><p>3, el menor: el rival elige lo peor para MAX.</p></div></details>
+
+    <h3 id="s34">3.4 Por qué el tres en raya bien jugado es un empate</h3>
+    <p>Si aplicamos minimax desde el tablero vacío, obtenemos el valor de la posición inicial. Ese número dice qué pasa si los dos juegan perfecto: +1 significaría que X puede forzar la victoria, −1 que la fuerza O y 0 que ninguno puede ganar si el otro no se equivoca. No hace falta creérselo: en el bloque 4 el programa recorre el árbol completo y obtiene <strong>0</strong>. Esa es una demostración por cálculo exhaustivo, y coincide con lo que dice la literatura: bien jugado por ambos, el tres en raya siempre acaba en empate.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: si el valor de la posición inicial fuese +1, ¿qué significaría?</summary><div><p>Que X, empezando, tendría una estrategia para ganar hiciera lo que hiciera O.</p></div></details>
+  </section>
+
+  <section class="etapa" id="python" data-corto="Python"><h2>Hazlo en Python</h2>
+    <p>El código completo de la clase está en <a href="../codigo/5-1-1.py" download>5-1-1.py</a>. Solo usamos listas, funciones y diccionarios de <a href="../fase0/0-1-2.html">ia-0.1.2</a>.</p>
+    <div class="bloque-py" data-bloque="1" data-titulo="El tablero y las jugadas">
+      <p>El tablero es una lista de 9 textos: <code>'X'</code>, <code>'O'</code> o un espacio para la casilla libre. Las jugadas posibles son los números de las casillas libres.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code># El tablero es una lista de 9 casillas, numeradas así:
+#   0 | 1 | 2
+#   3 | 4 | 5
+#   6 | 7 | 8
+VACIO = ' '
+
+def mostrar(t):
+    filas = [' | '.join(t[i:i + 3]) for i in (0, 3, 6)]
+    print('\n---------\n'.join(filas))
+
+def jugadas(t):
+    return [i for i in range(9) if t[i] == VACIO]   # casillas libres
+
+t = ['X', 'O', 'X',
+     ' ', 'O', ' ',
+     ' ', ' ', ' ']
+mostrar(t)
+print('Jugadas posibles:', jugadas(t))</code></pre>
+<pre class="salida">X | O | X
+---------
+  | O |  
+---------
+  |   |  
+Jugadas posibles: [3, 5, 6, 7, 8]</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> con X en 0 y 2 y O en 1 y 4, quedan libres las casillas 3, 5, 6, 7 y 8: cinco jugadas, cinco flechas que salen de este nodo del árbol.</p>
+    </div>
+    <div class="bloque-py" data-bloque="2" data-titulo="¿Ha terminado la partida?">
+      <p>Hay 8 líneas ganadoras: 3 filas, 3 columnas y 2 diagonales. <code>resultado</code> devuelve +1, 0 o −1 en una partida terminada y <code>None</code> («nada») si sigue.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>LINEAS = [(0, 1, 2), (3, 4, 5), (6, 7, 8),      # filas
+          (0, 3, 6), (1, 4, 7), (2, 5, 8),      # columnas
+          (0, 4, 8), (2, 4, 6)]                 # diagonales
+
+def ganador(t):
+    for a, b, c in LINEAS:
+        if t[a] != VACIO and t[a] == t[b] == t[c]:
+            return t[a]                         # 'X' u 'O'
+    return None
+
+def resultado(t):
+    """+1 si gana X, -1 si gana O, 0 si empate y None si la partida sigue."""
+    g = ganador(t)
+    if g == 'X':
+        return 1
+    if g == 'O':
+        return -1
+    if not jugadas(t):
+        return 0
+    return None
+
+print(resultado(list('XXXOO    ')), resultado(list('XOXXOOOXX')), resultado(t))</code></pre>
+<pre class="salida">1 0 None</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> en el primer tablero X tiene la fila de arriba (1); el segundo está lleno sin tres en raya (0, empate); el del bloque 1 sigue en juego (<code>None</code>).</p>
+    </div>
+    <div class="bloque-py" data-bloque="3" data-titulo="Recorrer el árbol entero">
+      <p><code>contar</code> es recursiva: suma 1 por el nodo actual y, si la partida sigue, prueba cada jugada, se llama a sí misma y <strong>deshace</strong> la jugada para dejar el tablero como estaba. <code>turno</code> deduce a quién le toca contando fichas.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def turno(t):
+    return 'X' if t.count('X') == t.count('O') else 'O'   # siempre empieza X
+
+def contar(t, cuenta):
+    cuenta['nodos'] += 1
+    r = resultado(t)
+    if r is not None:                           # hoja: la partida ha terminado
+        cuenta[r] += 1
+        return
+    for i in jugadas(t):
+        t[i] = turno(t)                         # jugar...
+        contar(t, cuenta)
+        t[i] = VACIO                            # ...y deshacer la jugada
+
+cuenta = {'nodos': 0, 1: 0, 0: 0, -1: 0}
+contar([VACIO] * 9, cuenta)
+print('nodos del árbol:', cuenta['nodos'])
+print('partidas completas:', cuenta[1] + cuenta[0] + cuenta[-1])
+print('gana X:', cuenta[1], '| empate:', cuenta[0], '| gana O:', cuenta[-1])</code></pre>
+<pre class="salida">nodos del árbol: 549946
+partidas completas: 255168
+gana X: 131184 | empate: 46080 | gana O: 77904</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> el árbol tiene 549 946 nodos y 255 168 hojas, que son las partidas posibles: menos que las $9! = 362\,880$ de la ficha. Entre todas las partidas posibles, X gana 131 184, O gana 77 904 y 46 080 son empates. Ojo: eso cuenta partidas jugadas <em>de cualquier manera</em>, no bien jugadas.</p>
+    </div>
+    <div class="bloque-py" data-bloque="4" data-titulo="Minimax recursivo">
+      <p>La ficha de minimax, traducida casi palabra por palabra. Recorre otra vez los 549 946 nodos.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def minimax(t):
+    r = resultado(t)
+    if r is not None:
+        return r                                # hoja: su valor es el resultado
+    valores = []
+    for i in jugadas(t):
+        t[i] = turno(t)
+        valores.append(minimax(t))              # valor de cada hijo
+        t[i] = VACIO
+    if turno(t) == 'X':
+        return max(valores)                     # X quiere el valor más alto
+    return min(valores)                         # O quiere el más bajo
+
+print('valor de la posición inicial:', minimax([VACIO] * 9))</code></pre>
+<pre class="salida">valor de la posición inicial: 0</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> el valor de la posición inicial es 0. Con juego perfecto por los dos lados, el tres en raya termina en empate: acabamos de demostrarlo recorriendo todas las partidas.</p>
+    </div>
+    <div class="bloque-py" data-bloque="5" data-titulo="Recordar las posiciones ya resueltas">
+      <p>Una misma posición se alcanza por caminos distintos (X en 0 y luego en 4 da el mismo tablero que X en 4 y luego en 0). Guardamos cada valor en un diccionario, <code>memoria</code>, con el tablero convertido en texto como clave, y no lo volvemos a calcular. Esta técnica se llama <strong>memoización</strong>.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>memoria = {}                                    # clave: el tablero como texto
+
+def minimax_m(t):
+    clave = ''.join(t)
+    if clave in memoria:
+        return memoria[clave]                   # ya la habíamos resuelto
+    r = resultado(t)
+    if r is None:
+        valores = []
+        for i in jugadas(t):
+            t[i] = turno(t)
+            valores.append(minimax_m(t))
+            t[i] = VACIO
+        r = max(valores) if turno(t) == 'X' else min(valores)
+    memoria[clave] = r
+    return r
+
+print('valor:', minimax_m([VACIO] * 9), '| posiciones distintas:', len(memoria))</code></pre>
+<pre class="salida">valor: 0 | posiciones distintas: 5478</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> el mismo valor, 0, pero solo hay 5 478 posiciones distintas en el árbol frente a sus 549 946 nodos: casi todo el árbol eran repeticiones.</p>
+    </div>
+    <div class="bloque-py" data-bloque="6" data-titulo="Elegir la mejor jugada">
+      <p>Para elegir, el programa prueba cada jugada, mira el valor de la posición resultante y se queda con la mejor para quien juega. <code>max(puntos, key=puntos.get)</code> devuelve la <em>clave</em> (la casilla) con mayor valor, como el <code>sorted(…, key=…)</code> de <a href="../fase0/0-1-2.html">ia-0.1.2</a>. Si hay empate entre casillas, se queda con la primera.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def mejor_jugada(t):
+    yo = turno(t)
+    puntos = {}
+    for i in jugadas(t):
+        t[i] = yo
+        puntos[i] = minimax_m(t)                # valor de la posición resultante
+        t[i] = VACIO
+    elegir = max if yo == 'X' else min
+    return elegir(puntos, key=puntos.get), puntos
+
+t = ['X', 'O', ' ',
+     ' ', 'O', ' ',
+     ' ', ' ', 'X']
+mostrar(t)
+print('Le toca a', turno(t))
+print(mejor_jugada(t))</code></pre>
+<pre class="salida">X | O |  
+---------
+  | O |  
+---------
+  |   | X
+Le toca a X
+(7, {2: -1, 3: -1, 5: -1, 6: -1, 7: 0})</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> O amenaza con la columna central (1, 4, 7). Todas las jugadas de X valen −1 salvo tapar en la 7, que vale 0. El programa ve que cualquier otra cosa pierde y elige la 7.</p>
+    </div>
+    <div class="bloque-py" data-bloque="7" data-titulo="Una partida con jugadas fijadas">
+      <p><code>partida</code> recibe dos jugadores, que son funciones: reciben el tablero y devuelven una casilla. En una consola podrías jugar tú escribiendo un número, con <code>int(input())</code>; aquí simulamos a un jugador humano con una lista de casillas preferidas (<code>next</code> devuelve la primera libre de la lista).</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def partida(jugador_x, jugador_o, ver=False):
+    t = [VACIO] * 9
+    historia = [t.copy()]
+    while resultado(t) is None:
+        jugador = jugador_x if turno(t) == 'X' else jugador_o
+        t[jugador(t)] = turno(t)
+        historia.append(t.copy())
+    if ver:
+        mostrar(t)
+    return resultado(t), historia
+
+mis_jugadas = [4, 0, 5, 7, 6]                   # «tú» juegas con X en este orden
+def humano(t):
+    return next(c for c in mis_jugadas if t[c] == VACIO)
+def programa(t):
+    return mejor_jugada(t)[0]
+
+r, historia = partida(humano, programa, ver=True)
+print('resultado:', r)</code></pre>
+<pre class="salida">O | O | O
+---------
+O | X | X
+---------
+X | X |  
+resultado: -1</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> «tú» (X) juegas al centro (4) y el programa contesta en la esquina 0; pones 5 y te tapa en 3; pones 7 y te tapa en 1; ahora O amenaza en la columna 0-3-6 y en la fila 0-1-2 a la vez. Tapas la 6 y O gana en la 2 (resultado −1). Dos amenazas a la vez no se pueden tapar.</p>
+    </div>
+    <div class="bloque-py" data-bloque="8" data-titulo="Minimax contra un jugador al azar">
+      <p>200 partidas con el programa de X y otras 200 con el programa de O, contra un rival que juega al azar (generador con semilla 0, como en <a href="../fase0/0-1-3.html">ia-0.1.3</a>).</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import numpy as np
+rng = np.random.default_rng(0)
+def azar(t):
+    return int(rng.choice(jugadas(t)))
+
+tabla = {}
+for nombre, jx, jo in [('minimax con X', programa, azar), ('minimax con O', azar, programa)]:
+    res = [partida(jx, jo)[0] for _ in range(200)]
+    tabla[nombre] = {'gana X': res.count(1), 'empate': res.count(0), 'gana O': res.count(-1)}
+for nombre, fila in tabla.items():
+    print(nombre, fila)</code></pre>
+<pre class="salida">minimax con X {'gana X': 199, 'empate': 1, 'gana O': 0}
+minimax con O {'gana X': 0, 'empate': 38, 'gana O': 162}</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> en las 400 partidas el minimax no pierde ninguna. Con X gana 199 y empata 1; con O gana 162 y empata 38. Empezar da ventaja contra un rival flojo, pero no salva de un rival perfecto.</p>
+    </div>
+    <div class="bloque-py" data-bloque="9" data-titulo="La partida perfecta, fotograma a fotograma">
+      <p>Ponemos al minimax a jugar contra sí mismo y dibujamos cada posición.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import matplotlib.pyplot as plt
+r, historia = partida(programa, programa)
+print('minimax contra minimax:', r, '| jugadas:', len(historia) - 1)
+fig, ejes = plt.subplots(1, len(historia), figsize=(13, 1.9))
+for k, (eje, tab) in enumerate(zip(ejes, historia)):
+    for i, s in enumerate(tab):
+        eje.text(i % 3, 2 - i // 3, s, ha='center', va='center', fontsize=13,
+                 color='tab:blue' if s == 'X' else 'tab:red')
+    for x in (0.5, 1.5):
+        eje.axvline(x, color='gray'); eje.axhline(x, color='gray')
+    eje.set_xlim(-0.5, 2.5); eje.set_ylim(-0.5, 2.5)
+    eje.set_xticks([]); eje.set_yticks([]); eje.set_title(f'jugada {k}', fontsize=9)
+plt.show()</code></pre>
+<pre class="salida">minimax contra minimax: 0 | jugadas: 9</pre>
+<figure class="salida-fig"><img src="../img/5-1-1-b9-1.png" alt="Gráfica que produce el bloque 9: La partida perfecta, fotograma a fotograma" width="1430" height="209" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> nueve jugadas y empate (0), como predice el valor de la posición inicial. Cada uno tapa a tiempo todas las amenazas del otro.</p>
+    </div>
+    <div class="caja aplicacion"><div class="caja-titulo">Cambia esto y observa</div><ul>
+      <li>En el bloque 6, mueve la X de la casilla 8 a la 6. Ahora la 3 completa la columna 0-3-6 y gana en el acto: la tabla muestra +1 en la 3 y en la 7 (tapar también acaba ganando) y −1 en las demás. El programa elige la 3, la primera de las empatadas.</li>
+      <li>En el bloque 7, cambia <code>mis_jugadas</code> para que «tú» juegues como el propio programa. Ningún orden de casillas te dará una victoria: el valor de cada posición que alcances será 0 o −1.</li>
+      <li>En el bloque 8, cambia la semilla 0 por otra: los recuentos de victorias y empates cambian, pero la columna «gana» del rival sigue en 0.</li>
+    </ul></div>
+  </section>
+
+  <section class="etapa" id="laboratorio" data-corto="Laboratorio"><h2>Laboratorio interactivo</h2>
+    <div class="lab" id="lab-tres">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 1</span><span class="lab-titulo">Juega contra el minimax</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-tres-lienzo"></div><div class="lab-panel" id="lab-tres-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> pulsa una casilla para jugar. El programa usa el mismo minimax que el bloque 6 (mismas reglas de desempate).</p><ul>
+        <li>Activa «Ver valores»: cada casilla libre muestra el valor minimax de jugar ahí, desde el punto de vista de X. Comprueba que el programa siempre elige una casilla con el mejor valor para él.</li>
+        <li>Intenta ganar. Lo mejor que puedes conseguir es un empate: el valor de la posición inicial es 0.</li>
+        <li>Juega con O y equivócate a propósito. Mira cómo el valor salta a +1 en cuanto tu error permite al programa forzar la victoria.</li>
+      </ul></div>
+    </div>
+    <div class="lab" id="lab-arbol">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 2</span><span class="lab-titulo">Resuelve un árbol de dos niveles</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-arbol-lienzo"></div><div class="lab-panel" id="lab-arbol-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> mueve los valores de las hojas y mira cómo se propagan hacia arriba.</p><ul>
+        <li>Sube la hoja de 20 hasta 30: la elección no cambia, porque el rival nunca te dejará llegar a ella.</li>
+        <li>Sube la hoja de 1 a 10: ahora C vale 10 y pasa a ser la mejor jugada.</li>
+        <li>Busca valores en los que dos jugadas empaten en la raíz.</li>
+      </ul></div>
+    </div>
+  </section>
+
+  <section class="etapa" id="ejemplos" data-corto="Ejemplos"><h2>Ejemplos resueltos</h2>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 1 <span class="nombre">Directo: un árbol de dos niveles</span></span></div>
+      <div class="enunciado"><p>Juegas tú (MAX). Tienes dos jugadas. Tras la primera, el rival puede dejarte en 4 o en 6; tras la segunda, en 9 o en 1. ¿Qué juegas y cuánto te aseguras?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> Primero los nodos del rival (mínimos), luego el tuyo (máximo).</p></div>
+        <div class="paso"><p>Primera jugada: $\min(4, 6) = 4$. Segunda: $\min(9, 1) = 1$.</p></div>
+        <div class="paso"><p>Raíz: $\max(4, 1) = 4$. <span class="resultado">Juegas la primera y te aseguras 4.</span> El 9 de la segunda es un espejismo.</p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 2 <span class="nombre">Aplicado: tapar o perder</span></span></div>
+      <div class="enunciado"><p>Tablero del bloque 6: X en 0 y 8, O en 1 y 4; le toca a X. ¿Por qué todas las jugadas valen −1 salvo la 7?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> O tiene dos fichas en la columna central (1 y 4). Si la 7 sigue libre en su turno, la pone y gana.</p></div>
+        <div class="paso"><p>Cualquier jugada de X que no sea la 7 deja la amenaza viva; O gana en la siguiente jugada, así que esa posición vale −1.</p></div>
+        <div class="paso"><p>Tras tapar en 7, minimax dice que la partida sigue valiendo 0: ninguno puede forzar la victoria. <span class="resultado">Solo la 7 vale 0; es la que elige el programa.</span></p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 3 <span class="nombre">Al límite: ¿y el ajedrez?</span></span></div>
+      <div class="enunciado"><p>El bloque 4 recorre 549 946 nodos. ¿Podríamos hacer lo mismo en el ajedrez?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> El tamaño del árbol depende de cuántas jugadas hay en cada turno y de cuántos turnos dura la partida. En el tres en raya son como mucho 9 jugadas y 9 turnos.</p></div>
+        <div class="paso"><p>En el ajedrez, se estima que en una posición típica hay unas 35 jugadas posibles (lo verás con más detalle en <a href="5-1-2.html">ia-5.1.2</a>), y las partidas duran decenas de turnos. Con solo 10 turnos ya serían del orden de $35^{10}$ hojas, un número con 16 cifras.</p></div>
+        <div class="paso"><p><span class="resultado">No: minimax completo solo sirve en juegos diminutos.</span> En la siguiente clase veremos cómo buscar sin mirar todo y cómo detenerse a mitad de partida.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="etapa" id="errores" data-corto="Errores"><h2>Errores frecuentes y cómo depurarlos</h2>
+    <div class="bloque-py" data-bloque="10" data-titulo="Un error frecuente: el tablero como texto">
+      <p>Un texto como <code>'XO  O   X'</code> parece un tablero, pero en Python los textos no se pueden modificar. Capturamos el error con <code>try/except</code> para ver su mensaje.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>tablero_texto = 'XO  O   X'                     # parece un tablero, pero es un str
+try:
+    tablero_texto[2] = 'X'
+except TypeError as e:
+    print('TypeError:', e)
+print(list(tablero_texto))                      # el arreglo: convertirlo en lista</code></pre>
+<pre class="salida">TypeError: 'str' object does not support item assignment
+['X', 'O', ' ', ' ', 'O', ' ', ' ', ' ', 'X']</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> «el objeto str no admite asignación de elementos». La solución es trabajar con una lista, <code>list(texto)</code>, y usar el texto solo como clave del diccionario, como hace el bloque 5.</p>
+    </div>
+    <div class="tabla-scroll"><table class="tabla-datos tabla-errores"><thead><tr><th>Síntoma</th><th>Causa probable</th><th>Cómo comprobarlo</th><th>Arreglo</th></tr></thead><tbody>
+      <tr><td><code>TypeError: 'str' object does not support item assignment</code></td><td>El tablero es un texto, no una lista</td><td><code>print(type(t))</code></td><td><code>t = list(t)</code></td></tr>
+      <tr><td>El programa juega fichas en casillas ocupadas o el tablero se llena de X</td><td>Falta deshacer la jugada (<code>t[i] = VACIO</code>) tras la llamada recursiva</td><td><code>mostrar(t)</code> antes y después de llamar a <code>minimax</code>: deben coincidir</td><td>Deshacer cada jugada después de explorarla, o trabajar sobre una copia</td></tr>
+      <tr><td><code>RecursionError: maximum recursion depth exceeded</code></td><td>Falta el caso base: la función no se detiene en las partidas terminadas</td><td>Comprueba que lo primero que hace es mirar <code>resultado(t)</code></td><td>Devolver el resultado si no es <code>None</code></td></tr>
+      <tr><td>El programa ayuda al rival (elige jugadas perdedoras)</td><td><code>max</code> y <code>min</code> intercambiados, o el turno mal calculado</td><td>Prueba el tablero del bloque 6: debe elegir la 7</td><td>MAX (X) usa <code>max</code> y MIN (O) usa <code>min</code></td></tr>
+      <tr><td>La memoria da valores equivocados</td><td>La clave no describe la posición entera</td><td>Dos tableros distintos con la misma clave</td><td>Usar como clave el tablero completo (<code>''.join(t)</code>)</td></tr>
+    </tbody></table></div>
+  </section>
+
+  <section class="etapa" id="ejercicios" data-corto="Ejercicios"><h2>Ejercicios</h2>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 1</span><span class="nivel nivel-1">básico</span></div>
+      <p>Un nodo MIN tiene tres hijos con valores 7, 3 y 9. ¿Qué valor tiene?</p>
+      <details class="pista"><summary>Pista</summary><div><p>El rival elige lo peor para MAX.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="3" data-tol="0.001" data-etiqueta="$V=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$\min(7, 3, 9) = 3$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 2</span><span class="nivel nivel-1">básico</span></div>
+      <p>Juegas tú (MAX) con tres jugadas. El rival puede contestar a la primera dejándote en 4 o 6; a la segunda, en 5 o 1; a la tercera, en 2 o 9. ¿Cuál es el valor de la raíz?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Calcula los tres mínimos y luego el máximo.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="4" data-tol="0.001" data-etiqueta="$V=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>Mínimos: 4, 1 y 2. Máximo: 4. Juegas la primera.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 3</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Predice la salida de <code>print(resultado(list('OOOXX X  ')))</code> con las funciones del bloque 2.</p>
+      <details class="pista"><summary>Pista</summary><div><p>Las tres primeras casillas son la fila de arriba.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="-1" data-tol-abs="0.001" data-etiqueta="salida $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>O tiene la fila 0-1-2, así que <code>ganador</code> devuelve <code>'O'</code> y <code>resultado</code>, −1.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 4</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>¿Cuántas secuencias distintas de tres jugadas (X, O, X) hay desde el tablero vacío? Ninguna partida puede terminar en tres jugadas.</p>
+      <details class="pista"><summary>Pista</summary><div><p>9 casillas para la primera, 8 para la segunda…</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="504" data-tol="0.001" data-etiqueta="secuencias $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$9 \cdot 8 \cdot 7 = 504$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 5</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Tablero: X en 0 y 1, O en 3 y 4, casillas 2, 5, 6, 7 y 8 libres. Le toca a X. ¿Cuál es el valor minimax de la posición (desde el punto de vista de X)?</p>
+      <details class="pista"><summary>Pista</summary><div><p>¿Hay alguna jugada que gane en el acto?</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="1" data-tol-abs="0.001" data-etiqueta="$V=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>X pone en 2 y completa la fila de arriba: gana. Una hoja ganadora vale +1 y MAX la elige, así que $V = 1$. Puedes comprobarlo con <code>minimax(list('XX OO    '))</code>.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 6</span><span class="nivel nivel-3">avanzado</span></div>
+      <p>Modifica <code>mejor_jugada</code> para que, entre varias casillas con el mismo valor, elija una al azar (con un generador con semilla). ¿Cambia el resultado del bloque 9?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Calcula el mejor valor, haz una lista con las casillas que lo tienen y usa <code>rng.choice</code>.</p></div></details>
+      <details class="solucion"><summary>Solución</summary><div><p><code>mejor = elegir(puntos.values())</code>; <code>empatadas = [c for c, v in puntos.items() if v == mejor]</code>; <code>return int(rng.choice(empatadas)), puntos</code>. Las partidas cambian, pero entre dos jugadores minimax el resultado siempre es empate, porque cada uno elige solo jugadas que conservan el valor 0.</p></div></details>
+    </div>
+  </section>
+
+  <section class="etapa" id="evaluacion" data-corto="Cuestionario"><h2>Cuestionario</h2>
+    <p>Con un 70 % la clase queda aprobada.</p>
+    <div class="quiz" data-quiz="ia-5.1.1"></div>
+  </section>
+
+  <section id="resumen"><h2>Resumen y siguiente paso</h2>
+    <ul>
+      <li>Un juego es un árbol: posiciones en los nodos, jugadas en las flechas, resultados en las hojas.</li>
+      <li>En un juego de suma cero de dos jugadores basta un número por final: uno lo quiere alto (MAX) y el otro bajo (MIN).</li>
+      <li>Minimax da valor a cada nodo: el máximo de sus hijos si juega MAX y el mínimo si juega MIN.</li>
+      <li>El árbol del tres en raya tiene 549 946 nodos y 255 168 partidas; recorrido entero, la posición inicial vale 0: empate.</li>
+      <li>Recordar posiciones ya resueltas (memoización) reduce el trabajo a 5 478 posiciones distintas.</li>
+    </ul>
+    <div class="caja definicion"><div class="caja-titulo">Chuleta</div>
+      <p>$V(s) = \text{resultado}(s)$ si ha terminado; $\max V(s')$ si juega MAX; $\min V(s')$ si juega MIN · $u_O = -u_X$ · partidas $\le 9!$</p>
+      <p><code>t[i] = turno(t); v = minimax(t); t[i] = VACIO</code> · <code>max(valores) if turno(t) == 'X' else min(valores)</code> · <code>max(puntos, key=puntos.get)</code></p></div>
+    <p><strong>Volvemos al problema inicial:</strong> el rival para la aplicación infantil es el jugador <code>programa</code> del bloque 7. No pierde nunca, y lo sabemos porque elige siempre jugadas que conservan el mejor valor y la posición inicial vale 0. Quizá quieras que a veces se equivoque, para que los niños puedan ganar: en la clase <a href="5-1-4.html">ia-5.1.4</a> verás que en los videojuegos el objetivo es divertir, no ganar.</p>
+    <p><strong>Lo que viene:</strong> en <a href="5-1-2.html">ia-5.1.2</a> haremos que minimax deje de mirar ramas inútiles (poda alfa-beta) y que se detenga a media partida con una función de evaluación, para jugar al Conecta 4.</p>
+  </section>
+
+  <section id="fuentes"><h2>Fuentes</h2>
+    <ul class="referencias">
+      <li><a href="https://es.wikipedia.org/wiki/Minimax" target="_blank" rel="noopener">Wikipedia: Minimax</a> — método de decisión para juegos de adversario con información perfecta; propagación de máximos y mínimos desde las hojas; aplicación a juegos de suma cero de dos jugadores.</li>
+      <li><a href="https://es.wikipedia.org/wiki/Árbol_de_juego" target="_blank" rel="noopener">Wikipedia: Árbol de juego</a> — nodos como posiciones y aristas como jugadas; el árbol completo del tres en raya con 255 168 partidas (el bloque 3 obtiene la misma cifra).</li>
+      <li><a href="https://es.wikipedia.org/wiki/Juego_de_suma_cero" target="_blank" rel="noopener">Wikipedia: Juego de suma cero</a> — la ganancia de un participante se compensa exactamente con la pérdida de los otros; las estrategias óptimas en suma cero de dos jugadores suelen ser minimax.</li>
+      <li><a href="https://en.wikipedia.org/wiki/Tic-tac-toe" target="_blank" rel="noopener">Wikipedia (en inglés): Tic-tac-toe</a> — jugado de forma óptima por los dos jugadores, el tres en raya siempre acaba en empate.</li>
+      <li><a href="https://docs.python.org/es/3/tutorial/introduction.html" target="_blank" rel="noopener">Tutorial de Python: introducción</a> — las cadenas no se pueden modificar; asignar a una posición da <code>TypeError: 'str' object does not support item assignment</code>.</li>
+      <li><a href="https://docs.python.org/es/3/library/functions.html#input" target="_blank" rel="noopener">Documentación de Python: funciones integradas</a> — <code>input</code> lee una línea y la devuelve como texto; <code>int</code> convierte un texto en entero.</li>
+      <li><a href="https://en.wikipedia.org/wiki/Branching_factor" target="_blank" rel="noopener">Wikipedia (en inglés): Branching factor</a> — en el ajedrez se suele citar un factor de ramificación medio de unas 35 jugadas.</li>
+    </ul>
+  </section>
+</article>
+</main>
+<script>
+Curso.alCargar(function () {
+  'use strict';
+  // Árbol de dos niveles inventado: hojas de A, B y C.
+  function dibujarArbol(q, hojas) {
+    const mins = [Math.min(hojas[0], hojas[1]), Math.min(hojas[2], hojas[3]), Math.min(hojas[4], hojas[5])];
+    const raiz = Math.max.apply(null, mins);
+    const xs = [1.5, 4.5, 7.5], nombres = ['A', 'B', 'C'];
+    for (let k = 0; k < 3; k++) {
+      const elegida = mins[k] === raiz;
+      q.line(4.5, 3, xs[k], 1.8, { color: elegida ? 'verde' : 'tenue', width: elegida ? 3 : 1.5 });
+      q.text(nombres[k], (4.5 + xs[k]) / 2 - 0.3, 2.45, { size: 13, bold: true });
+      for (let j = 0; j < 2; j++) {
+        const xh = xs[k] - 0.7 + 1.4 * j, v = hojas[2 * k + j];
+        const minimo = v === mins[k];
+        q.line(xs[k], 1.8, xh, 0.6, { color: minimo ? 'rojo' : 'tenue', width: minimo ? 2.5 : 1.5 });
+        q.rect(xh - 0.35, 0.15, 0.7, 0.45, { color: 'gris', fill: 'gris', fillAlpha: 0.15, width: 1 });
+        q.text(String(v), xh, 0.375, { size: 13 });
+      }
+      q.circle(xs[k], 1.8, 0.32, { color: 'rojo', fill: 'rojo', fillAlpha: 0.15 });
+      q.text(String(mins[k]), xs[k], 1.8, { size: 13, bold: true });
+    }
+    q.circle(4.5, 3.1, 0.34, { color: 'azul', fill: 'azul', fillAlpha: 0.15 });
+    q.text(String(raiz), 4.5, 3.1, { size: 14, bold: true });
+    q.text('MAX (yo)', 0.3, 3.1, { size: 12, align: 'left', color: 'azul' });
+    q.text('MIN (rival)', 0.3, 1.8, { size: 12, align: 'left', color: 'rojo' });
+    q.text('finales', 0.3, 0.375, { size: 12, align: 'left', color: 'gris' });
+    return { mins: mins, raiz: raiz };
+  }
+  const opArbol = { xmin: -0.2, xmax: 9, ymin: 0, ymax: 3.6, height: 250, axes: false, grid: false, ticks: false };
+
+  (function () { // figura de la sección 2
+    const p = new Viz.Plot2D('#fig-arbol', opArbol);
+    p.draw = function (q) { dibujarArbol(q, [3, 12, 2, 8, 1, 20]); };
+  })();
+
+  (function () { // Lab 2: árbol editable
+    const hojas = [3, 12, 2, 8, 1, 20];
+    const p = new Viz.Plot2D('#lab-arbol-lienzo', Object.assign({}, opArbol, { height: 280 }));
+    const panel = Viz.panel('#lab-arbol-panel');
+    const etq = ['A, hoja 1', 'A, hoja 2', 'B, hoja 1', 'B, hoja 2', 'C, hoja 1', 'C, hoja 2'];
+    hojas.forEach(function (v, i) {
+      panel.slider({ label: etq[i], min: -5, max: 30, step: 1, value: v, onInput: function (x) { hojas[i] = x; pintar(); } });
+    });
+    const lec = panel.readouts([['m', 'Valores de A, B, C'], ['r', 'Valor de la raíz'], ['j', 'Jugada elegida']]);
+    let res = null;
+    function pintar() {
+      p.redraw();
+      lec.set('m', res.mins.join(', '));
+      lec.set('r', String(res.raiz));
+      lec.set('j', ['A', 'B', 'C'].filter(function (n, k) { return res.mins[k] === res.raiz; }).join(' o '));
+    }
+    p.draw = function (q) { res = dibujarArbol(q, hojas); };
+    pintar();
+  })();
+
+  (function () { // Lab 1: tres en raya contra minimax
+    const LIN = [[0, 1, 2], [3, 4, 5], [6, 7, 8], [0, 3, 6], [1, 4, 7], [2, 5, 8], [0, 4, 8], [2, 4, 6]];
+    const memo = {};
+    function libres(t) { const r = []; for (let i = 0; i < 9; i++) if (t[i] === ' ') r.push(i); return r; }
+    function turno(t) { let x = 0, o = 0; t.forEach(function (c) { if (c === 'X') x++; else if (c === 'O') o++; }); return x === o ? 'X' : 'O'; }
+    function resultado(t) {
+      for (let k = 0; k < 8; k++) { const l = LIN[k]; if (t[l[0]] !== ' ' && t[l[0]] === t[l[1]] && t[l[1]] === t[l[2]]) return t[l[0]] === 'X' ? 1 : -1; }
+      return libres(t).length ? null : 0;
+    }
+    function minimax(t) {
+      const c = t.join('');
+      if (c in memo) return memo[c];
+      let r = resultado(t);
+      if (r === null) {
+        const yo = turno(t), vs = [];
+        libres(t).forEach(function (i) { t[i] = yo; vs.push(minimax(t)); t[i] = ' '; });
+        r = yo === 'X' ? Math.max.apply(null, vs) : Math.min.apply(null, vs);
+      }
+      memo[c] = r; return r;
+    }
+    function valores(t) { const yo = turno(t), v = {}; libres(t).forEach(function (i) { t[i] = yo; v[i] = minimax(t); t[i] = ' '; }); return v; }
+    function mejor(t) {
+      const v = valores(t), yo = turno(t); let mj = null;
+      libres(t).forEach(function (i) { if (mj === null || (yo === 'X' ? v[i] > v[mj] : v[i] < v[mj])) mj = i; });
+      return mj;
+    }
+    let t, humano = 'X', verValores = false, ultima = null;
+    const p = new Viz.Plot2D('#lab-tres-lienzo', { xmin: -0.5, xmax: 2.5, ymin: -0.5, ymax: 2.5, equal: true, height: 320, axes: false, grid: false, ticks: false });
+    const panel = Viz.panel('#lab-tres-panel');
+    panel.select({ label: 'Juegas con', options: [['X', 'X (empiezas tú)'], ['O', 'O (empieza el programa)']], value: 'X', onChange: function (v) { humano = v; nueva(); } });
+    panel.checkbox({ label: 'Ver valores', value: false, onChange: function (v) { verValores = v; p.redraw(); } });
+    panel.buttons([{ label: 'Nueva partida', primary: true, onClick: function () { nueva(); } }]);
+    const lec = panel.readouts([['e', 'Estado'], ['v', 'Valor de la posición (para X)'], ['u', 'Última jugada del programa']]);
+    function actualizar() {
+      const r = resultado(t);
+      lec.set('e', r === null ? 'le toca a ' + turno(t) : (r === 0 ? 'empate' : (r === 1 ? 'gana X' : 'gana O')));
+      lec.set('v', String(minimax(t)));
+      lec.set('u', ultima === null ? '—' : 'casilla ' + ultima);
+      p.redraw();
+    }
+    function juegaPrograma() { if (resultado(t) === null && turno(t) !== humano) { ultima = mejor(t); t[ultima] = turno(t); } }
+    function nueva() { t = [' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ']; ultima = null; juegaPrograma(); actualizar(); }
+    p.onClick(function (x, y) {
+      const col = Math.round(x), fil = 2 - Math.round(y);
+      if (col < 0 || col > 2 || fil < 0 || fil > 2 || !t) return;
+      const i = 3 * fil + col;
+      if (t[i] !== ' ' || resultado(t) !== null || turno(t) !== humano) return;
+      t[i] = humano; juegaPrograma(); actualizar();
+    });
+    p.draw = function (q) {
+      q.line(0.5, -0.5, 0.5, 2.5, { color: 'texto', width: 2 }); q.line(1.5, -0.5, 1.5, 2.5, { color: 'texto', width: 2 });
+      q.line(-0.5, 0.5, 2.5, 0.5, { color: 'texto', width: 2 }); q.line(-0.5, 1.5, 2.5, 1.5, { color: 'texto', width: 2 });
+      if (!t) return;
+      const v = (verValores && resultado(t) === null) ? valores(t) : null;
+      for (let i = 0; i < 9; i++) {
+        const cx = i % 3, cy = 2 - Math.floor(i / 3);
+        if (t[i] !== ' ') q.text(t[i], cx, cy, { size: 44, bold: true, color: t[i] === 'X' ? 'azul' : 'rojo' });
+        else { q.text(String(i), cx - 0.35, cy + 0.35, { size: 10, color: 'tenue' }); if (v) q.text((v[i] > 0 ? '+' : '') + v[i], cx, cy, { size: 18, color: 'gris' }); }
+      }
+    };
+    nueva();
+  })();
+});
+</script>
+</body>
+</html>

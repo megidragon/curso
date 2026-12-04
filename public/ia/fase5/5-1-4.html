@@ -1,0 +1,657 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ia-5.1.4 Personajes que parecen inteligentes: caminos y comportamiento · Redes neuronales e IA</title>
+<link rel="stylesheet" href="../../assets/css/curso.css">
+<script src="../../assets/js/cursos/ia-data.js"></script>
+<script src="../../assets/js/core.js"></script>
+<script src="../../assets/js/num.js"></script>
+<script src="../../assets/js/viz.js"></script>
+<script src="../../assets/js/quiz.js"></script>
+<script src="../../assets/quiz/ia/5-1-4.js"></script>
+</head>
+<body data-id="ia-5.1.4" data-root="../..">
+<main class="contenido">
+<article class="ancho leccion">
+  <header class="leccion-cabecera">
+    <h1>Personajes que parecen inteligentes: caminos y comportamiento</h1>
+    <p class="subtitulo">En una frase: la IA que llevan dentro muchos videojuegos, hecha de un buscador de caminos (A*) y de reglas que organizan la conducta (máquinas de estados y árboles de comportamiento).</p>
+    <div class="chips"><span class="chip">⏱ 2–3 h</span><span class="chip">Nivel: intermedio</span><span class="chip">Necesitas: <a href="5-1-1.html">ia-5.1.1</a> (árboles y recursión), <a href="../fase0/0-1-2.html">ia-0.1.2</a> (diccionarios y funciones)</span></div>
+  </header>
+  <section class="objetivos"><h2>Al terminar sabrás</h2><ul>
+    <li>Trazar a mano un camino con A* en una cuadrícula con obstáculos, con los valores $g$, $h$ y $f$.</li>
+    <li>Explicar qué papel tiene la heurística y qué pasa si sobrestima la distancia.</li>
+    <li>Programar un guardia que patrulla, persigue y vuelve a su ronda con una máquina de estados.</li>
+    <li>Reescribir ese guardia como árbol de comportamiento y añadirle una conducta nueva con una sola rama.</li>
+  </ul></section>
+
+  <section class="etapa" id="para-que" data-corto="¿Para qué?"><h2>¿Para qué sirve?</h2>
+    <p>Estás haciendo un juego de sigilo. Hay un guardia que debe <strong>patrullar</strong> una ronda, <strong>perseguir</strong> al jugador cuando lo ve y <strong>volver</strong> a su ronda cuando lo pierde. Necesitas dos cosas: que sepa ir de un sitio a otro sin atravesar muros, y que su conducta cambie de forma ordenada y fácil de ampliar.</p>
+    <p>En las clases anteriores el objetivo era ganar. Aquí no: un guardia que nunca pierde de vista al jugador sería un fastidio. Según la Wikipedia en inglés, la IA de videojuegos busca un comportamiento atractivo y creíble para el jugador, y su reto clave es que los personajes no jugadores mejoren la experiencia en lugar de estorbarla. Al final de la clase tendrás ese guardia, en dos versiones, con todas sus decisiones a la vista.</p>
+  </section>
+
+  <section class="etapa" id="idea" data-corto="La idea"><h2>La idea, sin fórmulas</h2>
+    <p><strong>Encontrar caminos.</strong> Piensa en cómo cruzas una ciudad que no conoces bien. No pruebas todas las calles por igual: tiras hacia donde está tu destino, y solo te desvías si una calle está cortada. A* hace eso: entre las casillas pendientes, mira primero la que promete el camino total más corto, sumando lo que ya has andado y <strong>una estimación</strong> de lo que te queda.</p>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Heurística</span></div>
+      <p><strong>Qué es:</strong> una estimación rápida, sin garantía de exactitud, de algo costoso de calcular. <strong>Ejemplo:</strong> «desde aquí a la meta hay al menos 5 pasos, porque está 2 filas más abajo y 3 columnas a la derecha». <strong>Por qué importa aquí:</strong> guía a A* hacia la meta; si nunca exagera la distancia, A* encuentra el camino más corto.</p></div>
+    <figure class="figura"><div id="fig-astar"></div><figcaption>A* en una cuadrícula diminuta (inventada). Salida S, meta M, muros en gris. En cada casilla expandida, $g$ (pasos andados) + $h$ (distancia Manhattan que falta) = $f$. El número pequeño de la esquina es el orden en que A* la expande. En rojo, el camino encontrado.</figcaption></figure>
+    <p><strong>Trazado a mano.</strong> Desde S = (0, 0) a M = (2, 3), con muros en (1, 0), (1, 1) y (1, 3). En S, $g = 0$ y $h = 2 + 3 = 5$. Su único vecino libre es (0, 1): $g = 1$, $h = 4$, $f = 5$. Siguiendo, (0, 2) tiene $f = 2 + 3 = 5$; desde ahí aparecen (0, 3), con $f = 3 + 2 = 5$, y (1, 2), también con $f = 3 + 2 = 5$. Empatan; nuestro código desempata por la casilla y mira antes (0, 3), que es un callejón. Luego (1, 2), (2, 2) con $f = 4 + 1 = 5$ y M con $f = 5 + 0 = 5$. Camino de 5 pasos, y solo 7 casillas expandidas.</p>
+    <p><strong>Organizar la conducta.</strong> Para el guardia usamos una idea que conoces de cualquier aparato: un semáforo o una lavadora están siempre en un <strong>estado</strong> (verde, ámbar, rojo; lavar, aclarar, centrifugar) y pasan de uno a otro cuando ocurre algo. El guardia igual: está patrullando, persiguiendo o volviendo, y «ve al jugador» o «lo ha perdido» le hacen cambiar.</p>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Máquina de estados</span></div>
+      <p><strong>Qué es:</strong> un sistema que en cada momento está en un estado de una lista finita y cambia de estado según reglas («si estás en A y pasa X, ve a B»). <strong>Ejemplo:</strong> el guardia pasa de «patrullar» a «perseguir» cuando ve al jugador. <strong>Por qué importa aquí:</strong> es la forma más sencilla de organizar la conducta de un personaje.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Árbol de comportamiento</span></div>
+      <p><strong>Qué es:</strong> una lista de prioridades en forma de árbol: «si ves al jugador, persíguelo; si no, si estás fuera de tu ronda, vuelve; si no, patrulla». Cada nodo responde «éxito» o «fracaso», y eso decide qué rama se prueba después. <strong>Ejemplo:</strong> el guardia de la sección 4, bloque 8. <strong>Por qué importa aquí:</strong> añadir una conducta nueva es añadir una rama, sin tocar las demás.</p></div>
+  </section>
+
+  <section class="etapa" id="paso-a-paso" data-corto="Paso a paso"><h2>Paso a paso</h2>
+    <h3 id="s31">3.1 Una buena estimación: la distancia Manhattan</h3>
+    <p>En una cuadrícula en la que solo se avanza en horizontal o en vertical, la distancia más corta sin muros es contar filas y columnas de diferencia.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Distancia Manhattan</span></div>
+      <div class="ff-formula">$$d\big((f_1, c_1), (f_2, c_2)\big) = |f_1 - f_2| + |c_1 - c_2|$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>La distancia entre dos casillas moviéndose solo en horizontal y vertical, como un taxi por las calles en cuadrícula de Manhattan, de donde le viene el nombre.</dd>
+        <dt>Cada símbolo</dt><dd>$(f_1, c_1)$ y $(f_2, c_2)$: fila y columna de cada casilla; $|\cdot|$: valor absoluto (el número sin signo).</dd>
+        <dt>Cómo trabaja</dt><dd>De (0, 0) a (9, 9): $9 + 9 = 18$. De (2, 7) a (5, 3): $3 + 4 = 7$. Si hay muros, el camino real es igual o más largo, nunca más corto.</dd>
+        <dt>En Python</dt><dd><code>abs(a[0] - b[0]) + abs(a[1] - b[1])</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Como heurística de A* y para decidir si el guardia «ve» al jugador (a 3 casillas o menos).</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Geometría_del_taxista" target="_blank" rel="noopener">Geometría del taxista en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿cuál es la distancia Manhattan de (1, 8) a (4, 2)?</summary><div><p>$|1 - 4| + |8 - 2| = 3 + 6 = 9$.</p></div></details>
+
+    <h3 id="s32">3.2 El algoritmo A*</h3>
+    <p>A* guarda una lista de casillas <strong>abiertas</strong> (descubiertas, pendientes de expandir) y una de <strong>cerradas</strong> (ya expandidas). En cada paso saca de las abiertas la de menor $f$, la cierra y anota a sus vecinos con su coste. Termina al sacar la meta, y el camino se reconstruye apuntando de cada casilla a la casilla desde la que se llegó (su «padre»).</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Algoritmo A*</span></div>
+      <div class="ff-formula">$$f(n) = g(n) + h(n)$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>La prioridad con la que A* elige la siguiente casilla: el coste estimado del camino completo que pasa por ella.</dd>
+        <dt>Cada símbolo</dt><dd>$n$: una casilla; $g(n)$: coste real del mejor camino conocido desde la salida hasta $n$ (aquí, pasos); $h(n)$: heurística, estimación de lo que falta hasta la meta; $f(n)$: la suma.</dd>
+        <dt>Cómo trabaja</dt><dd>En la figura, (0, 2) tiene $g = 2$, $h = 3$ y $f = 5$. Casos extremos: con $h = 0$ siempre, A* se convierte en el algoritmo de Dijkstra, que explora en todas direcciones. Si $h$ nunca sobrestima la distancia real (es <strong>admisible</strong>), A* garantiza el camino más corto. Si la exagera, explora menos pero puede devolver un camino más largo.</dd>
+        <dt>En Python</dt><dd><code>heapq.heappush(abiertos, (g + 1 + h(v, meta), g + 1, v))</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para que el guardia y el jugador se muevan por el mapa sin atravesar muros.</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Algoritmo_de_búsqueda_A*" target="_blank" rel="noopener">Algoritmo de búsqueda A* en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <p>A* lo publicaron en 1968 Peter Hart, Nils Nilsson y Bertram Raphael, del Stanford Research Institute. Según la Wikipedia en inglés, se usa a menudo para buscar caminos en aplicaciones como los videojuegos, y muchos juegos comerciales usan búsqueda de caminos sobre cuadrículas con algoritmos como A*.</p>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Montón (cola de prioridad)</span></div>
+      <p><strong>Qué es:</strong> una lista organizada para sacar siempre el elemento más pequeño de forma rápida. En Python, el módulo <code>heapq</code>: <code>heappush</code> mete y <code>heappop</code> saca el menor. <strong>Ejemplo:</strong> si metes (5, …), (3, …) y (7, …), sale primero (3, …). <strong>Por qué importa aquí:</strong> es la lista de abiertas de A*, ordenada por $f$.</p></div>
+    <details class="pista"><summary>Comprueba que lo has entendido: una casilla está a 4 pasos de la salida y a distancia Manhattan 6 de la meta. ¿Cuánto vale su $f$?</summary><div><p>$f = 4 + 6 = 10$.</p></div></details>
+
+    <h3 id="s33">3.3 Máquinas de estados</h3>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Autómata finito (máquina de estados)</span></div>
+      <div class="ff-formula">$$\delta : Q \times \Sigma \to Q, \qquad q_{t+1} = \delta(q_t, x_t)$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>La función de transición: dado el estado actual y lo que ocurre, dice cuál es el estado siguiente.</dd>
+        <dt>Cada símbolo</dt><dd>$Q$: conjunto finito de estados (patrullar, perseguir, volver); $\Sigma$: lo que puede ocurrir (en el guardia, la pareja «¿ve al jugador?, ¿está en su ronda?»); $\delta$ (delta): la tabla de transiciones; $q_t$: el estado en el paso $t$; $x_t$: lo observado en ese paso.</dd>
+        <dt>Cómo trabaja</dt><dd>$\delta(\text{patrullar}, \text{ve}) = \text{perseguir}$; $\delta(\text{perseguir}, \text{no ve y fuera de la ronda}) = \text{volver}$; $\delta(\text{perseguir}, \text{no ve y en la ronda}) = \text{patrullar}$; $\delta(\text{volver}, \text{ve}) = \text{perseguir}$; $\delta(\text{volver}, \text{no ve y en la ronda}) = \text{patrullar}$. En los demás casos, el estado no cambia.</dd>
+        <dt>En Python</dt><dd>La función <code>fsm(estado, gu, jugador)</code> del bloque 6, con un <code>if</code> por transición</dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para decidir qué hace el guardia en cada paso.</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Autómata_finito" target="_blank" rel="noopener">Autómata finito en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <p>Según la Wikipedia en inglés, las máquinas de estados son fáciles de construir pero cuesta ampliarlas cuando crece el número de conductas: cada estado nuevo pide revisar las transiciones de los demás. Un ejemplo clásico de personajes con modos es el <em>Pac-Man</em> (1980): según la misma fuente, en el modo «persecución» cada fantasma persigue al jugador con su propia forma de apuntar, y en el modo «dispersión» se retiran a su esquina del laberinto y le dan un respiro.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: el guardia está volviendo y ve al jugador. ¿A qué estado pasa?</summary><div><p>A perseguir: $\delta(\text{volver}, \text{ve}) = \text{perseguir}$.</p></div></details>
+
+    <h3 id="s34">3.4 Árboles de comportamiento</h3>
+    <p>Un árbol de comportamiento se recorre desde la raíz en cada paso del juego (un <strong>tic</strong>). Sus hojas son <strong>condiciones</strong> (preguntas que responden éxito o fracaso) y <strong>acciones</strong>. Los nodos interiores combinan a sus hijos de dos maneras.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Nodos de un árbol de comportamiento</span></div>
+      <div class="ff-formula">$$\text{Secuencia}(h_1, \dots, h_k) = h_1 \wedge h_2 \wedge \dots \wedge h_k, \qquad \text{Selector}(h_1, \dots, h_k) = h_1 \vee h_2 \vee \dots \vee h_k$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>Las reglas de los dos nodos de control: la secuencia tiene éxito si <em>todos</em> sus hijos lo tienen; el selector (también llamado <em>fallback</em>), si <em>alguno</em> lo tiene. Los dos prueban a sus hijos en orden y paran en cuanto saben la respuesta.</dd>
+        <dt>Cada símbolo</dt><dd>$h_i$: el resultado del hijo $i$ (éxito = verdadero, fracaso = falso); $\wedge$: «y»; $\vee$: «o».</dd>
+        <dt>Cómo trabaja</dt><dd>Selector(Secuencia(ve, perseguir), Secuencia(fuera de ronda, volver), patrullar). Si «ve» da éxito, se ejecuta perseguir y el selector termina con éxito. Si da fracaso, esa secuencia falla sin ejecutar perseguir y el selector prueba la siguiente rama. Patrullar es el último recurso: siempre tiene éxito.</dd>
+        <dt>En Python</dt><dd><code>all(h.tick(gu, j) == EXITO for h in self.hijos)</code> y <code>any(…)</code>, que paran en cuanto conocen la respuesta</dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para escribir el mismo guardia de forma que añadir conductas sea añadir ramas.</dd>
+        <dt>Saber más</dt><dd><a href="https://en.wikipedia.org/wiki/Behavior_tree_(artificial_intelligence,_robotics_and_control)" target="_blank" rel="noopener">Behavior tree en Wikipedia (en inglés)</a></dd>
+      </dl>
+    </div>
+    <p>En los árboles reales hay un tercer resultado, «en curso» (<em>running</em>), para acciones que duran varios tics; aquí cada acción dura un tic y no lo necesitamos. Según la Wikipedia en inglés, los árboles de comportamiento se crearon para superar los límites de las máquinas de estados, se hicieron populares en la industria a partir de <em>Halo 2</em> y se han usado en juegos como <em>Halo</em>, <em>Bioshock</em> y <em>Spore</em>.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: una secuencia tiene tres hijos y el segundo da fracaso. ¿Se ejecuta el tercero?</summary><div><p>No: la secuencia ya sabe que fracasa y deja de probar.</p></div></details>
+  </section>
+
+  <section class="etapa" id="python" data-corto="Python"><h2>Hazlo en Python</h2>
+    <p>El código completo de la clase está en <a href="../codigo/5-1-4.py" download>5-1-4.py</a>. A*, la máquina de estados y el árbol de comportamiento son código propio de la clase, sin bibliotecas de juegos.</p>
+    <div class="bloque-py" data-bloque="1" data-titulo="Un mapa en cuadrícula">
+      <p>El mapa (inventado) es una lista de textos: <code>'#'</code> es muro. <code>vecinos</code> usa <code>yield</code>, que entrega los vecinos libres de uno en uno (con <code>list(…)</code> los juntamos en una lista).</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code># Mapa inventado: '.' suelo, '#' muro. Una casilla es (fila, columna); (0, 0) arriba a la izquierda.
+MAPA = ['..........',
+        '.####.....',
+        '....#..##.',
+        '.##.#...#.',
+        '.#..#.#.#.',
+        '.#.##.#...',
+        '.#....#.#.',
+        '.####.#.#.',
+        '......#...',
+        '..........']
+FILAS, COLS = len(MAPA), len(MAPA[0])
+
+def vecinos(casilla):
+    f, c = casilla
+    for df, dc in [(-1, 0), (1, 0), (0, -1), (0, 1)]:        # arriba, abajo, izquierda, derecha
+        ff, cc = f + df, c + dc
+        if 0 &lt;= ff &lt; FILAS and 0 &lt;= cc &lt; COLS and MAPA[ff][cc] == '.':
+            yield (ff, cc)
+
+def manhattan(a, b):
+    return abs(a[0] - b[0]) + abs(a[1] - b[1])
+
+print('vecinos de (0, 0):', list(vecinos((0, 0))))
+print('Manhattan de (0, 0) a (9, 9):', manhattan((0, 0), (9, 9)))</code></pre>
+<pre class="salida">vecinos de (0, 0): [(1, 0), (0, 1)]
+Manhattan de (0, 0) a (9, 9): 18</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la esquina (0, 0) tiene dos vecinos libres, abajo y a la derecha. De esquina a esquina hay 18 casillas de distancia Manhattan.</p>
+    </div>
+    <div class="bloque-py" data-bloque="2" data-titulo="El algoritmo A*">
+      <p>La ficha 3.2 en código. Cada elemento del montón es <code>(f, g, casilla)</code>: el montón compara tuplas por el primer elemento y, si empatan, por el siguiente. <code>padre</code> guarda de dónde llegamos a cada casilla, para reconstruir el camino al final.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import heapq
+
+def a_estrella(inicio, meta, h=manhattan):
+    abiertos = [(h(inicio, meta), 0, inicio)]   # montón de (f, g, casilla)
+    g = {inicio: 0}                             # mejor coste conocido desde el inicio
+    padre = {inicio: None}
+    explorados = []                             # casillas en el orden en que se expanden
+    while abiertos:
+        f, gc, actual = heapq.heappop(abiertos) # la de menor f = g + h
+        if actual in explorados:
+            continue                            # ya la habíamos expandido
+        explorados.append(actual)
+        if actual == meta:
+            break
+        for v in vecinos(actual):
+            if gc + 1 &lt; g.get(v, float('inf')):
+                g[v], padre[v] = gc + 1, actual
+                heapq.heappush(abiertos, (gc + 1 + h(v, meta), gc + 1, v))
+    camino, c = [], meta
+    while c is not None:                        # reconstruimos el camino hacia atrás
+        camino.append(c)
+        c = padre.get(c)
+    return camino[::-1], explorados
+
+camino, explorados = a_estrella((0, 0), (9, 9))
+print('pasos del camino:', len(camino) - 1, '| casillas exploradas:', len(explorados))
+print(camino)</code></pre>
+<pre class="salida">pasos del camino: 18 | casillas exploradas: 66
+[(0, 0), (0, 1), (0, 2), (0, 3), (0, 4), (0, 5), (0, 6), (0, 7), (0, 8), (0, 9), (1, 9), (2, 9), (3, 9), (4, 9), (5, 9), (6, 9), (7, 9), (8, 9), (9, 9)]</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> el camino de (0, 0) a (9, 9) tiene 18 pasos, igual que la distancia Manhattan: hay un camino sin rodeos por la fila de arriba y la columna derecha. A* expandió 66 casillas para asegurarse de que no había otro mejor: con tantos empates en $f$, nuestro desempate por menor $g$ mira mucho.</p>
+    </div>
+    <div class="bloque-py" data-bloque="3" data-titulo="El papel de la heurística">
+      <p>Buscamos de (9, 9) a (4, 0) con tres heurísticas: ninguna (Dijkstra), Manhattan, y Manhattan multiplicada por 3, que sobrestima.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>heuristicas = {'cero (Dijkstra)': lambda a, b: 0,
+               'Manhattan': manhattan,
+               'Manhattan × 3': lambda a, b: 3 * manhattan(a, b)}
+for nombre, h in heuristicas.items():
+    cam, exp = a_estrella((9, 9), (4, 0), h)
+    print(f'{nombre:16} | pasos: {len(cam) - 1:2} | exploradas: {len(exp):2}')</code></pre>
+<pre class="salida">cero (Dijkstra)  | pasos: 14 | exploradas: 61
+Manhattan        | pasos: 14 | exploradas: 41
+Manhattan × 3    | pasos: 26 | exploradas: 33</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> Dijkstra encuentra el camino más corto (14 pasos) explorando 61 casillas; Manhattan, el mismo camino con 41. La heurística exagerada explora solo 33, pero devuelve un camino de 26 pasos, casi el doble: se lanza hacia la meta y se mete en un rodeo. Una heurística admisible es la que garantiza el camino más corto.</p>
+    </div>
+    <div class="bloque-py" data-bloque="4" data-titulo="Las casillas exploradas, fotograma a fotograma">
+      <p>En lugar de un vídeo, cuatro fotogramas de la búsqueda con Manhattan: las casillas expandidas en gris claro y, al final, el camino en rojo. <code>imshow</code> pinta una matriz como imagen.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import numpy as np
+import matplotlib.pyplot as plt
+muros = np.array([[c == '#' for c in fila] for fila in MAPA])     # forma: (10, 10)
+cam, exp = a_estrella((9, 9), (4, 0))
+fig, ejes = plt.subplots(1, 4, figsize=(13, 3.4))
+for eje, k in zip(ejes, [8, 18, 28, len(exp)]):
+    img = np.where(muros, 0.0, 1.0)
+    for (f, c) in exp[:k]:
+        img[f, c] = 0.6                                           # explorada
+    eje.imshow(img, cmap='gray', vmin=0, vmax=1)
+    if k == len(exp):
+        eje.plot([c for f, c in cam], [f for f, c in cam], 'r-', lw=3)
+    eje.plot(9, 9, 'go', ms=10); eje.plot(0, 4, 'b*', ms=14)       # inicio y meta (x = columna, y = fila)
+    eje.set_title(f'{k} casillas exploradas'); eje.set_xticks([]); eje.set_yticks([])
+plt.show()</code></pre>
+<figure class="salida-fig"><img src="../img/5-1-4-b4-1.png" alt="Gráfica que produce el bloque 4: Las casillas exploradas, fotograma a fotograma" width="1430" height="374" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la búsqueda avanza hacia la meta (estrella) y se desvía solo donde los muros la obligan; zonas enteras del mapa no llegan a mirarse. El Lab 1 muestra la misma búsqueda animada.</p>
+    </div>
+    <div class="bloque-py" data-bloque="5" data-titulo="El guardia como máquina de estados">
+      <p>Preparamos el escenario: la ronda del guardia (cuatro esquinas unidas con A*), su alcance de vista (3 casillas, sin tener en cuenta los muros, para simplificar) y el recorrido fijado del jugador, que corre 2 casillas por paso. <code>actuar</code> ejecuta una de las tres acciones moviendo al guardia una casilla.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>RUTA_PUNTOS = [(0, 5), (0, 9), (4, 9), (2, 6)]                   # esquinas de la ronda
+RONDA = []                                                        # la ronda, casilla a casilla
+for a, b in zip(RUTA_PUNTOS, RUTA_PUNTOS[1:] + RUTA_PUNTOS[:1]):
+    RONDA += a_estrella(a, b)[0][:-1]
+VISTA = 3                                                         # ve a 3 casillas (Manhattan)
+
+def paso_hacia(desde, hacia):
+    cam = a_estrella(desde, hacia)[0]
+    return cam[1] if len(cam) &gt; 1 else desde
+
+# El jugador corre 2 casillas por paso por un camino fijado de antemano.
+recorrido = a_estrella((9, 0), (2, 9))[0] + a_estrella((2, 9), (9, 0))[0][1:]
+JUGADOR = [recorrido[min(2 * t, len(recorrido) - 1)] for t in range(24)]
+
+def actuar(gu, accion, jugador):                 # las tres acciones, comunes a FSM y árbol
+    if accion == 'patrullar':
+        gu['k'] = (gu['k'] + 1) % len(RONDA); gu['pos'] = RONDA[gu['k']]
+    elif accion == 'perseguir':
+        gu['pos'] = paso_hacia(gu['pos'], jugador)
+    elif accion == 'volver':
+        destino = min(RONDA, key=lambda c: manhattan(c, gu['pos']))
+        gu['pos'] = paso_hacia(gu['pos'], destino)
+    if gu['pos'] in RONDA and accion != 'patrullar':
+        gu['k'] = RONDA.index(gu['pos'])          # retoma la ronda desde aquí
+print('casillas de la ronda:', len(RONDA))</code></pre>
+<pre class="salida">casillas de la ronda: 18</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la ronda tiene 18 casillas; el guardia la recorre en bucle mientras patrulla.</p>
+    </div>
+    <div class="bloque-py" data-bloque="6" data-titulo="Las transiciones de la máquina de estados">
+      <p>La tabla $\delta$ de la ficha 3.3. En cada paso primero se decide el estado y luego se actúa. Imprimimos las cuatro primeras letras del estado en cada uno de los 24 pasos.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def fsm(estado, gu, jugador):
+    ve = manhattan(gu['pos'], jugador) &lt;= VISTA
+    en_ronda = gu['pos'] in RONDA
+    if estado == 'patrullar' and ve:
+        estado = 'perseguir'
+    elif estado == 'perseguir' and not ve:
+        estado = 'patrullar' if en_ronda else 'volver'
+    elif estado == 'volver':
+        if ve: estado = 'perseguir'
+        elif en_ronda: estado = 'patrullar'
+    return estado
+
+gu, estado, traza_fsm = {'pos': RONDA[0], 'k': 0}, 'patrullar', []
+for t, jugador in enumerate(JUGADOR):
+    estado = fsm(estado, gu, jugador)
+    actuar(gu, estado, jugador)
+    traza_fsm.append((estado, gu['pos']))
+print(' '.join(e[:4] for e, p in traza_fsm))</code></pre>
+<pre class="salida">patr patr patr patr patr patr patr pers pers pers pers pers volv volv patr patr patr patr patr patr patr patr patr patr</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> el guardia patrulla 7 pasos, ve al jugador y lo persigue 5 pasos; el jugador, más rápido, se le escapa, y el guardia, que había salido de su ronda, pasa 2 pasos volviendo y retoma la patrulla.</p>
+    </div>
+    <div class="bloque-py" data-bloque="7" data-titulo="El recorrido del guardia, en el mapa">
+      <p>Dibujamos la ronda, el recorrido del jugador y las posiciones del guardia coloreadas por estado.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>fig, eje = plt.subplots(figsize=(5, 5))
+eje.imshow(np.where(muros, 0.0, 1.0), cmap='gray', vmin=0, vmax=1)
+eje.plot([c for f, c in RONDA + RONDA[:1]], [f for f, c in RONDA + RONDA[:1]], 'g:', lw=2, label='ronda')
+eje.plot([c for f, c in JUGADOR], [f for f, c in JUGADOR], 'b.-', label='jugador')
+colores = {'patrullar': 'green', 'perseguir': 'red', 'volver': 'orange'}
+for estado in ['patrullar', 'volver', 'perseguir']:          # lo último se pinta encima
+    for e, (f, c) in traza_fsm:
+        if e == estado:
+            eje.plot(c, f, 's', color=colores[e], ms=7)
+eje.set_title('guardia: verde patrulla, rojo persigue, naranja vuelve', fontsize=9)
+eje.legend(loc='lower right', fontsize=8); eje.set_xticks([]); eje.set_yticks([])
+plt.show()</code></pre>
+<figure class="salida-fig"><img src="../img/5-1-4-b7-1.png" alt="Gráfica que produce el bloque 7: El recorrido del guardia, en el mapa" width="550" height="550" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> los cuadrados rojos salen de la ronda, por la columna derecha, en dirección al jugador. Al volver (naranja), el guardia deshace el mismo camino, así que esas casillas quedan tapadas por las rojas, que se pintan encima.</p>
+    </div>
+    <div class="bloque-py" data-bloque="8" data-titulo="El mismo guardia como árbol de comportamiento">
+      <p>Cuatro clases pequeñas: <code>Condicion</code>, <code>Accion</code>, <code>Secuencia</code> y <code>Selector</code>, cada una con un método <code>tick</code>. Montamos el árbol de la ficha 3.4 y lo ejecutamos con el mismo jugador.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>EXITO, FRACASO = 'éxito', 'fracaso'
+class Condicion:
+    def __init__(self, f): self.f = f
+    def tick(self, gu, j): return EXITO if self.f(gu, j) else FRACASO
+class Accion:
+    def __init__(self, nombre): self.nombre = nombre
+    def tick(self, gu, j):
+        actuar(gu, self.nombre, j); gu['ultima'] = self.nombre; return EXITO
+class Secuencia:                     # éxito si todos sus hijos tienen éxito, en orden
+    def __init__(self, *hijos): self.hijos = hijos
+    def tick(self, gu, j):
+        return EXITO if all(h.tick(gu, j) == EXITO for h in self.hijos) else FRACASO
+class Selector:                      # prueba hijos en orden hasta que uno tiene éxito
+    def __init__(self, *hijos): self.hijos = hijos
+    def tick(self, gu, j):
+        return EXITO if any(h.tick(gu, j) == EXITO for h in self.hijos) else FRACASO
+
+ve = Condicion(lambda gu, j: manhattan(gu['pos'], j) &lt;= VISTA)
+fuera = Condicion(lambda gu, j: gu['pos'] not in RONDA)
+arbol = Selector(Secuencia(ve, Accion('perseguir')),
+                 Secuencia(fuera, Accion('volver')),
+                 Accion('patrullar'))
+gu, traza_bt = {'pos': RONDA[0], 'k': 0}, []
+for j in JUGADOR:
+    arbol.tick(gu, j)
+    traza_bt.append((gu['ultima'], gu['pos']))
+print('¿misma conducta que la máquina de estados?', traza_bt == traza_fsm)</code></pre>
+<pre class="salida">¿misma conducta que la máquina de estados? True</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> <code>True</code>: en los 24 pasos, el árbol hace exactamente lo mismo que la máquina de estados, acción por acción y casilla por casilla.</p>
+    </div>
+    <div class="bloque-py" data-bloque="9" data-titulo="Añadir una conducta nueva: huir">
+      <p>Queremos que el guardia, si está herido (vida por debajo de 30) y ve al jugador, huya. En el árbol basta con poner una rama nueva delante del árbol viejo. En el paso 9 el guardia recibe un golpe.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def huir(gu, j):                     # se aleja: vecino con mayor distancia al jugador
+    gu['pos'] = max(vecinos(gu['pos']), key=lambda v: manhattan(v, j)); gu['ultima'] = 'huir'
+    return EXITO
+class AccionLibre(Accion):
+    def __init__(self, f): self.f = f
+    def tick(self, gu, j): return self.f(gu, j)
+
+herido = Condicion(lambda gu, j: gu['vida'] &lt; 30)
+arbol2 = Selector(Secuencia(herido, ve, AccionLibre(huir)), arbol)   # una rama más, delante
+gu = {'pos': RONDA[0], 'k': 0, 'vida': 100}
+acciones = []
+for t, j in enumerate(JUGADOR):
+    if t == 9: gu['vida'] = 20                                       # recibe un golpe
+    arbol2.tick(gu, j); acciones.append(gu['ultima'][:4])
+print(' '.join(acciones))</code></pre>
+<pre class="salida">patr patr patr patr patr patr patr pers pers huir patr patr patr patr patr patr patr patr patr patr patr patr patr patr</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> hasta el paso 8 todo es igual; en el paso 9, herido y viendo al jugador, huye en lugar de perseguir. Tras alejarse ya no lo ve, y como sigue dentro de su ronda vuelve a patrullar. No hemos tocado ni una línea del árbol original; en la máquina de estados habría que añadir un estado y revisar las transiciones de los otros tres.</p>
+    </div>
+    <div class="caja aplicacion"><div class="caja-titulo">Cambia esto y observa</div><ul>
+      <li>En el bloque 3, prueba con <code>lambda a, b: 1.2 * manhattan(a, b)</code>: una exageración pequeña. Compara pasos y casillas exploradas con las otras tres.</li>
+      <li>En el bloque 5, sube <code>VISTA</code> a 5: el guardia detecta antes al jugador. Mira en el bloque 6 cuándo empieza a perseguir.</li>
+      <li>En el bloque 9, adelanta el golpe a <code>t == 2</code>: como todavía no ve al jugador, la rama de huir falla y el guardia sigue con su conducta normal hasta que lo ve.</li>
+    </ul></div>
+  </section>
+
+  <section class="etapa" id="laboratorio" data-corto="Laboratorio"><h2>Laboratorio interactivo</h2>
+    <div class="lab" id="lab-astar">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 1</span><span class="lab-titulo">A* paso a paso</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-astar-lienzo"></div><div class="lab-panel" id="lab-astar-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> el mapa del bloque 1, de (9, 9) (círculo verde, abajo a la derecha) a (4, 0) (estrella). Pulsa una casilla para poner o quitar un muro, y anima la búsqueda.</p><ul>
+        <li>Con el mapa original, compara las tres heurísticas: deben salir las mismas cifras que en el bloque 3 (61, 41 y 33 casillas; 14, 14 y 26 pasos).</li>
+        <li>Con «Manhattan × 3», mira cómo la búsqueda se lanza hacia la meta y se mete en un rodeo.</li>
+        <li>Abre un hueco en un muro cercano a la meta: con Manhattan, las casillas exploradas bajan mucho.</li>
+      </ul></div>
+    </div>
+    <div class="lab" id="lab-guardia">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 2</span><span class="lab-titulo">Esquiva al guardia</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-guardia-lienzo"></div><div class="lab-panel" id="lab-guardia-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> arrastra al jugador (punto azul) por el mapa. El guardia (cuadrado) sigue la máquina de estados del bloque 6: color verde si patrulla, rojo si persigue, naranja si vuelve. La ronda está punteada.</p><ul>
+        <li>Acércate a 3 casillas o menos: pasa a perseguir. Aléjate deprisa: si te pierde fuera de la ronda, vuelve a ella.</li>
+        <li>Pon «Árbol de comportamiento» en el selector: la conducta es la misma, como comprobó el bloque 8.</li>
+        <li>Activa «Herido»: con el árbol, en cuanto te ve, huye.</li>
+      </ul></div>
+    </div>
+  </section>
+
+  <section class="etapa" id="ejemplos" data-corto="Ejemplos"><h2>Ejemplos resueltos</h2>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 1 <span class="nombre">Directo: valores de A*</span></span></div>
+      <div class="enunciado"><p>La meta está en (6, 6). A* ha llegado a la casilla (2, 5) en 7 pasos y a la (5, 1) en 4 pasos. Con la heurística Manhattan, ¿cuál expande antes?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p>(2, 5): $g = 7$, $h = |2 - 6| + |5 - 6| = 5$, $f = 12$.</p></div>
+        <div class="paso"><p>(5, 1): $g = 4$, $h = 1 + 5 = 6$, $f = 10$. <span class="resultado">Expande antes (5, 1), con $f = 10$.</span></p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 2 <span class="nombre">Aplicado: seguir la máquina de estados</span></span></div>
+      <div class="enunciado"><p>El guardia patrulla. Durante cinco pasos observa: (no ve, en ronda), (ve, en ronda), (ve, fuera), (no ve, fuera), (no ve, en ronda). ¿Qué estados recorre?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p>Paso 1: patrullar (nada cambia). Paso 2: ve, pasa a perseguir. Paso 3: sigue viendo, sigue persiguiendo.</p></div>
+        <div class="paso"><p>Paso 4: no ve y está fuera: volver. Paso 5: no ve y está en la ronda: patrullar. <span class="resultado">patrullar, perseguir, perseguir, volver, patrullar.</span></p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 3 <span class="nombre">Al límite: un rival que no debe ser perfecto</span></span></div>
+      <div class="enunciado"><p>Con A* y vista ilimitada, el guardia encontraría siempre al jugador por el camino más corto. ¿Es eso lo que queremos?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p>Para «ganar», sí; para divertir, no: el juego sería imposible. Los diseñadores limitan a propósito lo que el guardia sabe (aquí, la vista de 3 casillas y una velocidad menor que la del jugador).</p></div>
+        <div class="paso"><p>Según la Wikipedia en inglés, la IA de videojuegos suele usar reglas y heurísticas «justo suficientes» para dar una buena experiencia de juego y crear la ilusión de inteligencia. Un ejemplo citado allí: en <em>Half-Life</em> (1998) se programó a los personajes para ponerse a cubierto en lugar de arriesgarse a parecer torpes.</p></div>
+        <div class="paso"><p><span class="resultado">La meta es que parezca listo y sea justo, no que gane.</span> Es lo contrario que en <a href="5-1-1.html">ia-5.1.1</a>, donde queríamos un rival imbatible.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="etapa" id="errores" data-corto="Errores"><h2>Errores frecuentes y cómo depurarlos</h2>
+    <div class="bloque-py" data-bloque="10" data-titulo="Un error frecuente: comparar casillas que no se pueden ordenar">
+      <p>Si en el montón metes parejas <code>(f, diccionario)</code> y dos tienen el mismo $f$, Python intenta comparar los diccionarios para desempatar.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>abiertos = []
+try:
+    heapq.heappush(abiertos, (5, {'fila': 0, 'col': 0}))
+    heapq.heappush(abiertos, (5, {'fila': 1, 'col': 0}))           # mismo f: compara los dict
+except TypeError as e:
+    print('TypeError:', e)
+abiertos = []
+heapq.heappush(abiertos, (5, 0, (0, 0)))
+heapq.heappush(abiertos, (5, 1, (1, 0)))
+print('con tuplas (f, g, casilla) no hay problema:', heapq.heappop(abiertos))</code></pre>
+<pre class="salida">TypeError: '&lt;' not supported between instances of 'dict' and 'dict'
+con tuplas (f, g, casilla) no hay problema: (5, 0, (0, 0))</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> los diccionarios no se pueden ordenar con <code>&lt;</code>. Con tuplas <code>(f, g, casilla)</code>, el desempate lo deciden <code>g</code> y la casilla, que sí se comparan.</p>
+    </div>
+    <div class="tabla-scroll"><table class="tabla-datos tabla-errores"><thead><tr><th>Síntoma</th><th>Causa probable</th><th>Cómo comprobarlo</th><th>Arreglo</th></tr></thead><tbody>
+      <tr><td><code>TypeError: '&lt;' not supported between instances of 'dict' and 'dict'</code></td><td>Elementos del montón que empatan en $f$ y no se pueden comparar</td><td>Mira qué metes en <code>heappush</code></td><td>Usar tuplas <code>(f, g, casilla)</code> o añadir un contador</td></tr>
+      <tr><td>El camino atraviesa muros</td><td><code>vecinos</code> no comprueba el mapa, o se confunden filas y columnas</td><td>Imprime <code>MAPA[f][c]</code> de cada casilla del camino</td><td>Filtrar los vecinos con <code>MAPA[ff][cc] == '.'</code></td></tr>
+      <tr><td>El camino no es el más corto</td><td>La heurística sobrestima (no es admisible)</td><td>Compara con <code>h = 0</code> (Dijkstra)</td><td>Usar Manhattan sin multiplicar</td></tr>
+      <tr><td>El guardia se queda parado o va y viene entre dos estados</td><td>Transiciones que se contradicen (por ejemplo, volver y patrullar con la misma condición)</td><td>Imprime estado y observación en cada paso, como el bloque 6</td><td>Que cada pareja (estado, observación) lleve a un único estado</td></tr>
+      <tr><td>Una rama del árbol nunca se ejecuta</td><td>Una rama anterior del selector siempre tiene éxito</td><td>Pon un <code>print</code> en cada <code>tick</code></td><td>Ordenar las ramas de más a menos prioritaria, con la que siempre tiene éxito al final</td></tr>
+    </tbody></table></div>
+  </section>
+
+  <section class="etapa" id="ejercicios" data-corto="Ejercicios"><h2>Ejercicios</h2>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 1</span><span class="nivel nivel-1">básico</span></div>
+      <p>Calcula la distancia Manhattan entre (3, 7) y (8, 2).</p>
+      <details class="pista"><summary>Pista</summary><div><p>Diferencia de filas más diferencia de columnas, sin signo.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="10" data-tol="0.001" data-etiqueta="$d=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$|3 - 8| + |7 - 2| = 5 + 5 = 10$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 2</span><span class="nivel nivel-1">básico</span></div>
+      <p>Una casilla está a $g = 6$ pasos de la salida y la meta está a distancia Manhattan 9. ¿Cuánto vale $f$?</p>
+      <details class="pista"><summary>Pista</summary><div><p>$f = g + h$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="15" data-tol="0.001" data-etiqueta="$f=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$6 + 9 = 15$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 3</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>En el ejemplo de la figura (S en (0, 0), M en (2, 3)), ¿cuántas casillas expande A* con $h = 0$ (Dijkstra)? Con Manhattan eran 7.</p>
+      <details class="pista"><summary>Pista</summary><div><p>Sin heurística, cuando llega a (2, 2) aún le queda por expandir otra casilla a la misma distancia de la salida antes que la meta.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="8" data-tol="0.001" data-etiqueta="casillas $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>Ejecutando <code>a_estrella</code> con ese mapa y <code>lambda a, b: 0</code> salen 8: además de las 7 de antes, expande (2, 1), que está a 5 pasos como la meta pero sale antes en el desempate.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 4</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Predice qué imprime: <code>print(Selector(Secuencia(Condicion(lambda g, j: False), Accion('perseguir')), Accion('patrullar')).tick(gu, j))</code>, con las clases del bloque 8. Escribe <code>éxito</code> o <code>fracaso</code>.</p>
+      <details class="pista"><summary>Pista</summary><div><p>La secuencia falla en su primera condición; el selector prueba la siguiente rama.</p></div></details>
+      <div class="comprobar" data-tipo="texto" data-respuesta="éxito" data-aceptar="éxito|exito" data-etiqueta="salida:"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>La secuencia da fracaso (sin ejecutar perseguir); el selector prueba «patrullar», que tiene éxito, así que imprime <code>éxito</code> (y el guardia avanza una casilla en su ronda).</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 5</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Una máquina de estados tiene 3 estados y 2 observaciones posibles. ¿Cuántas entradas tiene su tabla de transiciones completa?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Una entrada por cada pareja (estado, observación).</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="6" data-tol="0.001" data-etiqueta="entradas $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$3 \times 2 = 6$. Con un cuarto estado serían 8, y habría que pensar las dos nuevas y revisar si alguna antigua debe llevar al nuevo estado.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 6</span><span class="nivel nivel-3">abierto</span></div>
+      <p>Añade al árbol del bloque 8 una conducta «investigar»: si el guardia ha perdido al jugador hace menos de 3 pasos, va a la última casilla donde lo vio antes de volver. ¿Dónde pondrías la rama?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Guarda en <code>gu</code> la última casilla vista y el paso en que la vio.</p></div></details>
+      <details class="solucion"><summary>Una respuesta posible</summary><div><p>Entre la rama de perseguir y la de volver: <code>Secuencia(Condicion(lo_perdio_hace_poco), Accion('investigar'))</code>, donde <code>investigar</code> da un paso con <code>paso_hacia(gu['pos'], gu['ultima_vista'])</code>. Perseguir sigue teniendo prioridad si lo vuelve a ver.</p></div></details>
+    </div>
+  </section>
+
+  <section class="etapa" id="evaluacion" data-corto="Cuestionario"><h2>Cuestionario</h2>
+    <p>Con un 70 % la clase queda aprobada.</p>
+    <div class="quiz" data-quiz="ia-5.1.4"></div>
+  </section>
+
+  <section id="resumen"><h2>Resumen y siguiente paso</h2>
+    <ul>
+      <li>A* expande primero la casilla de menor $f = g + h$; con una heurística que no sobrestima, encuentra el camino más corto.</li>
+      <li>En cuadrículas con movimientos en cruz, la distancia Manhattan es una heurística admisible; multiplicarla por 3 exploró menos pero dio un camino de 26 pasos en lugar de 14.</li>
+      <li>Una máquina de estados organiza la conducta en estados y transiciones; es simple, pero cuesta ampliarla.</li>
+      <li>Un árbol de comportamiento expresa prioridades con secuencias (y) y selectores (o); el nuestro hizo lo mismo que la máquina de estados, y huir costó una rama.</li>
+      <li>En un videojuego la meta es divertir: el guardia tiene la vista y la velocidad limitadas a propósito.</li>
+    </ul>
+    <div class="caja definicion"><div class="caja-titulo">Chuleta</div>
+      <p>$f(n) = g(n) + h(n)$ · $d = |f_1 - f_2| + |c_1 - c_2|$ · $q_{t+1} = \delta(q_t, x_t)$ · Secuencia = y, Selector = o</p>
+      <p><code>heapq.heappush(abiertos, (f, g, casilla))</code> · <code>heapq.heappop(abiertos)</code> · <code>Selector(Secuencia(ve, Accion('perseguir')), Secuencia(fuera, Accion('volver')), Accion('patrullar'))</code></p></div>
+    <p><strong>Volvemos al problema inicial:</strong> el guardia del juego de sigilo es el de los bloques 5 a 9. Se mueve con A* sin atravesar muros; con la máquina de estados patrulla, persigue 5 pasos al jugador y vuelve a su ronda cuando lo pierde; y en forma de árbol hace exactamente lo mismo y aprende a huir con una sola rama nueva.</p>
+    <p><strong>Lo que viene:</strong> aquí todas las reglas las escribimos nosotros. En el módulo siguiente, <a href="5-2-1.html">ia-5.2.1</a>, los agentes aprenden su conducta por prueba y error, a base de premios y castigos: el aprendizaje por refuerzo.</p>
+  </section>
+
+  <section id="fuentes"><h2>Fuentes</h2>
+    <ul class="referencias">
+      <li><a href="https://es.wikipedia.org/wiki/Algoritmo_de_búsqueda_A*" target="_blank" rel="noopener">Wikipedia: Algoritmo de búsqueda A*</a> — $f(n) = g(n) + h(n)$; listas de abiertos y cerrados; con heurística admisible encuentra el camino óptimo; presentado en 1968 por Hart, Nilsson y Raphael.</li>
+      <li><a href="https://en.wikipedia.org/wiki/A*_search_algorithm" target="_blank" rel="noopener">Wikipedia (en inglés): A* search algorithm</a> — autores del Stanford Research Institute; Dijkstra como caso particular con $h = 0$; uso frecuente para buscar caminos en videojuegos.</li>
+      <li><a href="https://en.wikipedia.org/wiki/Taxicab_geometry" target="_blank" rel="noopener">Wikipedia (en inglés): Taxicab geometry</a> — distancia $|x_1 - x_2| + |y_1 - y_2|$; el nombre alude a la cuadrícula de calles de Manhattan.</li>
+      <li><a href="https://es.wikipedia.org/wiki/Autómata_finito" target="_blank" rel="noopener">Wikipedia: Autómata finito</a> — definición con estados, alfabeto, estado inicial y función de transición $\delta: Q \times \Sigma \to Q$.</li>
+      <li><a href="https://en.wikipedia.org/wiki/Behavior_tree_(artificial_intelligence,_robotics_and_control)" target="_blank" rel="noopener">Wikipedia (en inglés): Behavior tree</a> — nodos secuencia y selector (fallback), estados éxito, fracaso y en curso, el tic; uso en juegos como Halo, Bioshock y Spore.</li>
+      <li><a href="https://en.wikipedia.org/wiki/Artificial_intelligence_in_video_games" target="_blank" rel="noopener">Wikipedia (en inglés): Artificial intelligence in video games</a> — objetivo de la IA de videojuegos (comportamiento atractivo y creíble, ilusión de inteligencia, mejorar la experiencia del jugador); búsqueda de caminos en cuadrícula con A*; límites de las máquinas de estados; árboles de comportamiento populares desde Halo 2; modos de persecución y dispersión de los fantasmas de Pac-Man (1980); los personajes de Half-Life (1998).</li>
+      <li><a href="https://docs.python.org/es/3/library/heapq.html" target="_blank" rel="noopener">Documentación de Python: heapq</a> — <code>heappush</code> y <code>heappop</code>; el montón saca siempre el elemento más pequeño.</li>
+    </ul>
+  </section>
+</article>
+</main>
+<script>
+Curso.alCargar(function () {
+  'use strict';
+  function man(a, b) { return Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]); }
+  function menorTupla(a, b) { for (let i = 0; i < a.length; i++) { if (a[i] < b[i]) return true; if (a[i] > b[i]) return false; } return false; }
+  // A* idéntico al de Python: montón de (f, g, fila, col); el mínimo se busca recorriendo la lista.
+  function aEstrella(libre, ini, meta, h) {
+    const abiertos = [[h(ini, meta), 0, ini[0], ini[1]]], g = {}, padre = {}, cerr = {}, exp = [];
+    const k = function (c) { return c[0] + ',' + c[1]; };
+    g[k(ini)] = 0; padre[k(ini)] = null;
+    while (abiertos.length) {
+      let im = 0; for (let i = 1; i < abiertos.length; i++) if (menorTupla(abiertos[i], abiertos[im])) im = i;
+      const e = abiertos.splice(im, 1)[0], act = [e[2], e[3]], gc = e[1];
+      if (cerr[k(act)]) continue;
+      cerr[k(act)] = true; exp.push(act);
+      if (act[0] === meta[0] && act[1] === meta[1]) break;
+      [[-1, 0], [1, 0], [0, -1], [0, 1]].forEach(function (d) {
+        const v = [act[0] + d[0], act[1] + d[1]];
+        if (!libre(v)) return;
+        const kv = k(v);
+        if (gc + 1 < (kv in g ? g[kv] : Infinity)) { g[kv] = gc + 1; padre[kv] = act; abiertos.push([gc + 1 + h(v, meta), gc + 1, v[0], v[1]]); }
+      });
+    }
+    const cam = []; let c = meta;
+    while (c) { cam.push(c); c = padre[k(c)]; }
+    return { cam: cam.reverse(), exp: exp };
+  }
+  function celda(q, f, c, filas, op) { q.rect(c - 0.5, filas - 1 - f - 0.5, 1, 1, op); }
+
+  (function () { // figura de la sección 2: cuadrícula diminuta
+    const M = ['....', '##.#', '....'];
+    const libre = function (v) { return v[0] >= 0 && v[0] < 3 && v[1] >= 0 && v[1] < 4 && M[v[0]][v[1]] === '.'; };
+    const r = aEstrella(libre, [0, 0], [2, 3], man);
+    const p = new Viz.Plot2D('#fig-astar', { xmin: -0.6, xmax: 3.6, ymin: -0.6, ymax: 2.6, equal: true, height: 240, axes: false, grid: false, ticks: false });
+    p.draw = function (q) {
+      for (let f = 0; f < 3; f++) for (let c = 0; c < 4; c++) celda(q, f, c, 3, { color: 'tenue', fill: M[f][c] === '#' ? 'gris' : 'tenue', fillAlpha: M[f][c] === '#' ? 0.6 : 0.05, width: 1 });
+      const pts = r.cam.map(function (c) { return [c[1], 2 - c[0]]; });
+      q.path(pts, { color: 'rojo', width: 4 });
+      r.exp.forEach(function (c, i) {
+        const g = r.cam.findIndex(function (x) { return x[0] === c[0] && x[1] === c[1]; });
+        const gv = g >= 0 ? g : (c[0] === 0 ? c[1] : null);
+        const h = man(c, [2, 3]);
+        q.text('g' + gv + ' + h' + h + ' = ' + (gv + h), c[1], 2 - c[0] - 0.12, { size: 11 });
+        q.text(String(i + 1), c[1] - 0.36, 2 - c[0] + 0.32, { size: 9, color: 'gris' });
+      });
+      q.text('S', 0, 2 + 0.2, { size: 14, bold: true, color: 'verde' });
+      q.text('M', 3, 0 + 0.2, { size: 14, bold: true, color: 'azul' });
+    };
+  })();
+
+  const MAPA = ['..........', '.####.....', '....#..##.', '.##.#...#.', '.#..#.#.#.', '.#.##.#...', '.#....#.#.', '.####.#.#.', '......#...', '..........'];
+
+  (function () { // Lab 1: A* animado
+    const muro = MAPA.map(function (fila) { return fila.split('').map(function (ch) { return ch === '#'; }); });
+    const INI = [9, 9], META = [4, 0];
+    const H = { man: man, cero: function () { return 0; }, tres: function (a, b) { return 3 * man(a, b); } };
+    let heur = 'man', r = null, mostrar = 0;
+    const libre = function (v) { return v[0] >= 0 && v[0] < 10 && v[1] >= 0 && v[1] < 10 && !muro[v[0]][v[1]]; };
+    const p = new Viz.Plot2D('#lab-astar-lienzo', { xmin: -0.6, xmax: 9.6, ymin: -0.6, ymax: 9.6, equal: true, height: 340, axes: false, grid: false, ticks: false });
+    const panel = Viz.panel('#lab-astar-panel');
+    panel.select({ label: 'Heurística', options: [['man', 'Manhattan'], ['cero', 'cero (Dijkstra)'], ['tres', 'Manhattan × 3']], value: 'man', onChange: function (v) { heur = v; calcular(); } });
+    const anim = Viz.anim(function (t, dt) { mostrar += dt * 12; if (mostrar >= r.exp.length) { mostrar = r.exp.length; anim.pause(); } pintar(); }, { el: '#lab-astar' });
+    panel.buttons([{ label: '▶ Animar', primary: true, onClick: function () { mostrar = 0; anim.play(); } }, { label: 'Mapa original', onClick: function () { MAPA.forEach(function (fila, f) { for (let c = 0; c < 10; c++) muro[f][c] = fila[c] === '#'; }); calcular(); } }]);
+    const lec = panel.readouts([['e', 'Casillas exploradas'], ['c', 'Pasos del camino']]);
+    function calcular() { r = aEstrella(libre, INI, META, H[heur]); mostrar = r.exp.length; pintar(); }
+    function pintar() {
+      const n = Math.floor(mostrar), fin = n >= r.exp.length, llega = r.cam.length > 1 && r.cam[0][0] === INI[0] && r.cam[0][1] === INI[1];
+      lec.set('e', n + (fin ? '' : ' (animando)'));
+      lec.set('c', fin ? (llega ? String(r.cam.length - 1) : 'no hay camino') : '…');
+      p.redraw();
+    }
+    p.onClick(function (x, y) {
+      const c = Math.round(x), f = 9 - Math.round(y);
+      if (f < 0 || f > 9 || c < 0 || c > 9 || (f === INI[0] && c === INI[1]) || (f === META[0] && c === META[1])) return;
+      muro[f][c] = !muro[f][c]; calcular();
+    });
+    p.draw = function (q) {
+      if (!r) return;
+      const n = Math.floor(mostrar);
+      for (let f = 0; f < 10; f++) for (let c = 0; c < 10; c++) celda(q, f, c, 10, { color: 'tenue', fill: muro[f][c] ? 'gris' : 'tenue', fillAlpha: muro[f][c] ? 0.7 : 0.04, width: 0.5 });
+      for (let i = 0; i < n; i++) celda(q, r.exp[i][0], r.exp[i][1], 10, { color: 'azul', fill: 'azul', fillAlpha: 0.25, width: 0 });
+      if (n >= r.exp.length && r.cam.length > 1) q.path(r.cam.map(function (c) { return [c[1], 9 - c[0]]; }), { color: 'rojo', width: 3 });
+      q.point(INI[1], 9 - INI[0], { r: 7, color: 'verde' });
+      q.text('★', META[1], 9 - META[0], { size: 20, color: 'azul' });
+    };
+    calcular();
+  })();
+
+  (function () { // Lab 2: el guardia
+    const libre = function (v) { return v[0] >= 0 && v[0] < 10 && v[1] >= 0 && v[1] < 10 && MAPA[v[0]][v[1]] === '.'; };
+    const PUNTOS = [[0, 5], [0, 9], [4, 9], [2, 6]], RONDA = [];
+    for (let i = 0; i < 4; i++) { const cam = aEstrella(libre, PUNTOS[i], PUNTOS[(i + 1) % 4], man).cam; for (let j = 0; j < cam.length - 1; j++) RONDA.push(cam[j]); }
+    const enRonda = function (c) { return RONDA.some(function (x) { return x[0] === c[0] && x[1] === c[1]; }); };
+    const idx = function (c) { return RONDA.findIndex(function (x) { return x[0] === c[0] && x[1] === c[1]; }); };
+    const pasoHacia = function (a, b) { const cam = aEstrella(libre, a, b, man).cam; return cam.length > 1 ? cam[1] : a; };
+    let gu = { pos: RONDA[0], k: 0 }, estado = 'patrullar', jug = [8, 1], modo = 'fsm', herido = false, reloj = 0;
+    function actuar(acc) {
+      if (acc === 'patrullar') { gu.k = (gu.k + 1) % RONDA.length; gu.pos = RONDA[gu.k]; }
+      else if (acc === 'perseguir') gu.pos = pasoHacia(gu.pos, jug);
+      else if (acc === 'volver') { let d = RONDA[0]; RONDA.forEach(function (c) { if (man(c, gu.pos) < man(d, gu.pos)) d = c; }); gu.pos = pasoHacia(gu.pos, d); }
+      else if (acc === 'huir') { let m = gu.pos, dm = -1; [[-1, 0], [1, 0], [0, -1], [0, 1]].forEach(function (d) { const v = [gu.pos[0] + d[0], gu.pos[1] + d[1]]; if (libre(v) && man(v, jug) > dm) { dm = man(v, jug); m = v; } }); gu.pos = m; }
+      if (enRonda(gu.pos) && acc !== 'patrullar') gu.k = idx(gu.pos);
+    }
+    function tic() {
+      const ve = man(gu.pos, jug) <= 3, dentro = enRonda(gu.pos);
+      if (modo === 'fsm') {
+        if (estado === 'patrullar' && ve) estado = 'perseguir';
+        else if (estado === 'perseguir' && !ve) estado = dentro ? 'patrullar' : 'volver';
+        else if (estado === 'volver') { if (ve) estado = 'perseguir'; else if (dentro) estado = 'patrullar'; }
+      } else {
+        estado = (herido && ve) ? 'huir' : (ve ? 'perseguir' : (!dentro ? 'volver' : 'patrullar'));
+      }
+      actuar(estado);
+    }
+    const p = new Viz.Plot2D('#lab-guardia-lienzo', { xmin: -0.6, xmax: 9.6, ymin: -0.6, ymax: 9.6, equal: true, height: 340, axes: false, grid: false, ticks: false });
+    const panel = Viz.panel('#lab-guardia-panel');
+    panel.select({ label: 'Cerebro del guardia', options: [['fsm', 'Máquina de estados'], ['bt', 'Árbol de comportamiento']], value: 'fsm', onChange: function (v) { modo = v; } });
+    panel.checkbox({ label: 'Herido (solo con el árbol)', value: false, onChange: function (v) { herido = v; } });
+    panel.buttons([{ label: 'Reiniciar', onClick: function () { gu = { pos: RONDA[0], k: 0 }; estado = 'patrullar'; jug = [8, 1]; h.x = 1; h.y = 1; leer(); } }]);
+    const lec = panel.readouts([['e', 'Acción del guardia'], ['d', 'Distancia al jugador'], ['r', '¿En su ronda?']]);
+    const h = p.handle({ x: 1, y: 1, color: 'azul', onDrag: function (x, y) {
+      const c = Math.max(0, Math.min(9, Math.round(x))), f = Math.max(0, Math.min(9, 9 - Math.round(y)));
+      if (libre([f, c])) jug = [f, c];
+      h.x = jug[1]; h.y = 9 - jug[0]; leer();
+    } });
+    function leer() { lec.set('e', estado); lec.set('d', String(man(gu.pos, jug))); lec.set('r', enRonda(gu.pos) ? 'sí' : 'no'); p.redraw(); }
+    Viz.anim(function (t, dt) { reloj += dt; if (reloj < 0.45) return; reloj = 0; tic(); leer(); }, { el: document.getElementById('lab-guardia-lienzo'), autoplay: true, boton: true });
+    const COL = { patrullar: 'verde', perseguir: 'rojo', volver: 'naranja', huir: 'violeta' };
+    p.draw = function (q) {
+      for (let f = 0; f < 10; f++) for (let c = 0; c < 10; c++) celda(q, f, c, 10, { color: 'tenue', fill: MAPA[f][c] === '#' ? 'gris' : 'tenue', fillAlpha: MAPA[f][c] === '#' ? 0.7 : 0.04, width: 0.5 });
+      q.path(RONDA.concat([RONDA[0]]).map(function (c) { return [c[1], 9 - c[0]]; }), { color: 'verde', width: 1.5, dash: [3, 3] });
+      q.circle(gu.pos[1], 9 - gu.pos[0], 3, { color: 'tenue', fill: 'tenue', fillAlpha: 0 });
+      celda(q, gu.pos[0], gu.pos[1], 10, { color: COL[estado], fill: COL[estado], fillAlpha: 0.85, width: 1 });
+    };
+    leer();
+  })();
+});
+</script>
+</body>
+</html>

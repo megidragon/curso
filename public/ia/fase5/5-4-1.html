@@ -1,0 +1,632 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ia-5.4.1 De AlphaGo a AlphaZero · Redes neuronales e IA</title>
+<link rel="stylesheet" href="../../assets/css/curso.css">
+<script src="../../assets/js/cursos/ia-data.js"></script>
+<script src="../../assets/js/core.js"></script>
+<script src="../../assets/js/num.js"></script>
+<script src="../../assets/js/viz.js"></script>
+<script src="../../assets/js/quiz.js"></script>
+<script src="../../assets/quiz/ia/5-4-1.js"></script>
+</head>
+<body data-id="ia-5.4.1" data-root="../..">
+<main class="contenido">
+<article class="ancho leccion">
+  <header class="leccion-cabecera">
+    <h1>De AlphaGo a AlphaZero</h1>
+    <p class="subtitulo">En una frase: una búsqueda en árbol que, en lugar de jugar partidas al azar, pregunta a una función qué jugadas parecen buenas y cuánto vale la posición, y que después sirve de profesora para mejorar esa función.</p>
+    <div class="chips"><span class="chip">⏱ 3 h</span><span class="chip">Nivel: intermedio</span><span class="chip">Necesitas: <a href="5-1-3.html">ia-5.1.3</a> (MCTS), <a href="5-1-1.html">ia-5.1.1</a> (minimax) y <a href="../fase2/2-4-2.html">ia-2.4.2</a> (redes en PyTorch)</span></div>
+  </header>
+  <section class="objetivos"><h2>Al terminar sabrás</h2><ul>
+    <li>Explicar con números por qué el go no se podía jugar bien con la búsqueda del módulo ia-5.1.</li>
+    <li>Distinguir las dos salidas de la red de AlphaGo y AlphaZero: la política y el valor.</li>
+    <li>Calcular a mano la puntuación PUCT de cada jugada y seguir unas cuantas simulaciones de la búsqueda guiada.</li>
+    <li>Modificar el MCTS de ia-5.1.3 para que use probabilidades previas y un valor dados por una función.</li>
+    <li>Contar cómo se pasó de AlphaGo, que aprendía de partidas humanas, a AlphaZero, que parte solo de las reglas.</li>
+  </ul></section>
+
+  <section class="etapa" id="para-que" data-corto="¿Para qué?"><h2>¿Para qué sirve?</h2>
+    <p>En <a href="5-1-3.html">ia-5.1.3</a> programaste la búsqueda en árbol de Monte Carlo (MCTS): para valorar una jugada, el programa juega muchas partidas al azar a partir de ella y cuenta cuántas gana. No necesita saber nada del juego, pero gasta simulaciones en jugadas absurdas.</p>
+    <p>Mira esta posición de tres en raya. X tiene dos esquinas opuestas, O tiene el centro y le toca a O. Un novato pondría su O en otra esquina, porque «parecen» fuertes. Es un error: X crearía dos amenazas a la vez. Solo los cuatro lados salvan a O.</p>
+    <pre class="codigo" data-lenguaje="texto"><code> X | . | .
+---+---+---
+ . | O | .
+---+---+---
+ . | . | X     (mueve O; casillas numeradas 0 a 8 por filas)</code></pre>
+    <p><strong>El problema de esta clase:</strong> ¿cuántas simulaciones necesita la búsqueda para elegir bien en posiciones así? ¿Y cómo puede un programa jugar al go, un juego muchísimo más grande, a nivel de campeón mundial pensando solo unos cientos de simulaciones por jugada? La respuesta tiene dos partes: <em>guiar</em> la búsqueda con una función que intuye, y <em>enseñar</em> a esa función con la propia búsqueda.</p>
+  </section>
+
+  <section class="etapa" id="idea" data-corto="La idea"><h2>La idea, sin fórmulas</h2>
+    <p>Piensa en cómo juega una buena ajedrecista. No calcula todas las jugadas posibles. Primero su <strong>intuición</strong> le señala dos o tres jugadas candidatas, y además tiene una sensación de si la posición le es favorable. Después <strong>calcula</strong>: imagina esas jugadas candidatas unos cuantos turnos hacia delante. A veces el cálculo le demuestra que la jugada que le gustaba era mala, y esa sorpresa le enseña algo: la próxima vez su intuición será un poco mejor.</p>
+    <p>AlphaGo y AlphaZero copian ese reparto de papeles. Una red neuronal hace de intuición: mira el tablero y devuelve dos cosas. Una búsqueda en árbol hace de cálculo: explora con más cuidado las jugadas que la red recomienda. Y el resultado del cálculo se usa para entrenar a la red.</p>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Política</span></div>
+      <p><strong>Qué es:</strong> una lista de probabilidades, una por cada jugada legal, que dice cuánto «apetece» cada una. <strong>Ejemplo:</strong> en la posición de arriba, una política ingenua podría dar 0.21 a cada esquina y 0.14 a cada lado. <strong>Por qué importa aquí:</strong> la búsqueda mira primero las jugadas con más probabilidad.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Valor de una posición</span></div>
+      <p><strong>Qué es:</strong> un número entre −1 y +1 que estima cómo acabará la partida para el jugador al que le toca mover: +1 gana, 0 empate, −1 pierde. <strong>Ejemplo:</strong> si puedes hacer tres en raya ya, tu posición vale casi +1. <strong>Por qué importa aquí:</strong> sustituye a las partidas al azar del MCTS: en vez de jugar hasta el final, se pregunta el valor.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Probabilidad previa</span></div>
+      <p><strong>Qué es:</strong> la probabilidad que la política da a una jugada <em>antes</em> de buscar («previa» porque llega antes del cálculo). <strong>Ejemplo:</strong> 0.6 para la jugada A y 0.1 para la C. <strong>Por qué importa aquí:</strong> es el empujón inicial de la búsqueda; con el cálculo, la búsqueda puede corregirla.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Auto-juego</span></div>
+      <p><strong>Qué es:</strong> que el programa juegue partidas contra sí mismo para fabricar sus propios ejemplos de entrenamiento. <strong>Ejemplo:</strong> mil partidas de la versión actual contra la versión actual. <strong>Por qué importa aquí:</strong> así no hacen falta partidas humanas: basta con conocer las reglas.</p></div>
+    <figure class="figura"><div id="fig-bucle"></div><figcaption>El bucle de AlphaZero. La red propone (política) y valora (valor); la búsqueda calcula; las partidas de auto-juego dan nuevos ejemplos, y la red se entrena con ellos.</figcaption></figure>
+    <p><strong>Un ejemplo diminuto, a mano.</strong> En la posición del problema, la intuición ingenua «las esquinas son buenas» da más probabilidad a las esquinas 2 y 6. Calculemos una sola línea: O juega en 2. Ahora O amenaza 2-4-6, así que X está obligado a tapar en 6. Esa X en 6 crea dos amenazas a la vez: la columna 0-3-6 (falta 3) y la fila 6-7-8 (falta 7). O solo puede tapar una. X gana. Tres turnos de cálculo han corregido a la intuición: la esquina valía −1 para O. Esa corrección es justo lo que la búsqueda le enseña a la red.</p>
+    <figure class="figura"><div id="fig-linea"></div><figcaption>Línea de tiempo: de Deep Blue a AlphaZero. Cada hito, con su fuente en la sección «Fuentes».</figcaption></figure>
+  </section>
+
+  <section class="etapa" id="paso-a-paso" data-corto="Paso a paso"><h2>Paso a paso</h2>
+    <h3 id="s31">3.1 Por qué el go resistió</h3>
+    <p>Un árbol de juego (<a href="5-1-1.html">ia-5.1.1</a>) tiene, más o menos, $b^d$ partidas distintas, donde $b$ es la <strong>anchura</strong> (cuántas jugadas legales hay en cada turno) y $d$ la <strong>profundidad</strong> (cuántos turnos dura una partida). El artículo de AlphaGo da como cifras aproximadas $b \approx 35$, $d \approx 80$ para el ajedrez y $b \approx 250$, $d \approx 150$ para el go. El bloque 1 lo traduce a potencias de 10: unas $10^{123.5}$ partidas en ajedrez y $10^{359.7}$ en go. El go no es «un poco» más grande: es $10^{236}$ veces más grande.</p>
+    <p>Para el ajedrez bastó con podar el árbol (alfa-beta, <a href="5-1-2.html">ia-5.1.2</a>), cortar a cierta profundidad y aplicar una función de evaluación escrita por expertos, y mucha potencia: Deep Blue, de IBM, calculaba 200 millones de posiciones por segundo en la versión que ganó a Kaspárov en mayo de 1997. En go ese camino no llegaba: la anchura de 250 hace que cada nivel más de profundidad multiplique el trabajo por 250. Y escribir a mano una buena función de evaluación del go resultó muy difícil.</p>
+
+    <h3 id="s32">3.2 Dos salidas: política y valor</h3>
+    <p>La idea de AlphaGo (2016) fue atacar las dos medidas del árbol con redes neuronales convolucionales como las de <a href="../fase3/3-1-2.html">ia-3.1.2</a>, que miran el tablero como si fuera una imagen de 19 × 19 casillas:</p>
+    <ul>
+      <li>Una <strong>red de política</strong> reduce la <em>anchura</em>: de las 250 jugadas, la búsqueda solo profundiza en las que la red considera probables. En AlphaGo se entrenó primero con 30 millones de posiciones de partidas humanas del servidor KGS, imitando la jugada del experto, y acertaba la jugada humana un 57.0 % de las veces.</li>
+      <li>Una <strong>red de valor</strong> reduce la <em>profundidad</em>: en lugar de jugar hasta el final, la búsqueda se detiene y le pregunta a la red cuánto vale la posición.</li>
+    </ul>
+    <p>En AlphaGo Zero y AlphaZero las dos son una sola red con dos «cabezas»: $(\mathbf{p}, v) = f_\theta(s)$. Lee: la red $f$, con parámetros $\theta$ (sus pesos), recibe la posición $s$ y devuelve un vector de probabilidades $\mathbf{p}$ (una por jugada) y un número $v$ (el valor). En esta clase todavía no usaremos una red: pondremos en su lugar una función escrita a mano. La red llega en <a href="5-4-2.html">ia-5.4.2</a>.</p>
+
+    <h3 id="s33">3.3 La búsqueda guiada: la regla PUCT</h3>
+    <p>Recuerda el MCTS de <a href="5-1-3.html">ia-5.1.3</a>: cada simulación baja por el árbol eligiendo hijos (selección), añade una posición nueva (expansión), la valora con una partida al azar (simulación) y sube el resultado (retropropagación). La selección usaba la fórmula UCB1, que suma el valor medio de la jugada y un premio por haberla probado poco.</p>
+    <p>AlphaZero cambia dos cosas. La partida al azar se sustituye por el valor $v$ de la red. Y la regla de selección incluye la probabilidad previa: es la variante <strong>PUCT</strong> que describe el artículo de AlphaZero. Para cada jugada $a$ desde la posición $s$ se guardan cuatro números: las visitas $N(s,a)$, la suma de valores $W(s,a)$, el valor medio $Q(s,a)$ y la previa $P(s,a)$.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Valor medio de una jugada en la búsqueda</span></div>
+      <div class="ff-formula">$$Q(s,a) = \frac{W(s,a)}{N(s,a)}$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>Lo bien que le ha ido a la jugada $a$, de media, en las simulaciones que la han atravesado.</dd>
+        <dt>Cada símbolo</dt><dd>$s$ es la posición; $a$, una jugada legal en ella; $N(s,a)$, cuántas simulaciones han elegido $a$ desde $s$; $W(s,a)$, la suma de los valores que han traído esas simulaciones, vistos por el jugador que mueve en $s$; $Q(s,a)$, su media. Si $N(s,a) = 0$ tomamos $Q = 0$.</dd>
+        <dt>Cómo trabaja</dt><dd>Tres simulaciones por $a$ traen $+0.5$, $+0.5$ y $-1$: $W = 0$ y $Q = 0/3 = 0$. Si las tres traen $+1$, $Q = 1$, el máximo posible.</dd>
+        <dt>En Python</dt><dd><code>h.W / h.N if h.N else 0.0</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Es la parte de «cálculo» de la puntuación PUCT: lo que la búsqueda ha descubierto de cada jugada.</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/AlphaGo" target="_blank" rel="noopener">AlphaGo en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Regla de selección PUCT</span></div>
+      <div class="ff-formula">$$a^* = \arg\max_a \big[\, Q(s,a) + U(s,a) \,\big], \qquad U(s,a) = c\, P(s,a)\, \frac{\sqrt{N(s)}}{1 + N(s,a)}$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>La regla con la que la búsqueda guiada elige por qué hijo bajar: lo que ya sabe de la jugada ($Q$) más un premio de exploración ($U$) que es grande si la red la recomienda y si se ha visitado poco.</dd>
+        <dt>Cada símbolo</dt><dd>$\arg\max_a$ significa «la jugada $a$ que da el mayor valor de lo que hay entre corchetes»; $a^*$ es la elegida. $P(s,a)$ es la probabilidad previa; $N(s)$, las visitas de la posición padre (cuántas simulaciones han pasado por $s$); $N(s,a)$, las visitas del hijo; $c$, una constante que regula cuánto se explora. En el artículo $c$ crece muy despacio con las visitas, pero es prácticamente constante en partidas rápidas; aquí la tomamos constante.</dd>
+        <dt>Cómo trabaja</dt><dd>Con $c = 1$, $N(s) = 4$, $P = 0.3$, $N(s,a) = 2$ y $Q = 0.5$: $U = 1 \cdot 0.3 \cdot \sqrt{4}/(1+2) = 0.6/3 = 0.2$ y la puntuación es $0.7$. Casos extremos: si $P(s,a) = 0$, el premio es cero y la jugada solo se elegirá si su $Q$ supera a las demás; cuando $N(s,a)$ crece, $U$ se hace pequeño y manda $Q$.</dd>
+        <dt>En Python</dt><dd><code>h.Q() + c * h.P * math.sqrt(padre.N) / (1 + h.N)</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para sustituir la regla UCB1 del MCTS de ia-5.1.3 por la de AlphaZero.</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/AlphaZero" target="_blank" rel="noopener">AlphaZero en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <p><strong>Cálculo a mano.</strong> Una raíz con tres jugadas A, B y C. La función da previas $P = (0.6,\ 0.3,\ 0.1)$ y, al evaluar cada hijo, valores $(-0.5,\ +0.5,\ 0)$ para el jugador de la raíz. Es decir: la intuición prefiere A, pero A es mala. Tomamos $c = 1$. La raíz ya tiene una visita, la que la expandió, así que $N(s) = 1$ al empezar.</p>
+    <div class="tabla-scroll"><table class="tabla-datos"><thead><tr><th>Simulación</th><th>$N(s)$</th><th>Q+U de A</th><th>Q+U de B</th><th>Q+U de C</th><th>Elige</th></tr></thead><tbody>
+      <tr><td>1</td><td>1</td><td>$0 + 0.6\cdot 1/1 = 0.6$</td><td>$0.3$</td><td>$0.1$</td><td>A (y descubre $-0.5$)</td></tr>
+      <tr><td>2</td><td>2</td><td>$-0.5 + 0.6 \cdot 1.414/2 = -0.076$</td><td>$0.3 \cdot 1.414 = 0.424$</td><td>$0.141$</td><td>B (descubre $+0.5$)</td></tr>
+      <tr><td>3</td><td>3</td><td>$-0.5 + 0.6\cdot 1.732/2 = 0.020$</td><td>$0.5 + 0.3\cdot 1.732/2 = 0.760$</td><td>$0.173$</td><td>B</td></tr>
+      <tr><td>4</td><td>4</td><td>$-0.5 + 0.6\cdot 2/2 = 0.1$</td><td>$0.5 + 0.3\cdot 2/3 = 0.7$</td><td>$0.2$</td><td>B</td></tr>
+    </tbody></table></div>
+    <p>Tras cuatro simulaciones, las visitas son $(1, 3, 0)$: la búsqueda ha empezado por donde decía la intuición, pero el cálculo la ha llevado a B. El bloque 5 repite esta tabla con NumPy y da los mismos números.</p>
+
+    <h3 id="s34">3.4 El signo cambia en cada nivel</h3>
+    <p>En un juego de dos jugadores, lo que es bueno para uno es malo para el otro (suma cero, <a href="5-1-1.html">ia-5.1.1</a>). Por eso guardamos todo «desde el punto de vista de quien mueve»: si la red dice que la posición de una hoja vale $v = +0.4$ para el que mueve allí, para el jugador del nivel de arriba vale $-0.4$, para el de dos niveles arriba $+0.4$, y así. En la retropropagación, cada nodo suma $-v$ y el valor cambia de signo antes de subir al padre.</p>
+
+    <h3 id="s35">3.5 La búsqueda como profesora: el auto-juego</h3>
+    <p>Al terminar las simulaciones, las visitas de la raíz forman una nueva distribución: $\pi(a) = N(s,a)/\sum_b N(s,b)$. Suele ser <em>mejor</em> que la previa $\mathbf{p}$, porque incorpora el cálculo. En el ejemplo de la tabla, la previa era $(0.6, 0.3, 0.1)$ y las visitas dicen $(0.25, 0.75, 0)$. Esa es la clave del auto-juego:</p>
+    <ol>
+      <li>El programa juega contra sí mismo y, en cada jugada, busca y elige según $\pi$.</li>
+      <li>Guarda, para cada posición, la distribución $\pi$ y, al final, el resultado $z$ de la partida ($+1$, $0$ o $-1$ para el que movía).</li>
+      <li>Entrena la red para que su política se parezca a $\pi$ y su valor a $z$. La red mejora, la búsqueda guiada por ella mejora, y las nuevas $\pi$ son todavía mejores.</li>
+    </ol>
+    <p><strong>De AlphaGo a AlphaZero.</strong> AlphaGo partía de partidas humanas y luego seguía aprendiendo jugando contra sí mismo; con él DeepMind ganó al campeón europeo Fan Hui por 5 a 0 en octubre de 2015 y a Lee Sedol por 4 a 1 en marzo de 2016. AlphaGo Zero, publicado en <em>Nature</em> el 19 de octubre de 2017, eliminó los datos humanos: aprendía solo por auto-juego y, según Wikipedia, superó a la versión que ganó a Lee Sedol por 100 a 0 tras tres días. AlphaZero, presentado el 5 de diciembre de 2017, generalizó el método a ajedrez, shogi y go, partiendo de jugadas al azar y sin más conocimiento que las reglas. Su artículo detalla 700 000 pasos de entrenamiento con lotes de 4 096 posiciones, 5 000 TPU (procesadores especializados de Google) para generar partidas y 800 simulaciones por jugada. En ajedrez superó a Stockfish, el campeón de los programas, tras 4 horas de entrenamiento, y en un encuentro de 1 000 partidas le ganó 155 y perdió 6. Examina unas 80 000 posiciones por segundo en ajedrez, frente a unos 70 millones de Stockfish.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿por qué la distribución de visitas $\pi$ sirve de «respuesta correcta» para entrenar la política?</summary><div><p>Porque se obtiene después de calcular: combina la previa de la red con lo que las simulaciones han descubierto. Si la búsqueda encuentra que una jugada recomendada es mala, le da pocas visitas, y la red aprende a recomendarla menos.</p></div></details>
+  </section>
+
+  <section class="etapa" id="python" data-corto="Python"><h2>Hazlo en Python</h2>
+    <p>El código completo de la clase está en <a href="../codigo/5-4-1.py" download>5-4-1.py</a>. Usamos el tres en raya porque es tan pequeño que podemos saber la jugada correcta de cada posición con minimax y así medir si la búsqueda acierta. El MCTS es una versión compacta del de <a href="5-1-3.html">ia-5.1.3</a>, copiada aquí para que el archivo funcione solo.</p>
+    <div class="bloque-py" data-bloque="1" data-titulo="¿Cuántas partidas caben en el árbol?">
+      <p>Calculamos $b^d$ como potencia de 10 con logaritmos, porque el número entero sería enorme: $\log_{10}(b^d) = d \cdot \log_{10} b$.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import math
+# anchura b (jugadas por turno) y profundidad d (turnos por partida), del artículo de AlphaGo
+juegos = {'ajedrez': (35, 80), 'go': (250, 150)}
+for nombre, (b, d) in juegos.items():
+    exponente = d * math.log10(b)            # b**d = 10**exponente
+    print(f'{nombre:8s} b={b:3d} d={d:3d} -&gt; b^d ≈ 10^{exponente:.1f}')
+print('cociente go/ajedrez ≈ 10^%.1f' % (150 * math.log10(250) - 80 * math.log10(35)))</code></pre>
+<pre class="salida">ajedrez  b= 35 d= 80 -&gt; b^d ≈ 10^123.5
+go       b=250 d=150 -&gt; b^d ≈ 10^359.7
+cociente go/ajedrez ≈ 10^236.2</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> unas $10^{123.5}$ partidas en ajedrez y $10^{359.7}$ en go; el cociente es $10^{236.2}$.</p>
+    </div>
+    <div class="bloque-py" data-bloque="2" data-titulo="El tres en raya y su valor exacto">
+      <p>El tablero es una tupla de 9 números (1 para X, −1 para O, 0 vacía). <code>valor_exacto</code> es el minimax de <a href="5-1-1.html">ia-5.1.1</a> escrito desde el punto de vista del que mueve; <code>@lru_cache</code> guarda los resultados para no repetir cálculos. <code>optimas</code> devuelve las jugadas que conservan el mejor resultado.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>from functools import lru_cache
+LINEAS = [(0, 1, 2), (3, 4, 5), (6, 7, 8), (0, 3, 6), (1, 4, 7), (2, 5, 8), (0, 4, 8), (2, 4, 6)]
+
+def ganador(t):                     # t: tupla de 9 casillas con 1 (X), -1 (O) o 0 (vacía)
+    for a, b, c in LINEAS:
+        if t[a] != 0 and t[a] == t[b] == t[c]:
+            return t[a]
+    return 0
+
+def terminal(t): return ganador(t) != 0 or 0 not in t
+def turno(t): return 1 if t.count(1) == t.count(-1) else -1
+def jugadas(t): return [] if terminal(t) else [i for i in range(9) if t[i] == 0]
+def jugar(t, i): u = list(t); u[i] = turno(t); return tuple(u)
+
+@lru_cache(maxsize=None)
+def valor_exacto(t):                # minimax (ia-5.1.1): +1 gana, 0 empata, -1 pierde el que mueve
+    if ganador(t): return -1        # el rival acaba de hacer tres en raya
+    if 0 not in t: return 0
+    return max(-valor_exacto(jugar(t, i)) for i in jugadas(t))
+
+def optimas(t):
+    return [i for i in jugadas(t) if -valor_exacto(jugar(t, i)) == valor_exacto(t)]
+
+vacio = (0,) * 9
+print('valor del tablero vacío:', valor_exacto(vacio))
+ejemplo = (1, 0, 0, 0, -1, 0, 0, 0, 1)     # X en dos esquinas opuestas, O en el centro; mueve O
+print('mueve:', 'O' if turno(ejemplo) == -1 else 'X', '· jugadas óptimas:', optimas(ejemplo))</code></pre>
+<pre class="salida">valor del tablero vacío: 0
+mueve: O · jugadas óptimas: [1, 3, 5, 7]</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> el tablero vacío vale 0 (empate con juego perfecto), y en la posición del problema las jugadas óptimas para O son los cuatro lados: 1, 3, 5 y 7. Las esquinas 2 y 6 pierden.</p>
+    </div>
+    <div class="bloque-py" data-bloque="3" data-titulo="El esqueleto del MCTS (versión compacta de ia-5.1.3)">
+      <p>Un <code>Nodo</code> guarda posición, previa, visitas, suma de valores e hijos. <code>simular</code> hace las fases de una simulación; recibe dos funciones: <code>evaluar</code> (cómo se valora una hoja) y <code>puntuar</code> (la regla de selección). Cambiando esas dos funciones pasaremos del MCTS clásico al de AlphaZero sin tocar el resto. Este bloque solo define funciones y termina con un aviso.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>class Nodo:
+    def __init__(self, t, P=1.0):
+        self.t, self.P = t, P       # posición y probabilidad previa de la jugada que lleva aquí
+        self.N, self.W = 0, 0.0     # visitas y suma de valores (vistos por quien movió para llegar)
+        self.hijos = {}             # jugada -&gt; Nodo
+    def Q(self):
+        return self.W / self.N if self.N else 0.0
+
+def simular(raiz, evaluar, puntuar):
+    camino = [raiz]
+    while camino[-1].hijos:                                    # 1. selección
+        padre = camino[-1]
+        camino.append(max(padre.hijos.values(), key=lambda h: puntuar(padre, h)))
+    hoja = camino[-1]
+    if terminal(hoja.t):
+        v = -1.0 if ganador(hoja.t) else 0.0                   # valor exacto para el que mueve
+    else:
+        previas, v = evaluar(hoja.t)                           # 2. expansión y evaluación
+        for i, p in previas.items():
+            hoja.hijos[i] = Nodo(jugar(hoja.t, i), p)
+    for nodo in reversed(camino):                              # 3. retropropagación
+        nodo.N += 1
+        nodo.W += -v                # el valor cambia de signo en cada nivel
+        v = -v
+
+def buscar(t, n_sim, evaluar, puntuar):
+    raiz = Nodo(t)
+    for _ in range(n_sim):
+        simular(raiz, evaluar, puntuar)
+    return raiz
+
+print('MCTS listo: Nodo, simular y buscar están definidos')</code></pre>
+<pre class="salida">MCTS listo: Nodo, simular y buscar están definidos</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> fíjate en la retropropagación: <code>nodo.W += -v</code> y después <code>v = -v</code>. Es el cambio de signo del apartado 3.4.</p>
+    </div>
+    <div class="bloque-py" data-bloque="4" data-titulo="UCB1 y partidas al azar: el MCTS de siempre">
+      <p>Primero el MCTS de ia-5.1.3: previas iguales para todas las jugadas (no se usan), valor por partida al azar y selección UCB1. Lo lanzamos 200 simulaciones sobre la posición del problema.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import numpy as np
+rng = np.random.default_rng(0)
+
+def ucb1(padre, h, c=1.4):
+    if h.N == 0: return math.inf                  # primero, probar cada jugada una vez
+    return h.Q() + c * math.sqrt(math.log(padre.N) / h.N)
+
+def evaluar_azar(t):                              # previas iguales + una partida al azar
+    yo, u = turno(t), t
+    while not terminal(u):
+        js = jugadas(u)
+        u = jugar(u, js[rng.integers(len(js))])
+    g = ganador(u)
+    return {i: 1 / len(jugadas(t)) for i in jugadas(t)}, (0.0 if g == 0 else 1.0 if g == yo else -1.0)
+
+raiz = buscar(ejemplo, 200, evaluar_azar, ucb1)
+print('visitas con UCB1 y partidas al azar:', {i: h.N for i, h in raiz.hijos.items()})</code></pre>
+<pre class="salida">visitas con UCB1 y partidas al azar: {1: 8, 2: 37, 3: 55, 5: 39, 6: 20, 7: 40}</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la jugada más visitada es la 3 (55 visitas), un lado: acierta. Pero las esquinas perdedoras 2 y 6 se llevan 37 y 20 visitas: el MCTS sin guía gasta mucho esfuerzo en ellas.</p>
+    </div>
+    <div class="bloque-py" data-bloque="5" data-titulo="PUCT con un ejemplo de juguete">
+      <p>Repetimos con NumPy la tabla del apartado 3.3. Deberían salir las mismas puntuaciones.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>P = np.array([0.6, 0.3, 0.1])        # probabilidades previas de A, B y C
+v = np.array([-0.5, 0.5, 0.0])       # valor que da la función a cada hijo
+N, W, c = np.zeros(3), np.zeros(3), 1.0
+for sim in range(1, 5):
+    N_padre = 1 + N.sum()            # la raíz ya tiene una visita: la que la expandió
+    Q = np.where(N &gt; 0, W / np.maximum(N, 1), 0.0)
+    U = c * P * np.sqrt(N_padre) / (1 + N)
+    a = int(np.argmax(Q + U))
+    print(f'simulación {sim}: Q+U = {np.round(Q + U, 3)} -&gt; elige {"ABC"[a]}')
+    N[a] += 1
+    W[a] += v[a]
+print('visitas finales:', N)</code></pre>
+<pre class="salida">simulación 1: Q+U = [0.6 0.3 0.1] -&gt; elige A
+simulación 2: Q+U = [-0.076  0.424  0.141] -&gt; elige B
+simulación 3: Q+U = [0.02  0.76  0.173] -&gt; elige B
+simulación 4: Q+U = [0.1 0.7 0.2] -&gt; elige B
+visitas finales: [1. 3. 0.]</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> coincide con el cálculo a mano: A, B, B, B, y visitas finales (1, 3, 0).</p>
+    </div>
+    <div class="bloque-py" data-bloque="6" data-titulo="El MCTS guiado: previas y valor dados por una función">
+      <p>Ahora la versión AlphaZero, todavía sin red. <code>evaluar_heur</code> hace de red con reglas sencillas: la previa favorece ganar ya (+8), tapar una amenaza (+4), el centro (+1) y las esquinas (+0.5); el valor es la diferencia de líneas «abiertas» de cada jugador dividida entre 8, o 0.9 si se puede ganar ya. Es deliberadamente imperfecta: le gustan las esquinas.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def puct(padre, h, c=1.0):
+    return h.Q() + c * h.P * math.sqrt(padre.N) / (1 + h.N)
+
+def abiertas(t, p):                  # líneas con fichas de p y sin fichas del rival
+    return sum(1 for l in LINEAS if all(t[k] != -p for k in l) and any(t[k] == p for k in l))
+
+def evaluar_heur(t):                 # una «red» hecha a mano: reglas sencillas, sin aprendizaje
+    yo, peso = turno(t), {}
+    for i in jugadas(t):
+        gana = ganador(jugar(t, i)) == yo
+        u = list(t); u[i] = -yo
+        bloquea = ganador(tuple(u)) == -yo
+        peso[i] = 1 + 8 * gana + 4 * bloquea + (1 if i == 4 else 0.5 if i in (0, 2, 6, 8) else 0)
+    s = sum(peso.values())
+    v = 0.9 if max(peso.values()) &gt;= 9 else (abiertas(t, yo) - abiertas(t, -yo)) / 8
+    return {i: peso[i] / s for i in peso}, v
+
+previas, v0 = evaluar_heur(ejemplo)
+raiz = buscar(ejemplo, 200, evaluar_heur, puct)
+print('jugada  previa  visitas  pi     valor exacto')
+for i, h in raiz.hijos.items():
+    print(f'{i:5d}  {previas[i]:6.3f}  {h.N:7d}  {h.N / (raiz.N - 1):.3f}  {-valor_exacto(h.t):+d}')</code></pre>
+<pre class="salida">jugada  previa  visitas  pi     valor exacto
+    1   0.143       48  0.241  +0
+    2   0.214        5  0.025  -1
+    3   0.143       47  0.236  +0
+    5   0.143       47  0.236  +0
+    6   0.214        5  0.025  -1
+    7   0.143       47  0.236  +0</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la previa daba 0.214 a las esquinas 2 y 6 y 0.143 a los lados. Tras 200 simulaciones, $\pi$ da solo 0.025 a cada esquina y unos 0.24 a cada lado, justo las jugadas de valor exacto 0. La búsqueda ha corregido a su propia «intuición»: esta $\pi$ es la que se usaría para entrenar la red.</p>
+    </div>
+    <div class="bloque-py" data-bloque="7" data-titulo="¿Cuántas simulaciones hacen falta para acertar?">
+      <p>Tomamos al azar 60 posiciones alcanzables del tres en raya en las que alguna jugada es mala, y medimos qué fracción de veces la jugada más visitada es óptima, con tres buscadores: el clásico, PUCT con previas iguales pero el valor de la función, y PUCT con previas y valor de la función.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import matplotlib.pyplot as plt
+
+def alcanzables(t, vistas):                   # todas las posiciones a las que se puede llegar
+    if t in vistas or terminal(t): return
+    vistas.add(t)
+    for i in jugadas(t): alcanzables(jugar(t, i), vistas)
+
+todas = set(); alcanzables(vacio, todas)
+dificiles = sorted(t for t in todas if len(optimas(t)) &lt; len(jugadas(t)))
+elegidas = [dificiles[k] for k in rng.choice(len(dificiles), 60, replace=False)]
+def uniforme_heur(t):
+    previas, v = evaluar_heur(t); return {i: 1 / len(previas) for i in previas}, v
+metodos = {'UCB1 + azar (ia-5.1.3)': (evaluar_azar, ucb1), 'PUCT, previas iguales': (uniforme_heur, puct),
+           'PUCT + función': (evaluar_heur, puct)}
+presupuestos = [5, 10, 20, 50, 100, 200]
+for nombre, (ev, pu) in metodos.items():
+    acierto = []
+    for n in presupuestos:
+        bien = 0
+        for t in elegidas:
+            r = buscar(t, n, ev, pu)
+            bien += max(r.hijos, key=lambda i: r.hijos[i].N) in optimas(t)
+        acierto.append(bien / len(elegidas))
+    print(f'{nombre:24s}', ' '.join(f'{a:.2f}' for a in acierto))
+    plt.plot(presupuestos, acierto, marker='o', label=nombre)
+plt.xscale('log'); plt.xlabel('simulaciones por jugada'); plt.ylabel('acierto (jugada óptima)')
+plt.title(f'{len(elegidas)} posiciones con alguna jugada mala'); plt.legend(); plt.grid(alpha=0.3)
+plt.show()</code></pre>
+<pre class="salida">UCB1 + azar (ia-5.1.3)   0.60 0.80 0.90 0.95 1.00 1.00
+PUCT, previas iguales    0.77 0.92 0.95 1.00 1.00 1.00
+PUCT + función           0.93 0.95 0.98 0.98 1.00 1.00</pre>
+<figure class="salida-fig"><img src="../img/5-4-1-b7-1.png" alt="Gráfica que produce el bloque 7: ¿Cuántas simulaciones hacen falta para acertar?" width="704" height="528" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> con 5 simulaciones, el MCTS clásico acierta el 60 % y el guiado el 93 %. Con 20 simulaciones, 90 % frente a 98 %. Todos llegan al 100 %, pero la guía ahorra muchas simulaciones, y en go eso lo es todo.</p>
+    </div>
+    <div class="caja aplicacion"><div class="caja-titulo">Cambia esto y observa</div><ul>
+      <li>En <code>evaluar_heur</code>, cambia el premio de las esquinas de 0.5 a 3: la previa empuja más hacia las jugadas malas y la búsqueda necesita más simulaciones para corregirla. Ejecuta el bloque 6 con 20 simulaciones y compara las visitas de 2 y 6.</li>
+      <li>En <code>puct</code>, prueba <code>c=0.1</code> y <code>c=5</code>. Con poca exploración la búsqueda se fía casi solo de $Q$; con mucha, reparte las visitas casi como la previa.</li>
+    </ul></div>
+  </section>
+
+  <section class="etapa" id="laboratorio" data-corto="Laboratorio"><h2>Laboratorio interactivo</h2>
+    <div class="lab" id="lab-puct">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 1</span><span class="lab-titulo">La regla PUCT, simulación a simulación</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-puct-lienzo"></div><div class="lab-panel" id="lab-puct-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> la raíz tiene tres jugadas A, B y C con los valores fijos $-0.5$, $+0.5$ y $0$. Las barras son las visitas de cada jugada; la tabla muestra $Q$, $U$ y $Q+U$ antes de la siguiente simulación. Con los valores iniciales reproduce el bloque 5.</p><ul>
+        <li>Pulsa «Una simulación» cuatro veces: verás A, B, B, B, como en la tabla del apartado 3.3.</li>
+        <li>Sube la previa de A a 0.9: ¿cuántas simulaciones tarda la búsqueda en abandonar A?</li>
+        <li>Pon $c = 0.1$ y luego $c = 5$, y lanza 100 simulaciones. ¿Llega alguna vez a visitarse C?</li>
+      </ul></div>
+    </div>
+    <div class="lab" id="lab-ttt">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 2</span><span class="lab-titulo">El MCTS guiado en un tres en raya</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-ttt-lienzo"></div><div class="lab-panel" id="lab-ttt-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> pulsa casillas para poner fichas (se alternan X y O; pulsar una ocupada la vacía). En cada casilla libre aparecen la previa de la función (arriba) y las visitas que le da la búsqueda PUCT de la clase (abajo, en grande); se marcan en verde las jugadas óptimas según minimax. Es el mismo algoritmo, sin azar, que el bloque 6: con la posición inicial y 200 simulaciones da las mismas visitas (48, 5, 47, 47, 5, 47).</p><ul>
+        <li>Baja las simulaciones a 5, 10, 20. ¿A partir de cuántas deja de preferir una esquina?</li>
+        <li>Monta una posición en la que el que mueve pueda ganar ya: con una sola simulación la búsqueda ya la elige, porque la previa la recomienda con fuerza.</li>
+      </ul></div>
+    </div>
+  </section>
+
+  <section class="etapa" id="ejemplos" data-corto="Ejemplos"><h2>Ejemplos resueltos</h2>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 1 <span class="nombre">Una puntuación PUCT</span></span></div>
+      <div class="enunciado"><p>Con $c = 1.5$, una posición con $N(s) = 16$ visitas tiene una jugada con $P = 0.2$, $N(s,a) = 3$ y $W(s,a) = 0.6$. ¿Cuánto vale $Q + U$?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> Primero el valor medio, después el premio, y se suman.</p></div>
+        <div class="paso"><p>$Q = 0.6/3 = 0.2$. $U = 1.5 \cdot 0.2 \cdot \sqrt{16}/(1+3) = 1.5 \cdot 0.2 \cdot 4/4 = 0.3$.</p></div>
+        <div class="paso"><p>$Q + U = 0.2 + 0.3$. <span class="resultado">$Q+U = 0.5$</span></p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 2 <span class="nombre">Retropropagar con signos</span></span></div>
+      <div class="enunciado"><p>Una simulación baja raíz → hijo → nieto. La función dice que el nieto vale $v = +0.8$ para el jugador que mueve en el nieto. ¿Qué se suma a $W$ en el nieto, en el hijo y en la raíz, con la regla del bloque 3?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> Cada nodo guarda los valores vistos por quien movió para llegar a él, y el signo cambia en cada nivel.</p></div>
+        <div class="paso"><p>Nieto: suma $-0.8$ (para quien movió hasta el nieto, que es el rival del que mueve allí, es malo). Después $v$ pasa a $-0.8$.</p></div>
+        <div class="paso"><p>Hijo: suma $-(-0.8) = +0.8$, y $v$ pasa a $+0.8$. Raíz: suma $-0.8$ (ese $W$ de la raíz no se usa para elegir). <span class="resultado">$-0.8,\ +0.8,\ -0.8$</span></p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 3 <span class="nombre">Llevado al límite: una previa de cero</span></span></div>
+      <div class="enunciado"><p>La única jugada ganadora $g$ tiene previa $P = 0$, y todas las demás tienen $Q \geq 0$. ¿La encontrará la búsqueda PUCT, por muchas simulaciones que haga?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> Mira la puntuación de $g$ mientras no se ha visitado: $Q = 0$ y $U = c \cdot 0 \cdot \sqrt{N(s)}/1 = 0$.</p></div>
+        <div class="paso"><p>Su puntuación es siempre 0. Las demás tienen $Q \geq 0$ más un premio positivo, así que siempre ganan a $g$: no se visita nunca, aunque $N(s)$ crezca sin límite.</p></div>
+        <div class="paso"><p>Por eso AlphaZero, durante el entrenamiento, añade ruido al azar (ruido de Dirichlet) a las previas de la raíz; el artículo usa un parámetro $\alpha = 0.3$, $0.15$ y $0.03$ para ajedrez, shogi y go. Así ninguna jugada queda con previa exactamente cero. <span class="resultado">No la encuentra sin ruido</span></p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="etapa" id="errores" data-corto="Errores"><h2>Errores frecuentes y cómo depurarlos</h2>
+    <div class="bloque-py" data-bloque="8" data-titulo="Elegir la jugada con probabilidades que no suman 1">
+      <p>En el auto-juego la jugada se sortea según $\pi$. Si dividimos las visitas de los hijos entre <code>raiz.N</code>, que cuenta además la visita que expandió la raíz, la suma no da 1. Este bloque falla a propósito.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>visitas = np.array([h.N for h in raiz.hijos.values()])   # forma: (6,)
+pi = visitas / raiz.N                     # ¡raiz.N cuenta también la visita que la expandió!
+print('suma de pi:', pi.sum())
+jugada = rng.choice(list(raiz.hijos), p=pi)</code></pre>
+<pre class="salida error">suma de pi: 0.995
+Traceback (most recent call last):
+  File "5-4-1.py", line 166, in &lt;module&gt;
+    jugada = rng.choice(list(raiz.hijos), p=pi)
+  File "numpy/random/_generator.pyx", line 894, in numpy.random._generator.Generator.choice
+ValueError: Probabilities do not sum to 1. See Notes section of docstring for more information.</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la suma es 0.995 (199 de 200), y <code>rng.choice</code> se niega: <code>Probabilities do not sum to 1</code>. El arreglo es dividir entre la suma de las visitas de los hijos: <code>pi = visitas / visitas.sum()</code>.</p>
+    </div>
+    <div class="tabla-scroll"><table class="tabla-datos tabla-errores"><thead><tr><th>Síntoma</th><th>Causa probable</th><th>Cómo comprobarlo</th><th>Arreglo</th></tr></thead><tbody>
+      <tr><td>La búsqueda elige siempre la peor jugada</td><td>Falta el cambio de signo en la retropropagación</td><td>En una posición con victoria inmediata, mira el $Q$ de esa jugada: si es negativo, el signo está mal</td><td><code>nodo.W += -v</code> y <code>v = -v</code> en cada nivel</td></tr>
+      <tr><td>Una jugada no recibe nunca visitas</td><td>Su previa es 0 (o casi)</td><td>Imprime las previas de la raíz</td><td>Asegura previas positivas para todas las jugadas legales; en entrenamiento, ruido en la raíz</td></tr>
+      <tr><td>La búsqueda reparte las visitas igual que la previa, aunque el cálculo diga otra cosa</td><td>$c$ demasiado grande</td><td>Compara $Q$ y $U$ de los hijos de la raíz</td><td>Baja $c$ (prueba entre 1 y 2)</td></tr>
+      <tr><td><code>ValueError: Probabilities do not sum to 1</code></td><td>$\pi$ normalizada con un total que no es la suma de sus elementos</td><td><code>print(pi.sum())</code></td><td><code>pi = visitas / visitas.sum()</code></td></tr>
+    </tbody></table></div>
+  </section>
+
+  <section class="etapa" id="ejercicios" data-corto="Ejercicios"><h2>Ejercicios</h2>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 1</span><span class="nivel nivel-1">básico</span></div>
+      <p>Calcula $U(s,a)$ con $c = 1$, $P(s,a) = 0.5$, $N(s) = 9$ y $N(s,a) = 2$.</p>
+      <details class="pista"><summary>Pista</summary><div><p>$\sqrt{9} = 3$ y el denominador es $1 + 2$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="0.5" data-tol="0.001" data-etiqueta="$U=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$U = 1 \cdot 0.5 \cdot 3 / 3 = 0.5$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 2</span><span class="nivel nivel-1">básico</span></div>
+      <p>Usa las cifras del artículo de AlphaGo: ¿cuál es el exponente $x$ de $b^d \approx 10^x$ para $b = 35$, $d = 80$? Da una cifra decimal.</p>
+      <details class="pista"><summary>Pista</summary><div><p>$x = d \cdot \log_{10} b$, y $\log_{10} 35 \approx 1.544$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="123.5" data-tol="0.002" data-etiqueta="$x=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$80 \cdot 1.544 = 123.5$, como imprime el bloque 1.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 3</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Sigue la tabla del apartado 3.3 una simulación más (la quinta, con $N(s) = 5$ y visitas $(1, 3, 0)$). ¿Cuánto vale $Q+U$ para B? Da tres decimales.</p>
+      <details class="pista"><summary>Pista</summary><div><p>$Q_B = 0.5$ y $U_B = 1 \cdot 0.3 \cdot \sqrt{5}/(1+3)$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="0.668" data-tol="0.002" data-etiqueta="$Q+U=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$\sqrt{5} = 2.236$; $U_B = 0.3 \cdot 2.236/4 = 0.168$; $Q+U = 0.668$. Para A: $-0.5 + 0.6\cdot 2.236/2 = 0.171$; para C: $0.1 \cdot 2.236 = 0.224$. Vuelve a elegir B.</p></div>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 4</span><span class="nivel nivel-2">intermedio</span></div>
+      <p><strong>Predice la salida.</strong> Tras 200 simulaciones (bloque 6), la raíz tiene <code>raiz.N = 200</code>. ¿Cuánto vale la suma de las visitas de sus hijos, <code>sum(h.N for h in raiz.hijos.values())</code>?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Una de las 200 simulaciones no bajó a ningún hijo: la primera, que expandió la raíz.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="199" data-tol="0.0001" data-etiqueta="suma $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>199. Por eso en el bloque 6 se divide entre <code>raiz.N - 1</code>, y por eso falla el bloque 8.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 5</span><span class="nivel nivel-3">avanzado</span></div>
+      <p>Una jugada nunca visitada tiene $P = 0.05$ y la mejor jugada visitada tiene $Q + U = 0.3$. Con $c = 1$, ¿a partir de qué número de visitas del padre $N(s)$ la jugada nueva iguala esa puntuación (suponiendo que la otra no cambia)?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Sin visitas, su puntuación es $0.05\sqrt{N(s)}$. Iguálala a 0.3.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="36" data-tol="0.001" data-etiqueta="$N(s)=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$0.05\sqrt{N(s)} = 0.3 \Rightarrow \sqrt{N(s)} = 6 \Rightarrow N(s) = 36$. El premio de una jugada olvidada crece como la raíz de las visitas del padre: tarde o temprano se prueba, salvo que su previa sea 0.</p></div>
+    </div>
+  </section>
+
+  <section class="etapa" id="evaluacion" data-corto="Cuestionario"><h2>Cuestionario</h2>
+    <p>Con un 70 % la clase queda aprobada.</p>
+    <div class="quiz" data-quiz="ia-5.4.1"></div>
+  </section>
+
+  <section id="resumen"><h2>Resumen y siguiente paso</h2>
+    <ul>
+      <li>El go tiene unas $10^{360}$ partidas según las cifras de anchura y profundidad del artículo de AlphaGo: la búsqueda de fuerza bruta no basta.</li>
+      <li>Una red con dos salidas reduce el árbol: la política recorta la anchura y el valor, la profundidad.</li>
+      <li>La regla PUCT elige el hijo con mayor $Q + U$: lo calculado más un premio proporcional a la previa y decreciente con las visitas.</li>
+      <li>Las visitas de la raíz, $\pi$, mejoran la previa; en el auto-juego se usan como objetivo para entrenar la política, y el resultado $z$ para entrenar el valor.</li>
+      <li>AlphaGo aprendía primero de partidas humanas; AlphaGo Zero y AlphaZero, solo de las reglas y del auto-juego.</li>
+    </ul>
+    <div class="caja definicion"><div class="caja-titulo">Chuleta</div>
+      <p>$Q = W/N$ · $U = c\,P\,\sqrt{N(s)}/(1+N(s,a))$ · elegir $\arg\max(Q+U)$ · $\pi(a) = N(s,a)/\sum_b N(s,b)$</p>
+      <p><code>h.Q() + c * h.P * math.sqrt(padre.N) / (1 + h.N)</code> · <code>nodo.W += -v; v = -v</code> · <code>pi = visitas / visitas.sum()</code></p></div>
+    <p><strong>Volvemos al problema inicial:</strong> en la posición de las dos esquinas, el MCTS clásico con 200 simulaciones acierta pero dedica 57 visitas a las esquinas perdedoras; guiado por una función sencilla, solo 10. En las 60 posiciones de prueba, con 5 simulaciones el guiado acierta el 93 % frente al 60 %. Esa es la razón por la que AlphaZero puede jugar con 800 simulaciones por jugada en juegos inmensos: su red hace casi todo el trabajo y la búsqueda corrige los errores.</p>
+    <p><strong>Qué viene después:</strong> en <a href="5-4-2.html">ia-5.4.2</a> sustituimos la función hecha a mano por una red convolucional de PyTorch y cerramos el bucle de auto-juego: un AlphaZero en miniatura para tres en raya y Conecta 4.</p>
+  </section>
+
+  <section id="fuentes"><h2>Fuentes</h2>
+    <ul class="referencias">
+      <li><a href="https://storage.googleapis.com/deepmind-media/alphago/AlphaGoNaturePaper.pdf" target="_blank" rel="noopener">Silver et al., «Mastering the game of Go with deep neural networks and tree search» (artículo de AlphaGo, PDF de DeepMind)</a> — anchura y profundidad del ajedrez y del go; 30 millones de posiciones de KGS y 57.0 % de acierto; partido contra Fan Hui del 5 al 9 de octubre de 2015 (5 a 0).</li>
+      <li><a href="https://storage.googleapis.com/deepmind-media/DeepMind.com/Blog/alphazero-shedding-new-light-on-chess-shogi-and-go/alphazero_preprint.pdf" target="_blank" rel="noopener">Silver et al., «A general reinforcement learning algorithm that masters chess, shogi and Go through self-play» (PDF de DeepMind)</a> — regla PUCT y estadísticas $N, W, Q, P$; 700 000 pasos con lotes de 4 096; 5 000 TPU; Stockfish superado tras 4 horas; 155 victorias y 6 derrotas en 1 000 partidas.</li>
+      <li><a href="https://arxiv.org/abs/1712.01815" target="_blank" rel="noopener">Silver et al., «Mastering Chess and Shogi by Self-Play with a General Reinforcement Learning Algorithm», arXiv:1712.01815</a> — fecha (5 de diciembre de 2017), partir de jugadas al azar y solo las reglas, red $(\mathbf{p}, v) = f_\theta(s)$, 800 simulaciones por jugada y ruido de Dirichlet ($\alpha$ = 0.3, 0.15, 0.03).</li>
+      <li><a href="https://es.wikipedia.org/wiki/AlphaGo" target="_blank" rel="noopener">Wikipedia: AlphaGo</a> — partido contra Lee Sedol (marzo de 2016, 4 a 1); AlphaGo Zero en <em>Nature</em> el 19 de octubre de 2017, sin datos humanos, 100 a 0 tras tres días.</li>
+      <li><a href="https://es.wikipedia.org/wiki/AlphaZero" target="_blank" rel="noopener">Wikipedia: AlphaZero</a> — unas 80 000 posiciones por segundo en ajedrez frente a unos 70 millones de Stockfish.</li>
+      <li><a href="https://es.wikipedia.org/wiki/Deep_Blue_(computadora)" target="_blank" rel="noopener">Wikipedia: Deep Blue</a> — victoria sobre Kaspárov en mayo de 1997 y 200 millones de posiciones por segundo.</li>
+      <li><a href="https://es.wikipedia.org/wiki/Tres_en_línea" target="_blank" rel="noopener">Wikipedia: Tres en línea</a> — el juego perfecto acaba en empate (lo comprueba también el bloque 2).</li>
+    </ul>
+  </section>
+</article>
+</main>
+<script>
+Curso.alCargar(function () {
+  'use strict';
+
+  (function () { // figura: el bucle de AlphaZero
+    const p = new Viz.Plot2D('#fig-bucle', { xmin: 0, xmax: 10, ymin: 0, ymax: 4, height: 230, axes: false });
+    p.draw = function (q) {
+      q.rect(0.2, 2.3, 2.8, 1.3, { color: 'azul', fill: 'azul', fillAlpha: 0.15 }); q.text('Red f(s)', 1.6, 3.15, { bold: true }); q.text('política p · valor v', 1.6, 2.7, { size: 12 });
+      q.rect(3.8, 2.3, 2.6, 1.3, { color: 'naranja', fill: 'naranja', fillAlpha: 0.15 }); q.text('Búsqueda PUCT', 5.1, 3.15, { bold: true }); q.text('visitas → π', 5.1, 2.7, { size: 12 });
+      q.rect(7.2, 2.3, 2.6, 1.3, { color: 'verde', fill: 'verde', fillAlpha: 0.15 }); q.text('Auto-juego', 8.5, 3.15, { bold: true }); q.text('partidas propias', 8.5, 2.7, { size: 12 });
+      q.rect(3.8, 0.3, 2.6, 1.3, { color: 'violeta', fill: 'violeta', fillAlpha: 0.15 }); q.text('Ejemplos', 5.1, 1.15, { bold: true }); q.text('(s, π, z)', 5.1, 0.7, { size: 12 });
+      q.arrow(3.0, 2.95, 3.8, 2.95, { color: 'texto', width: 1.5 });
+      q.arrow(6.4, 2.95, 7.2, 2.95, { color: 'texto', width: 1.5 });
+      q.arrow(8.5, 2.3, 6.4, 1.0, { color: 'texto', width: 1.5 });
+      q.arrow(3.8, 1.0, 1.6, 2.3, { color: 'texto', width: 1.5 }); q.text('entrenar', 2.2, 1.4, { size: 12 });
+    };
+  })();
+
+  (function () { // figura: línea de tiempo
+    const hitos = [[1997.4, 'Deep Blue gana a Kaspárov', 1], [2015.8, 'AlphaGo 5-0 Fan Hui', 3], [2016.2, 'AlphaGo 4-1 Lee Sedol', 2], [2017.8, 'AlphaGo Zero', 1], [2017.93, 'AlphaZero', 3.6]];
+    const p = new Viz.Plot2D('#fig-linea', { xmin: 1995, xmax: 2020.5, ymin: -0.6, ymax: 4.4, height: 220, axes: false });
+    p.draw = function (q) {
+      q.line(1995.5, 0, 2020, 0, { color: 'eje', width: 1.5 });
+      [1997, 2000, 2005, 2010, 2015, 2020].forEach(function (a) { q.line(a, -0.1, a, 0.1, { color: 'eje' }); q.text(String(a), a, -0.4, { size: 11, color: 'tenue' }); });
+      hitos.forEach(function (h, i) {
+        q.line(h[0], 0, h[0], h[2], { color: i ? 'azul' : 'naranja', width: 1, dash: true });
+        q.point(h[0], 0, { r: 4, color: i ? 'azul' : 'naranja' });
+        q.text(h[1], h[0], h[2] + 0.25, { size: 12, align: i ? 'right' : 'left', bold: true });
+      });
+    };
+  })();
+
+  (function () { // Lab 1: PUCT con tres jugadas
+    const V = [-0.5, 0.5, 0.0], nombres = ['A', 'B', 'C'];
+    let P = [0.6, 0.3, 0.1], c = 1, N = [0, 0, 0], W = [0, 0, 0], ultima = -1;
+    const p = new Viz.Plot2D('#lab-puct-lienzo', { xmin: 0.3, xmax: 3.7, ymin: 0, ymax: 10, height: 260, xlabel: 'jugada (1 = A, 2 = B, 3 = C)', ylabel: 'visitas', xticks: 1 });
+    const panel = Viz.panel('#lab-puct-panel');
+    function normPrevias(pa) { const resto = 1 - pa, base = P[1] + P[2]; P = [pa, resto * P[1] / base, resto * P[2] / base]; }
+    panel.slider({ label: 'Previa de A', min: 0.05, max: 0.95, step: 0.05, value: 0.6, onInput: function (x) { normPrevias(x); reiniciar(); } });
+    panel.slider({ label: 'Constante $c$', min: 0.1, max: 5, step: 0.1, value: 1, onInput: function (x) { c = x; pintar(); } });
+    panel.buttons([{ label: 'Una simulación', primary: true, onClick: function () { simular(1); } }, { label: '+10', onClick: function () { simular(10); } }, { label: '+100', onClick: function () { simular(100); } }, { label: 'Reiniciar', onClick: reiniciar }]);
+    const lec = panel.readouts([['n', 'Simulaciones hechas'], ['tab', 'Q / U / Q+U'], ['e', 'Última elegida']]);
+    function puntuaciones() {
+      const Np = 1 + N[0] + N[1] + N[2];
+      return [0, 1, 2].map(function (k) { const Q = N[k] ? W[k] / N[k] : 0, U = c * P[k] * Math.sqrt(Np) / (1 + N[k]); return [Q, U, Q + U]; });
+    }
+    function simular(veces) {
+      for (let r = 0; r < veces; r++) {
+        const s = puntuaciones(); let a = 0;
+        for (let k = 1; k < 3; k++) if (s[k][2] > s[a][2]) a = k;
+        N[a] += 1; W[a] += V[a]; ultima = a;
+      }
+      pintar();
+    }
+    function reiniciar() { N = [0, 0, 0]; W = [0, 0, 0]; ultima = -1; pintar(); }
+    function pintar() {
+      const s = puntuaciones();
+      lec.set('n', String(N[0] + N[1] + N[2]));
+      lec.set('tab', [0, 1, 2].map(function (k) { return nombres[k] + ' (P=' + P[k].toFixed(2) + '): ' + s[k][0].toFixed(3) + ' / ' + s[k][1].toFixed(3) + ' / <b>' + s[k][2].toFixed(3) + '</b>'; }).join('<br>'));
+      lec.set('e', ultima < 0 ? '—' : nombres[ultima]);
+      p.setView(0.3, 3.7, 0, Math.max(10, 1.15 * Math.max(N[0], N[1], N[2])));
+      p.redraw();
+    }
+    p.draw = function (q) { q.bars([1, 2, 3], N, 0.6, { color: 0 }); [0, 1, 2].forEach(function (k) { q.text(nombres[k] + ' · v=' + V[k], k + 1, 0, { dy: -12, size: 12 }); }); };
+    pintar();
+  })();
+
+  (function () { // Lab 2: MCTS guiado en tres en raya (misma lógica que los bloques 3 y 6)
+    const L = [[0, 1, 2], [3, 4, 5], [6, 7, 8], [0, 3, 6], [1, 4, 7], [2, 5, 8], [0, 4, 8], [2, 4, 6]];
+    function ganador(t) { for (const l of L) { if (t[l[0]] !== 0 && t[l[0]] === t[l[1]] && t[l[1]] === t[l[2]]) return t[l[0]]; } return 0; }
+    function terminal(t) { return ganador(t) !== 0 || t.indexOf(0) < 0; }
+    function turno(t) { let x = 0, o = 0; t.forEach(function (v) { if (v === 1) x++; else if (v === -1) o++; }); return x === o ? 1 : -1; }
+    function jugadas(t) { const r = []; if (terminal(t)) return r; for (let i = 0; i < 9; i++) if (t[i] === 0) r.push(i); return r; }
+    function jugar(t, i) { const u = t.slice(); u[i] = turno(t); return u; }
+    const memo = new Map();
+    function exacto(t) { const k = t.join(','); if (memo.has(k)) return memo.get(k); let v; if (ganador(t)) v = -1; else if (t.indexOf(0) < 0) v = 0; else { v = -2; for (const i of jugadas(t)) v = Math.max(v, -exacto(jugar(t, i))); } memo.set(k, v); return v; }
+    function abiertas(t, p) { let n = 0; for (const l of L) { if (l.every(function (k) { return t[k] !== -p; }) && l.some(function (k) { return t[k] === p; })) n++; } return n; }
+    function evaluar(t) {
+      const yo = turno(t), peso = {}, js = jugadas(t); let s = 0, mx = -1;
+      for (const i of js) {
+        const gana = ganador(jugar(t, i)) === yo ? 1 : 0; const u = t.slice(); u[i] = -yo; const bloquea = ganador(u) === -yo ? 1 : 0;
+        peso[i] = 1 + 8 * gana + 4 * bloquea + (i === 4 ? 1 : ([0, 2, 6, 8].indexOf(i) >= 0 ? 0.5 : 0)); s += peso[i]; mx = Math.max(mx, peso[i]);
+      }
+      const v = mx >= 9 ? 0.9 : (abiertas(t, yo) - abiertas(t, -yo)) / 8; const pr = {};
+      for (const i of js) pr[i] = peso[i] / s;
+      return { previas: pr, js: js, v: v };
+    }
+    function nodo(t, P) { return { t: t, P: P, N: 0, W: 0, hijos: [] }; }
+    function buscar(t, n, c) {
+      const raiz = nodo(t, 1);
+      for (let r = 0; r < n; r++) {
+        const camino = [raiz];
+        while (camino[camino.length - 1].hijos.length) {
+          const pa = camino[camino.length - 1]; let mejor = null, ms = -Infinity;
+          for (const h of pa.hijos) { const sc = (h.N ? h.W / h.N : 0) + c * h.P * Math.sqrt(pa.N) / (1 + h.N); if (sc > ms) { ms = sc; mejor = h; } }
+          camino.push(mejor);
+        }
+        const hoja = camino[camino.length - 1]; let v;
+        if (terminal(hoja.t)) v = ganador(hoja.t) ? -1 : 0;
+        else { const e = evaluar(hoja.t); v = e.v; for (const i of e.js) { const h = nodo(jugar(hoja.t, i), e.previas[i]); h.jugada = i; hoja.hijos.push(h); } }
+        for (let k = camino.length - 1; k >= 0; k--) { camino[k].N += 1; camino[k].W += -v; v = -v; }
+      }
+      return raiz;
+    }
+    let tablero = [1, 0, 0, 0, -1, 0, 0, 0, 1], nsim = 200, c = 1, res = null;
+    const p = new Viz.Plot2D('#lab-ttt-lienzo', { xmin: 0, xmax: 3, ymin: 0, ymax: 3, height: 300, equal: true, axes: false });
+    const panel = Viz.panel('#lab-ttt-panel');
+    panel.slider({ label: 'Simulaciones', min: 1, max: 400, step: 1, value: 200, onInput: function (x) { nsim = x; calcular(); } });
+    panel.slider({ label: 'Constante $c$', min: 0.1, max: 5, step: 0.1, value: 1, onInput: function (x) { c = x; calcular(); } });
+    panel.buttons([{ label: 'Posición del problema', onClick: function () { tablero = [1, 0, 0, 0, -1, 0, 0, 0, 1]; calcular(); } }, { label: 'Vaciar', onClick: function () { tablero = [0, 0, 0, 0, 0, 0, 0, 0, 0]; calcular(); } }]);
+    const lec = panel.readouts([['m', 'Mueve'], ['e', 'Jugada más visitada'], ['o', 'Jugadas óptimas (minimax)']]);
+    function calcular() {
+      memo.clear();
+      if (terminal(tablero)) { res = null; lec.set('m', 'partida terminada'); lec.set('e', '—'); lec.set('o', '—'); p.redraw(); return; }
+      res = buscar(tablero, nsim, c);
+      let mejor = res.hijos[0]; res.hijos.forEach(function (h) { if (h.N > mejor.N) mejor = h; });
+      const v = exacto(tablero), opt = jugadas(tablero).filter(function (i) { return -exacto(jugar(tablero, i)) === v; });
+      lec.set('m', turno(tablero) === 1 ? 'X' : 'O'); lec.set('e', String(mejor.jugada) + ' (' + mejor.N + ' visitas)'); lec.set('o', opt.join(', '));
+      res.opt = opt; p.redraw();
+    }
+    p.onClick(function (x, y) {
+      const col = Math.floor(x), fil = 2 - Math.floor(y); if (col < 0 || col > 2 || fil < 0 || fil > 2) return;
+      const i = 3 * fil + col;
+      if (tablero[i] !== 0) tablero[i] = 0; else if (!terminal(tablero)) tablero[i] = turno(tablero);
+      calcular();
+    });
+    p.draw = function (q) {
+      for (let k = 1; k < 3; k++) { q.line(k, 0, k, 3, { color: 'eje', width: 2 }); q.line(0, k, 3, k, { color: 'eje', width: 2 }); }
+      for (let i = 0; i < 9; i++) {
+        const cx = i % 3 + 0.5, cy = 2.5 - Math.floor(i / 3);
+        q.text(String(i), cx - 0.38, cy + 0.38, { size: 10, color: 'tenue' });
+        if (tablero[i] === 1) q.text('X', cx, cy, { size: 40, bold: true, color: 'azul' });
+        else if (tablero[i] === -1) q.text('O', cx, cy, { size: 40, bold: true, color: 'rojo' });
+      }
+      if (!res) return;
+      res.hijos.forEach(function (h) {
+        const i = h.jugada, cx = i % 3 + 0.5, cy = 2.5 - Math.floor(i / 3);
+        if (res.opt.indexOf(i) >= 0) q.rect(cx - 0.45, cy - 0.45, 0.9, 0.9, { color: 'verde', fill: 'verde', fillAlpha: 0.15 });
+        q.text('P=' + h.P.toFixed(3), cx, cy + 0.22, { size: 11 });
+        q.text(String(h.N), cx, cy - 0.1, { size: 20, bold: true });
+      });
+    };
+    calcular();
+  })();
+});
+</script>
+</body>
+</html>

@@ -1,0 +1,593 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ia-5.3.1 Redes Q profundas (DQN) · Redes neuronales e IA</title>
+<link rel="stylesheet" href="../../assets/css/curso.css">
+<script src="../../assets/js/cursos/ia-data.js"></script>
+<script src="../../assets/js/core.js"></script>
+<script src="../../assets/js/num.js"></script>
+<script src="../../assets/js/viz.js"></script>
+<script src="../../assets/js/quiz.js"></script>
+<script src="../../assets/quiz/ia/5-3-1.js"></script>
+</head>
+<body data-id="ia-5.3.1" data-root="../..">
+<main class="contenido">
+<article class="ancho leccion">
+  <header class="leccion-cabecera">
+    <h1>Redes Q profundas (DQN)</h1>
+    <p class="subtitulo">En una frase: sustituir la tabla Q por una red neuronal, y los dos trucos que evitan que el aprendizaje se desmorone.</p>
+    <div class="chips"><span class="chip">⏱ 3 h</span><span class="chip">Nivel: intermedio</span><span class="chip">Necesitas: <a href="5-2-3.html">ia-5.2.3</a> (Q-learning) y <a href="../fase2/2-4-2.html">ia-2.4.2</a> (el bucle de entrenamiento en PyTorch)</span></div>
+  </header>
+  <section class="objetivos"><h2>Al terminar sabrás</h2><ul>
+    <li>Explicar por qué una tabla Q no sirve cuando el estado está hecho de números reales.</li>
+    <li>Calcular a mano el objetivo de Bellman de un lote de transiciones y su pérdida de Huber.</li>
+    <li>Programar en PyTorch una memoria de repetición, una red objetivo y el bucle completo de DQN.</li>
+    <li>Medir qué pasa cuando quitas cada uno de los dos remedios, con curvas de varias semillas.</li>
+    <li>Leer los artículos originales de DQN sabiendo qué problema resolvía cada pieza.</li>
+  </ul></section>
+
+  <section class="etapa" id="para-que" data-corto="¿Para qué?"><h2>¿Para qué sirve?</h2>
+    <p>Un carrito se mueve sobre un raíl y lleva un palo apoyado encima, sujeto por una bisagra. Si el carrito no hace nada, el palo cae. El agente solo puede empujar el carrito a la izquierda o a la derecha. Es el entorno <code>CartPole-v1</code> de Gymnasium. Según su documentación, el agente recibe +1 por cada paso, el episodio termina si el palo se inclina más de 12° o si el carrito sale de la zona entre −2.4 y 2.4, y se corta a los 500 pasos. Así que 500 puntos es lo máximo.</p>
+    <p>En <a href="5-2-3.html">ia-5.2.3</a> aprendiste Q-learning con una tabla: una fila por estado y una columna por acción. Aquí no funciona tal cual. El estado del carrito son <strong>cuatro números reales</strong>: posición, velocidad, ángulo y velocidad de giro. No hay una lista finita de estados que poner en filas.</p>
+    <p><strong>El problema de esta clase:</strong> conseguir que un agente aprenda a equilibrar el palo solo a base de premios, sin tabla, y entender por qué la versión más sencilla fracasa. Al final volveremos aquí con el agente entrenado. Si te interesa otro camino para el mismo problema, en <a href="../fase4/4-2-1.html">ia-4.2.1</a> se resuelve sin recompensas paso a paso, evolucionando los pesos de una red.</p>
+  </section>
+
+  <section class="etapa" id="idea" data-corto="La idea"><h2>La idea, sin fórmulas</h2>
+    <p>Imagina un catador de vinos novato que apunta en una libreta la nota de cada botella. Si cada vino es distinto, nunca vuelve a probar el mismo y la libreta no le sirve. Lo que necesita es <strong>olfato</strong>: una regla general que, ante un vino nuevo, adivine su nota parecida a la de vinos parecidos.</p>
+    <p>La tabla Q es la libreta. La red neuronal es el olfato. Recibe los cuatro números del estado y devuelve dos números: cuánto espera ganar si empuja a la izquierda y cuánto si empuja a la derecha. Dos estados parecidos dan respuestas parecidas, aunque la red no haya visto nunca ninguno de los dos.</p>
+    <figure class="figura"><div id="fig-tabla-red"></div><figcaption>Izquierda: la tabla Q de <a href="5-2-3.html">ia-5.2.3</a>, una casilla por pareja (estado, acción). Derecha: la red Q, que recibe el estado y devuelve a la vez el valor de cada acción.</figcaption></figure>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Valor Q</span></div>
+      <p><strong>Qué es:</strong> la recompensa acumulada que el agente espera conseguir si en el estado $s$ hace la acción $a$ y después sigue jugando bien. Se escribe $Q(s, a)$. <strong>Ejemplo:</strong> si con el palo casi derecho $Q(s,\text{derecha}) = 80$, el agente espera aguantar unos 80 pasos más (con descuento). <strong>Por qué importa aquí:</strong> la red aprende a estimar estos valores. Lo viste en <a href="5-2-3.html">ia-5.2.3</a>.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Red Q (DQN)</span></div>
+      <p><strong>Qué es:</strong> una red neuronal que recibe un estado y devuelve un valor Q por cada acción posible. DQN (<em>deep Q-network</em>, «red Q profunda») es el nombre que le dieron sus autores. <strong>Ejemplo:</strong> el estado $(0.01, -0.02, -0.05, -0.05)$ entra y salen dos números, $(0.14, 0.00)$. <strong>Por qué importa aquí:</strong> sustituye a la tabla.</p></div>
+    <p>Hay una trampa. En el aprendizaje supervisado de <a href="../fase2/2-4-2.html">ia-2.4.2</a> las etiquetas eran fijas: un 7 es un 7. Aquí la «etiqueta» de cada paso sale de la propia red: «lo que recibí más lo que la red cree que vale el estado siguiente». Si la red cambia, la etiqueta cambia. Es como perseguir tu propia sombra. Además, los pasos de un episodio se parecen mucho entre sí: si entrenas con ellos en orden, la red se especializa en el último trozo de partida y olvida el resto.</p>
+    <p>Los autores de DQN propusieron dos remedios:</p>
+    <ul>
+      <li><strong>Memoria de repetición:</strong> guardar las experiencias en un almacén y entrenar con un puñado elegido al azar. Así se mezclan momentos de partidas distintas.</li>
+      <li><strong>Red objetivo:</strong> calcular las etiquetas con una copia de la red que no cambia en cada paso, sino solo de vez en cuando. Así la sombra se queda quieta un rato.</li>
+    </ul>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Transición (experiencia)</span></div>
+      <p><strong>Qué es:</strong> lo que pasa en un paso, guardado como cinco cosas: estado $s$, acción $a$, recompensa $r$, estado siguiente $s'$ y si el episodio terminó. <strong>Ejemplo:</strong> (palo inclinado 3°, derecha, +1, palo inclinado 2°, no terminó). <strong>Por qué importa aquí:</strong> la memoria de repetición es una lista de transiciones.</p></div>
+    <p><strong>Un ejemplo diminuto, a mano.</strong> Una memoria con sitio para 5 transiciones recibe 7, numeradas de 0 a 6. Cuando llega la 5, la memoria está llena y pisa la más vieja, la 0, que estaba en la casilla 0. La 6 pisa a la 1. Al final, las casillas guardan 5, 6, 2, 3, 4: las cinco más recientes, aunque no en orden. Lo comprobarás en el bloque 4.</p>
+  </section>
+
+  <section class="etapa" id="paso-a-paso" data-corto="Paso a paso"><h2>Paso a paso</h2>
+    <h3 id="s31">3.1 De la tabla a la red</h3>
+    <p>Para usar una tabla habría que trocear cada uno de los cuatro números en intervalos. Con 10 trozos por variable salen $10^4 = 10\,000$ estados; con 50 trozos, $50^4 = 6\,250\,000$. Cada estado necesita su propia experiencia para aprender, y lo que aprende una casilla no ayuda a la de al lado. Una red pequeña, en cambio, tiene unos pocos miles de pesos y <strong>generaliza</strong>: lo que aprende en un estado mueve también la respuesta en los estados parecidos.</p>
+    <p>La red de esta clase es un perceptrón multicapa (<a href="../fase2/2-1-3.html">ia-2.1.3</a>) con dos capas ocultas de 64 neuronas ReLU y 2 salidas. Una sola pasada da el valor de las dos acciones; la acción voraz es la de mayor salida. Esta forma de colocar las salidas (una por acción, con solo el estado como entrada) es la que eligieron los autores de DQN: su artículo de 2013 explica que así basta una pasada por la red para conocer todos los valores Q.</p>
+    <p><strong>Cálculo a mano.</strong> Pesos de la red: $4\cdot 64 + 64 = 320$ en la primera capa, $64\cdot 64 + 64 = 4160$ en la segunda y $64\cdot 2 + 2 = 130$ en la de salida. En total, $4610$.</p>
+
+    <h3 id="s32">3.2 El objetivo de Bellman</h3>
+    <p>En Q-learning tabular (<a href="5-2-3.html">ia-5.2.3</a>) cada paso acerca la casilla $Q(s,a)$ a «lo recibido más lo mejor que espero después». Con una red se hace lo mismo, pero en vez de mover una casilla se mueven los pesos con descenso de gradiente, como en cualquier regresión: la red predice $Q(s,a)$ y se compara con un <strong>objetivo</strong> $y$. La relación «el valor de hoy es la recompensa más el valor descontado de mañana» es la ecuación de Bellman de <a href="5-2-2.html">ia-5.2.2</a>.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Objetivo de DQN</span></div>
+      <div class="ff-formula">$$y = r + \gamma\,(1 - \text{fin})\,\max_{a'} \hat{Q}(s', a')$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>La «etiqueta» con la que se entrena la red en una transición: lo que se recibió más el mejor valor que se espera desde el estado siguiente.</dd>
+        <dt>Cada símbolo</dt><dd>$r$ es la recompensa del paso; $\gamma$ (gamma), el descuento, entre 0 y 1; $\text{fin}$ vale 1 si el episodio terminó en ese paso y 0 si no; $s'$ es el estado siguiente; $\hat{Q}$ («Q gorro») es la red objetivo; $\max_{a'}$ toma el mayor de sus valores entre todas las acciones $a'$.</dd>
+        <dt>Cómo trabaja</dt><dd>Con $r = 1$, $\gamma = 0.99$ y $\hat{Q}(s', \cdot) = (20, 22)$: el máximo es 22 y $y = 1 + 0.99\cdot 22 = 22.78$. Si la transición terminó el episodio, $\text{fin} = 1$ anula el segundo término y $y = r = 1$: después del final no hay nada que ganar. Con $\gamma = 0$ el agente solo mira la recompensa inmediata.</dd>
+        <dt>En Python</dt><dd><code>y = r + gamma * (1 - fin) * q_obj(s2).max(dim=1).values</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para fabricar las etiquetas de cada lote en el bucle de DQN.</dd>
+        <dt>Saber más</dt><dd><a href="https://en.wikipedia.org/wiki/Q-learning#Deep_Q-learning" target="_blank" rel="noopener">Deep Q-learning en Wikipedia (en inglés)</a></dd>
+      </dl>
+    </div>
+    <p>En CartPole el paso en que el palo cae <em>también</em> da +1, según la documentación: por eso un objetivo final vale $1$.</p>
+
+    <h3 id="s33">3.3 La pérdida de Huber</h3>
+    <p>Para comparar la predicción $Q(s,a)$ con el objetivo $y$ podríamos usar el error cuadrático medio de <a href="../fase1/1-1-1.html">ia-1.1.1</a>. Pero al principio los objetivos son muy ruidosos y un solo error grande, al cuadrado, produce un gradiente enorme que descoloca la red. El artículo de DQN de 2015 cuenta que les resultó útil recortar el término de error de la actualización entre −1 y 1. Eso es justo lo que hace la pérdida de Huber.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Pérdida de Huber (SmoothL1 con β = 1)</span></div>
+      <div class="ff-formula">$$\ell(e) = \begin{cases} \tfrac12 e^2 & \text{si } |e| \lt 1 \\ |e| - \tfrac12 & \text{si } |e| \ge 1 \end{cases} \qquad e = y - Q(s,a)$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>Una pérdida que se comporta como el error cuadrático para errores pequeños y como el valor absoluto para errores grandes.</dd>
+        <dt>Cada símbolo</dt><dd>$e$ es el error entre el objetivo $y$ y la predicción $Q(s,a)$; $\ell(e)$ es lo que cuesta ese error; $|e|$ es su valor absoluto.</dd>
+        <dt>Cómo trabaja</dt><dd>Con $e = 0.4$: $\tfrac12\cdot 0.16 = 0.08$. Con $e = 3$: $3 - 0.5 = 2.5$ (el cuadrático daría $4.5$). Las dos ramas valen lo mismo en $|e| = 1$ (0.5). La pendiente nunca pasa de 1 en valor absoluto: un error de 100 empuja los pesos igual de fuerte que uno de 2.</dd>
+        <dt>En Python</dt><dd><code>nn.functional.smooth_l1_loss(q_sa, y)</code> (hace la media del lote)</dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para que los objetivos ruidosos del principio no den gradientes desmesurados.</dd>
+        <dt>Saber más</dt><dd><a href="https://en.wikipedia.org/wiki/Huber_loss" target="_blank" rel="noopener">Huber loss en Wikipedia (en inglés)</a></dd>
+      </dl>
+    </div>
+    <p>Según su documentación, <code>SmoothL1Loss</code> de PyTorch tiene un parámetro <code>beta</code> que vale 1 por defecto, y equivale a la pérdida de Huber dividida entre <code>beta</code>; con <code>beta = 1</code> las dos coinciden.</p>
+    <p><strong>Cálculo a mano.</strong> Con los errores del bloque 3, $(1.78, -0.15, -2.0)$: $1.78 - 0.5 = 1.28$; $\tfrac12\cdot 0.0225 = 0.01125$; $2.0 - 0.5 = 1.5$. La media es $(1.28 + 0.01125 + 1.5)/3 = 0.9304$.</p>
+
+    <h3 id="s34">3.4 Remedio 1: la memoria de repetición</h3>
+    <p>El artículo de 2013 lo describe así: en cada paso se guarda la experiencia en una memoria, y las actualizaciones se hacen con experiencias sacadas <em>al azar</em> de ella. Tiene dos ventajas. Primera: cada experiencia se usa en muchas actualizaciones, no solo en una. Segunda: un lote al azar mezcla momentos de partidas distintas, y la red no se especializa en lo último que ha pasado. En sus experimentos con Atari usaron una memoria con el millón de fotogramas más recientes y lotes de 32.</p>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Memoria circular</span></div>
+      <p><strong>Qué es:</strong> una lista de tamaño fijo que, cuando se llena, escribe cada dato nuevo encima del más viejo. <strong>Ejemplo:</strong> con capacidad 5, la transición número 7 va a la casilla $7 \bmod 5 = 2$. <strong>Por qué importa aquí:</strong> la memoria de repetición guarda solo las experiencias recientes sin crecer sin fin.</p></div>
+
+    <h3 id="s35">3.5 Remedio 2: la red objetivo</h3>
+    <p>Si el objetivo $y$ se calcula con la misma red que se está entrenando, cada actualización mueve a la vez la predicción y la meta. El artículo de 2015 lo explica con un ejemplo: una actualización que sube $Q(s_t, a_t)$ suele subir también $Q(s_{t+1}, a)$ y, con él, el objetivo, y esto puede producir oscilaciones o divergencia. Su remedio: cada $C$ actualizaciones se clona la red $Q$ en una red objetivo $\hat{Q}$, y $\hat{Q}$ se usa para calcular los objetivos de las $C$ actualizaciones siguientes. Nosotros copiamos cada 250 pasos.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Pérdida de DQN</span></div>
+      <div class="ff-formula">$$L(\theta) = \frac{1}{k}\sum_{j=1}^{k} \ell\big(y_j - Q(s_j, a_j; \theta)\big), \qquad (s_j, a_j, r_j, s'_j) \sim \text{memoria}$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>Lo que el optimizador minimiza en cada paso de DQN: la pérdida media de Huber sobre un lote de experiencias sacadas al azar de la memoria.</dd>
+        <dt>Cada símbolo</dt><dd>$\theta$ (zeta) son los pesos de la red $Q$; $k$ es el tamaño del lote; $j$ recorre las experiencias del lote; $\sim$ significa «sacadas al azar de»; $y_j$ es el objetivo de la ficha anterior, calculado con la red objetivo, cuyos pesos <em>no</em> se mueven; $\ell$ es la pérdida de Huber.</dd>
+        <dt>Cómo trabaja</dt><dd>Con el lote del bloque 3, $k = 3$ y la pérdida es la media de 1.28, 0.01125 y 1.5: $0.9304$. Si $k = 1$ y la experiencia es siempre la última, no hay repetición: es el Q-learning «en línea» de la tabla, pero con una red.</dd>
+        <dt>En Python</dt><dd><code>nn.functional.smooth_l1_loss(q(s).gather(1, a[:, None]).squeeze(1), y)</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Es el corazón del bloque 5.</dd>
+        <dt>Saber más</dt><dd><a href="https://en.wikipedia.org/wiki/Deep_reinforcement_learning" target="_blank" rel="noopener">Deep reinforcement learning en Wikipedia (en inglés)</a></dd>
+      </dl>
+    </div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">gather</span></div>
+      <p><strong>Qué es:</strong> una función de PyTorch que, en cada fila de un tensor, se queda con la columna que le indiques. <strong>Ejemplo:</strong> de <code>[[3, 5], [7, 2]]</code> con índices <code>[[1], [0]]</code> saca <code>[[5], [7]]</code>. <strong>Por qué importa aquí:</strong> la red da los Q de las dos acciones y solo queremos el de la acción que se hizo.</p></div>
+    <details class="pista"><summary>Comprueba que lo has entendido: si se quita la red objetivo, ¿qué red calcula $y$?</summary><div><p>La misma red $Q$ que se está entrenando. Es la variante «sin red objetivo» del bloque 7: el objetivo se mueve con cada actualización.</p></div></details>
+
+    <h3 id="s36">3.6 Cómo aprendió a jugar a Atari</h3>
+    <p>El primer artículo, <em>Playing Atari with Deep Reinforcement Learning</em> (Mnih y otros, arXiv, diciembre de 2013), aplicó el método a siete juegos de la consola Atari 2600. La entrada eran los píxeles de la pantalla: cada fotograma se pasaba a grises, se reducía a 84×84 y se apilaban los 4 últimos. La red era convolucional (<a href="../fase3/3-1-1.html">ia-3.1.1</a>), con una salida por acción. Las recompensas se recortaron a +1, −1 o 0 para usar la misma tasa de aprendizaje en todos los juegos. Usaron RMSProp, exploración ε-voraz (<a href="5-2-4.html">ia-5.2.4</a>) con ε bajando de 1 a 0.1 durante el primer millón de fotogramas, y superaron a los métodos anteriores en seis de los siete juegos y a un experto humano en tres.</p>
+    <p>El segundo, <em>Human-level control through deep reinforcement learning</em> (Nature, volumen 518, 26 de febrero de 2015), añadió la red objetivo y probó el agente en 49 juegos, recibiendo solo los píxeles y la puntuación, con el mismo algoritmo, red e hiperparámetros en todos. Llegó a un nivel comparable al de un probador profesional de videojuegos humano. En una tabla de datos ampliados compararon agentes con la memoria y la red objetivo activadas o desactivadas, el mismo experimento que harás en el bloque 7, pero en Atari. Los entornos Atari no están instalados en este curso: aquí los citamos, no los ejecutamos.</p>
+  </section>
+
+  <section class="etapa" id="python" data-corto="Python"><h2>Hazlo en Python</h2>
+    <p>El código completo de la clase está en <a href="../codigo/5-3-1.py" download>5-3-1.py</a>. Tarda alrededor de minuto y medio, casi todo en el bloque 7.</p>
+    <div class="bloque-py" data-bloque="1" data-titulo="Por qué no cabe en una tabla">
+      <p>Miramos qué devuelve <code>CartPole-v1</code>, medimos cuánto dura un episodio empujando al azar (nuestra línea base) y contamos cuántas filas tendría una tabla si troceáramos cada variable.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import numpy as np
+import gymnasium as gym
+
+entorno = gym.make('CartPole-v1')
+print('observación:', entorno.observation_space)
+print('acciones:', entorno.action_space)
+s, _ = entorno.reset(seed=0)
+print('primer estado:', np.round(s, 4))            # forma: (4,)
+azar = []
+entorno.action_space.seed(0)
+for ep in range(100):                              # 100 episodios empujando al azar
+    s_, _ = entorno.reset(seed=ep); fin, pasos = False, 0
+    while not fin:
+        s_, r, term, trunc, _ = entorno.step(entorno.action_space.sample()); pasos += 1; fin = term or trunc
+    azar.append(pasos)
+print('al azar: duración media', np.mean(azar), '· la más larga', max(azar))
+for casillas in [10, 20, 50]:                      # trocear cada variable en «casillas» trozos
+    filas = casillas ** 4                          # una fila de la tabla Q por combinación
+    print(f'{casillas:2d} trozos por variable -&gt; {filas:&gt;9,} estados x 2 acciones = {2 * filas:&gt;10,} números')</code></pre>
+<pre class="salida">observación: Box([-4.8               -inf -0.41887903        -inf], [4.8               inf 0.41887903        inf], (4,), float32)
+acciones: Discrete(2)
+primer estado: [ 0.0137 -0.023  -0.0459 -0.0483]
+al azar: duración media 23.68 · la más larga 63
+10 trozos por variable -&gt;    10,000 estados x 2 acciones =     20,000 números
+20 trozos por variable -&gt;   160,000 estados x 2 acciones =    320,000 números
+50 trozos por variable -&gt; 6,250,000 estados x 2 acciones = 12,500,000 números</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la observación es una caja (<code>Box</code>) de 4 números reales y hay 2 acciones (<code>Discrete(2)</code>). Al azar, un episodio dura 23.68 pasos de media y el más largo de 100 llegó a 63. Con 50 trozos por variable harían falta 12 500 000 números, y la mayoría de casillas no se visitarían nunca.</p>
+    </div>
+    <div class="bloque-py" data-bloque="2" data-titulo="Una red que da un valor Q por acción">
+      <p>Creamos la red 4-64-64-2 y le pasamos el primer estado. Esperamos dos números casi iguales: la red aún no sabe nada.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import torch
+from torch import nn
+torch.set_num_threads(1)                           # redes pequeñas: un hilo es más rápido y repetible
+
+def red_q():
+    return nn.Sequential(nn.Linear(4, 64), nn.ReLU(),     # 4 números del estado -&gt; 64
+                         nn.Linear(64, 64), nn.ReLU(),
+                         nn.Linear(64, 2))                # 2 salidas: Q(s, izquierda), Q(s, derecha)
+
+torch.manual_seed(0)
+q = red_q()
+valores = q(torch.as_tensor(s))                    # forma: (2,)
+print('Q(s, ·) =', valores.detach().numpy().round(4))
+print('acción voraz:', int(valores.argmax()), '· parámetros:', sum(p.numel() for p in q.parameters()))</code></pre>
+<pre class="salida">Q(s, ·) = [0.1368 0.002 ]
+acción voraz: 0 · parámetros: 4610</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> los dos valores son 0.1368 y 0.002, cercanos a cero porque los pesos son aleatorios. La acción voraz sería la 0 (izquierda) por pura casualidad. Los 4610 parámetros coinciden con la cuenta de 3.1.</p>
+    </div>
+    <div class="bloque-py" data-bloque="3" data-titulo="El objetivo de Bellman para un lote">
+      <p>Tres transiciones inventadas: calculamos sus objetivos, los errores y la pérdida de Huber, como en las fichas.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>r_lote = torch.tensor([1.0, 1.0, 1.0])            # recompensas de 3 transiciones inventadas
+fin_lote = torch.tensor([0.0, 0.0, 1.0])          # la tercera terminó el episodio
+q_siguiente = torch.tensor([[20.0, 22.0],         # Q de la red objetivo en s' (forma: (3, 2))
+                            [15.0, 14.0],
+                            [30.0, 31.0]])
+gamma = 0.99
+y = r_lote + gamma * (1 - fin_lote) * q_siguiente.max(dim=1).values
+print('máximo en s\':', q_siguiente.max(dim=1).values.tolist())
+print('objetivos y :', [round(v, 4) for v in y.tolist()])
+q_actual = torch.tensor([21.0, 16.0, 3.0])        # lo que la red estimaba para (s, a)
+print('errores y - Q:', [round(v, 4) for v in (y - q_actual).tolist()])
+print('pérdida de Huber (SmoothL1):', round(nn.functional.smooth_l1_loss(q_actual, y).item(), 4))</code></pre>
+<pre class="salida">máximo en s': [22.0, 15.0, 31.0]
+objetivos y : [22.78, 15.85, 1.0]
+errores y - Q: [1.78, -0.15, -2.0]
+pérdida de Huber (SmoothL1): 0.9304</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> los objetivos son 22.78, 15.85 y 1.0; el tercero es solo la recompensa porque la transición terminó el episodio. La pérdida, 0.9304, coincide con el cálculo a mano de 3.3.</p>
+    </div>
+    <div class="bloque-py" data-bloque="4" data-titulo="La memoria de repetición">
+      <p>Una memoria circular con arrays de NumPy. La probamos con capacidad 5 y 7 experiencias, como en el ejemplo diminuto.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>class Memoria:
+    def __init__(self, capacidad, rng):
+        self.s = np.zeros((capacidad, 4), np.float32);  self.s2 = np.zeros((capacidad, 4), np.float32)
+        self.a = np.zeros(capacidad, np.int64);         self.r = np.zeros(capacidad, np.float32)
+        self.fin = np.zeros(capacidad, np.float32)
+        self.capacidad, self.n, self.rng = capacidad, 0, rng
+    def guardar(self, s, a, r, s2, fin):
+        i = self.n % self.capacidad                # al llenarse, pisa la experiencia más vieja
+        self.s[i], self.a[i], self.r[i], self.s2[i], self.fin[i] = s, a, r, s2, fin
+        self.n += 1
+    def muestra(self, k):
+        i = self.rng.integers(min(self.n, self.capacidad), size=k)   # k índices al azar
+        return [torch.from_numpy(x[i]) for x in (self.s, self.a, self.r, self.s2, self.fin)]
+
+m = Memoria(5, np.random.default_rng(0))
+for t in range(7):                                 # 7 experiencias en una memoria de 5
+    m.guardar(np.full(4, t), t % 2, 1.0, np.full(4, t + 1), 0.0)
+print('estados guardados (primer número):', m.s[:, 0].tolist())
+print('una muestra de 3:', m.muestra(3)[0][:, 0].tolist())</code></pre>
+<pre class="salida">estados guardados (primer número): [5.0, 6.0, 2.0, 3.0, 4.0]
+una muestra de 3: [4.0, 3.0, 2.0]</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> las casillas guardan 5, 6, 2, 3, 4: las dos últimas pisaron a la 0 y la 1. La muestra de 3 sale desordenada (4, 3, 2): eso es lo que rompe la correlación entre pasos seguidos.</p>
+    </div>
+    <div class="bloque-py" data-bloque="5" data-titulo="El algoritmo DQN completo">
+      <p>Todas las piezas juntas. Los parámetros <code>repeticion</code> y <code>objetivo</code> permiten apagar cada remedio: sin repetición la memoria tiene una sola casilla y se entrena con la última experiencia; sin red objetivo, el objetivo se calcula con la propia <code>q</code>. La exploración es ε-voraz y ε baja de 1 a 0.05 en los primeros 2000 pasos.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def dqn(semilla, pasos=10000, repeticion=True, objetivo=True, lote=64, copiar_cada=250):
+    torch.manual_seed(semilla); rng = np.random.default_rng(semilla)
+    env = gym.make('CartPole-v1')
+    q, q_obj = red_q(), red_q()
+    q_obj.load_state_dict(q.state_dict())           # la red objetivo empieza siendo una copia
+    opt = torch.optim.Adam(q.parameters(), lr=1e-3)
+    mem = Memoria(10000 if repeticion else 1, rng)  # sin repetición: solo la última experiencia
+    k = lote if repeticion else 1
+    s, _ = env.reset(seed=semilla); retorno, retornos = 0.0, []
+    for t in range(pasos):
+        eps = max(0.05, 1 - t / 2000)               # exploración ε-voraz que baja de 1 a 0.05
+        if rng.random() &lt; eps: a = int(rng.integers(2))
+        else:
+            with torch.no_grad(): a = int(q(torch.as_tensor(s)).argmax())
+        s2, r, term, trunc, _ = env.step(a); retorno += r
+        mem.guardar(s, a, r, s2, float(term)); s = s2
+        if term or trunc:
+            retornos.append(retorno); retorno = 0.0; s, _ = env.reset()
+        if mem.n &gt;= k:
+            sb, ab, rb, s2b, fb = mem.muestra(k)    # k experiencias al azar (o la última)
+            with torch.no_grad():
+                y = rb + 0.99 * (1 - fb) * (q_obj if objetivo else q)(s2b).max(dim=1).values
+            perdida = nn.functional.smooth_l1_loss(q(sb).gather(1, ab[:, None]).squeeze(1), y)
+            opt.zero_grad(); perdida.backward(); opt.step()
+            if objetivo and t % copiar_cada == 0: q_obj.load_state_dict(q.state_dict())
+    return np.array(retornos), q</code></pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> el bloque solo define la función. Observa las cuatro líneas del paso de entrenamiento: objetivo sin gradiente (<code>torch.no_grad()</code>), pérdida, <code>backward</code> y <code>step</code>, las mismas de <a href="../fase2/2-4-2.html">ia-2.4.2</a>.</p>
+    </div>
+    <div class="bloque-py" data-bloque="6" data-titulo="Entrenar el DQN completo">
+      <p>10 000 pasos de entorno con la semilla 0. Imprimimos la duración de algunos episodios repartidos a lo largo del entrenamiento.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>retornos, q_entrenada = dqn(semilla=0)
+print('episodios jugados:', len(retornos))
+for i in range(0, len(retornos), max(1, len(retornos) // 8)):
+    print(f'episodio {i + 1:4d}: duró {retornos[i]:5.0f} pasos')
+print('media de los 10 últimos episodios de entrenamiento:', retornos[-10:].mean())</code></pre>
+<pre class="salida">episodios jugados: 107
+episodio    1: duró    18 pasos
+episodio   14: duró    13 pasos
+episodio   27: duró    10 pasos
+episodio   40: duró    24 pasos
+episodio   53: duró   162 pasos
+episodio   66: duró   204 pasos
+episodio   79: duró   149 pasos
+episodio   92: duró   128 pasos
+episodio  105: duró   157 pasos
+media de los 10 últimos episodios de entrenamiento: 139.5</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> los episodios 1, 14, 27 y 40 duran entre 10 y 24 pasos: el agente casi siempre explora al azar. Los episodios 53, 66, 79, 92 y 105 duran entre 128 y 204 pasos. La media de los 10 últimos es 139.5, todavía lejos de 500: 10 000 pasos son poco entrenamiento, pero bastan para ver que aprende.</p>
+    </div>
+    <div class="bloque-py" data-bloque="7" data-titulo="Con y sin cada remedio">
+      <p>Tres variantes con dos semillas cada una. Dibujamos la duración de los episodios (media móvil de 10) frente a los pasos de entrenamiento.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import matplotlib.pyplot as plt
+
+variantes = {'DQN completo': (True, True), 'sin memoria de repetición': (False, True), 'sin red objetivo': (True, False)}
+resultados = {}
+for nombre, (rep, obj) in variantes.items():
+    resultados[nombre] = [dqn(sem, repeticion=rep, objetivo=obj) for sem in (0, 1)]   # (retornos, red)
+    medias = [r[-10:].mean() for r, _ in resultados[nombre]]
+    print(f'{nombre:26s} · episodios: {[len(r) for r, _ in resultados[nombre]]} · media últimos 10: {np.round(medias, 1).tolist()}')
+
+for color, (nombre, rs) in zip(['C0', 'C1', 'C3'], resultados.items()):
+    for j, (r, _) in enumerate(rs):
+        suave = np.convolve(r, np.ones(10) / 10, mode='valid')   # media móvil de 10 episodios
+        plt.plot(np.cumsum(r)[9:], suave, color=color, alpha=0.9 if j == 0 else 0.5, label=nombre if j == 0 else None)
+plt.xlabel('pasos de entrenamiento'); plt.ylabel('duración del episodio (media de 10)')
+plt.legend(); plt.title('DQN en CartPole-v1: dos semillas por variante'); plt.show()</code></pre>
+<pre class="salida">DQN completo               · episodios: [107, 82] · media últimos 10: [139.5, 196.4]
+sin memoria de repetición  · episodios: [710, 717] · media últimos 10: [22.3, 20.2]
+sin red objetivo           · episodios: [971, 981] · media últimos 10: [9.9, 9.5]</pre>
+<figure class="salida-fig"><img src="../img/5-3-1-b7-1.png" alt="Gráfica que produce el bloque 7: Con y sin cada remedio" width="704" height="528" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> con los dos remedios, las dos semillas acaban con medias de 139.5 y 196.4 pasos. Sin memoria de repetición se quedan en 22.3 y 20.2: aprende algo, pero muy poco. Sin red objetivo se hunden a 9.9 y 9.5, peor que al azar (23.68 en el bloque 1). En la gráfica, las curvas azules suben a partir de unos 1000 pasos; las naranjas y las rojas se quedan abajo. Hay tantos episodios porque eran muy cortos. Dos semillas bastan para ver la diferencia, no para medirla con precisión.</p>
+    </div>
+    <div class="bloque-py" data-bloque="8" data-titulo="El agente entrenado, en acción">
+      <p>Jugamos cinco partidas nuevas sin explorar (siempre la acción de mayor Q). Después miramos qué acciones eligen las redes de las dos variantes fallidas (semilla 0) y dibujamos un fotograma cada 25 pasos de una partida del agente bueno.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def jugar(q, semilla, dibujar=False):
+    env = gym.make('CartPole-v1', render_mode='rgb_array' if dibujar else None)
+    s, _ = env.reset(seed=semilla); total, fotos, acciones = 0, [], []
+    while True:
+        if dibujar and total % 25 == 0: fotos.append(env.render())
+        with torch.no_grad(): a = int(q(torch.as_tensor(s)).argmax())   # sin exploración
+        s, r, term, trunc, _ = env.step(a); total += r; acciones.append(a)
+        if term or trunc: return total, fotos, acciones
+
+print('duración de 5 partidas sin explorar:', [jugar(q_entrenada, 100 + i)[0] for i in range(5)])
+for nombre in ['sin memoria de repetición', 'sin red objetivo']:
+    total, _, acciones = jugar(resultados[nombre][0][1], 100)
+    print(f'{nombre}: duró {total:.0f} pasos · acciones: {acciones}')
+total, fotos, _ = jugar(q_entrenada, 100, dibujar=True)
+fig, ejes = plt.subplots(1, len(fotos), figsize=(2.2 * len(fotos), 2))
+for k, (eje, foto) in enumerate(zip(ejes, fotos)):
+    eje.imshow(foto[150:320]); eje.set_title(f'paso {25 * k}'); eje.axis('off')
+plt.show()</code></pre>
+<pre class="salida">duración de 5 partidas sin explorar: [128.0, 144.0, 131.0, 123.0, 131.0]
+sin memoria de repetición: duró 47 pasos · acciones: [0, 0, 1, 0, 1, 0, 1, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 1, 0, 1, 0, 1, 0, 1, 0, 1, 1, 0, 1, 0, 1, 0, 1, 1, 0, 1, 0, 1]
+sin red objetivo: duró 10 pasos · acciones: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]</pre>
+<figure class="salida-fig"><img src="../img/5-3-1-b8-1.png" alt="Gráfica que produce el bloque 8: El agente entrenado, en acción" width="1452" height="220" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> sin exploración el agente bueno aguanta 128, 144, 131, 123 y 131 pasos. La red sin memoria alterna casi siempre 0 y 1 y dura 47 pasos. La red sin red objetivo elige la acción 0 los 10 pasos que dura: empuja siempre a la izquierda. En los fotogramas, el palo se mantiene casi vertical, pero el carrito deriva poco a poco hacia la izquierda: en el paso 125 ya está en el borde, y el episodio termina en el 128. El agente ha aprendido a equilibrar el palo, pero no a quedarse en el centro.</p>
+    </div>
+    <div class="caja aplicacion"><div class="caja-titulo">Cambia esto y observa</div><ul>
+      <li>En el bloque 3, pon <code>gamma = 0</code>: los tres objetivos pasan a ser 1.0, porque el agente solo valora la recompensa inmediata.</li>
+      <li>En el bloque 4, guarda 12 experiencias en vez de 7: las casillas acaban con 10, 11, 7, 8, 9.</li>
+    </ul></div>
+  </section>
+
+  <section class="etapa" id="laboratorio" data-corto="Laboratorio"><h2>Laboratorio interactivo</h2>
+    <div class="lab" id="lab-objetivo">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 1</span><span class="lab-titulo">El objetivo de Bellman y la pérdida de Huber</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-objetivo-lienzo"></div><div class="lab-panel" id="lab-objetivo-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> la gráfica muestra la pérdida de Huber (azul) y la cuadrática $\tfrac12 e^2$ (gris) en función del error; el punto es el error de tu transición.</p><ul>
+        <li>Con los valores iniciales ($r = 1$, $\gamma = 0.99$, $\hat Q(s') = (20, 22)$, $Q(s,a) = 21$) el objetivo es 22.78, el error 1.78 y la pérdida de Huber 1.28, como en el bloque 3.</li>
+        <li>Marca «terminó»: el objetivo cae a $r$. ¿Por qué el valor de $s'$ deja de importar?</li>
+        <li>Sube la predicción a 40: el error es grande y negativo. Compara las dos pendientes: la de Huber se queda en −1.</li>
+      </ul></div>
+    </div>
+    <div class="lab" id="lab-memoria">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 2</span><span class="lab-titulo">Dentro de la memoria de repetición</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-memoria-lienzo"></div><div class="lab-panel" id="lab-memoria-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> cada casilla es una experiencia; el color indica su edad (oscuro, reciente). Las casillas con borde rojo son las del lote. El azar es el de <code>Num.rng</code>, no el de Python.</p><ul>
+        <li>Con 7 pasos y capacidad 5, el número de cada casilla reproduce el 5, 6, 2, 3, 4 del bloque 4.</li>
+        <li>Compara la edad media del lote al azar con la de «solo las últimas»: ¿qué lote mezcla más momentos distintos?</li>
+        <li>Sube los pasos por encima de la capacidad: las experiencias viejas desaparecen. ¿Qué pasaría con una capacidad diminuta?</li>
+      </ul></div>
+    </div>
+  </section>
+
+  <section class="etapa" id="ejemplos" data-corto="Ejemplos"><h2>Ejemplos resueltos</h2>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 1 <span class="nombre">Un objetivo y su pérdida</span></span></div>
+      <div class="enunciado"><p>Una transición de CartPole da $r = 1$ y no termina. La red objetivo dice $\hat Q(s', \cdot) = (40, 42)$ y la red dice $Q(s, a) = 38$. Con $\gamma = 0.99$, calcula el objetivo, el error y la pérdida de Huber.</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> Objetivo con el máximo de $\hat Q$, error $e = y - Q$ y la rama de Huber que toque.</p></div>
+        <div class="paso"><p>$y = 1 + 0.99\cdot 42 = 42.58$. $e = 42.58 - 38 = 4.58$.</p></div>
+        <div class="paso"><p>Como $|e| \ge 1$, $\ell = 4.58 - 0.5 = 4.08$. Con la cuadrática habría sido $\tfrac12\cdot 4.58^2 \approx 10.49$. <span class="resultado">$y = 42.58$, $\ell = 4.08$</span></p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 2 <span class="nombre">¿Cuántas veces se usa cada experiencia?</span></span></div>
+      <div class="enunciado"><p>En nuestro DQN la memoria (capacidad 10 000) no llega a llenarse en 10 000 pasos, y en cada paso se sacan 64 experiencias al azar. ¿Cuántas veces, de media, se usa la experiencia guardada en el paso 1000?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> En el paso $n$ la memoria tiene $n$ experiencias y se sacan 64, así que nuestra experiencia sale con probabilidad $64/n$. Sumamos desde $n = 1000$ hasta $10\,000$.</p></div>
+        <div class="paso"><p>$\sum_{n=1000}^{10000} 64/n \approx 64\,\ln(10) \approx 147.4$ (la suma de $1/n$ se parece a un logaritmo; con Python sale 147.40).</p></div>
+        <div class="paso"><p>Cada experiencia alimenta unas 147 actualizaciones. Sin memoria, solo una. <span class="resultado">$\approx 147$ veces</span></p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 3 <span class="nombre">Por qué «sin red objetivo» acaba en 9.5 pasos</span></span></div>
+      <div class="enunciado"><p>En el bloque 7, sin red objetivo, los episodios duran 9.5 pasos de media al final, cuando al azar duraban 23.68. ¿Qué ha aprendido el agente?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> Un episodio tan corto y tan regular sugiere que el agente empuja siempre hacia el mismo lado: el palo cae en unos 9 o 10 pasos.</p></div>
+        <div class="paso"><p>¿Por qué? El objetivo usa $\max_{a'} Q(s', a')$ de la propia red: si una acción vale algo más, sube su objetivo, la actualización la sube más, y así sucesivamente. El artículo de 2015 señala este acoplamiento como causa de oscilaciones o divergencia.</p></div>
+        <div class="paso"><p>El bloque 8 lo confirma: esa red elige la acción 0 en los 10 pasos de su partida. El agente ha degenerado en una política constante. <span class="resultado">política constante: empujar siempre a la izquierda</span></p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="etapa" id="errores" data-corto="Errores"><h2>Errores frecuentes y cómo depurarlos</h2>
+    <div class="bloque-py" data-bloque="9" data-titulo="Dos errores típicos al escribir el objetivo">
+      <p><code>gather</code> es la línea que más falla. Provocamos los dos fallos típicos con <code>try</code> y <code>except</code>, que capturan el error y nos dejan imprimir su mensaje.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>q_sb = q_entrenada(torch.zeros(3, 4))              # forma: (3, 2)
+acciones = torch.tensor([0, 1, 1])                 # forma: (3,)
+try:
+    q_sb.gather(1, acciones)                       # falta la dimensión de columna
+except RuntimeError as error:
+    print('RuntimeError:', error)
+try:
+    q_sb.gather(1, acciones[:, None].float())      # índices como números reales
+except RuntimeError as error:
+    print('RuntimeError:', error)
+print('bien:', q_sb.gather(1, acciones[:, None]).shape)</code></pre>
+<pre class="salida">RuntimeError: Index tensor must have the same number of dimensions as input tensor
+RuntimeError: gather(): Expected dtype int32/int64 for index
+bien: torch.Size([3, 1])</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> el primero falla porque los índices tienen una dimensión y el tensor dos; el segundo, porque los índices deben ser enteros (<code>int64</code>). Con <code>acciones[:, None]</code>, de forma (3, 1), sale un tensor de forma (3, 1).</p>
+    </div>
+    <div class="tabla-scroll"><table class="tabla-datos tabla-errores"><thead><tr><th>Síntoma</th><th>Causa probable</th><th>Cómo comprobarlo</th><th>Arreglo</th></tr></thead><tbody>
+      <tr><td><code>Index tensor must have the same number of dimensions</code></td><td>Acciones de forma (k,) en <code>gather</code></td><td><code>print(a.shape)</code></td><td><code>a[:, None]</code> y luego <code>.squeeze(1)</code></td></tr>
+      <tr><td>La duración no sube nunca de 10 o 20 pasos</td><td>Objetivo calculado con gradiente, o sin red objetivo</td><td>¿Está el cálculo de <code>y</code> dentro de <code>torch.no_grad()</code>? ¿Se usa <code>q_obj</code>?</td><td>Calcular <code>y</code> sin gradiente y con la red objetivo</td></tr>
+      <tr><td>Los valores Q crecen sin límite (miles)</td><td>Falta el <code>(1 - fin)</code>: se suma valor después del final</td><td>Imprime <code>q(s).max()</code> cada 1000 pasos</td><td>Multiplicar el término futuro por <code>(1 - fin)</code></td></tr>
+      <tr><td>Aprende y luego se olvida (la curva sube y se desploma)</td><td>Memoria muy pequeña o tasa de aprendizaje alta</td><td>Repite con otra semilla y otra capacidad</td><td>Memoria mayor, <code>lr</code> menor, copiar la red objetivo menos a menudo</td></tr>
+    </tbody></table></div>
+  </section>
+
+  <section class="etapa" id="ejercicios" data-corto="Ejercicios"><h2>Ejercicios</h2>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 1</span><span class="nivel nivel-1">básico</span></div>
+      <p>Con $r = 1$, $\gamma = 0.9$ y $\hat Q(s', \cdot) = (4, 6)$, sin fin de episodio, calcula el objetivo $y$.</p>
+      <details class="pista"><summary>Pista</summary><div><p>Usa el mayor de los dos valores.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="6.4" data-tol="0.001" data-etiqueta="$y=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$y = 1 + 0.9\cdot 6 = 6.4$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 2</span><span class="nivel nivel-1">básico</span></div>
+      <p>¿Cuántos números tendría una tabla Q para CartPole si troceas cada una de las 4 variables en 30 intervalos (2 acciones)?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Cada estado es una combinación de 4 trozos.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="1620000" data-tol="0.0001" data-etiqueta="números $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$30^4 = 810\,000$ estados, por 2 acciones: $1\,620\,000$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 3</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Calcula la pérdida de Huber (con β = 1) de un error $e = 3$.</p>
+      <details class="pista"><summary>Pista</summary><div><p>$|e| \ge 1$: rama lineal.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="2.5" data-tol="0.001" data-etiqueta="$\ell=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$3 - 0.5 = 2.5$, frente a $4.5$ de la cuadrática.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 4</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Predice la salida. En el bloque 4, con <code>Memoria(5, …)</code>, cambia <code>range(7)</code> por <code>range(8)</code>. ¿Qué número imprime la tercera casilla, <code>m.s[2, 0]</code>?</p>
+      <details class="pista"><summary>Pista</summary><div><p>La experiencia $t$ va a la casilla $t \bmod 5$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="7" data-tol="0.001" data-etiqueta="m.s[2, 0] $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>La experiencia 7 va a la casilla $7 \bmod 5 = 2$ y pisa a la 2. La memoria queda 5, 6, 7, 3, 4.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 5</span><span class="nivel nivel-3">avanzado</span></div>
+      <p>En <code>dqn</code>, con <code>pasos=10000</code> y <code>copiar_cada=250</code>, ¿cuántas veces se copia la red en la red objetivo? Ten en cuenta que en $t = 0$ aún no se entrena (la memoria tiene menos de 64 experiencias).</p>
+      <details class="pista"><summary>Pista</summary><div><p>Cuenta los múltiplos de 250 entre 0 y 9999 y quita el 0.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="39" data-tol="0.001" data-etiqueta="copias $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>Múltiplos: 0, 250, …, 9750, que son 40. Sin el 0, 39 copias (más la copia inicial al crear la red).</p></div></details>
+    </div>
+  </section>
+
+  <section class="etapa" id="evaluacion" data-corto="Cuestionario"><h2>Cuestionario</h2>
+    <p>Con un 70 % la clase queda aprobada.</p>
+    <div class="quiz" data-quiz="ia-5.3.1"></div>
+  </section>
+
+  <section id="resumen"><h2>Resumen y siguiente paso</h2>
+    <ul>
+      <li>Cuando el estado son números reales, una red sustituye a la tabla Q: recibe el estado y da un valor por acción.</li>
+      <li>La red se entrena como una regresión hacia el objetivo $y = r + \gamma\,(1-\text{fin})\max \hat Q(s', a')$, con pérdida de Huber.</li>
+      <li>La memoria de repetición reutiliza experiencias y rompe la correlación entre pasos seguidos.</li>
+      <li>La red objetivo congela la meta durante un rato para que la red no persiga su propia sombra.</li>
+      <li>En nuestras pruebas, quitar cualquiera de los dos remedios hundió el aprendizaje.</li>
+    </ul>
+    <div class="caja definicion"><div class="caja-titulo">Chuleta</div>
+      <p>$y = r + \gamma(1-\text{fin})\max_{a'}\hat Q(s',a')$ · <code>y = r + 0.99 * (1 - fin) * q_obj(s2).max(dim=1).values</code></p>
+      <p>$L = \text{media}\,\ell(y - Q(s,a))$ · <code>nn.functional.smooth_l1_loss(q(s).gather(1, a[:, None]).squeeze(1), y)</code></p>
+      <p>Copiar la red objetivo: <code>q_obj.load_state_dict(q.state_dict())</code></p>
+    </div>
+    <p><strong>Volvemos al problema inicial:</strong> sin tabla, un DQN con memoria de repetición y red objetivo pasa en 10 000 pasos de episodios de 10 o 20 pasos a aguantar unos 130 pasos sin explorar. No llega a los 500 del máximo: los fotogramas muestran que pierde por salirse del raíl, no porque se le caiga el palo. Haría falta más entrenamiento. Y quitando un remedio, no aprende casi nada.</p>
+    <p><strong>Qué viene después:</strong> DQN aprende valores y deduce de ellos qué hacer. En <a href="5-3-2.html">ia-5.3.2</a> haremos lo contrario: una red que aprende directamente qué hacer, el gradiente de política.</p>
+  </section>
+
+  <section id="fuentes"><h2>Fuentes</h2>
+    <ul class="referencias">
+      <li><a href="https://arxiv.org/abs/1312.5602" target="_blank" rel="noopener">Mnih y otros (2013), Playing Atari with Deep Reinforcement Learning, arXiv:1312.5602</a> — autores y fecha; siete juegos, píxeles como entrada, una salida por acción, red convolucional, memoria de un millón de fotogramas, lotes de 32, RMSProp, ε de 1 a 0.1, recompensas recortadas y resultados en seis y tres juegos.</li>
+      <li><a href="https://www.cs.ucf.edu/~lboloni/Teaching/CAP5636_Fall2023/homeworks/2015-Volodymyr%20Mnih-DQN.pdf" target="_blank" rel="noopener">Mnih y otros (2015), Human-level control through deep reinforcement learning, Nature 518 (copia en PDF)</a> — fecha y volumen; 49 juegos y nivel de un probador profesional; clonar la red cada C actualizaciones; recorte del error entre −1 y 1; tabla con memoria y red objetivo activadas o no.</li>
+      <li><a href="https://en.wikipedia.org/wiki/Q-learning#Deep_Q-learning" target="_blank" rel="noopener">Wikipedia: Q-learning, sección Deep Q-learning</a> — inestabilidad con aproximadores no lineales y los dos remedios.</li>
+      <li><a href="https://en.wikipedia.org/wiki/Deep_reinforcement_learning" target="_blank" rel="noopener">Wikipedia: Deep reinforcement learning</a> — qué es el aprendizaje por refuerzo profundo.</li>
+      <li><a href="https://gymnasium.farama.org/environments/classic_control/cart_pole/" target="_blank" rel="noopener">Gymnasium: Cart Pole</a> — acciones, observación, recompensa, fin y corte a 500 pasos de <code>CartPole-v1</code>.</li>
+      <li><a href="https://gymnasium.farama.org/api/env/" target="_blank" rel="noopener">Gymnasium: Env</a> — qué devuelven <code>reset</code> y <code>step</code>, <code>render_mode='rgb_array'</code> y <code>action_space.seed</code>.</li>
+      <li><a href="https://docs.pytorch.org/docs/2.15/generated/torch.nn.SmoothL1Loss.html" target="_blank" rel="noopener">PyTorch: SmoothL1Loss</a> — fórmula, <code>beta = 1</code> por defecto y relación con la pérdida de Huber.</li>
+      <li><a href="https://en.wikipedia.org/wiki/Huber_loss" target="_blank" rel="noopener">Wikipedia: Huber loss</a> — definición de la pérdida de Huber.</li>
+    </ul>
+  </section>
+</article>
+</main>
+<script>
+Curso.alCargar(function () {
+  'use strict';
+
+  (function () { // figura de la sección 2: tabla frente a red
+    const p = new Viz.Plot2D('#fig-tabla-red', { xmin: 0, xmax: 10, ymin: 0, ymax: 5, height: 240, axes: false, grid: false });
+    p.draw = function (q) {
+      q.text('tabla Q', 2, 4.7, { size: 13, bold: true, align: 'center' });
+      q.text('izq.', 2.0, 4.25, { size: 10, align: 'center', color: 'gris' }); q.text('der.', 3.0, 4.25, { size: 10, align: 'center', color: 'gris' });
+      for (let f = 0; f < 6; f++) {
+        q.text('s' + (f + 1), 0.95, 3.75 - f * 0.6, { size: 10, align: 'center', color: 'gris' });
+        for (let c = 0; c < 2; c++) q.rect(1.5 + c, 3.45 - f * 0.6, 1, 0.6, { color: 'gris', fill: 0, fillAlpha: 0.08 + 0.07 * ((f + c) % 3), width: 1 });
+      }
+      q.text('red Q', 7, 4.7, { size: 13, bold: true, align: 'center' });
+      const ent = [3.6, 2.8, 2.0, 1.2], oc = [3.4, 2.4, 1.4], sal = [2.9, 1.9];
+      ent.forEach(function (y) { oc.forEach(function (z) { q.line(5, y, 6.8, z, { color: 'tenue', width: 1 }); }); });
+      oc.forEach(function (y) { sal.forEach(function (z) { q.line(6.8, y, 8.6, z, { color: 'tenue', width: 1 }); }); });
+      ['posición', 'velocidad', 'ángulo', 'giro'].forEach(function (t, i) { q.point(5, ent[i], { r: 6, color: 0 }); q.text(t, 4.75, ent[i], { size: 10, align: 'right' }); });
+      oc.forEach(function (y) { q.point(6.8, y, { r: 6, color: 'gris' }); });
+      ['Q(s, izq.)', 'Q(s, der.)'].forEach(function (t, i) { q.point(8.6, sal[i], { r: 6, color: 1 }); q.text(t, 8.85, sal[i], { size: 10, align: 'left' }); });
+    };
+  })();
+
+  (function () { // Lab 1: objetivo y Huber
+    let r = 1, g = 0.99, q1 = 20, q2 = 22, qsa = 21, fin = false;
+    const p = new Viz.Plot2D('#lab-objetivo-lienzo', { xmin: -6, xmax: 6, ymin: 0, ymax: 8, height: 300, xlabel: 'error e = y − Q(s,a)', ylabel: 'pérdida' });
+    const panel = Viz.panel('#lab-objetivo-panel');
+    panel.slider({ label: 'recompensa $r$', min: -1, max: 2, step: 0.1, value: r, onInput: function (v) { r = v; pintar(); } });
+    panel.slider({ label: 'descuento $\\gamma$', min: 0, max: 0.999, step: 0.001, value: g, onInput: function (v) { g = v; pintar(); } });
+    panel.slider({ label: '$\\hat Q(s\',\\text{izq.})$', min: 0, max: 50, step: 1, value: q1, onInput: function (v) { q1 = v; pintar(); } });
+    panel.slider({ label: '$\\hat Q(s\',\\text{der.})$', min: 0, max: 50, step: 1, value: q2, onInput: function (v) { q2 = v; pintar(); } });
+    panel.slider({ label: 'predicción $Q(s,a)$', min: 0, max: 50, step: 0.5, value: qsa, onInput: function (v) { qsa = v; pintar(); } });
+    panel.checkbox({ label: 'la transición terminó el episodio', value: false, onChange: function (v) { fin = v; pintar(); } });
+    const lec = panel.readouts([['y', 'Objetivo $y$'], ['e', 'Error $e$'], ['h', 'Huber'], ['c', '$\\tfrac12 e^2$'], ['p', 'Pendiente Huber / cuadrática']]);
+    function huber(e) { return Math.abs(e) < 1 ? 0.5 * e * e : Math.abs(e) - 0.5; }
+    let e = 0;
+    function pintar() {
+      const y = r + g * (fin ? 0 : 1) * Math.max(q1, q2);
+      e = y - qsa;
+      lec.set('y', Curso.fmt(y, 4)); lec.set('e', Curso.fmt(e, 4));
+      lec.set('h', Curso.fmt(huber(e), 4)); lec.set('c', Curso.fmt(0.5 * e * e, 4));
+      lec.set('p', Curso.fmt(Math.max(-1, Math.min(1, e)), 3) + ' / ' + Curso.fmt(e, 3));
+      p.redraw();
+    }
+    p.draw = function (q) {
+      q.fn(function (x) { return 0.5 * x * x; }, { color: 'gris', width: 1.5, dash: [5, 4] });
+      q.fn(huber, { color: 0, width: 2.5 });
+      const ex = Math.max(-6, Math.min(6, e));
+      q.point(ex, Math.min(8, huber(ex)), { r: 6, color: 'rojo' });
+      q.legend([{ label: 'Huber', color: 0 }, { label: '½e²', color: 'gris', dash: [5, 4] }]);
+    };
+    pintar();
+  })();
+
+  (function () { // Lab 2: memoria de repetición
+    let cap = 5, pasos = 7, k = 3, ultimas = false, semilla = 1;
+    const p = new Viz.Plot2D('#lab-memoria-lienzo', { xmin: 0, xmax: 10, ymin: 0, ymax: 6.5, height: 300, axes: false, grid: false });
+    const panel = Viz.panel('#lab-memoria-panel');
+    panel.slider({ label: 'capacidad', min: 3, max: 40, step: 1, value: cap, onInput: function (v) { cap = v; pintar(); } });
+    panel.slider({ label: 'pasos jugados', min: 0, max: 200, step: 1, value: pasos, onInput: function (v) { pasos = v; pintar(); } });
+    panel.slider({ label: 'tamaño del lote', min: 1, max: 10, step: 1, value: k, onInput: function (v) { k = v; pintar(); } });
+    panel.checkbox({ label: 'solo las últimas (sin repetición)', value: false, onChange: function (v) { ultimas = v; pintar(); } });
+    panel.buttons([{ label: 'Otro lote al azar', primary: true, onClick: function () { semilla++; pintar(); } }]);
+    const lec = panel.readouts([['n', 'Casillas llenas'], ['l', 'Lote (n.º de experiencia)'], ['a', 'Edad media del lote'], ['u', 'Edad media de las últimas']]);
+    let casillas = [], lote = [];
+    function pintar() {
+      casillas = [];
+      for (let i = 0; i < cap; i++) casillas.push(null);
+      for (let t = 0; t < pasos; t++) casillas[t % cap] = t;
+      const llenas = Math.min(pasos, cap);
+      lote = [];
+      if (llenas > 0) {
+        if (ultimas) { for (let j = 0; j < k; j++) lote.push((pasos - 1 - (j % llenas)) % cap); }
+        else { const r = Num.rng(semilla); for (let j = 0; j < k; j++) lote.push(r.int(0, llenas - 1)); }
+      }
+      const edades = lote.map(function (i) { return pasos - 1 - casillas[i]; });
+      let edadU = 0; for (let j = 0; j < k; j++) edadU += Math.min(j, llenas - 1);
+      lec.set('n', llenas + ' de ' + cap);
+      lec.set('l', lote.length ? lote.map(function (i) { return casillas[i]; }).join(', ') : '—');
+      lec.set('a', lote.length ? Curso.fmt(Num.mean(edades), 3) + ' pasos' : '—');
+      lec.set('u', llenas ? Curso.fmt(edadU / k, 3) + ' pasos' : '—');
+      p.redraw();
+    }
+    p.draw = function (q) {
+      const porFila = 10, ancho = 10 / porFila, alto = 1.2;
+      casillas.forEach(function (v, i) {
+        const x = (i % porFila) * ancho, y = 5.8 - Math.floor(i / porFila) * (alto + 0.25);
+        const llena = v !== null;
+        const t = llena ? Math.min(1, (pasos - 1 - v) / Math.max(1, cap)) : 0;
+        q.rect(x + 0.05, y - alto, ancho - 0.1, alto, { color: lote.indexOf(i) >= 0 ? 'rojo' : 'gris', width: lote.indexOf(i) >= 0 ? 3 : 1, fill: llena ? 0 : 'tenue', fillAlpha: llena ? 0.85 - 0.7 * t : 0.1 });
+        if (llena) q.text(String(v), x + ancho / 2, y - alto / 2, { size: 11, align: 'center', bold: true });
+      });
+    };
+    pintar();
+  })();
+});
+</script>
+</body>
+</html>

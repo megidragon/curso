@@ -1,0 +1,510 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ia-6.2.4 Autoatención: consultas, claves y valores · Redes neuronales e IA</title>
+<link rel="stylesheet" href="../../assets/css/curso.css">
+<script src="../../assets/js/cursos/ia-data.js"></script>
+<script src="../../assets/js/core.js"></script>
+<script src="../../assets/js/num.js"></script>
+<script src="../../assets/js/viz.js"></script>
+<script src="../../assets/js/quiz.js"></script>
+<script src="../../assets/quiz/ia/6-2-4.js"></script>
+</head>
+<body data-id="ia-6.2.4" data-root="../..">
+<main class="contenido">
+<article class="ancho leccion">
+  <header class="leccion-cabecera">
+    <h1>Autoatención: consultas, claves y valores</h1>
+    <p class="subtitulo">En una frase: cada token mira a todos los demás de su propia secuencia y sale convertido en una mezcla que lleva su contexto.</p>
+    <div class="chips"><span class="chip">⏱ 2–3 h</span><span class="chip">Nivel: intermedio</span><span class="chip">Necesitas: <a href="6-2-3.html">ia-6.2.3</a> (la atención) y <a href="../fase0/0-2-1.html">ia-0.2.1</a> (producto escalar)</span></div>
+  </header>
+  <section class="objetivos"><h2>Al terminar sabrás</h2><ul>
+    <li>Explicar la autoatención con la analogía de la biblioteca: consulta, clave y valor.</li>
+    <li>Calcular a mano una autoatención con tres tokens de dos dimensiones.</li>
+    <li>Explicar por qué las puntuaciones se dividen por $\sqrt{d_k}$ y comprobarlo con números.</li>
+    <li>Programar la autoatención en NumPy, en PyTorch y con <code>F.scaled_dot_product_attention</code>, y comprobar que dan lo mismo.</li>
+    <li>Leer una matriz de pesos y saber qué no puede ver la autoatención: el orden.</li>
+  </ul></section>
+
+  <section class="etapa" id="para-que" data-corto="¿Para qué?"><h2>¿Para qué sirve?</h2>
+    <p>Lee «el banco del parque estaba mojado» y «el banco me dio un préstamo». La palabra «banco» es la misma, pero en una es un asiento y en la otra una entidad que presta dinero. Tú lo sabes por las palabras de alrededor: «parque» en una, «préstamo» en la otra. Un <em>embedding</em> como los de <a href="6-1-4.html">ia-6.1.4</a> da a «banco» el mismo vector en las dos frases.</p>
+    <p><strong>El problema de esta clase:</strong> construir una operación que, dentro de una frase, cambie el vector de cada palabra según las demás, de forma que «banco» salga más «de parque» en la primera frase y más «de dinero» en la segunda. Esa operación es la <strong>autoatención</strong>, la pieza que Vaswani y sus coautores pusieron en el centro del Transformer en 2017, en el artículo «Attention Is All You Need».</p>
+  </section>
+
+  <section class="etapa" id="idea" data-corto="La idea"><h2>La idea, sin fórmulas</h2>
+    <p>En <a href="6-2-3.html">ia-6.2.3</a> el decodificador miraba la <em>entrada</em>: dos secuencias distintas. En la autoatención una secuencia se mira <strong>a sí misma</strong>: cada token pregunta a todos los de su frase, incluido él mismo, y se queda con una mezcla de lo que le sirve. El artículo del Transformer la define así: un mecanismo de atención que relaciona posiciones distintas de una misma secuencia para calcular una representación de ella.</p>
+    <p><strong>La analogía de la biblioteca.</strong> Vas a una biblioteca con una pregunta. Cada libro tiene un lomo con una etiqueta y, dentro, su contenido. Comparas tu pregunta con las etiquetas, eliges los libros que mejor encajan y te llevas una mezcla de sus contenidos, más de los que mejor encajan. En la autoatención, cada token hace los tres papeles a la vez:</p>
+    <ul>
+      <li>formula una <strong>consulta</strong> (<em>query</em>): qué busca;</li>
+      <li>ofrece una <strong>clave</strong> (<em>key</em>): la etiqueta con la que los demás deciden si les interesa;</li>
+      <li>aporta un <strong>valor</strong> (<em>value</em>): lo que entrega a quien lo elige.</li>
+    </ul>
+    <p>El artículo lo resume: una función de atención lleva una consulta y un conjunto de pares clave-valor a una salida, que es una suma ponderada de los valores; el peso de cada valor depende de lo bien que encaja la consulta con su clave.</p>
+    <figure class="figura"><div id="fig-qkv"></div><figcaption>«banco» formula su consulta y la compara con las claves de todas las palabras de la frase (también con la suya). Los pesos (el grosor de las líneas) deciden cuánto del valor de cada palabra entra en el nuevo vector de «banco». Los números son los del bloque 3.</figcaption></figure>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Token</span></div>
+      <p><strong>Qué es:</strong> cada pieza en que se parte el texto (palabra, trozo de palabra o letra) y, en la red, el vector que la representa. Lo viste en <a href="6-1-3.html">ia-6.1.3</a>. <strong>Ejemplo:</strong> «el banco del parque estaba mojado» son 6 tokens si se parte por palabras. <strong>Por qué importa aquí:</strong> la autoatención recibe una fila por token y devuelve una fila por token.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Consulta, clave y valor</span></div>
+      <p><strong>Qué es:</strong> tres vectores que se calculan a partir del vector de cada token, multiplicándolo por tres matrices distintas, $W_Q$, $W_K$ y $W_V$, que la red aprende. <strong>Ejemplo:</strong> si el token es $x = (1, 0)$ y $W_Q$ es la identidad, su consulta es $(1, 0)$. <strong>Por qué importa aquí:</strong> separar los tres papeles permite que «lo que busco» sea distinto de «lo que ofrezco» y de «lo que entrego».</p></div>
+    <p><strong>Un ejemplo diminuto, a mano.</strong> Tres tokens de dos números: $x_1 = (1, 0)$, $x_2 = (0, 1)$ y $x_3 = (1, 1)$. Para empezar usamos el propio vector como consulta, clave y valor. El token 1 compara su consulta $(1, 0)$ con las tres claves mediante el producto escalar: $1$, $0$ y $1$. Divididas por $\sqrt 2 \approx 1.414$ (lo explicamos en 3.3): $0.707$, $0$ y $0.707$. La softmax da los pesos $0.401$, $0.198$ y $0.401$. Su nuevo vector es $0.401\,(1, 0) + 0.198\,(0, 1) + 0.401\,(1, 1) = (0.802, 0.599)$: el token 1 ha recogido algo del token 2 y bastante del 3.</p>
+  </section>
+
+  <section class="etapa" id="paso-a-paso" data-corto="Paso a paso"><h2>Paso a paso</h2>
+    <h3 id="s31">3.1 Consultas, claves y valores en forma de matrices</h3>
+    <p>Ponemos los vectores de los $T$ tokens como filas de una matriz $X$, de forma $(T, d)$. Las consultas de todos son $Q = X W_Q$, las claves $K = X W_K$ y los valores $V = X W_V$: tres <a href="../fase0/0-2-1.html">productos de matrices</a>. Si $W_Q$ y $W_K$ tienen forma $(d, d_k)$, cada consulta y cada clave tiene $d_k$ números; si $W_V$ es $(d, d_v)$, cada valor tiene $d_v$.</p>
+    <p><strong>Cálculo a mano.</strong> Con 6 tokens de 4 números y $d_k = 8$: $X$ es $(6, 4)$, $W_Q$ es $(4, 8)$ y $Q$ es $(6, 8)$. Las tres matrices tienen $3\cdot 4\cdot 8 = 96$ pesos.</p>
+
+    <h3 id="s32">3.2 Puntuar con el producto escalar</h3>
+    <p>La puntuación de la consulta del token $i$ con la clave del token $j$ es su producto escalar (<a href="../fase0/0-2-1.html">ia-0.2.1</a>): grande si apuntan en direcciones parecidas, cero si son perpendiculares, negativo si se oponen. Todas las puntuaciones a la vez son la matriz $QK^{\mathsf T}$, de forma $(T, T)$: la fila $i$ tiene las puntuaciones del token $i$ con todos. Se trasponen las claves para que el producto de matrices dé productos escalares fila a fila.</p>
+    <p><strong>Cálculo a mano.</strong> En el ejemplo, la fila del token 3 es $(1, 1)\cdot(1, 0) = 1$, $(1, 1)\cdot(0, 1) = 1$ y $(1, 1)\cdot(1, 1) = 2$.</p>
+
+    <h3 id="s33">3.3 Por qué se divide por $\sqrt{d_k}$</h3>
+    <p>El artículo del Transformer lo explica con una nota al pie. Si los números de la consulta y de la clave son independientes, de media 0 y varianza 1, su producto escalar es una suma de $d_k$ términos y tiene media 0 y <strong>varianza $d_k$</strong>. Con $d_k$ grande, las puntuaciones salen muy separadas, la softmax da casi todo el peso a una sola posición y, según los autores, queda en una zona donde sus gradientes son extremadamente pequeños: la red aprende mal. Dividir por $\sqrt{d_k}$ devuelve la varianza a 1, sea cual sea $d_k$.</p>
+    <p><strong>Cálculo a mano.</strong> Con $d_k = 64$, la desviación típica de las puntuaciones es $\sqrt{64} = 8$: dos puntuaciones separadas por una desviación difieren en 8, y $e^8 \approx 2\,981$ veces más peso para la mayor. Tras dividir por 8 difieren en 1, y la proporción es $e \approx 2.7$.</p>
+
+    <h3 id="s34">3.4 La fórmula completa</h3>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Atención por producto escalar escalado</span></div>
+      <div class="ff-formula">$$\operatorname{Atención}(Q, K, V) = \operatorname{softmax}\!\left(\frac{QK^{\mathsf T}}{\sqrt{d_k}}\right) V, \qquad Q = XW_Q,\; K = XW_K,\; V = XW_V$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>La autoatención de una secuencia: cada token compara su consulta con las claves de todos, convierte las comparaciones en pesos y devuelve la media ponderada de los valores.</dd>
+        <dt>Cada símbolo</dt><dd>$X$ es la matriz $(T, d)$ con un token por fila; $W_Q$, $W_K$ (de forma $(d, d_k)$) y $W_V$ (de forma $(d, d_v)$), matrices de pesos aprendidos; $Q$, $K$, $V$, las consultas, claves y valores, una fila por token; $K^{\mathsf T}$, $K$ traspuesta; $QK^{\mathsf T}$, la matriz $(T, T)$ de productos escalares; $d_k$, el número de componentes de cada consulta y clave; la softmax (<a href="../fase1/1-2-3.html">ia-1.2.3</a>) se aplica a cada fila por separado; el resultado tiene forma $(T, d_v)$: un vector nuevo por token.</dd>
+        <dt>Cómo trabaja</dt><dd>Con $x_1 = (1, 0)$, $x_2 = (0, 1)$, $x_3 = (1, 1)$ y las tres matrices iguales a la identidad ($d_k = 2$): la fila 1 de $QK^{\mathsf T}$ es $(1, 0, 1)$; entre $\sqrt 2$, $(0.707, 0, 0.707)$; la softmax, $(0.401, 0.198, 0.401)$; y la salida del token 1, $(0.802, 0.599)$. Casos extremos: si todas las puntuaciones de una fila son iguales, el token recibe la media de todos los valores; si una es mucho mayor, recibe casi solo ese valor.</dd>
+        <dt>En Python</dt><dd><code>softmax(Q @ K.T / np.sqrt(d_k)) @ V</code>, o en PyTorch <code>F.scaled_dot_product_attention(Q, K, V)</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para que el vector de «banco» recoja información de «parque» o de «préstamo», y como pieza del Transformer del módulo <a href="6-3-1.html">ia-6.3</a>.</dd>
+        <dt>Saber más</dt><dd><a href="https://en.wikipedia.org/wiki/Attention_(machine_learning)#Dot-product_attention" target="_blank" rel="noopener">Attention (machine learning): Dot-product attention, en Wikipedia</a> (en inglés)</dd>
+      </dl>
+    </div>
+    <details class="pista"><summary>Comprueba que lo has entendido: con 10 tokens, ¿qué forma tiene la matriz de pesos? ¿Y la salida si $d_v = 16$?</summary><div><p>Pesos $(10, 10)$: cada token con cada token. Salida $(10, 16)$: un vector de 16 números por token.</p></div></details>
+    <p><strong>Cálculo a mano.</strong> La fila 3 del ejemplo: puntuaciones $(1, 1, 2)/\sqrt 2 = (0.707, 0.707, 1.414)$; softmax $(0.248, 0.248, 0.503)$; salida $0.248\,(1,0) + 0.248\,(0,1) + 0.503\,(1,1) = (0.752, 0.752)$.</p>
+
+    <h3 id="s35">3.5 El resultado: vectores que mezclan contexto</h3>
+    <p>Cada fila de la salida es un vector nuevo para cada token, hecho con los valores de toda la frase. Una capa de autoatención no cambia el número de tokens; cambia lo que lleva cada uno. Tiene dos propiedades que conviene saber desde ya:</p>
+    <ul>
+      <li><strong>Todo a la vez.</strong> No hay un estado que pase de un token al siguiente, como en la red recurrente de <a href="6-2-2.html">ia-6.2.2</a>: son productos de matrices, que se calculan para todos los tokens a la vez. El artículo del Transformer dice que una capa de autoatención conecta todas las posiciones con un número constante de operaciones secuenciales, mientras que una recurrente necesita tantas como la longitud de la secuencia.</li>
+      <li><strong>No ve el orden.</strong> Si barajas los tokens, la salida es la misma, barajada igual: la operación no sabe qué token va primero. El Transformer lo arregla añadiendo información de posición, que verás en <a href="6-3-2.html">ia-6.3.2</a>.</li>
+    </ul>
+    <p><strong>Cálculo a mano.</strong> Con 1 000 tokens, la matriz de pesos tiene $1\,000^2 = 10^6$ números: el coste crece con el cuadrado de la longitud. Es el precio de que todos miren a todos.</p>
+  </section>
+
+  <section class="etapa" id="python" data-corto="Python"><h2>Hazlo en Python</h2>
+    <p>El código completo está en <a href="../codigo/6-2-4.py" download>6-2-4.py</a>. Se ejecuta en unos segundos.</p>
+    <div class="bloque-py" data-bloque="1" data-titulo="Autoatención a mano: tres tokens de dos dimensiones">
+      <p>El ejemplo de la sección 2, con consultas, claves y valores iguales al propio token.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import numpy as np
+np.set_printoptions(precision=3, suppress=True)
+
+X = np.array([[1.0, 0.0],                                # token 1
+              [0.0, 1.0],                                # token 2
+              [1.0, 1.0]])                               # token 3 · forma: (3, 2)
+Q, K, V = X, X, X                                        # sin proyecciones, para empezar
+S = Q @ K.T / np.sqrt(2)                                 # puntuaciones, forma: (3, 3)
+A = np.exp(S) / np.exp(S).sum(axis=1, keepdims=True)     # softmax de cada fila
+print('puntuaciones:\n', S)
+print('pesos (cada fila suma 1):\n', A)
+print('salida:\n', A @ V)</code></pre>
+<pre class="salida">puntuaciones:
+ [[0.707 0.    0.707]
+ [0.    0.707 0.707]
+ [0.707 0.707 1.414]]
+pesos (cada fila suma 1):
+ [[0.401 0.198 0.401]
+ [0.198 0.401 0.401]
+ [0.248 0.248 0.503]]
+salida:
+ [[0.802 0.599]
+ [0.599 0.802]
+ [0.752 0.752]]</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la primera fila de pesos es $(0.401, 0.198, 0.401)$ y la salida del token 1, $(0.802, 0.599)$, como a mano. El token 3, $(1, 1)$, se mira sobre todo a sí mismo (0.503), porque su clave es la que más se parece a su consulta. Fíjate en que la matriz de puntuaciones es simétrica: con $Q = K$, lo que $i$ puntúa a $j$ es lo que $j$ puntúa a $i$. Con matrices $W_Q$ y $W_K$ distintas dejará de serlo.</p>
+    </div>
+    <div class="bloque-py" data-bloque="2" data-titulo="Autoatención en NumPy, en doce líneas">
+      <p>Las dos funciones que hacen falta: una softmax por filas que resta el máximo antes de la exponencial (no cambia el resultado y evita números enormes) y la autoatención de la ficha. Las probamos con 5 tokens de 4 números y matrices al azar de forma (4, 3).</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def softmax(S):
+    e = np.exp(S - S.max(axis=-1, keepdims=True))        # restar el máximo evita desbordes
+    return e / e.sum(axis=-1, keepdims=True)
+
+def autoatencion(X, Wq, Wk, Wv):
+    Q, K, V = X @ Wq, X @ Wk, X @ Wv                     # consultas, claves y valores
+    d_k = K.shape[-1]
+    A = softmax(Q @ K.T / np.sqrt(d_k))                  # pesos, forma: (T, T)
+    return A @ V, A                                      # salida, forma: (T, d_v)
+
+rng = np.random.default_rng(0)
+X5 = rng.normal(size=(5, 4))                             # 5 tokens de 4 números
+Wq, Wk, Wv = rng.normal(size=(4, 3)), rng.normal(size=(4, 3)), rng.normal(size=(4, 3))
+salida, A5 = autoatencion(X5, Wq, Wk, Wv)
+print('entrada', X5.shape, '-&gt; salida', salida.shape, '· pesos', A5.shape)
+print('suma de cada fila de pesos:', A5.sum(axis=1))</code></pre>
+<pre class="salida">entrada (5, 4) -&gt; salida (5, 3) · pesos (5, 5)
+suma de cada fila de pesos: [1. 1. 1. 1. 1.]</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> 5 tokens de 4 números entran y salen 5 tokens de 3 números ($d_v = 3$); la matriz de pesos es $(5, 5)$ y cada fila suma 1. Doce líneas son toda la autoatención.</p>
+    </div>
+    <div class="bloque-py" data-bloque="3" data-titulo="«El banco del parque»: un banco que mira a su alrededor">
+      <p>Inventamos vectores de 4 números para unas pocas palabras, con un significado para cada número: naturaleza, dinero, «es un sustantivo» y «es una palabra de función» (artículos, preposiciones). «banco» es ambiguo: mitad naturaleza, mitad dinero. Elegimos a mano $W_Q$ para que un sustantivo pregunte «¿hay naturaleza o dinero por aquí?», $W_K$ para que cada palabra ofrezca su naturaleza y su dinero, y $W_V$ como la identidad. En un modelo de verdad estas matrices se aprenden; aquí las escribimos para ver el mecanismo.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>#            naturaleza  dinero  sustantivo  función   (vectores inventados)
+palabras = {'el':       [0.0, 0.0, 0.0, 1.0], 'del':    [0.0, 0.0, 0.0, 1.0],
+            'banco':    [0.5, 0.5, 1.0, 0.0], 'parque': [1.0, 0.0, 1.0, 0.0],
+            'estaba':   [0.0, 0.0, 0.0, 0.5], 'mojado': [0.3, 0.0, 0.0, 0.0],
+            'me':       [0.0, 0.0, 0.0, 1.0], 'dio':    [0.0, 0.2, 0.0, 0.5],
+            'un':       [0.0, 0.0, 0.0, 1.0], 'préstamo': [0.0, 1.0, 1.0, 0.0]}
+Wq_b = np.zeros((4, 4)); Wq_b[2, 0] = Wq_b[2, 1] = 3.0   # un sustantivo pregunta: ¿naturaleza o dinero?
+Wk_b = np.diag([1.0, 1.0, 0.0, 0.0])                     # cada palabra ofrece: mi naturaleza y mi dinero
+Wv_b = np.eye(4)                                         # y aporta su propio vector
+for frase in ['el banco del parque estaba mojado', 'el banco me dio un préstamo']:
+    Xf = np.array([palabras[p] for p in frase.split()])  # forma: (6, 4)
+    salida, A = autoatencion(Xf, Wq_b, Wk_b, Wv_b)
+    print(frase)
+    print('  pesos de «banco»:', ' '.join(f'{p} {a:.2f}' for p, a in zip(frase.split(), A[1])))
+    print('  «banco» antes:', Xf[1], '· después:', salida[1])</code></pre>
+<pre class="salida">el banco del parque estaba mojado
+  pesos de «banco»: el 0.07 banco 0.33 del 0.07 parque 0.33 estaba 0.07 mojado 0.12
+  «banco» antes: [0.5 0.5 1.  0. ] · después: [0.532 0.166 0.662 0.185]
+el banco me dio un préstamo
+  pesos de «banco»: el 0.08 banco 0.34 me 0.08 dio 0.10 un 0.08 préstamo 0.34
+  «banco» antes: [0.5 0.5 1.  0. ] · después: [0.168 0.525 0.673 0.276]</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> en la primera frase, «banco» reparte su atención sobre todo entre sí mismo (0.33) y «parque» (0.33), y algo «mojado» (0.12). Su vector pasa de naturaleza 0.5 y dinero 0.5 a naturaleza 0.532 y dinero 0.166: ahora es un banco de parque. En la segunda mira a «préstamo» (0.34) y queda con naturaleza 0.168 y dinero 0.525. El mismo vector de entrada, dos vectores de salida distintos según el contexto.</p>
+    </div>
+    <div class="bloque-py" data-bloque="4" data-titulo="Por qué se divide por la raíz de d_k">
+      <p>Comprobamos la nota del artículo: generamos 10 000 pares de vectores al azar (normales de media 0 y varianza 1) y medimos la varianza de sus productos escalares. Después, para 1 000 consultas con 8 claves cada una, miramos el peso medio de la clave favorita sin escalar y escalando.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>for d in (4, 64, 512):
+    q, k = rng.normal(size=(10000, d)), rng.normal(size=(10000, d))
+    productos = (q * k).sum(axis=1)                      # 10 000 productos escalares
+    S8 = rng.normal(size=(1000, 8, d)) @ rng.normal(size=(1000, d, 1))   # 8 claves por consulta
+    sin = softmax(S8[..., 0]).max(axis=1).mean()
+    con = softmax(S8[..., 0] / np.sqrt(d)).max(axis=1).mean()
+    print(f'd_k = {d:3d} · varianza del producto {productos.var():7.1f} · peso mayor medio: sin escalar {sin:.3f}, escalado {con:.3f}')</code></pre>
+<pre class="salida">d_k =   4 · varianza del producto     4.0 · peso mayor medio: sin escalar 0.520, escalado 0.340
+d_k =  64 · varianza del producto    64.0 · peso mayor medio: sin escalar 0.870, escalado 0.358
+d_k = 512 · varianza del producto   503.4 · peso mayor medio: sin escalar 0.957, escalado 0.361</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la varianza sale 4.0, 64.0 y 503.4: crece como $d_k$, como dice el artículo (503.4 en lugar de 512 por el azar de la muestra). Sin escalar, la clave favorita se lleva de media 0.520 del peso con $d_k = 4$, 0.870 con 64 y 0.957 con 512: la softmax se satura. Escalando, el peso de la favorita se queda entre 0.340 y 0.361 para cualquier $d_k$.</p>
+    </div>
+    <div class="bloque-py" data-bloque="5" data-titulo="Lo mismo en PyTorch">
+      <p>La frase del parque con tensores de PyTorch, primero escribiendo la fórmula y después con <code>F.scaled_dot_product_attention</code>. Según su documentación, esta función calcula la misma cuenta y, si no se le da escala, usa $1/\sqrt{E}$, con $E$ el tamaño de la última dimensión de la consulta. No hace las proyecciones: recibe $Q$, $K$ y $V$ ya calculadas.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import torch
+import torch.nn.functional as F
+
+Xt = torch.tensor(np.array([palabras[p] for p in 'el banco del parque estaba mojado'.split()]), dtype=torch.float32)
+Qt, Kt, Vt = Xt @ torch.tensor(Wq_b, dtype=torch.float32), Xt @ torch.tensor(Wk_b, dtype=torch.float32), Xt
+A_t = torch.softmax(Qt @ Kt.T / Kt.shape[-1] ** 0.5, dim=-1)
+a_mano = A_t @ Vt                                        # forma: (6, 4)
+de_pytorch = F.scaled_dot_product_attention(Qt, Kt, Vt)  # la función ya hecha
+print('«banco» a mano:   ', a_mano[1].numpy())
+print('«banco» con SDPA: ', de_pytorch[1].numpy())
+print('¿iguales?', torch.allclose(a_mano, de_pytorch, atol=1e-6))</code></pre>
+<pre class="salida">«banco» a mano:    [0.532 0.166 0.662 0.185]
+«banco» con SDPA:  [0.532 0.166 0.662 0.185]
+¿iguales? True</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> el vector de «banco» sale $(0.532, 0.166, 0.662, 0.185)$ por los dos caminos, el mismo que en NumPy, y <code>torch.allclose</code> confirma que las dos matrices de salida coinciden.</p>
+    </div>
+    <div class="bloque-py" data-bloque="6" data-titulo="Una capa de autoatención con pesos que se aprenden">
+      <p>Como <code>nn.Module</code>: tres <code>nn.Linear</code> sin sesgo hacen de $W_Q$, $W_K$ y $W_V$. Trabaja con lotes: <code>K.transpose(-2, -1)</code> traspone las dos últimas dimensiones de cada frase del lote.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>from torch import nn
+
+class AutoAtencion(nn.Module):
+    def __init__(self, d, d_k):
+        super().__init__()
+        self.q = nn.Linear(d, d_k, bias=False)           # W_Q
+        self.k = nn.Linear(d, d_k, bias=False)           # W_K
+        self.v = nn.Linear(d, d_k, bias=False)           # W_V
+    def forward(self, x):                                # x: forma (lote, T, d)
+        Q, K, V = self.q(x), self.k(x), self.v(x)        # formas: (lote, T, d_k)
+        A = torch.softmax(Q @ K.transpose(-2, -1) / K.shape[-1] ** 0.5, dim=-1)   # (lote, T, T)
+        return A @ V, A
+
+torch.manual_seed(0)
+capa = AutoAtencion(d=4, d_k=8)
+lote = torch.randn(2, 6, 4)                              # 2 frases de 6 tokens de 4 números
+salida, A = capa(lote)
+print('entrada', tuple(lote.shape), '-&gt; salida', tuple(salida.shape), '· pesos', tuple(A.shape))
+print('parámetros:', sum(p.numel() for p in capa.parameters()))</code></pre>
+<pre class="salida">entrada (2, 6, 4) -&gt; salida (2, 6, 8) · pesos (2, 6, 6)
+parámetros: 96</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> un lote de 2 frases de 6 tokens de 4 números sale como 2 frases de 6 tokens de 8 números, con una matriz de pesos $(6, 6)$ por frase. La capa tiene 96 parámetros, como el cálculo de 3.1. Entrenarla dentro de un modelo de lenguaje es el trabajo del módulo ia-6.3.</p>
+    </div>
+    <div class="bloque-py" data-bloque="7" data-titulo="La matriz de pesos, dibujada">
+      <p>Los pesos de la frase del parque: una fila por palabra que mira (consulta) y una columna por palabra mirada (clave).</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import matplotlib.pyplot as plt
+
+frase = 'el banco del parque estaba mojado'.split()
+_, A_b = autoatencion(np.array([palabras[p] for p in frase]), Wq_b, Wk_b, Wv_b)
+plt.figure(figsize=(5.5, 4.5))
+plt.imshow(A_b, cmap='Blues', vmin=0, vmax=1)
+plt.xticks(range(6), frase, rotation=45)
+plt.yticks(range(6), frase)
+plt.xlabel('clave (a quién mira)')
+plt.ylabel('consulta (quién mira)')
+plt.colorbar(label='peso')
+plt.show()</code></pre>
+<figure class="salida-fig"><img src="../img/6-2-4-b7-1.png" alt="Gráfica que produce el bloque 7: La matriz de pesos, dibujada" width="605" height="495" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> solo dos filas tienen forma: las de «banco» y «parque», los dos sustantivos, que son los únicos cuya consulta no es cero con nuestra $W_Q$. Los dos miran sobre todo a «banco» y a «parque» (las palabras con más naturaleza o dinero en su clave). Las filas de «el», «del», «estaba» y «mojado» son uniformes: su consulta es cero, todas sus puntuaciones valen 0 y la softmax les da $1/6 \approx 0.17$ a cada palabra, como en el ejemplo 3. Con matrices aprendidas, cada palabra tendría su propio patrón.</p>
+    </div>
+    <div class="bloque-py" data-bloque="8" data-titulo="La autoatención no sabe en qué orden van los tokens">
+      <p>Barajamos las palabras de la frase y comparamos.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>orden = [5, 3, 1, 0, 4, 2]                               # barajamos las palabras
+Xf = np.array([palabras[p] for p in frase])
+salida, _ = autoatencion(Xf, Wq_b, Wk_b, Wv_b)
+salida_bar, _ = autoatencion(Xf[orden], Wq_b, Wk_b, Wv_b)
+print('frase barajada:', ' '.join(frase[i] for i in orden))
+print('¿la salida es la misma, barajada igual?', np.allclose(salida[orden], salida_bar))</code></pre>
+<pre class="salida">frase barajada: mojado parque banco el estaba del
+¿la salida es la misma, barajada igual? True</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> «mojado parque banco el estaba del» da exactamente los mismos vectores que la frase original, cambiados de sitio. Para la autoatención sola, una frase es una bolsa de palabras.</p>
+    </div>
+    <div class="caja aplicacion"><div class="caja-titulo">Cambia esto y observa</div><ul>
+      <li>En el bloque 3, cambia el 3.0 de <code>Wq_b</code> por 10.0: las consultas se afilan y «banco» reparte casi todo entre sí mismo (0.49) y «parque» (0.49); su vector sale con naturaleza 0.736 y dinero 0.244.</li>
+      <li>Cámbialo por 0.0: es el ejemplo 3; todos los pesos valen 0.17 (1/6) y «banco» recibe la media de la frase, con más «función» (0.417) que naturaleza (0.3).</li>
+      <li>Pon el vector de «mojado» a ceros: «banco» deja de mirarlo (0.08, como las palabras de función) y sale con naturaleza 0.519.</li>
+    </ul></div>
+  </section>
+
+  <section class="etapa" id="laboratorio" data-corto="Laboratorio"><h2>Laboratorio interactivo</h2>
+    <div class="lab" id="lab-sa">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 1</span><span class="lab-titulo">Autoatención de tres tokens</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-sa-lienzo"></div><div class="lab-panel" id="lab-sa-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> los tres tokens del bloque 1 (puntos azules, con $Q = K = V = X$) y sus vectores de salida (puntos rojos, unidos a su token). Mueves el token 3 con los deslizadores. Las lecturas dan la matriz de pesos.</p><ul>
+        <li>Con el token 3 en $(1, 1)$ los pesos y salidas son los del bloque 1: la fila 1 es $(0.401, 0.198, 0.401)$.</li>
+        <li>Aleja el token 3 a $(3, 3)$: los tres tokens le dan casi todo su peso y las tres salidas se juntan cerca de él. Un token con un vector largo «grita» más fuerte.</li>
+        <li>Lleva el token 3 a $(-1, -1)$: los tokens 1 y 2 dejan de mirarlo, porque su producto escalar con él es negativo.</li>
+        <li>Quita el escalado: los pesos se vuelven más extremos.</li>
+      </ul></div>
+    </div>
+    <div class="lab" id="lab-raiz">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 2</span><span class="lab-titulo">El escalado por la raíz de d_k</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-raiz-lienzo"></div><div class="lab-panel" id="lab-raiz-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> una consulta y 8 claves al azar de $d_k$ números (normales de media 0 y varianza 1, generadas con <code>Num.rng</code>, no con el generador de NumPy). Las barras son los pesos de atención de las 8 claves.</p><ul>
+        <li>Sin escalar, sube $d_k$ de 4 a 512: una barra se come casi todo el peso, como en el bloque 4.</li>
+        <li>Escalando, los pesos se mantienen repartidos para cualquier $d_k$.</li>
+        <li>Pulsa «Otras claves» varias veces con $d_k = 512$ y sin escalar: casi siempre gana una sola clave por goleada.</li>
+      </ul></div>
+    </div>
+  </section>
+
+  <section class="etapa" id="ejemplos" data-corto="Ejemplos"><h2>Ejemplos resueltos</h2>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 1 <span class="nombre">Directo: una fila de pesos</span></span></div>
+      <div class="enunciado"><p>Con los tres tokens del bloque 1 y $Q = K = V = X$, calcula los pesos y la salida del token 2, $x_2 = (0, 1)$.</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Puntuaciones.</strong> $(0,1)\cdot(1,0) = 0$, $(0,1)\cdot(0,1) = 1$, $(0,1)\cdot(1,1) = 1$; entre $\sqrt 2$: $(0, 0.707, 0.707)$.</p></div>
+        <div class="paso"><p><strong>Pesos.</strong> La softmax da $(0.198, 0.401, 0.401)$, la fila 1 con dos posiciones intercambiadas.</p></div>
+        <div class="paso"><p><strong>Salida.</strong> $0.198\,(1,0) + 0.401\,(0,1) + 0.401\,(1,1) = (0.599, 0.802)$. <span class="resultado">$(0.599, 0.802)$</span></p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 2 <span class="nombre">Aplicado: formas y parámetros</span></span></div>
+      <div class="enunciado"><p>Una frase de 20 tokens con vectores de 64 números pasa por una capa de autoatención con $d_k = d_v = 16$. ¿Qué formas tienen $Q$, la matriz de pesos y la salida? ¿Cuántos parámetros tiene la capa sin sesgos?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Formas.</strong> $X$ es $(20, 64)$; $Q$, $K$ y $V$ son $(20, 16)$; $QK^{\mathsf T}$ y los pesos, $(20, 20)$; la salida, $(20, 16)$.</p></div>
+        <div class="paso"><p><strong>Parámetros.</strong> Tres matrices de $64\cdot 16 = 1\,024$: $3\,072$. <span class="resultado">pesos $(20, 20)$, salida $(20, 16)$, 3 072 parámetros</span></p></div>
+        <div class="paso"><p>Fíjate en que el número de parámetros no depende de la longitud de la frase: la misma capa sirve para frases de 5 o de 500 tokens.</p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 3 <span class="nombre">Al límite: ¿y si $W_Q = 0$?</span></span></div>
+      <div class="enunciado"><p>Si la matriz de consultas fuera toda ceros, ¿qué haría la capa?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Consultas.</strong> $Q = XW_Q = 0$, así que todas las puntuaciones $QK^{\mathsf T}$ valen 0.</p></div>
+        <div class="paso"><p><strong>Pesos.</strong> La softmax de una fila de ceros es $1/T$ en cada posición.</p></div>
+        <div class="paso"><p><strong>Salida.</strong> Cada token recibe la media de todos los valores: todos los tokens salen con el mismo vector. <span class="resultado">Todas las salidas iguales: la media de los valores</span> La capa ha perdido toda la información de qué token es cada uno. Las consultas son las que permiten que cada token busque algo distinto.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="etapa" id="errores" data-corto="Errores"><h2>Errores frecuentes y cómo depurarlos</h2>
+    <div class="bloque-py" data-bloque="9" data-titulo="Un error frecuente: olvidar trasponer K">
+      <p>El fallo más común al escribir la fórmula: multiplicar $Q$ por $K$ en lugar de por $K^{\mathsf T}$.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>Qe, Ke = torch.randn(6, 8), torch.randn(6, 8)
+try:
+    Qe @ Ke                                              # (6, 8) por (6, 8): no encajan
+except RuntimeError as error:
+    print('RuntimeError:', error)
+print('con K.T:', tuple((Qe @ Ke.T).shape))</code></pre>
+<pre class="salida">RuntimeError: mat1 and mat2 shapes cannot be multiplied (6x8 and 6x8)
+con K.T: (6, 6)</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> PyTorch no puede multiplicar una matriz $6\times 8$ por otra $6\times 8$: las dimensiones de dentro (8 y 6) no coinciden. Con <code>K.T</code> el producto es $(6, 8)$ por $(8, 6)$ y da la matriz de puntuaciones $(6, 6)$. Cuidado: si $T = d_k$ (por ejemplo, 8 tokens de 8 números) el producto sin trasponer <em>no da error</em> y calcula otra cosa.</p>
+    </div>
+    <div class="tabla-scroll"><table class="tabla-datos tabla-errores"><thead><tr><th>Síntoma</th><th>Causa probable</th><th>Cómo comprobarlo</th><th>Arreglo</th></tr></thead><tbody>
+      <tr><td><code>RuntimeError: mat1 and mat2 shapes cannot be multiplied (6x8 and 6x8)</code></td><td>Falta trasponer $K$</td><td><code>print(Q.shape, K.shape)</code></td><td><code>Q @ K.T</code>, o <code>K.transpose(-2, -1)</code> con lotes</td></tr>
+      <tr><td>Los pesos de un token no suman 1</td><td>Softmax en la dimensión equivocada</td><td><code>print(A.sum(-1))</code></td><td><code>softmax(..., dim=-1)</code>: a lo largo de las claves</td></tr>
+      <tr><td>Cada token se mira casi solo a sí mismo o a uno solo, y el entrenamiento no avanza</td><td>Puntuaciones sin escalar con $d_k$ grande</td><td>Mira el peso máximo de cada fila</td><td>Dividir por <code>sqrt(d_k)</code></td></tr>
+      <tr><td><code>.T</code> sobre un tensor de tres dimensiones da un aviso o una forma rara</td><td><code>.T</code> invierte todas las dimensiones, también la del lote</td><td><code>print(K.T.shape)</code></td><td><code>K.transpose(-2, -1)</code></td></tr>
+      <tr><td>Cambiar el orden de las palabras no cambia nada en la salida</td><td>La autoatención no ve el orden</td><td>El bloque 8</td><td>Añadir información de posición (<a href="6-3-2.html">ia-6.3.2</a>)</td></tr>
+    </tbody></table></div>
+  </section>
+
+  <section class="etapa" id="ejercicios" data-corto="Ejercicios"><h2>Ejercicios</h2>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 1</span><span class="nivel nivel-1">básico</span></div>
+      <p>¿Por qué número se dividen las puntuaciones si $d_k = 64$?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Por $\sqrt{d_k}$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="8" data-tol="0.001" data-etiqueta="divisor $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$\sqrt{64} = 8$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 2</span><span class="nivel nivel-1">básico</span></div>
+      <p>Una frase tiene 12 tokens. ¿Cuántos números tiene su matriz de pesos de autoatención?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Cada token con cada token.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="144" data-tol="0.001" data-etiqueta="números $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$12\cdot 12 = 144$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 3</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Con los tokens $x_1 = (1, 0)$, $x_2 = (0, 1)$, $x_3 = (1, 1)$ y $Q = K = V = X$, ¿cuál es la primera componente de la salida del token 3? Tres decimales.</p>
+      <details class="pista"><summary>Pista</summary><div><p>Los pesos de la fila 3 son $(0.248, 0.248, 0.503)$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="0.752" data-tol="0.002" data-etiqueta="componente $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$0.248\cdot 1 + 0.248\cdot 0 + 0.503\cdot 1 \approx 0.752$, como en el bloque 1.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 4</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Predice la salida: <code>capa = AutoAtencion(d=16, d_k=4)</code> y <code>salida, A = capa(torch.randn(3, 10, 16))</code>. ¿Qué forma tiene <code>A</code>?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Una matriz de pesos por frase del lote.</p></div></details>
+      <div class="comprobar" data-tipo="texto" data-respuesta="(3, 10, 10)" data-aceptar="(3, 10, 10)|(3,10,10)|3, 10, 10|3 10 10|[3, 10, 10]" data-etiqueta="forma:"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>(3, 10, 10): 3 frases, y en cada una 10 tokens que miran a 10.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 5</span><span class="nivel nivel-3">avanzado</span></div>
+      <p>Completa la línea de <code>forward</code> que calcula los pesos en la capa del bloque 6, para tensores con lote:</p>
+      <pre class="codigo" data-lenguaje="texto"><code>A = torch.softmax(______________ / K.shape[-1] ** 0.5, dim=-1)</code></pre>
+      <details class="pista"><summary>Pista</summary><div><p>Producto de las consultas por las claves traspuestas en sus dos últimas dimensiones.</p></div></details>
+      <div class="comprobar" data-tipo="texto" data-respuesta="Q @ K.transpose(-2, -1)" data-aceptar="Q @ K.transpose(-2, -1)|Q@K.transpose(-2,-1)|Q @ K.transpose(-2,-1)|Q @ K.transpose(-1, -2)|Q @ K.transpose(1, 2)|torch.matmul(Q, K.transpose(-2, -1))" data-etiqueta="falta:"></div>
+      <details class="solucion"><summary>Solución</summary><div><p><code>Q @ K.transpose(-2, -1)</code>: con lotes, <code>.T</code> invertiría también la dimensión del lote.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 6</span><span class="nivel nivel-3">avanzado</span></div>
+      <p>Las consultas y claves tienen números independientes de media 0 y varianza 1, y $d_k = 256$. ¿Cuál es la desviación típica de las puntuaciones antes de escalar?</p>
+      <details class="pista"><summary>Pista</summary><div><p>La varianza del producto escalar es $d_k$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="16" data-tol="0.001" data-etiqueta="desviación $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>Varianza 256, desviación $\sqrt{256} = 16$. Tras dividir por $\sqrt{256} = 16$, la desviación vuelve a ser 1.</p></div></details>
+    </div>
+  </section>
+
+  <section class="etapa" id="evaluacion" data-corto="Cuestionario"><h2>Cuestionario</h2>
+    <p>Con un 70 % la clase queda aprobada.</p>
+    <div class="quiz" data-quiz="ia-6.2.4"></div>
+  </section>
+
+  <section id="resumen"><h2>Resumen y siguiente paso</h2>
+    <ul>
+      <li>En la autoatención una secuencia se mira a sí misma: cada token consulta a todos, incluido él.</li>
+      <li>Consulta (qué busco), clave (qué ofrezco) y valor (qué entrego) salen del mismo token con tres matrices aprendidas.</li>
+      <li>Los pesos son la softmax de $QK^{\mathsf T}/\sqrt{d_k}$; dividir por $\sqrt{d_k}$ evita que la softmax se sature.</li>
+      <li>La salida es un vector nuevo por token, que mezcla los valores de su contexto: «banco» se vuelve de parque o de dinero.</li>
+      <li>Se calcula para todos los tokens a la vez, cuesta $T^2$ y no ve el orden.</li>
+    </ul>
+    <div class="caja definicion"><div class="caja-titulo">Chuleta</div>
+      <p>$\operatorname{Atención}(Q, K, V) = \operatorname{softmax}(QK^{\mathsf T}/\sqrt{d_k})\,V$ · $Q = XW_Q$, $K = XW_K$, $V = XW_V$</p>
+      <p><code>A = softmax(Q @ K.T / np.sqrt(d_k))</code> · <code>salida = A @ V</code> · <code>Q @ K.transpose(-2, -1)</code> con lotes · <code>F.scaled_dot_product_attention(Q, K, V)</code></p>
+    </div>
+    <p><strong>Volvemos al problema inicial:</strong> con una capa de autoatención, el vector de «banco» (naturaleza 0.5, dinero 0.5) sale con naturaleza 0.532 y dinero 0.166 en «el banco del parque estaba mojado», y con naturaleza 0.168 y dinero 0.525 en «el banco me dio un préstamo». Las matrices las elegimos a mano para verlo claro; un Transformer las aprende de los datos.</p>
+    <p><strong>Lo que viene:</strong> en <a href="6-3-1.html">ia-6.3.1</a>, varias autoatenciones en paralelo (varias cabezas) y la máscara que impide a un modelo de lenguaje mirar los tokens que aún no ha escrito.</p>
+  </section>
+
+  <section id="fuentes"><h2>Fuentes</h2>
+    <ul class="referencias">
+      <li><a href="https://arxiv.org/abs/1706.03762" target="_blank" rel="noopener">Vaswani y otros (2017): «Attention Is All You Need», arXiv:1706.03762</a> — definición de autoatención (sección 2), la atención como consulta y pares clave-valor (3.2), la fórmula del producto escalar escalado y la nota al pie sobre la varianza $d_k$ y los gradientes pequeños de la softmax (3.2.1), operaciones secuenciales de la autoatención frente a la recurrencia (sección 4).</li>
+      <li><a href="https://en.wikipedia.org/wiki/Attention_(machine_learning)" target="_blank" rel="noopener">Wikipedia: Attention (machine learning)</a> (en inglés) — consultas, claves y valores como matrices, la autoatención como atención en la que los tres vienen de la misma secuencia.</li>
+      <li><a href="https://docs.pytorch.org/docs/2.11/generated/torch.nn.functional.scaled_dot_product_attention.html" target="_blank" rel="noopener">PyTorch 2.11: F.scaled_dot_product_attention</a> — firma, escala por defecto $1/\sqrt{E}$ y formas.</li>
+      <li><a href="https://docs.pytorch.org/docs/2.11/generated/torch.nn.Linear.html" target="_blank" rel="noopener">PyTorch 2.11: nn.Linear</a> — capas lineales con <code>bias=False</code> como matrices $W_Q$, $W_K$, $W_V$.</li>
+    </ul>
+  </section>
+</article>
+</main>
+<script>
+Curso.alCargar(function () {
+  'use strict';
+  function softmax(e) {
+    const m = Math.max.apply(null, e), x = e.map(function (v) { return Math.exp(v - m); });
+    const s = x.reduce(function (a, b) { return a + b; }, 0);
+    return x.map(function (v) { return v / s; });
+  }
+
+  (function () { // figura de la sección 2 (pesos del bloque 3)
+    const pal = ['el', 'banco', 'del', 'parque', 'estaba', 'mojado'];
+    const w = [0.07, 0.33, 0.07, 0.33, 0.07, 0.12];
+    const p = new Viz.Plot2D('#fig-qkv', { xmin: 0, xmax: 12, ymin: 0, ymax: 4, height: 220, axes: false, grid: false });
+    p.draw = function (q) {
+      pal.forEach(function (t, j) {
+        const x = 1 + 2 * j;
+        q.rect(x - 0.85, 0.3, 1.7, 0.7, { color: 'azul', fill: 'azul', fillAlpha: 0.1 + w[j], width: 1 });
+        q.text(t, x, 0.65, { size: 12, bold: true });
+        q.text(w[j].toFixed(2), x, 1.3, { size: 11, color: 'rojo' });
+        q.line(x, 1.5, 3, 2.9, { color: 'rojo', width: 0.5 + 12 * w[j], dash: false });
+      });
+      q.rect(1.6, 2.95, 2.8, 0.7, { color: 'verde', fill: 'verde', fillAlpha: 0.15, width: 1.4 });
+      q.text('consulta de «banco»', 3, 3.3, { size: 12, bold: true });
+    };
+  })();
+
+  (function () { // Lab 1
+    let t3 = [1, 1], escalar = true, A = [], O = [];
+    const g = new Viz.Plot2D('#lab-sa-lienzo', { xmin: -2, xmax: 3.5, ymin: -2, ymax: 3.5, height: 320, equal: true, xlabel: 'x', ylabel: 'y' });
+    const panel = Viz.panel('#lab-sa-panel');
+    panel.slider({ label: 'token 3: x', min: -2, max: 3, step: 0.1, value: 1, onInput: function (v) { t3[0] = v; pintar(); } });
+    panel.slider({ label: 'token 3: y', min: -2, max: 3, step: 0.1, value: 1, onInput: function (v) { t3[1] = v; pintar(); } });
+    panel.checkbox({ label: 'dividir por √d_k', value: true, onChange: function (v) { escalar = v; pintar(); } });
+    const lec = panel.readouts([['f1', 'Pesos fila 1'], ['f2', 'Pesos fila 2'], ['f3', 'Pesos fila 3'], ['o1', 'Salida 1']]);
+    function pintar() {
+      const X = [[1, 0], [0, 1], t3.slice()];
+      const k = escalar ? Math.SQRT2 : 1;
+      A = X.map(function (q) { return softmax(X.map(function (c) { return (q[0] * c[0] + q[1] * c[1]) / k; })); });
+      O = A.map(function (a) { return [0, 1].map(function (d) { return a[0] * X[0][d] + a[1] * X[1][d] + a[2] * X[2][d]; }); });
+      ['f1', 'f2', 'f3'].forEach(function (id, i) { lec.set(id, '(' + A[i].map(function (v) { return v.toFixed(3); }).join(', ') + ')'); });
+      lec.set('o1', '(' + O[0].map(function (v) { return v.toFixed(3); }).join(', ') + ')');
+      g.redraw();
+    }
+    g.draw = function (q) {
+      const X = [[1, 0], [0, 1], t3];
+      X.forEach(function (x, i) {
+        q.line(x[0], x[1], O[i][0], O[i][1], { color: 'gris', width: 1, dash: [4, 3] });
+        q.point(x[0], x[1], { color: 'azul', r: 6, label: 'x' + (i + 1) });
+        q.point(O[i][0], O[i][1], { color: 'rojo', r: 5 });
+      });
+    };
+    pintar();
+  })();
+
+  (function () { // Lab 2: escalado
+    let d = 4, escalar = false, semilla = 1, w = [];
+    const g = new Viz.Plot2D('#lab-raiz-lienzo', { xmin: 0.4, xmax: 8.6, ymin: 0, ymax: 1, height: 280, xlabel: 'clave', ylabel: 'peso', xticks: 1 });
+    const panel = Viz.panel('#lab-raiz-panel');
+    panel.slider({ label: 'd_k', min: 1, max: 512, value: d, log: true, fmt: function (v) { return String(Math.round(v)); }, onInput: function (v) { d = Math.round(v); pintar(); } });
+    panel.checkbox({ label: 'dividir por √d_k', value: false, onChange: function (v) { escalar = v; pintar(); } });
+    panel.buttons([{ label: 'Otras claves', primary: true, onClick: function () { semilla++; pintar(); } }]);
+    const lec = panel.readouts([['m', 'Peso mayor'], ['s', 'Desviación de las puntuaciones']]);
+    function pintar() {
+      const r = Num.rng(semilla), qv = [];
+      for (let i = 0; i < d; i++) qv.push(r.gauss());
+      const e = [];
+      for (let j = 0; j < 8; j++) { let s = 0; for (let i = 0; i < d; i++) s += qv[i] * r.gauss(); e.push(escalar ? s / Math.sqrt(d) : s); }
+      w = softmax(e);
+      const m = e.reduce(function (a, b) { return a + b; }, 0) / 8;
+      const sd = Math.sqrt(e.reduce(function (a, b) { return a + (b - m) * (b - m); }, 0) / 8);
+      lec.set('m', Math.max.apply(null, w).toFixed(3));
+      lec.set('s', sd.toFixed(2));
+      g.redraw();
+    }
+    g.draw = function (q) { q.bars([1, 2, 3, 4, 5, 6, 7, 8], w, 0.6, { color: 0 }); };
+    pintar();
+  })();
+});
+</script>
+</body>
+</html>

@@ -1,0 +1,539 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ia-5.2.1 Aprender por prueba y error · Redes neuronales e IA</title>
+<link rel="stylesheet" href="../../assets/css/curso.css">
+<script src="../../assets/js/cursos/ia-data.js"></script>
+<script src="../../assets/js/core.js"></script>
+<script src="../../assets/js/num.js"></script>
+<script src="../../assets/js/viz.js"></script>
+<script src="../../assets/js/quiz.js"></script>
+<script src="../../assets/quiz/ia/5-2-1.js"></script>
+</head>
+<body data-id="ia-5.2.1" data-root="../..">
+<main class="contenido">
+<article class="ancho leccion">
+  <header class="leccion-cabecera">
+    <h1>Aprender por prueba y error</h1>
+    <p class="subtitulo">En una frase: nadie le dice al agente qué hacer; solo recibe premios y castigos, y tiene que descubrir qué acciones le convienen.</p>
+    <div class="chips"><span class="chip">⏱ 2–3 h</span><span class="chip">Nivel: inicial</span><span class="chip">Necesitas: <a href="../fase0/0-1-2.html">ia-0.1.2</a> (bucles y funciones), <a href="../fase0/0-1-3.html">ia-0.1.3</a> (NumPy), <a href="../fase0/0-2-5.html">ia-0.2.5</a> (probabilidad y media)</span></div>
+  </header>
+  <section class="objetivos"><h2>Al terminar sabrás</h2><ul>
+    <li>Nombrar las piezas de un problema de aprendizaje por refuerzo: agente, entorno, estado, acción, recompensa y episodio.</li>
+    <li>Calcular a mano la recompensa acumulada de un episodio con distintos descuentos.</li>
+    <li>Describir un problema como un proceso de decisión de Márkov y leer sus probabilidades de transición.</li>
+    <li>Crear un entorno de Gymnasium, jugar episodios con acciones al azar y medir su recompensa media como línea base.</li>
+    <li>Explicar en qué se diferencia este aprendizaje del aprendizaje supervisado de las fases anteriores.</li>
+  </ul></section>
+
+  <section class="etapa" id="para-que" data-corto="¿Para qué?"><h2>¿Para qué sirve?</h2>
+    <p>Un carro se mueve sobre un raíl y lleva un palo apoyado encima, de pie, que tiende a caerse. Puedes empujar el carro a la izquierda o a la derecha, nada más. Quieres que el palo aguante en pie el mayor tiempo posible. Es el entorno <code>CartPole-v1</code> de la biblioteca Gymnasium, y su documentación lo plantea así: el juego da <strong>un punto por cada paso</strong> que el palo sigue en pie, y se acaba si el palo se inclina más de 12 grados o el carro se sale del raíl.</p>
+    <p>Fíjate en lo raro del problema comparado con las fases anteriores. No hay una tabla de ejemplos con la respuesta correcta («en esta situación, empuja a la derecha»). Nadie sabe esa respuesta de antemano. Lo único que hay es un marcador que sube mientras el palo no se cae. <strong>¿Cómo se plantea un problema así para que un programa aprenda a resolverlo?</strong> ¿Y cuánto aguanta, como punto de partida, alguien que empuja al azar? Al final de la clase tendrás las dos respuestas, con números medidos.</p>
+  </section>
+
+  <section class="etapa" id="idea" data-corto="La idea"><h2>La idea, sin fórmulas</h2>
+    <p>Piensa en cómo se enseña a un perro a sentarse. No le explicas qué músculos mover. Dices «siéntate» y esperas. Cuando, por casualidad o por imitación, se sienta, le das un premio. Cuando salta encima de la mesa, un «no» seco. Con muchas repeticiones el perro descubre qué hacer para que lleguen los premios. Eso es <strong>aprender por refuerzo</strong>: aprender qué hacer a partir de las consecuencias de lo que se hace.</p>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Agente y entorno</span></div>
+      <p><strong>Qué es:</strong> el <em>agente</em> es quien decide (el perro, el programa que empuja el carro); el <em>entorno</em> es todo lo demás: el mundo que responde a sus decisiones. <strong>Ejemplo:</strong> en <code>CartPole-v1</code>, el agente es tu programa y el entorno es la simulación del carro y el palo. <strong>Por qué importa aquí:</strong> el aprendizaje por refuerzo trata de cómo el agente mejora sus decisiones interactuando con el entorno.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Estado</span></div>
+      <p><strong>Qué es:</strong> la descripción de la situación en un momento dado, lo que el agente observa antes de decidir. <strong>Ejemplo:</strong> en <code>CartPole-v1</code> son cuatro números: la posición y la velocidad del carro, y el ángulo y la velocidad de giro del palo. <strong>Por qué importa aquí:</strong> el agente decide mirando el estado.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Acción</span></div>
+      <p><strong>Qué es:</strong> cada una de las decisiones que el agente puede tomar en un paso. <strong>Ejemplo:</strong> en <code>CartPole-v1</code> hay dos: 0 (empujar a la izquierda) y 1 (empujar a la derecha). <strong>Por qué importa aquí:</strong> lo que el agente aprende es qué acción tomar en cada estado.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Recompensa</span></div>
+      <p><strong>Qué es:</strong> un número que el entorno devuelve tras cada acción: positivo es un premio, negativo un castigo. <strong>Ejemplo:</strong> +1 por cada paso que el palo sigue en pie. <strong>Por qué importa aquí:</strong> es la única pista que recibe el agente sobre si lo está haciendo bien.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Episodio</span></div>
+      <p><strong>Qué es:</strong> una partida completa, desde la situación inicial hasta que algo la termina. <strong>Ejemplo:</strong> en <code>CartPole-v1</code>, desde que el palo empieza casi vertical hasta que cae o pasan 500 pasos. <strong>Por qué importa aquí:</strong> el agente aprende jugando muchos episodios, como el perro con muchas repeticiones.</p></div>
+    <figure class="figura"><div id="fig-bucle"></div><figcaption>El bucle del aprendizaje por refuerzo. El agente ve el estado y elige una acción; el entorno responde con un estado nuevo y una recompensa. Y vuelta a empezar, hasta que el episodio termina.</figcaption></figure>
+    <h3>Un ejemplo diminuto, a mano</h3>
+    <p>Un perro inventado hace tres cosas seguidas en una sesión. Se sienta cuando se lo piden (premio pequeño, +1). Después se queda quieto, sin hacer nada especial (0). Por último trae la pelota (premio grande, +5). Es un episodio de tres pasos con recompensas 1, 0 y 5. ¿Cuánto ha ganado en total? Sumando, $1 + 0 + 5 = 6$.</p>
+    <p>Ahora la pregunta que hace interesante el problema. Al sentarse, el perro solo recibe +1. Pero quizá sentarse fue lo que preparó el gran premio final. El agente no debe valorar cada acción por su premio inmediato, sino por <strong>todo lo que viene después</strong>. Y lo que viene muy lejos, ¿vale lo mismo que lo inmediato? En la sección 3.3 veremos que se suele valer un poco menos.</p>
+  </section>
+
+  <section class="etapa" id="paso-a-paso" data-corto="Paso a paso"><h2>Paso a paso</h2>
+    <h3 id="s31">3.1 El bucle de interacción</h3>
+    <p><strong>La pregunta:</strong> ¿qué pasa exactamente en cada paso? Numeramos los pasos $t = 0, 1, 2, \dots$ En cada uno:</p>
+    <ol>
+      <li>El agente observa el estado $s_t$.</li>
+      <li>Elige una acción $a_t$.</li>
+      <li>El entorno responde con una recompensa $r_{t+1}$ y un estado nuevo $s_{t+1}$.</li>
+    </ol>
+    <p>La recompensa lleva el índice $t+1$ porque llega <em>después</em> de actuar. La documentación de Gymnasium describe este mismo ciclo: el agente observa, elige, el entorno responde con una situación nueva y una recompensa, y se repite hasta que el episodio acaba. En Python, <code>env.reset()</code> empieza un episodio y devuelve el primer estado, y <code>env.step(accion)</code> hace un paso del bucle.</p>
+    <p><strong>Cálculo a mano.</strong> Un episodio de <code>CartPole-v1</code> dura 20 pasos. Como cada paso da +1, la recompensa total es $20 \times 1 = 20$. Lo comprobarás en el bloque 3.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: en el adiestramiento del perro, ¿qué es el estado, qué la acción y qué la recompensa?</summary><div><p>El estado es la situación que ve el perro (la orden que oye, dónde está la pelota). La acción, lo que hace (sentarse, saltar, traer la pelota). La recompensa, el premio o el «no» que recibe después.</p></div></details>
+
+    <h3 id="s32">3.2 Cuándo termina un episodio</h3>
+    <p><strong>La pregunta:</strong> ¿quién decide que una partida se ha acabado? El entorno, y Gymnasium distingue dos motivos. <code>terminated</code> («terminado») indica que la tarea se cumplió o fracasó: el palo cayó, el agente llegó a la meta. <code>truncated</code> («truncado») indica que se cortó por un límite externo, normalmente un número máximo de pasos. En <code>CartPole-v1</code> ese tope es de 500 pasos. En los dos casos el episodio acaba y hay que llamar otra vez a <code>reset()</code>.</p>
+    <p>La diferencia importa más adelante. Si el palo cae, no hay futuro que valorar. Si el episodio se corta a los 500 pasos con el palo en pie, el futuro existía: simplemente dejamos de mirar.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: en <code>CartPole-v1</code>, ¿cuál es la mayor recompensa total que puede conseguir un episodio?</summary><div><p>500: un punto por paso y, como mucho, 500 pasos antes de que se trunque. La documentación lo fija también como umbral de recompensa de la versión 1.</p></div></details>
+
+    <h3 id="s33">3.3 El retorno con descuento</h3>
+    <p><strong>La pregunta:</strong> ¿cómo resumimos en un número lo bueno que fue un episodio, si lo inmediato debe pesar más que lo lejano? Multiplicamos cada recompensa por un factor que se hace más pequeño cuanto más tarde llega.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Retorno con descuento</span></div>
+      <div class="ff-formula">$$G = r_1 + \gamma\, r_2 + \gamma^2 r_3 + \dots = \sum_{k=0}^{T-1} \gamma^{k}\, r_{k+1}$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>La recompensa acumulada de un episodio, en la que cada premio cuenta menos cuanto más tarde llega. Es lo que el agente intenta hacer lo más grande posible.</dd>
+        <dt>Cada símbolo</dt><dd>$r_1, r_2, \dots$ son las recompensas que llegan tras el primer paso, el segundo… $T$ es el número de pasos del episodio. $\gamma$ («gamma») es el <em>factor de descuento</em>, un número entre 0 y 1. $\gamma^k$ es $\gamma$ multiplicado por sí mismo $k$ veces. $\sum$ significa «suma todos los términos» con $k$ desde 0 hasta $T-1$. $G$ es el retorno.</dd>
+        <dt>Cómo trabaja</dt><dd>Episodio con recompensas 0, 0, 0 y 10 (el premio llega al cuarto paso). Con $\gamma = 1$ no hay descuento: $G = 10$. Con $\gamma = 0.9$: $G = 0.9^3 \cdot 10 = 0.729 \cdot 10 = 7.29$. Con $\gamma = 0.5$: $G = 0.125 \cdot 10 = 1.25$. Con $\gamma = 0$ solo cuenta la primera recompensa: $G = 0$. Cuanto más pequeño es $\gamma$, más «impaciente» es el agente.</dd>
+        <dt>En Python</dt><dd><code>sum(gamma ** t * r for t, r in enumerate(recompensas))</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para medir cuánto gana un agente en un episodio y comparar agentes.</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Aprendizaje_por_refuerzo" target="_blank" rel="noopener">Aprendizaje por refuerzo en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <p>¿Por qué descontar? Por tres razones. Un premio seguro ahora suele valer más que uno incierto dentro de mucho tiempo. Además, en tareas que no terminan nunca, la suma sin descuento podría crecer sin límite. Y un $\gamma$ menor que 1 hace que esa suma infinita tenga un valor finito (lo verás en el ejemplo 3). El artículo de Wikipedia sobre el proceso de decisión de Márkov lo resume así: un descuento menor anima a favorecer las acciones tempranas, y se suele elegir $\gamma$ cercano a 1.</p>
+    <p><strong>Cálculo a mano.</strong> El perro de la sección 2, con recompensas 1, 0 y 5, y $\gamma = 0.9$: $G = 1 + 0.9 \cdot 0 + 0.81 \cdot 5 = 1 + 0 + 4.05 = 5.05$. Con $\gamma = 0.5$: $G = 1 + 0 + 0.25 \cdot 5 = 2.25$.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: con recompensas −1, −1, −1 y 10 y $\gamma = 0.5$, ¿el retorno es positivo o negativo?</summary><div><p>$G = -1 - 0.5 - 0.25 + 0.125 \cdot 10 = -1.75 + 1.25 = -0.5$. Negativo: con tanto descuento, el premio final llega demasiado tarde para compensar los tres castigos. Con $\gamma = 0.9$ sale $4.58$, positivo.</p></div></details>
+
+    <h3 id="s34">3.4 El proceso de decisión de Márkov</h3>
+    <p><strong>La pregunta:</strong> ¿cómo se describe un entorno con precisión matemática? Con cinco ingredientes, que forman lo que se llama un <strong>proceso de decisión de Márkov</strong> (MDP, por sus siglas en inglés). Según Wikipedia, en aprendizaje automático el entorno suele modelarse así, y el aprendizaje por refuerzo tiene la ventaja de no necesitar conocerlo de antemano.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Proceso de decisión de Márkov</span></div>
+      <div class="ff-formula">$$(S,\; A,\; P(s' \mid s, a),\; R(s, a, s'),\; \gamma)$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>La descripción completa de un problema de decisión en pasos: qué situaciones hay, qué se puede hacer, cómo responde el mundo y qué premia.</dd>
+        <dt>Cada símbolo</dt><dd>$S$ es el conjunto de estados y $A$ el de acciones. $P(s' \mid s, a)$ es la probabilidad de llegar al estado $s'$ («ese prima», el siguiente) si en el estado $s$ se toma la acción $a$; la barra vertical se lee «si» (es la probabilidad condicionada de <a href="../fase0/0-2-5.html">ia-0.2.5</a>). $R(s, a, s')$ es la recompensa que se recibe en ese salto. $\gamma$ es el descuento de la sección 3.3.</dd>
+        <dt>Cómo trabaja</dt><dd>En el lago helado <code>FrozenLake-v1</code> resbaladizo, la documentación dice que el agente avanza en la dirección elegida con probabilidad 1/3 y, si no, resbala a una de las dos perpendiculares. Desde la casilla 0 (esquina de arriba a la izquierda), pedir «izquierda» da: izquierda (choca con el borde y se queda en 0), arriba (choca y se queda en 0) o abajo (casilla 4), cada una con 1/3. Así que $P(0 \mid 0, \text{izq}) = 2/3$ y $P(4 \mid 0, \text{izq}) = 1/3$. Las probabilidades de todos los destinos suman siempre 1.</dd>
+        <dt>En Python</dt><dd>En los entornos de texto de Gymnasium, la tabla está en <code>env.unwrapped.P[s][a]</code>: una lista de <code>(probabilidad, destino, recompensa, terminado)</code>.</dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para entender qué sabe y qué no sabe el agente: interactúa con el MDP, pero no lee su tabla.</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Proceso_de_decisión_de_Márkov" target="_blank" rel="noopener">Proceso de decisión de Márkov en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <p>El nombre viene de la <strong>propiedad de Márkov</strong>: el estado siguiente depende solo del estado y la acción actuales, no de cómo se llegó hasta ahí. El estado tiene que contar todo lo que importa. En <code>CartPole-v1</code> por eso el estado incluye las velocidades: con solo la posición del palo no sabrías si está subiendo o cayendo.</p>
+    <p><strong>Cálculo a mano.</strong> Desde la casilla 0, ¿qué probabilidad hay de seguir en la casilla 0 tras dos pasos pidiendo siempre «izquierda»? Hay dos caminos. Quedarse en los dos pasos: $\frac{2}{3} \cdot \frac{2}{3} = \frac{4}{9}$. O bajar a la casilla 4 en el primer paso (1/3) y volver a subir en el segundo: desde 4, pedir «izquierda» choca con el borde, baja a 8 o sube a 0, cada caso con 1/3. Total: $\frac{4}{9} + \frac{1}{3}\cdot\frac{1}{3} = \frac{5}{9} \approx 0.556$.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: en el lago no resbaladizo, ¿cuánto vale $P(4 \mid 0, \text{abajo})$?</summary><div><p>1: sin resbalones, «abajo» lleva siempre a la casilla de debajo, la 4.</p></div></details>
+
+    <h3 id="s35">3.5 En qué se diferencia del aprendizaje supervisado</h3>
+    <p><strong>La pregunta:</strong> ¿no es esto lo mismo que entrenar un clasificador? No. En el aprendizaje supervisado de <a href="../fase1/1-2-1.html">ia-1.2.1</a>, cada ejemplo trae su respuesta correcta y el modelo se corrige comparándose con ella. Wikipedia lo resume así: en el aprendizaje por refuerzo nunca se presentan pares de entrada y salida correctos, ni se corrigen explícitamente las acciones peores.</p>
+    <div class="tabla-scroll"><table class="tabla-datos"><thead><tr><th></th><th>Aprendizaje supervisado</th><th>Aprendizaje por refuerzo</th></tr></thead><tbody>
+      <tr><td>Qué recibe</td><td>Ejemplos con su respuesta correcta</td><td>Una recompensa por lo que hizo</td></tr>
+      <tr><td>Qué le dice esa señal</td><td>«La respuesta era <em>esta</em>»</td><td>«Eso valió tanto» (sin decir qué habría sido mejor)</td></tr>
+      <tr><td>De dónde salen los datos</td><td>De una tabla fija, preparada antes</td><td>De sus propias acciones: lo que haga decide lo que verá</td></tr>
+      <tr><td>Cuándo llega la señal</td><td>Inmediatamente, en cada ejemplo</td><td>A veces muchos pasos después de la acción que la causó</td></tr>
+    </tbody></table></div>
+    <p>La tercera fila esconde un dilema. Si el agente siempre repite lo que le ha ido bien, nunca descubrirá algo mejor. Si siempre prueba cosas nuevas, nunca aprovechará lo aprendido. Es el equilibrio entre explorar y explotar, el tema de <a href="5-2-4.html">ia-5.2.4</a>.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: un programa aprende a reconocer gatos con 10 000 fotos etiquetadas. ¿Es aprendizaje por refuerzo?</summary><div><p>No: cada foto trae su respuesta correcta («gato» o «no gato»). Es aprendizaje supervisado.</p></div></details>
+  </section>
+
+  <section class="etapa" id="python" data-corto="Python"><h2>Hazlo en Python</h2>
+    <p>El código completo de la clase está en <a href="../codigo/5-2-1.py" download>5-2-1.py</a>. Los bloques comparten variables: ejecútalos en orden. Usamos <strong>Gymnasium</strong>, una biblioteca que reúne entornos con una misma forma de uso: <code>gym.make(nombre)</code> crea el entorno, <code>reset(seed=…)</code> empieza un episodio con una semilla fija y <code>step(accion)</code> avanza un paso.</p>
+    <div class="bloque-py" data-bloque="1" data-titulo="El retorno con descuento, desde cero">
+      <p>La ficha de la sección 3.3 en una función. <code>enumerate</code> recorre la lista dando a la vez la posición <code>t</code> y el valor <code>r</code>. Probamos el episodio 0, 0, 0, 10 con cuatro descuentos; deberían salir 10, 7.29, 1.25 y 0.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def retorno(recompensas, gamma):
+    """Suma las recompensas multiplicando la del paso t por gamma elevado a t."""
+    total = 0.0
+    for t, r in enumerate(recompensas):     # t = 0, 1, 2...
+        total = total + (gamma ** t) * r
+    return total
+
+episodio = [0, 0, 0, 10]                    # recompensas de un episodio inventado
+for gamma in [1.0, 0.9, 0.5, 0.0]:
+    print('gamma =', gamma, '-&gt; retorno =', round(retorno(episodio, gamma), 3))</code></pre>
+<pre class="salida">gamma = 1.0 -&gt; retorno = 10.0
+gamma = 0.9 -&gt; retorno = 7.29
+gamma = 0.5 -&gt; retorno = 1.25
+gamma = 0.0 -&gt; retorno = 0.0</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> los cuatro valores de la ficha. El mismo premio vale 10 para un agente paciente y 0 para uno que solo mira el paso siguiente.</p>
+    </div>
+    <div class="bloque-py" data-bloque="2" data-titulo="Primer contacto con Gymnasium">
+      <p>Creamos <code>CartPole-v1</code>, empezamos un episodio y damos un paso. <code>env.action_space</code> describe las acciones posibles y <code>env.observation_space</code>, los estados. <code>step</code> devuelve cinco cosas: el estado nuevo, la recompensa, <code>terminated</code>, <code>truncated</code> y un diccionario de información extra.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import gymnasium as gym
+import numpy as np
+
+env = gym.make('CartPole-v1')
+obs, info = env.reset(seed=0)               # empieza un episodio con semilla fija
+print('acciones posibles:', env.action_space)
+print('observación:', env.observation_space.shape, '-&gt;', np.round(obs, 3))   # forma: (4,)
+obs, r, terminado, truncado, info = env.step(1)   # empujar el carro a la derecha
+print('tras un paso:', np.round(obs, 3), 'recompensa', r, terminado, truncado)</code></pre>
+<pre class="salida">acciones posibles: Discrete(2)
+observación: (4,) -&gt; [ 0.014 -0.023 -0.046 -0.048]
+tras un paso: [ 0.013  0.173 -0.047 -0.355] recompensa 1.0 False False</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> <code>Discrete(2)</code> significa dos acciones, 0 y 1. El estado tiene cuatro números, todos cerca de 0 al empezar (la documentación dice que arrancan al azar entre −0.05 y 0.05). Tras empujar a la derecha, la velocidad del carro (segundo número) pasa de −0.023 a 0.173 y llega la recompensa 1.0. El episodio sigue: ni terminado ni truncado.</p>
+    </div>
+    <div class="bloque-py" data-bloque="3" data-titulo="Un episodio completo con acciones al azar">
+      <p>El bucle de la sección 3.1 hasta que el episodio acaba. <code>env.action_space.sample()</code> elige una acción válida al azar; antes le damos semilla para que obtengas lo mismo. <code>np.degrees</code> pasa el ángulo de radianes a grados.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>env.action_space.seed(0)                    # el azar de las acciones, también con semilla
+obs, info = env.reset(seed=1)
+total, pasos, fin = 0.0, 0, False
+while not fin:
+    accion = env.action_space.sample()      # 0 o 1 al azar
+    obs, r, terminado, truncado, info = env.step(accion)
+    total += r
+    pasos += 1
+    fin = terminado or truncado
+print('pasos:', pasos, ' recompensa total:', total)
+print('terminado:', terminado, ' truncado:', truncado)
+print('ángulo final del palo (grados):', round(np.degrees(obs[2]), 1))</code></pre>
+<pre class="salida">pasos: 20  recompensa total: 20.0
+terminado: True  truncado: False
+ángulo final del palo (grados): -14.7</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> el palo aguanta 20 pasos y la recompensa total es 20.0, uno por paso. El episodio está <em>terminado</em> (no truncado): el ángulo final, −14.7 grados, ya pasa del límite de 12.</p>
+    </div>
+    <div class="bloque-py" data-bloque="4" data-titulo="Ver el episodio: fotogramas en fila">
+      <p>Con <code>render_mode='rgb_array'</code>, <code>env.render()</code> devuelve cada fotograma como una imagen (un array de alto × ancho × 3 colores). Repetimos el mismo episodio (mismas semillas) guardando las imágenes y mostramos cuatro repartidas a lo largo del episodio.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import matplotlib.pyplot as plt
+
+env_img = gym.make('CartPole-v1', render_mode='rgb_array')
+env_img.action_space.seed(0)
+obs, info = env_img.reset(seed=1)
+fotos = [env_img.render()]                  # cada foto: forma (400, 600, 3)
+fin = False
+while not fin:
+    obs, r, terminado, truncado, info = env_img.step(env_img.action_space.sample())
+    fotos.append(env_img.render())
+    fin = terminado or truncado
+env_img.close()
+elegidas = np.linspace(0, len(fotos) - 1, 4).astype(int)
+print('fotogramas guardados:', len(fotos), ' mostramos:', elegidas)
+fig, ejes = plt.subplots(1, 4, figsize=(10, 2.2))
+for eje, i in zip(ejes, elegidas):
+    eje.imshow(fotos[i][100:350])           # recortamos el cielo vacío
+    eje.set_title('paso ' + str(i))
+    eje.axis('off')
+plt.show()</code></pre>
+<pre class="salida">fotogramas guardados: 21  mostramos: [ 0  6 13 20]</pre>
+<figure class="salida-fig"><img src="../img/5-2-1-b4-1.png" alt="Gráfica que produce el bloque 4: Ver el episodio: fotogramas en fila" width="1100" height="242" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> 21 fotogramas (el inicial más uno por paso). El palo empieza casi vertical y se va inclinando; en el paso 20 ya ha pasado el límite y el episodio acaba.</p>
+    </div>
+    <div class="bloque-py" data-bloque="5" data-titulo="La línea base: 200 episodios al azar">
+      <p>Un solo episodio dice poco: el azar pesa mucho. La función <code>jugar</code> juega muchos episodios con una <em>política</em> (una función que recibe el estado y devuelve una acción) y guarda la recompensa total de cada uno. Así medimos la <strong>línea base</strong>: lo que consigue un agente que no sabe nada.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def jugar(env, politica, episodios, semilla):
+    """Juega varios episodios y devuelve la recompensa total de cada uno."""
+    env.action_space.seed(semilla)
+    totales = []
+    for k in range(episodios):
+        obs, info = env.reset(seed=semilla + k)
+        total, fin = 0.0, False
+        while not fin:
+            obs, r, terminado, truncado, info = env.step(politica(obs))
+            total += r
+            fin = terminado or truncado
+        totales.append(total)
+    return np.array(totales)                # forma: (episodios,)
+
+al_azar = lambda obs: env.action_space.sample()
+base = jugar(env, al_azar, 200, semilla=100)
+print('media:', base.mean(), ' desviación típica:', round(base.std(), 1))
+print('mínimo:', base.min(), ' máximo:', base.max())
+plt.figure(figsize=(6, 3))
+plt.hist(base, bins=20)
+plt.xlabel('recompensa total del episodio')
+plt.ylabel('número de episodios')
+plt.show()</code></pre>
+<pre class="salida">media: 22.775  desviación típica: 14.2
+mínimo: 9.0  máximo: 90.0</pre>
+<figure class="salida-fig"><img src="../img/5-2-1-b5-1.png" alt="Gráfica que produce el bloque 5: La línea base: 200 episodios al azar" width="660" height="330" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> el agente al azar aguanta 22.775 pasos de media, con mucha dispersión: desde 9 hasta 90 pasos. El histograma muestra que la mayoría de episodios son cortos. Cualquier agente que aprenda tendrá que superar este 22.8.</p>
+    </div>
+    <div class="bloque-py" data-bloque="6" data-titulo="Segundo entorno: el lago helado, también al azar">
+      <p><code>FrozenLake-v1</code> en su versión resbaladiza (la de por defecto): un lago de 4 × 4 casillas, de la salida (casilla 0, arriba a la izquierda) a la meta (casilla 15), con agujeros. Solo hay recompensa, +1, al llegar a la meta. Primero leemos una fila de su tabla $P$ y después jugamos 1000 episodios al azar.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>lago = gym.make('FrozenLake-v1', map_name='4x4', is_slippery=True)
+print('estados:', lago.observation_space, ' acciones:', lago.action_space)
+# las reglas del lago: desde la casilla 0, acción 0 (izquierda)
+for prob, destino, r, fin in lago.unwrapped.P[0][0]:
+    print('  prob', round(prob, 3), '-&gt; casilla', destino, ' recompensa', r)
+lago_azar = lambda obs: lago.action_space.sample()
+exitos = jugar(lago, lago_azar, 1000, semilla=0)
+print('episodios que llegan a la meta:', int(exitos.sum()), 'de 1000')
+print('recompensa media:', exitos.mean())</code></pre>
+<pre class="salida">estados: Discrete(16)  acciones: Discrete(4)
+  prob 0.333 -&gt; casilla 0  recompensa 0
+  prob 0.333 -&gt; casilla 0  recompensa 0
+  prob 0.333 -&gt; casilla 4  recompensa 0
+episodios que llegan a la meta: 12 de 1000
+recompensa media: 0.012</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la tabla confirma la ficha de la sección 3.4: pedir «izquierda» en la casilla 0 deja dos veces en la 0 y una en la 4, cada caso con probabilidad 0.333. Al azar, solo 12 de 1000 episodios llegan a la meta: una recompensa media de 0.012. Esa es la línea base del lago.</p>
+    </div>
+    <div class="bloque-py" data-bloque="7" data-titulo="Una regla fija (que no aprende) frente al azar">
+      <p>Antes de aprender nada, probemos una regla de sentido común: empujar hacia el lado al que se inclina el palo (el tercer número del estado, <code>obs[2]</code>). Es una política fija, escrita a mano.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def regla_angulo(obs):
+    """Empuja hacia el lado al que cae el palo."""
+    angulo = obs[2]
+    return 1 if angulo &gt; 0 else 0
+
+regla = jugar(env, regla_angulo, 200, semilla=100)
+print('al azar:      media', base.mean())
+print('regla fija:   media', regla.mean(), ' máximo', regla.max())</code></pre>
+<pre class="salida">al azar:      media 22.775
+regla fija:   media 42.325  máximo 62.0</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la regla casi duplica al azar (42.325 frente a 22.775 pasos de media), pero no pasa de 62: está lejos de los 500 posibles. Escribir buenas reglas a mano es difícil; el objetivo de este módulo es que el agente las descubra solo.</p>
+    </div>
+    <div class="caja aplicacion"><div class="caja-titulo">Cambia esto y observa</div><ul>
+      <li>En el bloque 7, usa también la velocidad de giro: <code>return 1 if obs[2] + obs[3] &gt; 0 else 0</code>. La media sube a 477.195 pasos, con un mínimo de 248 y un máximo de 500. Mirar hacia dónde <em>se mueve</em> el palo, no solo dónde está, lo cambia todo.</li>
+      <li>En el bloque 6, pon <code>is_slippery=False</code>: al azar llegan a la meta 15 episodios de 1000. Sin resbalones mejora poco, porque el azar sigue cayendo en los agujeros.</li>
+      <li>En el bloque 1, prueba <code>gamma = 0.99</code>: el retorno del episodio es 9.703. Con un descuento tan cercano a 1, el premio del cuarto paso casi no pierde valor.</li>
+    </ul></div>
+  </section>
+
+  <section class="etapa" id="laboratorio" data-corto="Laboratorio"><h2>Laboratorio interactivo</h2>
+    <div class="lab" id="lab-retorno">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 1</span><span class="lab-titulo">El descuento, recompensa a recompensa</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-retorno-lienzo"></div><div class="lab-panel" id="lab-retorno-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> las barras claras son las recompensas de cada paso; las oscuras, lo que valen tras el descuento ($\gamma^k r_{k+1}$). El retorno es la suma de las oscuras.</p><ul>
+        <li>Con el episodio «premio al final» y $\gamma = 0.9$ el retorno es 7.29, como en el bloque 1. Baja $\gamma$ a 0.5: 1.25.</li>
+        <li>Elige «castigos y premio»: con $\gamma = 0.9$ sale 4.58 y con $\gamma = 0.5$, −0.5. ¿A partir de qué $\gamma$ el retorno deja de ser negativo?</li>
+        <li>Elige «un punto por paso» (como <code>CartPole-v1</code>, 10 pasos): con $\gamma = 1$ el retorno es 10; con $\gamma = 0.9$, 6.513.</li>
+      </ul></div>
+    </div>
+    <div class="lab" id="lab-lago">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 2</span><span class="lab-titulo">Un agente al azar en el lago helado</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-lago-lienzo"></div><div class="lab-panel" id="lab-lago-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> el mapa 4 × 4 de <code>FrozenLake-v1</code> (S salida, H agujero, G meta) con las reglas de su documentación: con resbalones, la dirección elegida sale con probabilidad 1/3 y cada perpendicular con 1/3; el episodio se trunca a los 100 pasos. El agente elige al azar. Este laboratorio usa su propio generador de azar, así que sus cifras no son las de Python, pero deberían parecerse.</p><ul>
+        <li>Pulsa «Un episodio» varias veces y mira el recorrido: casi siempre acaba en un agujero.</li>
+        <li>Pulsa «1000 episodios»: la tasa de llegada ronda el 1 %, como los 12 de 1000 del bloque 6.</li>
+        <li>Quita los resbalones y repite. ¿Cambia mucho? Compáralo con la caja «Cambia esto y observa».</li>
+      </ul></div>
+    </div>
+  </section>
+
+  <section class="etapa" id="ejemplos" data-corto="Ejemplos"><h2>Ejemplos resueltos</h2>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 1 <span class="nombre">Directo: tres descuentos</span></span></div>
+      <div class="enunciado"><p>Un episodio da las recompensas 2, 0 y 4. Calcula su retorno con $\gamma = 1$, $\gamma = 0.9$ y $\gamma = 0.5$.</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> $G = r_1 + \gamma r_2 + \gamma^2 r_3$.</p></div>
+        <div class="paso"><p>$\gamma = 1$: $2 + 0 + 4 = 6$. $\gamma = 0.9$: $2 + 0 + 0.81 \cdot 4 = 2 + 3.24 = 5.24$. $\gamma = 0.5$: $2 + 0 + 0.25 \cdot 4 = 3$. <span class="resultado">$G = 6,\ 5.24,\ 3$</span></p></div>
+        <div class="paso"><p><strong>Comentario.</strong> La primera recompensa nunca se descuenta ($\gamma^0 = 1$); la última es la que más pierde.</p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 2 <span class="nombre">Aplicado: dos caminos para el perro</span></span></div>
+      <div class="enunciado"><p>Un perro puede traer la pelota por un camino corto, que le da +5 al segundo paso (recompensas 0, 5), o por uno largo con una golosina por el camino (recompensas 1, 0, 0, 6). ¿Qué camino tiene más retorno con $\gamma = 0.9$? ¿Y con $\gamma = 0.5$?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> Calcular $G$ para los dos episodios con cada $\gamma$ y comparar.</p></div>
+        <div class="paso"><p>$\gamma = 0.9$: corto, $0.9 \cdot 5 = 4.5$; largo, $1 + 0.729 \cdot 6 = 1 + 4.374 = 5.374$. Gana el largo.</p></div>
+        <div class="paso"><p>$\gamma = 0.5$: corto, $0.5 \cdot 5 = 2.5$; largo, $1 + 0.125 \cdot 6 = 1.75$. Gana el corto. <span class="resultado">Con 0.9, el largo (5.374 &gt; 4.5); con 0.5, el corto (2.5 &gt; 1.75)</span></p></div>
+        <div class="paso"><p><strong>Comentario.</strong> El descuento no es un detalle técnico: cambia qué comportamiento es el mejor. Elegir $\gamma$ es parte de plantear el problema.</p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 3 <span class="nombre">Al límite: un episodio que no acaba</span></span></div>
+      <div class="enunciado"><p>Un agente recibe +1 en cada paso, para siempre. ¿Cuánto vale su retorno sin descuento? ¿Y con $\gamma = 0.99$? ¿Qué retorno descontado tiene un episodio perfecto de <code>CartPole-v1</code> (500 pasos) con ese $\gamma$?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> Sin descuento, $1 + 1 + 1 + \dots$ crece sin límite. Con descuento es la suma $1 + \gamma + \gamma^2 + \dots$, una serie geométrica.</p></div>
+        <div class="paso"><p>Llama $S$ a la suma infinita. Entonces $\gamma S = \gamma + \gamma^2 + \dots$, y al restar, $S - \gamma S = 1$. Despejando, $S = \dfrac{1}{1 - \gamma}$. Con $\gamma = 0.99$: $S = 1/0.01 = 100$.</p></div>
+        <div class="paso"><p>Con 500 pasos la suma se corta antes: Python da $\sum_{k=0}^{499} 0.99^k \approx 99.34$. <span class="resultado">Infinito sin descuento; 100 con $\gamma = 0.99$; unos 99.34 en 500 pasos</span></p></div>
+        <div class="paso"><p><strong>Comentario.</strong> El descuento convierte una suma infinita en un número finito. $1/(1-\gamma)$ se llama a veces el «horizonte» del agente: con 0.99 mira, más o menos, unos 100 pasos por delante.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="etapa" id="errores" data-corto="Errores"><h2>Errores frecuentes y cómo depurarlos</h2>
+    <div class="bloque-py" data-bloque="8" data-titulo="Dos errores típicos con Gymnasium">
+      <p>Dos fallos que aparecen el primer día: dar un paso sin haber empezado el episodio y pedir una acción que no existe. Capturamos cada error con <code>try</code>/<code>except</code> e imprimimos su tipo y su mensaje.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>nuevo = gym.make('CartPole-v1')
+try:
+    nuevo.step(0)                           # paso sin haber llamado antes a reset
+except Exception as e:
+    print(type(e).__name__, '-&gt;', e)
+nuevo.reset(seed=0)
+try:
+    nuevo.step(2)                           # CartPole solo tiene las acciones 0 y 1
+except Exception as e:
+    print(type(e).__name__, '-&gt;', e)</code></pre>
+<pre class="salida">ResetNeeded -&gt; Cannot call env.step() before calling env.reset()
+AssertionError -&gt; 2 (&lt;class 'int'&gt;) invalid</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> el primero es <code>ResetNeeded</code>, con un mensaje claro: no se puede llamar a <code>env.step()</code> antes de <code>env.reset()</code>. El segundo es un <code>AssertionError</code> que dice que la acción 2 no es válida: <code>CartPole-v1</code> solo admite 0 y 1.</p>
+    </div>
+    <div class="tabla-scroll"><table class="tabla-datos tabla-errores"><thead><tr><th>Síntoma</th><th>Causa probable</th><th>Cómo comprobarlo</th><th>Arreglo</th></tr></thead><tbody>
+      <tr><td><code>ResetNeeded: Cannot call env.step() before calling env.reset()</code></td><td>Falta empezar el episodio</td><td>Busca el <code>reset</code> antes del bucle</td><td>Llamar a <code>env.reset(seed=…)</code> antes del primer <code>step</code></td></tr>
+      <tr><td><code>AssertionError: 2 (&lt;class 'int'&gt;) invalid</code></td><td>Acción fuera del espacio de acciones</td><td><code>print(env.action_space)</code></td><td>Usar acciones de 0 a <code>n − 1</code></td></tr>
+      <tr><td><code>ValueError: too many values to unpack</code> (o «not enough») al llamar a <code>step</code></td><td>Código antiguo que esperaba cuatro valores</td><td><code>print(len(env.step(a)))</code>: son 5</td><td><code>obs, r, terminado, truncado, info = env.step(a)</code></td></tr>
+      <tr><td>El bucle nunca acaba o acaba pronto</td><td>Se mira solo <code>terminated</code> o solo <code>truncated</code></td><td>Imprime los dos al final</td><td><code>fin = terminado or truncado</code></td></tr>
+      <tr><td>Cada ejecución da números distintos</td><td>Falta semilla en <code>reset</code> o en <code>action_space</code></td><td>Ejecuta dos veces y compara</td><td><code>env.reset(seed=…)</code> y <code>env.action_space.seed(…)</code></td></tr>
+      <tr><td>Se concluye mucho de un solo episodio</td><td>El azar pesa: de 9 a 90 pasos con el mismo agente</td><td>Mira la desviación típica</td><td>Promediar muchos episodios (bloque 5)</td></tr>
+    </tbody></table></div>
+  </section>
+
+  <section class="etapa" id="ejercicios" data-corto="Ejercicios"><h2>Ejercicios</h2>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 1</span><span class="nivel nivel-1">básico</span></div>
+      <p>Calcula el retorno de un episodio con recompensas 3, 3 y 3 y $\gamma = 0.5$.</p>
+      <details class="pista"><summary>Pista</summary><div><p>$3 + 0.5 \cdot 3 + 0.25 \cdot 3$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="5.25" data-tol="0.001" data-etiqueta="$G=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$3 + 1.5 + 0.75 = 5.25$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 2</span><span class="nivel nivel-1">básico</span></div>
+      <p>Con recompensas 0, 0, 0, 0 y 1, ¿qué retorno da $\gamma = 0.9$? Escribe cuatro decimales.</p>
+      <details class="pista"><summary>Pista</summary><div><p>Solo cuenta el último término: $0.9^4 \cdot 1$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="0.6561" data-tol="0.001" data-etiqueta="$G=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$0.9^4 = 0.6561$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 3</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>En el lago resbaladizo, desde la casilla 0, pides «abajo». La dirección pedida sale con 1/3 y cada perpendicular (izquierda y derecha) con 1/3. ¿Qué probabilidad hay de quedarse en la casilla 0?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Abajo lleva a la 4 y derecha a la 1. ¿Qué pasa con la izquierda en la esquina?</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="1/3" data-tol="0.01" data-etiqueta="$P(0 \mid 0, \text{abajo})=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>Solo el resbalón hacia la izquierda choca con el borde y deja al agente en 0: probabilidad $1/3 \approx 0.333$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 4</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Predice, sin ejecutarlo, qué imprime <code>print(retorno([0, 4], 0.5) + retorno([4, 0], 0.5))</code> con la función del bloque 1.</p>
+      <details class="pista"><summary>Pista</summary><div><p>El primer episodio da $0.5 \cdot 4$; el segundo, $4$.</p></div></details>
+      <div class="comprobar" data-tipo="texto" data-respuesta="6.0" data-aceptar="6.0|6" data-etiqueta="salida:"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$2.0 + 4.0 = 6.0$. Python imprime <code>6.0</code> porque <code>total</code> empieza como <code>0.0</code>, un número decimal.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 5</span><span class="nivel nivel-3">avanzado</span></div>
+      <p>Con el horizonte del ejemplo 3, ¿qué $\gamma$ hace que el retorno de recibir +1 para siempre valga 20?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Resuelve $1/(1-\gamma) = 20$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="0.95" data-tol="0.001" data-etiqueta="$\gamma=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$1 - \gamma = 1/20 = 0.05$, así que $\gamma = 0.95$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 6</span><span class="nivel nivel-3">abierto</span></div>
+      <p>Diseña las recompensas para enseñar a un robot aspirador a limpiar una habitación. ¿Qué premias y qué castigas? ¿Qué comportamiento indeseado podría aparecer si solo premias «recoger suciedad»?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Piensa en qué haría un agente que solo quiere sumar puntos, aunque no sea lo que tú querías.</p></div></details>
+      <details class="solucion"><summary>Una respuesta posible</summary><div><p>Un premio por cada mancha recogida, un pequeño castigo por cada paso (para que no tarde) y uno grande por chocar. Si solo se premia recoger, un agente podría «aprender» a tirar suciedad y volver a recogerla: la recompensa mide lo que tú le pides, no lo que tú quieres. Diseñar la recompensa es parte del problema.</p></div></details>
+    </div>
+  </section>
+
+  <section class="etapa" id="evaluacion" data-corto="Cuestionario"><h2>Cuestionario</h2>
+    <p>Con un 70 % la clase queda aprobada.</p>
+    <div class="quiz" data-quiz="ia-5.2.1"></div>
+  </section>
+
+  <section id="resumen"><h2>Resumen y siguiente paso</h2>
+    <ul>
+      <li>Un agente interactúa con un entorno: ve un estado, elige una acción, recibe una recompensa y un estado nuevo.</li>
+      <li>Un episodio es una partida completa; acaba al terminar la tarea o al truncarse por tiempo.</li>
+      <li>El retorno suma las recompensas con descuento: lo lejano vale menos, y $\gamma$ fija cuánto menos.</li>
+      <li>Un proceso de decisión de Márkov describe el entorno con estados, acciones, probabilidades de transición, recompensas y descuento.</li>
+      <li>No hay respuestas correctas que copiar: el agente aprende de las consecuencias de sus propias acciones.</li>
+    </ul>
+    <div class="caja definicion"><div class="caja-titulo">Chuleta</div>
+      <p>$G = \sum_k \gamma^k r_{k+1}$ · infinito con +1 por paso: $\dfrac{1}{1-\gamma}$ · MDP: $(S, A, P(s' \mid s,a), R, \gamma)$</p>
+      <p><code>env = gym.make('CartPole-v1')</code> · <code>obs, info = env.reset(seed=0)</code> · <code>obs, r, terminado, truncado, info = env.step(a)</code> · <code>env.action_space.sample()</code></p></div>
+    <p><strong>Volvemos al problema inicial:</strong> el carro con el palo se plantea como un MDP. El estado son cuatro números, las acciones son dos empujones, la recompensa es +1 por paso y el episodio acaba al caer o a los 500 pasos. Un agente al azar aguanta 22.8 pasos de media (bloque 5) y una regla escrita a mano, 42.3 (bloque 7). Esas son las marcas que tiene que batir un agente que aprenda.</p>
+    <p><strong>Lo que viene:</strong> en <a href="5-2-2.html">ia-5.2.2</a> damos un valor a cada estado («cuánto retorno espero desde aquí») y lo calculamos con la ecuación de Bellman en un mundo cuyas reglas conocemos.</p>
+  </section>
+
+  <section id="fuentes"><h2>Fuentes</h2>
+    <ul class="referencias">
+      <li><a href="https://gymnasium.farama.org/environments/classic_control/cart_pole/" target="_blank" rel="noopener">Gymnasium: CartPole</a>: dos acciones (0 izquierda, 1 derecha); estado de cuatro números; +1 por paso; fin si el palo pasa de ±12° o el carro de ±2.4; truncado a 500 pasos en v1; umbral de 500; estado inicial entre −0.05 y 0.05.</li>
+      <li><a href="https://gymnasium.farama.org/environments/toy_text/frozen_lake/" target="_blank" rel="noopener">Gymnasium: Frozen Lake</a>: mapa 4×4, acciones 0–3, recompensa +1 solo en la meta, fin al caer o llegar, truncado a 100 pasos, resbaladizo por defecto con probabilidad 1/3 de ir en la dirección pedida.</li>
+      <li><a href="https://gymnasium.farama.org/introduction/basic_usage/" target="_blank" rel="noopener">Gymnasium: Basic Usage</a>: el bucle agente–entorno; <code>make</code>, <code>reset(seed=…)</code>, <code>step</code> y sus cinco valores; diferencia entre <code>terminated</code> y <code>truncated</code>; <code>action_space.sample()</code> y <code>render_mode="rgb_array"</code>.</li>
+      <li><a href="https://es.wikipedia.org/wiki/Aprendizaje_por_refuerzo" target="_blank" rel="noopener">Wikipedia: Aprendizaje por refuerzo</a>: definición (un agente elige acciones para maximizar la recompensa acumulada); el entorno como MDP; el factor de descuento; diferencia con el aprendizaje supervisado; equilibrio entre explorar y explotar.</li>
+      <li><a href="https://es.wikipedia.org/wiki/Proceso_de_decisión_de_Márkov" target="_blank" rel="noopener">Wikipedia: Proceso de decisión de Márkov</a>: estados, acciones, probabilidades de transición y recompensas; propiedad de Márkov; el descuento entre 0 y 1, normalmente cercano a 1, y su efecto de favorecer las acciones tempranas.</li>
+    </ul>
+  </section>
+</article>
+</main>
+<script>
+Curso.alCargar(function () {
+  'use strict';
+
+  (function () { // figura de la sección 2: el bucle agente-entorno
+    const p = new Viz.Plot2D('#fig-bucle', { xmin: 0, xmax: 10, ymin: 0, ymax: 5, height: 230, axes: false, grid: false });
+    p.draw = function (q) {
+      q.rect(0.6, 1.6, 2.8, 1.8, { color: 'azul', fill: 'azul', fillAlpha: 0.15, width: 2 });
+      q.rect(6.6, 1.6, 2.8, 1.8, { color: 'verde', fill: 'verde', fillAlpha: 0.15, width: 2 });
+      q.text('AGENTE', 2, 2.5, { size: 15, bold: true });
+      q.text('ENTORNO', 8, 2.5, { size: 15, bold: true });
+      q.arrow(2, 3.4, 2, 4.3, { color: 'azul', width: 2 }); q.line(2, 4.3, 8, 4.3, { color: 'azul', width: 2 }); q.arrow(8, 4.3, 8, 3.45, { color: 'azul', width: 2 });
+      q.text('acción a', 5, 4.55, { size: 13, color: 'azul' });
+      q.line(8, 1.6, 8, 0.6, { color: 'verde', width: 2 }); q.line(8, 0.6, 2, 0.6, { color: 'verde', width: 2 }); q.arrow(2, 0.6, 2, 1.55, { color: 'verde', width: 2 });
+      q.text('estado nuevo s′ y recompensa r', 5, 0.85, { size: 13, color: 'verde' });
+    };
+  })();
+
+  (function () { // Lab 1: retorno con descuento
+    const EPIS = { fin: [0, 0, 0, 10], castigos: [-1, -1, -1, 10], perro: [1, 0, 5], uno: [1, 1, 1, 1, 1, 1, 1, 1, 1, 1] };
+    let clave = 'fin', g = 0.9;
+    const p = new Viz.Plot2D('#lab-retorno-lienzo', { xmin: 0.3, xmax: 10.7, ymin: -2, ymax: 11, height: 280, xlabel: 'paso', ylabel: 'recompensa', xticks: 1 });
+    const panel = Viz.panel('#lab-retorno-panel');
+    panel.select({ label: 'Episodio', options: [['fin', 'premio al final: 0, 0, 0, 10'], ['castigos', 'castigos y premio: −1, −1, −1, 10'], ['perro', 'el perro: 1, 0, 5'], ['uno', 'un punto por paso (10 pasos)']], value: clave, onChange: function (v) { clave = v; pintar(); } });
+    panel.slider({ label: 'descuento $\\gamma$', min: 0, max: 1, step: 0.01, value: g, onInput: function (v) { g = v; pintar(); } });
+    const lec = panel.readouts([['s', 'Suma sin descuento'], ['G', 'Retorno $G$']]);
+    function pintar() {
+      const r = EPIS[clave];
+      let s = 0, G = 0;
+      r.forEach(function (x, k) { s += x; G += Math.pow(g, k) * x; });
+      lec.set('s', Curso.fmt(s, 4)); lec.set('G', Curso.fmt(Math.round(G * 1e6) / 1e6, 5));
+      p.redraw();
+    }
+    p.draw = function (q) {
+      const r = EPIS[clave];
+      q.hline(0, { color: 'eje', dash: false });
+      q.bars(r.map(function (x, k) { return k + 1 - 0.17; }), r, 0.32, { color: 'tenue' });
+      q.bars(r.map(function (x, k) { return k + 1 + 0.17; }), r.map(function (x, k) { return Math.pow(g, k) * x; }), 0.32, { color: 0 });
+    };
+    p.legend([{ label: 'recompensa', color: 'tenue' }, { label: 'descontada', color: 0 }]);
+    pintar();
+  })();
+
+  (function () { // Lab 2: agente al azar en FrozenLake 4x4
+    const MAPA = ['SFFF', 'FHFH', 'FFFH', 'HFFG'];
+    const DX = [-1, 0, 1, 0], DY = [0, 1, 0, -1];   // 0 izq, 1 abajo, 2 der, 3 arriba (filas hacia abajo)
+    const rng = Num.rng(7);
+    let resbala = true, camino = [0], mostrar = 0, jugados = 0, metas = 0, ultimo = '—';
+    function mover(s, a) {
+      const f = Math.floor(s / 4), c = s % 4;
+      const nf = Math.min(3, Math.max(0, f + DY[a])), nc = Math.min(3, Math.max(0, c + DX[a]));
+      return nf * 4 + nc;
+    }
+    function episodio() {
+      let s = 0; const ruta = [0];
+      for (let t = 0; t < 100; t++) {
+        let a = Math.floor(rng() * 4);
+        if (resbala) { const u = Math.floor(rng() * 3); a = u === 0 ? a : (u === 1 ? (a + 1) % 4 : (a + 3) % 4); }
+        s = mover(s, a); ruta.push(s);
+        const t2 = MAPA[Math.floor(s / 4)][s % 4];
+        if (t2 === 'H' || t2 === 'G') break;
+      }
+      return ruta;
+    }
+    function contar(ruta) { jugados++; if (ruta[ruta.length - 1] === 15) metas++; }
+    const p = new Viz.Plot2D('#lab-lago-lienzo', { xmin: 0, xmax: 4, ymin: 0, ymax: 4, height: 300, equal: true, axes: false, grid: false });
+    const panel = Viz.panel('#lab-lago-panel');
+    panel.checkbox({ label: 'Resbaladizo', value: true, onChange: function (v) { resbala = v; jugados = 0; metas = 0; pintar(); } });
+    panel.buttons([{ label: 'Un episodio', primary: true, onClick: function () { camino = episodio(); contar(camino); mostrar = 0; anim.play(); pintar(); } },
+      { label: '1000 episodios', onClick: function () { for (let i = 0; i < 1000; i++) contar(episodio()); pintar(); } }]);
+    const lec = panel.readouts([['j', 'Episodios jugados'], ['m', 'Llegan a la meta'], ['t', 'Tasa de llegada'], ['u', 'Último episodio']]);
+    function pintar() {
+      const fin = camino[camino.length - 1];
+      ultimo = (camino.length - 1) + ' pasos, ' + (fin === 15 ? 'meta' : (MAPA[Math.floor(fin / 4)][fin % 4] === 'H' ? 'agujero' : 'truncado'));
+      lec.set('j', String(jugados)); lec.set('m', String(metas));
+      lec.set('t', jugados ? Curso.fmt(100 * metas / jugados, 3) + ' %' : '—'); lec.set('u', jugados ? ultimo : '—');
+      p.redraw();
+    }
+    let acum = 0;
+    const anim = Viz.anim(function (t, dt) {
+      acum += dt;
+      if (acum > 0.18) { acum = 0; if (mostrar < camino.length - 1) { mostrar++; p.redraw(); } else anim.pause(); }
+    }, { el: '#lab-lago-lienzo' });
+    p.draw = function (q) {
+      for (let s = 0; s < 16; s++) {
+        const f = Math.floor(s / 4), c = s % 4, t = MAPA[f][c], y = 3 - f;
+        q.rect(c, y, 1, 1, { color: 'eje', width: 1, fill: t === 'H' ? 'texto' : (t === 'G' ? 'verde' : 'cian'), fillAlpha: t === 'H' ? 0.55 : 0.18 });
+        if (t !== 'F') q.text(t, c + 0.15, y + 0.82, { size: 12, bold: true });
+      }
+      const pts = camino.slice(0, mostrar + 1).map(function (s) { return [s % 4 + 0.5, 3 - Math.floor(s / 4) + 0.5]; });
+      q.path(pts, { color: 'naranja', width: 2 });
+      const u = pts[pts.length - 1]; q.point(u[0], u[1], { r: 8, color: 'rojo' });
+    };
+    pintar();
+  })();
+});
+</script>
+</body>
+</html>

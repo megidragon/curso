@@ -1,0 +1,513 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ia-5.4.4 Juegos, evolución e IA generativa · Redes neuronales e IA</title>
+<link rel="stylesheet" href="../../assets/css/curso.css">
+<script src="../../assets/js/cursos/ia-data.js"></script>
+<script src="../../assets/js/core.js"></script>
+<script src="../../assets/js/num.js"></script>
+<script src="../../assets/js/viz.js"></script>
+<script src="../../assets/js/quiz.js"></script>
+<script src="../../assets/quiz/ia/5-4-4.js"></script>
+</head>
+<body data-id="ia-5.4.4" data-root="../..">
+<main class="contenido">
+<article class="ancho leccion">
+  <header class="leccion-cabecera">
+    <h1>Juegos, evolución e IA generativa</h1>
+    <p class="subtitulo">En una frase: usar las técnicas del curso no para jugar, sino para fabricar el juego: mazmorras generadas por un autómata celular, comprobadas con A* y evolucionadas hasta la dificultad que buscas.</p>
+    <div class="chips"><span class="chip">⏱ 3 h</span><span class="chip">Nivel: intermedio</span><span class="chip">Necesitas: <a href="5-1-4.html">ia-5.1.4</a> (A*), <a href="../fase4/4-1-2.html">ia-4.1.2</a> (algoritmo genético) y <a href="../fase0/0-1-3.html">ia-0.1.3</a> (NumPy)</span></div>
+  </header>
+  <section class="objetivos"><h2>Al terminar sabrás</h2><ul>
+    <li>Generar mapas de cuevas con un autómata celular y la regla de la mayoría.</li>
+    <li>Comprobar con A* que un nivel tiene solución y medir su dificultad con la longitud del camino.</li>
+    <li>Distinguir la generación constructiva, la de generar y comprobar, y la basada en búsqueda.</li>
+    <li>Evolucionar niveles con un algoritmo genético hasta una longitud de camino buscada.</li>
+    <li>Evolucionar los pesos de un agente sencillo y explicar qué información usa la evolución frente al refuerzo.</li>
+  </ul></section>
+
+  <section class="etapa" id="para-que" data-corto="¿Para qué?"><h2>¿Para qué sirve?</h2>
+    <p>Estás haciendo un juego de exploración de mazmorras y necesitas cien niveles. Dibujarlos a mano lleva semanas. Si los generas al azar, unos no tienen salida, otros se cruzan en diez pasos y otros son laberintos interminables.</p>
+    <p><strong>El problema de esta clase:</strong> fabricar niveles automáticamente que (1) se puedan completar siempre y (2) tengan la dificultad que tú elijas, medida como el número de pasos del camino más corto de la entrada a la salida. Por ejemplo: «quiero niveles de 12 × 12 casillas con un camino de 40 pasos».</p>
+  </section>
+
+  <section class="etapa" id="idea" data-corto="La idea"><h2>La idea, sin fórmulas</h2>
+    <p>Piensa en un pastelero que quiere un bizcocho con una altura exacta. Primero sigue una <strong>receta</strong> que produce bizcochos razonables (generar). Luego <strong>mide</strong> cada uno con una regla (comprobar). Si quiere afinar, guarda los que más se acercan, mezcla sus recetas y cambia un poco las cantidades (evolucionar). En esta clase la receta es un autómata celular o un algoritmo genético, y la regla de medir es A*.</p>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Generación por procedimientos</span></div>
+      <p><strong>Qué es:</strong> crear contenido de un juego (niveles, mapas, objetos, misiones) con un algoritmo en lugar de a mano. <strong>Ejemplo:</strong> un mundo que se genera a partir de un número, la <em>semilla</em>; la misma semilla da siempre el mismo mundo. <strong>Por qué importa aquí:</strong> es lo que vamos a programar.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Autómata celular</span></div>
+      <p><strong>Qué es:</strong> una cuadrícula de casillas («células») con un estado cada una, que cambian todas a la vez según una regla que solo mira a sus vecinas. <strong>Ejemplo:</strong> «una casilla se vuelve muro si en su bloque de 3 × 3 hay 5 muros o más». <strong>Por qué importa aquí:</strong> aplicada unas pocas veces a ruido al azar, esa regla produce cuevas de aspecto natural.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Generar y comprobar</span></div>
+      <p><strong>Qué es:</strong> generar un candidato, comprobar si cumple un criterio y, si no, descartarlo y generar otro. <strong>Ejemplo:</strong> ¿hay un camino de la entrada a la salida? <strong>Por qué importa aquí:</strong> garantiza que todo nivel que llega al jugador se puede completar.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Aptitud</span></div>
+      <p><strong>Qué es:</strong> el número que dice lo bueno que es un candidato en un algoritmo evolutivo (<a href="../fase4/4-1-2.html">ia-4.1.2</a>). <strong>Ejemplo:</strong> si buscas un camino de 40 pasos y el nivel lo tiene de 34, su aptitud es $-|34 - 40| = -6$. <strong>Por qué importa aquí:</strong> la evolución se queda con los niveles de mayor aptitud.</p></div>
+    <figure class="figura"><div id="fig-regla"></div><figcaption>La regla de la mayoría en una casilla: se cuentan los muros (oscuros) del bloque de 3 × 3 que la rodea, ella incluida. Aquí hay 5, así que la casilla central pasa a ser muro.</figcaption></figure>
+    <p><strong>Un ejemplo diminuto, a mano.</strong> La casilla central de la figura es suelo. En su bloque de 3 × 3 hay tres muros arriba y a la izquierda y dos abajo: 5 en total. Con la regla «5 o más es muro», en el paso siguiente será muro. Si solo hubiera 4, se quedaría como suelo. Repetida en toda la cuadrícula, la regla borra las casillas sueltas y redondea los bordes: el ruido se convierte en cuevas.</p>
+  </section>
+
+  <section class="etapa" id="paso-a-paso" data-corto="Paso a paso"><h2>Paso a paso</h2>
+    <h3 id="s31">3.1 Contenido generado por algoritmos</h3>
+    <p>La generación por procedimientos es casi tan antigua como los videojuegos. Según Wikipedia, <em>Beneath Apple Manor</em> (1978) ya generaba mazmorras con habitaciones, pasillos, monstruos y tesoros; <em>Akalabeth</em> (1980) usaba una semilla para que el jugador pudiera volver al mismo mundo; <em>Minecraft</em> (2009) genera terreno nuevo según el jugador se acerca al borde, y <em>No Man's Sky</em> (2016) genera planetas, terreno, flora y fauna a partir de una sola semilla. Togelius y sus coautores citan <em>Elite</em> (Acornsoft, 1984), que guardaba cientos de sistemas estelares en unas decenas de kilobytes representando cada planeta con unos pocos números.</p>
+    <p>Esos mismos autores distinguen tres formas de generar:</p>
+    <ul>
+      <li><strong>Constructiva:</strong> se genera una sola vez con operaciones que nunca producen nada roto.</li>
+      <li><strong>Generar y comprobar:</strong> se genera, se comprueba un criterio («¿hay un camino entre la entrada y la salida de la mazmorra?») y se descarta lo que no pasa.</li>
+      <li><strong>Basada en búsqueda:</strong> un algoritmo de búsqueda, casi siempre evolutivo, mejora una población de candidatos según una función de evaluación.</li>
+    </ul>
+
+    <h3 id="s32">3.2 Cuevas con un autómata celular</h3>
+    <p>El autómata celular más famoso es el Juego de la vida de John Conway (1970). Johnson, Yannakakis y Togelius publicaron en 2010 un método para generar niveles de cuevas en tiempo real con autómatas celulares. Nuestra versión, inventada para esta clase, es muy simple:</p>
+    <ol>
+      <li>Rellenar una cuadrícula al azar: cada casilla es muro con probabilidad 0.45.</li>
+      <li>Repetir 4 veces: cada casilla pasa a ser muro si en su bloque de 3 × 3 (su <strong>vecindad de Moore</strong>, las 8 vecinas, más ella) hay 5 muros o más; si no, suelo. Lo que está fuera del mapa cuenta como muro.</li>
+    </ol>
+    <p>Contar los muros de los bloques de 3 × 3 en todo el mapa a la vez se hace con NumPy sumando 9 copias desplazadas del mapa, una por cada posición del bloque.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: una casilla de muro tiene a su alrededor solo 2 muros más (3 contando con ella). ¿Qué será en el paso siguiente?</summary><div><p>Suelo, porque $3 \lt 5$. La regla elimina los muros aislados.</p></div></details>
+
+    <h3 id="s33">3.3 Comprobar con A*</h3>
+    <p>Recuerda A* de <a href="5-1-4.html">ia-5.1.4</a>: explora primero las casillas con menor $f(n) = g(n) + h(n)$, donde $g$ es el coste ya recorrido desde la entrada y $h$ una estimación de lo que falta. Lo presentaron Hart, Nilsson y Raphael en 1968. Si $h$ nunca sobrestima el coste real (es <strong>admisible</strong>), el camino que devuelve es el más corto. En una cuadrícula en la que solo se puede mover en cuatro direcciones, la distancia Manhattan $|\Delta\text{fila}| + |\Delta\text{columna}|$ es admisible: ningún camino puede ser más corto que eso.</p>
+    <p>A* nos da dos cosas a la vez: si el nivel se puede completar (devuelve un camino) y su <strong>dificultad</strong>, que mediremos con el número de pasos del camino más corto. Es una medida tosca (no cuenta enemigos ni trampas), pero calculable.</p>
+
+    <h3 id="s34">3.4 Evolucionar niveles</h3>
+    <p>El algoritmo genético lo popularizó John Holland con su libro de 1975. Repetimos sus piezas (<a href="../fase4/4-1-2.html">ia-4.1.2</a>) con un nivel como individuo:</p>
+    <ul>
+      <li><strong>Genoma:</strong> las 144 casillas de un nivel de 12 × 12 en fila: 1 muro, 0 suelo. La entrada es la esquina de arriba a la izquierda y la salida, la de abajo a la derecha.</li>
+      <li><strong>Aptitud:</strong> $-|L - L^*|$, donde $L$ es la longitud del camino de A* y $L^*$ la buscada; si no hay camino, $-100$.</li>
+      <li><strong>Selección por torneo:</strong> se eligen 3 niveles al azar y el mejor será padre.</li>
+      <li><strong>Cruce de un punto:</strong> el hijo toma las casillas de un padre hasta un corte al azar y las del otro a partir de ahí.</li>
+      <li><strong>Mutación:</strong> cada casilla cambia (muro ↔ suelo) con probabilidad 0.02.</li>
+      <li><strong>Elitismo:</strong> el mejor nivel pasa intacto a la generación siguiente.</li>
+    </ul>
+    <p>Es la generación basada en búsqueda del apartado 3.1, con una función de evaluación directa (A* sobre el mapa, sin simular a un jugador).</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿cuál es el camino más corto posible entre dos esquinas opuestas de un nivel de 12 × 12 sin muros?</summary><div><p>$11 + 11 = 22$ pasos: 11 hacia abajo y 11 hacia la derecha. Ningún nivel puede tener una dificultad menor que 22.</p></div></details>
+
+    <h3 id="s35">3.5 Evolucionar agentes: la neuroevolución</h3>
+    <p>La evolución no solo fabrica niveles: también puede fabricar jugadores. Es la <strong>neuroevolución</strong> de la Fase 4 (<a href="../fase4/4-2-1.html">ia-4.2.1</a>): evolucionar los pesos de una red con un algoritmo evolutivo. Risi y Togelius dedicaron un artículo de revisión entero a sus usos en juegos. Para verla en acción usamos <code>CartPole-v1</code> de Gymnasium: un carro con un palo en equilibrio, 4 observaciones (posición y velocidad del carro, ángulo y velocidad angular del palo) y 2 acciones (empujar a la izquierda o a la derecha). Da +1 por cada paso y el episodio termina si el palo pasa de 12° o el carro de 2.4, o a los 500 pasos.</p>
+    <p>¿Cuándo conviene evolucionar y cuándo usar el aprendizaje por refuerzo del módulo <a href="5-3-1.html">ia-5.3</a>? Mira qué información usa cada uno en el código de esta clase y del módulo anterior: la evolución solo necesita la puntuación <em>total</em> de cada episodio y no calcula ningún gradiente, así que sirve aunque la red o el juego no sean derivables, y los individuos se evalúan por separado. El refuerzo aprovecha la información de <em>cada paso</em> (qué acción, qué recompensa), así que extrae más de cada partida cuando hay muchos parámetros que ajustar.</p>
+
+    <h3 id="s36">3.6 Los juegos como banco de pruebas, y lo que viene</h3>
+    <p>Todo el módulo ha usado juegos: son problemas con reglas claras, una puntuación objetiva y la posibilidad de jugar millones de partidas. En la página del libro <em>Artificial Intelligence and Games</em>, de Yannakakis y Togelius, Yann LeCun lo resume así: «Games and virtual environments are important testbeds for artificial intelligence».</p>
+    <p>Falta un ingrediente para los personajes: que <strong>hablen</strong>. Un personaje que conversa con el jugador puede construirse con un modelo de lenguaje, una red que predice qué palabra viene después. Eso es lo que construirás en las Fases 6 y 7: el modelo de lenguaje desde cero en <a href="../fase6/6-1-1.html">ia-6.1.1</a> y siguientes, y en <a href="../fase7/7-2-5.html">ia-7.2.5</a> los agentes que, además de escribir, actúan. Aquí solo lo anticipamos: no hay código.</p>
+  </section>
+
+  <section class="etapa" id="python" data-corto="Python"><h2>Hazlo en Python</h2>
+    <p>El código completo está en <a href="../codigo/5-4-4.py" download>5-4-4.py</a>. El A* es una versión compacta del de <a href="5-1-4.html">ia-5.1.4</a> y el algoritmo genético, del de <a href="../fase4/4-1-2.html">ia-4.1.2</a>, programados aquí para que el archivo funcione solo.</p>
+    <div class="bloque-py" data-bloque="1" data-titulo="Mazmorras con un autómata celular">
+      <p><code>vecinos_muro</code> cuenta los muros de cada bloque de 3 × 3 sumando nueve rebanadas desplazadas del mapa rellenado con muros (<code>np.pad</code>). Dibujamos el paso 0 (ruido), el 1 y el 4.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import numpy as np
+import matplotlib.pyplot as plt
+
+def vecinos_muro(m):                    # cuántos muros hay en el bloque 3x3 de cada casilla (ella incluida)
+    p = np.pad(m, 1, constant_values=1)                 # fuera del mapa cuenta como muro
+    return sum(p[1 + df:1 + df + m.shape[0], 1 + dc:1 + dc + m.shape[1]]
+               for df in (-1, 0, 1) for dc in (-1, 0, 1))
+
+def mazmorra(semilla, filas=20, cols=40, relleno=0.45, pasos=4):
+    rng = np.random.default_rng(semilla)
+    m = (rng.random((filas, cols)) &lt; relleno).astype(int)   # 1 = muro, 0 = suelo; forma: (20, 40)
+    etapas = [m.copy()]
+    for _ in range(pasos):
+        m = (vecinos_muro(m) &gt;= 5).astype(int)              # regla de la mayoría
+        etapas.append(m.copy())
+    return m, etapas
+
+m, etapas = mazmorra(3)
+fig, ejes = plt.subplots(1, 3, figsize=(12, 2.6))
+for e, k in zip(ejes, (0, 1, 4)):
+    e.imshow(etapas[k], cmap='gray_r'); e.set_title(f'paso {k}: {etapas[k].mean():.0%} muros'); e.axis('off')
+plt.show()
+print('fracción de muros por paso:', [round(float(x.mean()), 3) for x in etapas])</code></pre>
+<pre class="salida">fracción de muros por paso: [0.459, 0.487, 0.497, 0.491, 0.491]</pre>
+<figure class="salida-fig"><img src="../img/5-4-4-b1-1.png" alt="Gráfica que produce el bloque 1: Mazmorras con un autómata celular" width="1320" height="286" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la fracción de muros apenas cambia (de 0.459 a 0.491), pero el aspecto sí: del ruido se pasa a cuevas con bordes suaves. Casi todo el cambio ocurre en el primer paso.</p>
+    </div>
+    <div class="bloque-py" data-bloque="2" data-titulo="¿Se puede ir de la entrada a la salida? A* (versión compacta de ia-5.1.4)">
+      <p><code>a_estrella</code> usa una cola de prioridad (<code>heapq</code>) ordenada por $f = g + h$. <code>puertas</code> abre una entrada en el borde izquierdo y una salida en el derecho, a media altura.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import heapq
+
+def a_estrella(m, inicio, meta):        # devuelve la lista de casillas del camino, o None
+    h = lambda c: abs(c[0] - meta[0]) + abs(c[1] - meta[1])   # distancia Manhattan: nunca sobrestima
+    abierta, g, padre = [(h(inicio), 0, inicio)], {inicio: 0}, {inicio: None}
+    while abierta:
+        f, gc, c = heapq.heappop(abierta)
+        if c == meta:
+            camino = []
+            while c: camino.append(c); c = padre[c]
+            return camino[::-1]
+        if gc &gt; g[c]: continue                               # entrada vieja de la cola
+        for df, dc in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            v = (c[0] + df, c[1] + dc)
+            if 0 &lt;= v[0] &lt; m.shape[0] and 0 &lt;= v[1] &lt; m.shape[1] and m[v] == 0 and gc + 1 &lt; g.get(v, 1e9):
+                g[v], padre[v] = gc + 1, c
+                heapq.heappush(abierta, (gc + 1 + h(v), gc + 1, v))
+    return None
+
+def puertas(m):                         # entrada a la izquierda y salida a la derecha, a media altura
+    f = m.shape[0] // 2
+    m[f, :2] = 0; m[f, -2:] = 0
+    return (f, 0), (f, m.shape[1] - 1)
+
+ent, sal = puertas(m)
+camino = a_estrella(m, ent, sal)
+print('¿tiene solución?', camino is not None, '· pasos del camino:', None if camino is None else len(camino) - 1)</code></pre>
+<pre class="salida">¿tiene solución? False · pasos del camino: None</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> esta mazmorra no tiene solución: la cueva de la entrada no está conectada con la de la salida. Sin comprobarlo, un jugador se habría quedado atascado.</p>
+    </div>
+    <div class="bloque-py" data-bloque="3" data-titulo="Generar y comprobar: 200 mazmorras">
+      <p>Generamos 200 mazmorras con semillas 0 a 199 y comprobamos cada una con A*.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>longitudes = []
+for semilla in range(200):
+    mm, _ = mazmorra(semilla)
+    e, s = puertas(mm)
+    c = a_estrella(mm, e, s)
+    longitudes.append(None if c is None else len(c) - 1)
+validas = [x for x in longitudes if x is not None]
+print(f'con solución: {len(validas)} de 200 · pasos: mínimo {min(validas)}, medio {np.mean(validas):.1f}, máximo {max(validas)}')
+plt.hist(validas, bins=15); plt.xlabel('pasos del camino más corto'); plt.ylabel('mazmorras')
+plt.title('Mazmorras con solución (generar y comprobar)'); plt.show()</code></pre>
+<pre class="salida">con solución: 47 de 200 · pasos: mínimo 39, medio 47.2, máximo 67</pre>
+<figure class="salida-fig"><img src="../img/5-4-4-b3-1.png" alt="Gráfica que produce el bloque 3: Generar y comprobar: 200 mazmorras" width="704" height="528" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> solo 47 de 200 tienen solución: con un 45 % de muros iniciales, las cuevas quedan a menudo separadas. Las que sirven tienen caminos de 39 a 67 pasos (el mínimo posible en línea recta es 39). Generar y comprobar funciona, pero no elige la dificultad: sale la que sale.</p>
+    </div>
+    <div class="bloque-py" data-bloque="4" data-titulo="Evolucionar un nivel hasta una dificultad buscada">
+      <p>Población de 60 niveles de 12 × 12 con un 30 % de muros al azar; buscamos un camino de exactamente 40 pasos. Paramos si se consigue.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>TAM = 12
+
+def aptitud(genoma, objetivo):          # cuanto más cerca de la longitud buscada, mejor
+    nivel = genoma.reshape(TAM, TAM).copy()
+    nivel[0, 0] = nivel[-1, -1] = 0     # entrada arriba a la izquierda, salida abajo a la derecha
+    c = a_estrella(nivel, (0, 0), (TAM - 1, TAM - 1))
+    return -100 if c is None else -abs(len(c) - 1 - objetivo)
+
+def evolucionar(objetivo, semilla, n=60, generaciones=60, p_mut=0.02):
+    rng = np.random.default_rng(semilla)
+    pob = (rng.random((n, TAM * TAM)) &lt; 0.3).astype(int)               # forma: (60, 144)
+    mejores = []
+    for gen in range(generaciones):
+        apt = np.array([aptitud(x, objetivo) for x in pob])
+        mejores.append(int(apt.max()))
+        if apt.max() == 0: break                                       # longitud exacta conseguida
+        hijos = [pob[apt.argmax()].copy()]                             # elitismo: el mejor pasa tal cual
+        while len(hijos) &lt; n:
+            a, b = [pob[max(rng.choice(n, 3), key=lambda i: apt[i])] for _ in range(2)]   # torneos de 3
+            corte = rng.integers(1, TAM * TAM)                         # cruce de un punto
+            hijo = np.concatenate([a[:corte], b[corte:]])
+            hijo[rng.random(TAM * TAM) &lt; p_mut] ^= 1                   # mutación: cambiar casillas
+            hijos.append(hijo)
+        pob = np.array(hijos)
+    return pob[apt.argmax()], mejores
+
+mejor, curva = evolucionar(objetivo=40, semilla=0)
+print('aptitud del mejor por generación:', curva[:8], '...', curva[-3:])
+print('generaciones:', len(curva), '· aptitud final:', curva[-1])</code></pre>
+<pre class="salida">aptitud del mejor por generación: [-16, -10, -10, -10, -10, -10, -10, -6] ... [-2, -2, 0]
+generaciones: 20 · aptitud final: 0</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la mejor aptitud empieza en $-16$ (el mejor nivel al azar está a 16 pasos del objetivo) y sube a saltos hasta 0 en la generación 20: un nivel con un camino de 40 pasos exactos.</p>
+    </div>
+    <div class="bloque-py" data-bloque="5" data-titulo="Tres dificultades distintas">
+      <p>El mismo algoritmo con tres objetivos: 30, 45 y 60 pasos. Dibujamos el mejor nivel de cada uno con su camino en rojo.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>fig, ejes = plt.subplots(1, 3, figsize=(11, 3.8))
+for e, objetivo in zip(ejes, (30, 45, 60)):
+    g, curva = evolucionar(objetivo, semilla=1)
+    nivel = g.reshape(TAM, TAM).copy(); nivel[0, 0] = nivel[-1, -1] = 0
+    c = a_estrella(nivel, (0, 0), (TAM - 1, TAM - 1))
+    pasos = None if c is None else len(c) - 1
+    print(f'objetivo {objetivo}: camino de {pasos} pasos en {len(curva)} generaciones · muros {nivel.mean():.0%}')
+    e.imshow(nivel, cmap='gray_r')
+    if c: e.plot([x[1] for x in c], [x[0] for x in c], color='tab:red', lw=2)
+    e.set_title(f'objetivo {objetivo} → {pasos} pasos'); e.axis('off')
+plt.show()</code></pre>
+<pre class="salida">objetivo 30: camino de 30 pasos en 7 generaciones · muros 38%
+objetivo 45: camino de 44 pasos en 60 generaciones · muros 38%
+objetivo 60: camino de 52 pasos en 60 generaciones · muros 40%</pre>
+<figure class="salida-fig"><img src="../img/5-4-4-b5-1.png" alt="Gráfica que produce el bloque 5: Tres dificultades distintas" width="1210" height="418" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> el objetivo 30 se consigue en 7 generaciones. El de 45 se queda en 44 y el de 60 en 52 tras las 60 generaciones: los caminos largos exigen pasillos en zigzag, y la mutación al azar tarda en construirlos. Se podría dar más generaciones, una población mayor o un genoma que describa pasillos en vez de casillas sueltas.</p>
+    </div>
+    <div class="bloque-py" data-bloque="6" data-titulo="Neuroevolución: evolucionar los pesos de un agente de CartPole">
+      <p>Cada agente es una política lineal de 4 pesos: empuja a la derecha si $\mathbf{w} \cdot \mathbf{obs} \gt 0$. Su aptitud es la puntuación media en 3 episodios (semillas 0, 1 y 2). Cada generación se quedan los 5 mejores y se añaden 15 copias suyas con ruido gaussiano.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import gymnasium as gym
+env = gym.make('CartPole-v1')
+
+def episodio(w, semilla=0):             # política lineal: empujar a la derecha si w·obs &gt; 0
+    obs, _ = env.reset(seed=semilla)
+    total, fin = 0.0, False
+    while not fin:
+        obs, r, term, trunc, _ = env.step(int(obs @ w &gt; 0))
+        total += r; fin = term or trunc
+    return total
+
+rng = np.random.default_rng(5)
+pob = rng.normal(0, 1, (20, 4))                                          # 20 agentes de 4 pesos; forma: (20, 4)
+for gen in range(8):
+    apt = np.array([np.mean([episodio(w, s) for s in range(3)]) for w in pob])
+    print(f'generación {gen}: mejor {apt.max():5.1f} · media {apt.mean():5.1f}')
+    padres = pob[np.argsort(apt)[-5:]]                                   # los 5 mejores
+    pob = np.vstack([padres, padres[rng.integers(0, 5, 15)] + rng.normal(0, 0.3, (15, 4))])</code></pre>
+<pre class="salida">generación 0: mejor 500.0 · media  41.9
+generación 1: mejor 500.0 · media 109.1
+generación 2: mejor 500.0 · media 259.0
+generación 3: mejor 500.0 · media 410.0
+generación 4: mejor 500.0 · media 460.7
+generación 5: mejor 500.0 · media 379.5
+generación 6: mejor 500.0 · media 426.4
+generación 7: mejor 500.0 · media 308.9</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> ya en la generación 0 algún agente al azar llega a 500, el máximo: el problema es fácil para una política lineal. Lo que mejora es la población: la media sube de 41.9 a 460.7 en la generación 4. Después oscila (379.5, 426.4, 308.9), porque las 15 copias mutadas no siempre conservan lo bueno de sus padres.</p>
+    </div>
+    <div class="caja aplicacion"><div class="caja-titulo">Cambia esto y observa</div><ul>
+      <li>En el bloque 3, baja <code>relleno</code> a 0.40 en <code>mazmorra</code>: muchas más mazmorras tienen solución, con cuevas más abiertas.</li>
+      <li>En el bloque 4, sube <code>p_mut</code> a 0.1: los hijos se parecen poco a sus padres y la evolución se vuelve casi una búsqueda al azar.</li>
+      <li>En el bloque 6, cambia el ruido de 0.3 a 0.05: la población se mantiene más estable pero explora menos.</li>
+    </ul></div>
+  </section>
+
+  <section class="etapa" id="laboratorio" data-corto="Laboratorio"><h2>Laboratorio interactivo</h2>
+    <div class="lab" id="lab-cueva">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 1</span><span class="lab-titulo">Generador de mazmorras con comprobación</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-cueva-lienzo"></div><div class="lab-panel" id="lab-cueva-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> el mismo autómata y el mismo A* que los bloques 1 y 2, con el generador al azar del navegador (las mazmorras no son las de Python). La entrada y la salida están a media altura en los bordes; el camino de A* se dibuja en rojo.</p><ul>
+        <li>Con 0 pasos ves el ruido; con 1, ya aparecen las cuevas.</li>
+        <li>Prueba relleno 0.40, 0.45 y 0.50 con varias semillas: ¿qué fracción tiene solución en cada caso?</li>
+        <li>Pulsa «Buscar una con solución»: es generar y comprobar, probando semillas hasta encontrar una válida.</li>
+      </ul></div>
+    </div>
+    <div class="lab" id="lab-disenar">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 2</span><span class="lab-titulo">Diseña un nivel con la dificultad que quieras</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-disenar-lienzo"></div><div class="lab-panel" id="lab-disenar-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> pulsa casillas para poner o quitar muros en un nivel de 12 × 12 como los del bloque 4 (entrada arriba a la izquierda, salida abajo a la derecha). A* recalcula el camino y su aptitud para el objetivo elegido.</p><ul>
+        <li>Intenta conseguir a mano un camino de 40 pasos. ¿Cuántos clics necesitas? La evolución lo hace sola.</li>
+        <li>Cierra el paso por completo: la aptitud cae a −100.</li>
+      </ul></div>
+    </div>
+  </section>
+
+  <section class="etapa" id="ejemplos" data-corto="Ejemplos"><h2>Ejemplos resueltos</h2>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 1 <span class="nombre">Un paso del autómata</span></span></div>
+      <div class="enunciado"><p>Un bloque de 3 × 3 tiene, por filas, $[1, 1, 0]$, $[1, 0, 0]$, $[0, 1, 1]$ (1 = muro). ¿Qué será la casilla central tras un paso?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> Sumar los 9 valores y comparar con 5.</p></div>
+        <div class="paso"><p>$2 + 1 + 2 = 5 \geq 5$. <span class="resultado">Muro</span></p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 2 <span class="nombre">Aptitud y selección por torneo</span></span></div>
+      <div class="enunciado"><p>Buscas $L^* = 40$. Un torneo saca tres niveles con caminos de 31 pasos, sin camino y 46 pasos. ¿Qué aptitudes tienen y cuál gana?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> Aptitud $-|L - 40|$, o $-100$ sin camino.</p></div>
+        <div class="paso"><p>$-|31-40| = -9$; $-100$; $-|46-40| = -6$. Gana el de 46 pasos, aunque se pase del objetivo. <span class="resultado">$-9,\ -100,\ -6$: gana el de 46</span></p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 3 <span class="nombre">Llevado al límite: el camino más largo posible</span></span></div>
+      <div class="enunciado"><p>En un nivel de 12 × 12 con entrada y salida en esquinas opuestas, construye a mano un nivel con un camino muy largo. ¿Cuántos pasos tiene? ¿Por qué la evolución del bloque 5 no se acerca a esa cifra?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> Una serpentina: las filas 0, 2, 4, 6, 8 y 10 son pasillo, las impares son muro salvo una casilla de giro, alternando el extremo derecho y el izquierdo, y la fila 11 es muro salvo la salida.</p></div>
+        <div class="paso"><p>El A* del bloque 2 sobre ese nivel da un camino de 66 pasos (lo hemos comprobado ejecutándolo). Es triple que el mínimo de 22.</p></div>
+        <div class="paso"><p>Para llegar ahí, 66 casillas de muro deben estar exactamente en su sitio: una sola casilla de suelo mal puesta abre un atajo y el camino se acorta de golpe. La mutación de casillas sueltas rara vez construye estructuras tan precisas: por eso el objetivo 60 se quedó en 52. <span class="resultado">66 pasos a mano; la evolución casilla a casilla no llega</span></p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="etapa" id="errores" data-corto="Errores"><h2>Errores frecuentes y cómo depurarlos</h2>
+    <div class="bloque-py" data-bloque="7" data-titulo="La cola de prioridad no sabe comparar diccionarios">
+      <p><code>heapq</code> ordena tuplas comparando su primer elemento y, si empatan, el segundo. Si el segundo es un diccionario, Python no sabe compararlo. Este bloque falla a propósito.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>abierta = []
+heapq.heappush(abierta, (4, {'casilla': (0, 1)}))
+heapq.heappush(abierta, (4, {'casilla': (1, 0)}))   # mismo f: Python compara el segundo elemento</code></pre>
+<pre class="salida error">Traceback (most recent call last):
+  File "5-4-4.py", line 136, in &lt;module&gt;
+    heapq.heappush(abierta, (4, {'casilla': (1, 0)}))   # mismo f: Python compara el segundo elemento
+    ~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+TypeError: '&lt;' not supported between instances of 'dict' and 'dict'</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> «'&lt;' no está definido entre diccionarios». Por eso en <code>a_estrella</code> metemos en la cola tuplas de números: <code>(f, g, casilla)</code>, que siempre se pueden comparar.</p>
+    </div>
+    <div class="tabla-scroll"><table class="tabla-datos tabla-errores"><thead><tr><th>Síntoma</th><th>Causa probable</th><th>Cómo comprobarlo</th><th>Arreglo</th></tr></thead><tbody>
+      <tr><td><code>TypeError: '&lt;' not supported between instances of 'dict' and 'dict'</code></td><td>Elementos no comparables en la cola de prioridad</td><td>Mira qué tuplas metes en <code>heappush</code></td><td>Tuplas <code>(f, g, casilla)</code> con números y tuplas</td></tr>
+      <tr><td>A* devuelve caminos que no son los más cortos</td><td>Heurística que sobrestima (por ejemplo, Manhattan multiplicada por 2)</td><td>Compara con una búsqueda en anchura en un mapa pequeño</td><td>Usar una heurística admisible</td></tr>
+      <tr><td>Ningún nivel generado tiene solución</td><td>La entrada o la salida caen dentro de un muro</td><td>Imprime <code>m[ent]</code> y <code>m[sal]</code></td><td>Abrir las puertas a la fuerza, como <code>puertas</code></td></tr>
+      <tr><td>La evolución no mejora nunca</td><td>Toda la población tiene aptitud −100</td><td>Imprime <code>apt.max()</code> en la generación 0</td><td>Empezar con menos muros (30 %)</td></tr>
+      <tr><td>El autómata deja el mapa casi todo muro o todo suelo</td><td>Umbral o relleno inicial extremos</td><td>Imprime la fracción de muros en cada paso</td><td>Relleno entre 0.40 y 0.50 con umbral 5</td></tr>
+    </tbody></table></div>
+  </section>
+
+  <section class="etapa" id="ejercicios" data-corto="Ejercicios"><h2>Ejercicios</h2>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 1</span><span class="nivel nivel-1">básico</span></div>
+      <p>¿Cuántas casillas tiene la vecindad de Moore de una casilla, sin contarla a ella?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Las cuatro de los lados y las cuatro de las diagonales.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="8" data-tol="0.0001" data-etiqueta="vecinas $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>8. Con ella, el bloque de 3 × 3 tiene 9.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 2</span><span class="nivel nivel-1">básico</span></div>
+      <p>Buscas un camino de 50 pasos y un nivel tiene uno de 57. ¿Cuál es su aptitud?</p>
+      <details class="pista"><summary>Pista</summary><div><p>$-|L - L^*|$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="-7" data-tol="0.0001" data-etiqueta="aptitud $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$-|57 - 50| = -7$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 3</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>¿Cuál es la distancia Manhattan (la heurística $h$ de A*) entre las casillas $(2, 3)$ y $(9, 1)$?</p>
+      <details class="pista"><summary>Pista</summary><div><p>$|9 - 2| + |1 - 3|$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="9" data-tol="0.0001" data-etiqueta="$h=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$7 + 2 = 9$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 4</span><span class="nivel nivel-2">intermedio</span></div>
+      <p><strong>Predice la salida.</strong> En el bloque 3, ¿qué fracción de las 200 mazmorras tiene solución? (como decimal)</p>
+      <details class="pista"><summary>Pista</summary><div><p>Mira la primera línea de la salida del bloque 3.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="0.235" data-tol="0.001" data-etiqueta="fracción $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$47/200 = 0.235$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 5</span><span class="nivel nivel-3">avanzado</span></div>
+      <p>En el bloque 6, cada generación evalúa 20 agentes en 3 episodios, y un episodio dura como mucho 500 pasos. ¿Cuántos pasos de simulación se hacen como máximo en las 8 generaciones?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Multiplica generaciones, agentes, episodios y pasos.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="240000" data-tol="0.0001" data-etiqueta="pasos $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$8 \cdot 20 \cdot 3 \cdot 500 = 240\,000$. La evolución solo usa la suma de cada episodio: de esos 240 000 pasos le llegan 480 números.</p></div></details>
+    </div>
+  </section>
+
+  <section class="etapa" id="evaluacion" data-corto="Cuestionario"><h2>Cuestionario</h2>
+    <p>Con un 70 % la clase queda aprobada.</p>
+    <div class="quiz" data-quiz="ia-5.4.4"></div>
+  </section>
+
+  <section id="resumen"><h2>Resumen y siguiente paso</h2>
+    <ul>
+      <li>La generación por procedimientos crea niveles, mapas y objetos con algoritmos; una semilla reproduce el mismo contenido.</li>
+      <li>Un autómata celular con la regla de la mayoría convierte ruido en cuevas en unos pocos pasos.</li>
+      <li>A* comprueba que un nivel tiene solución y mide su dificultad con la longitud del camino.</li>
+      <li>Generar y comprobar garantiza niveles válidos; la búsqueda evolutiva permite además elegir la dificultad.</li>
+      <li>La neuroevolución usa solo la puntuación total de cada episodio; el refuerzo usa cada paso.</li>
+    </ul>
+    <div class="caja definicion"><div class="caja-titulo">Chuleta</div>
+      <p>regla: muro si $\#\text{muros}_{3\times3} \geq 5$ · $f = g + h$, $h = |\Delta f| + |\Delta c|$ · aptitud $= -|L - L^*|$ (o $-100$)</p>
+      <p><code>np.pad(m, 1, constant_values=1)</code> · <code>heapq.heappush(abierta, (f, g, casilla))</code> · <code>hijo[rng.random(n) &lt; p_mut] ^= 1</code> · <code>env.step(int(obs @ w &gt; 0))</code></p></div>
+    <p><strong>Volvemos al problema inicial:</strong> para garantizar que todo nivel se puede completar, basta generar y comprobar con A*: de 200 mazmorras, 47 pasaron la prueba. Para fijar además la dificultad, evolucionamos niveles: el objetivo de 40 pasos se consiguió exacto en 20 generaciones y el de 30 en 7; los de 45 y 60 se quedaron en 44 y 52, lo que indica cuándo hace falta una representación mejor.</p>
+    <p><strong>Qué viene después:</strong> la Fase 6 (<a href="../fase6/6-1-1.html">ia-6.1.1</a>) empieza con los modelos de lenguaje: la pieza que permitirá a tus personajes conversar.</p>
+  </section>
+
+  <section id="fuentes"><h2>Fuentes</h2>
+    <ul class="referencias">
+      <li><a href="https://es.wikipedia.org/wiki/Generación_por_procedimientos" target="_blank" rel="noopener">Wikipedia: Generación por procedimientos</a> — definición; <em>Beneath Apple Manor</em> (1978), <em>Akalabeth</em> (1980) y la semilla, <em>Minecraft</em> (2009), <em>No Man's Sky</em> (2016).</li>
+      <li><a href="http://julian.togelius.com/Togelius2011Searchbased.pdf" target="_blank" rel="noopener">J. Togelius, G. N. Yannakakis, K. O. Stanley y C. Browne, «Search-based Procedural Content Generation: A Taxonomy and Survey»</a> — generación constructiva, de generar y comprobar (con el ejemplo del camino entre entrada y salida) y basada en búsqueda; <em>Elite</em> (Acornsoft, 1984).</li>
+      <li><a href="https://es.wikipedia.org/wiki/Autómata_celular" target="_blank" rel="noopener">Wikipedia: Autómata celular</a> — definición, vecindad de Moore, Juego de la vida de Conway (1970).</li>
+      <li><a href="https://researcher.itu.dk/da/publications/cellular-automata-for-real-time-generation-of-infinite-cave-level/" target="_blank" rel="noopener">L. Johnson, G. N. Yannakakis y J. Togelius, «Cellular Automata for Real-time Generation of Infinite Cave Levels» (2010)</a> — autómatas celulares para generar cuevas.</li>
+      <li><a href="https://es.wikipedia.org/wiki/Algoritmo_de_búsqueda_A*" target="_blank" rel="noopener">Wikipedia: Algoritmo de búsqueda A*</a> — autores y año, $f = g + h$, heurística admisible.</li>
+      <li><a href="https://es.wikipedia.org/wiki/Algoritmo_genético" target="_blank" rel="noopener">Wikipedia: Algoritmo genético</a> — Holland (1975) y las piezas del algoritmo.</li>
+      <li><a href="https://arxiv.org/abs/1410.7326" target="_blank" rel="noopener">S. Risi y J. Togelius, «Neuroevolution in Games: State of the Art and Open Challenges», arXiv:1410.7326</a> — revisión de la neuroevolución aplicada a juegos.</li>
+      <li><a href="https://gymnasium.farama.org/environments/classic_control/cart_pole/" target="_blank" rel="noopener">Documentación de Gymnasium: CartPole</a> — acciones, observaciones, recompensa, fin del episodio y límite de 500 pasos.</li>
+      <li><a href="https://gameaibook.org/" target="_blank" rel="noopener">G. N. Yannakakis y J. Togelius, <em>Artificial Intelligence and Games</em> (página del libro)</a> — cita de Yann LeCun sobre los juegos como banco de pruebas.</li>
+    </ul>
+  </section>
+</article>
+</main>
+<script>
+Curso.alCargar(function () {
+  'use strict';
+  function vecinosMuro(m, f, c) { let n = 0; const F = m.length, C = m[0].length; for (let df = -1; df <= 1; df++) for (let dc = -1; dc <= 1; dc++) { const a = f + df, b = c + dc; n += (a < 0 || b < 0 || a >= F || b >= C) ? 1 : m[a][b]; } return n; }
+  function aEstrella(m, ini, meta) {
+    const F = m.length, C = m[0].length, key = function (c) { return c[0] * C + c[1]; };
+    const h = function (c) { return Math.abs(c[0] - meta[0]) + Math.abs(c[1] - meta[1]); };
+    const g = new Map([[key(ini), 0]]), padre = new Map([[key(ini), null]]); let abierta = [[h(ini), 0, ini]];
+    while (abierta.length) {
+      let k = 0; for (let i = 1; i < abierta.length; i++) if (abierta[i][0] < abierta[k][0] || (abierta[i][0] === abierta[k][0] && abierta[i][1] < abierta[k][1])) k = i;
+      const it = abierta.splice(k, 1)[0], gc = it[1], c = it[2];
+      if (c[0] === meta[0] && c[1] === meta[1]) { const cam = []; let x = c; while (x) { cam.push(x); x = padre.get(key(x)); } return cam.reverse(); }
+      if (gc > g.get(key(c))) continue;
+      [[1, 0], [-1, 0], [0, 1], [0, -1]].forEach(function (d) {
+        const v = [c[0] + d[0], c[1] + d[1]];
+        if (v[0] >= 0 && v[0] < F && v[1] >= 0 && v[1] < C && m[v[0]][v[1]] === 0 && gc + 1 < (g.has(key(v)) ? g.get(key(v)) : 1e9)) { g.set(key(v), gc + 1); padre.set(key(v), c); abierta.push([gc + 1 + h(v), gc + 1, v]); }
+      });
+    }
+    return null;
+  }
+  function dibujarMapa(q, m, camino, F) {
+    for (let f = 0; f < m.length; f++) for (let c = 0; c < m[0].length; c++) if (m[f][c]) q.rect(c, F - f - 1, 1, 1, { color: 'texto', fill: 'texto', fillAlpha: 0.75, width: 0 });
+    if (camino) q.path(camino.map(function (x) { return [x[1] + 0.5, F - x[0] - 0.5]; }), { color: 'rojo', width: 3 });
+  }
+
+  (function () { // figura: la regla de la mayoría
+    const B = [[1, 1, 0], [1, 0, 0], [0, 1, 1]];
+    const p = new Viz.Plot2D('#fig-regla', { xmin: 0, xmax: 8, ymin: 0, ymax: 3.2, height: 200, axes: false, equal: true });
+    p.draw = function (q) {
+      for (let f = 0; f < 3; f++) for (let c = 0; c < 3; c++) q.rect(0.2 + c, 2.2 - f, 1, 1, B[f][c] ? { color: 'texto', fill: 'texto', fillAlpha: 0.75 } : { color: 'eje' });
+      q.rect(1.2, 1.2, 1, 1, { color: 'rojo', width: 3 });
+      q.text('antes: suelo, 5 muros en el bloque', 1.7, 0.6, { size: 12 });
+      q.arrow(3.6, 1.7, 4.6, 1.7, { color: 'texto', width: 1.5 });
+      q.rect(5.2, 1.2, 1, 1, { color: 'rojo', fill: 'texto', fillAlpha: 0.75, width: 3 });
+      q.text('después: muro', 5.7, 0.6, { size: 12 });
+    };
+  })();
+
+  (function () { // Lab 1: generador de mazmorras
+    const F = 20, C = 40; let relleno = 0.45, pasos = 4, semilla = 1, mapa = null, camino = null;
+    const p = new Viz.Plot2D('#lab-cueva-lienzo', { xmin: 0, xmax: C, ymin: 0, ymax: F, height: 260, axes: false, equal: true });
+    const panel = Viz.panel('#lab-cueva-panel');
+    const sRel = panel.slider({ label: 'Relleno inicial', min: 0.3, max: 0.6, step: 0.01, value: relleno, onInput: function (x) { relleno = x; generar(); } });
+    panel.slider({ label: 'Pasos del autómata', min: 0, max: 8, step: 1, value: pasos, onInput: function (x) { pasos = x; generar(); } });
+    const sSem = panel.slider({ label: 'Semilla', min: 1, max: 500, step: 1, value: semilla, onInput: function (x) { semilla = x; generar(); } });
+    panel.buttons([{ label: 'Buscar una con solución', primary: true, onClick: function () { for (let k = 0; k < 500; k++) { semilla = semilla % 500 + 1; generar(); if (camino) break; } sSem.set(semilla); } }]);
+    const lec = panel.readouts([['s', '¿Tiene solución?'], ['l', 'Pasos del camino'], ['m', 'Fracción de muros']]);
+    function generar() {
+      const r = Num.rng(semilla); let m = [];
+      for (let f = 0; f < F; f++) { m.push([]); for (let c = 0; c < C; c++) m[f].push(r() < relleno ? 1 : 0); }
+      for (let k = 0; k < pasos; k++) { const n = []; for (let f = 0; f < F; f++) { n.push([]); for (let c = 0; c < C; c++) n[f].push(vecinosMuro(m, f, c) >= 5 ? 1 : 0); } m = n; }
+      const fm = F >> 1; m[fm][0] = m[fm][1] = m[fm][C - 1] = m[fm][C - 2] = 0;
+      mapa = m; camino = aEstrella(m, [fm, 0], [fm, C - 1]);
+      let muros = 0; m.forEach(function (fila) { fila.forEach(function (v) { muros += v; }); });
+      lec.set('s', camino ? 'sí' : 'no'); lec.set('l', camino ? String(camino.length - 1) : '—'); lec.set('m', Curso.fmt(muros / (F * C), 3));
+      p.redraw();
+    }
+    p.draw = function (q) { if (mapa) dibujarMapa(q, mapa, camino, F); };
+    generar();
+  })();
+
+  (function () { // Lab 2: diseña un nivel
+    const T = 12; let objetivo = 40, m = [], camino = null;
+    for (let f = 0; f < T; f++) { m.push([]); for (let c = 0; c < T; c++) m[f].push(0); }
+    const p = new Viz.Plot2D('#lab-disenar-lienzo', { xmin: 0, xmax: T, ymin: 0, ymax: T, height: 320, axes: false, equal: true });
+    const panel = Viz.panel('#lab-disenar-panel');
+    panel.slider({ label: 'Objetivo $L^*$ (pasos)', min: 22, max: 66, step: 1, value: objetivo, onInput: function (x) { objetivo = x; calcular(); } });
+    panel.buttons([{ label: 'Vaciar', onClick: function () { m.forEach(function (fila) { fila.fill(0); }); calcular(); } }]);
+    const lec = panel.readouts([['l', 'Pasos del camino'], ['a', 'Aptitud']]);
+    function calcular() {
+      camino = aEstrella(m, [0, 0], [T - 1, T - 1]);
+      lec.set('l', camino ? String(camino.length - 1) : 'sin camino');
+      lec.set('a', camino ? String(-Math.abs(camino.length - 1 - objetivo)) : '−100');
+      p.redraw();
+    }
+    p.onClick(function (x, y) {
+      const c = Math.floor(x), f = T - 1 - Math.floor(y);
+      if (c < 0 || c >= T || f < 0 || f >= T) return;
+      if ((f === 0 && c === 0) || (f === T - 1 && c === T - 1)) return;
+      m[f][c] = 1 - m[f][c]; calcular();
+    });
+    p.draw = function (q) {
+      for (let k = 0; k <= T; k++) { q.line(k, 0, k, T, { color: 'eje', width: 0.5 }); q.line(0, k, T, k, { color: 'eje', width: 0.5 }); }
+      dibujarMapa(q, m, camino, T);
+      q.text('E', 0.5, T - 0.5, { bold: true, color: 'verde' }); q.text('S', T - 0.5, 0.5, { bold: true, color: 'verde' });
+    };
+    calcular();
+  })();
+});
+</script>
+</body>
+</html>

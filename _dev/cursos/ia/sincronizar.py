@@ -52,6 +52,8 @@ import markdown  # noqa: E402 — versión Markdown de la clase (markdown.py, en
 
 # Anaconda y PyTorch traen cada uno su copia de OpenMP en Windows; sin esto, «import torch» aborta.
 os.environ.setdefault('KMP_DUPLICATE_LIB_OK', 'TRUE')
+# pygame (lo usa Gymnasium para dibujar) saluda por la salida estándar al importarse; eso no es salida de la clase.
+os.environ.setdefault('PYGAME_HIDE_SUPPORT_PROMPT', '1')
 
 RAIZ = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', '..'))
 IA = os.path.join(RAIZ, 'public', 'ia')
