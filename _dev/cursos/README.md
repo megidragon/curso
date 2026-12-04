@@ -5,7 +5,7 @@ La web es una plataforma con varios cursos y un único sistema de usuarios.
 - `public/index.html`: catálogo. Con servidor, solo se muestra tras iniciar sesión; abierto como archivo, se muestra siempre.
 - `public/assets/js/cursos.js`: registro de cursos (`window.CURSOS`). Añadir aquí cada curso nuevo.
 - **Física:** portada `public/fisica.html`, temario `assets/js/curso-data.js`, clases `public/fase{N}/…`, bancos `assets/quiz/…`. Sus ids no llevan prefijo (`1.1.1`), para conservar el progreso ya guardado.
-- **IA:** portada `public/ia.html`, temario `assets/js/cursos/ia-data.js` (generado), clases `public/ia/fase{N}/…`, bancos `assets/quiz/ia/…`, código Python `public/ia/codigo/…`. Ids con prefijo (`ia-0.1.1`). Diseño y guía de autor en `ia/`.
+- **IA:** portada `public/ia.html`, temario `assets/js/cursos/ia-data.js` (generado), clases `public/ia/fase{N}/…`, bancos `assets/quiz/ia/…`, código Python `public/ia/codigo/…`. Versión Markdown descargable de cada clase en `public/ia/md/…` (generada; el botón aparece si el temario del curso tiene `markdown: true`). Ids con prefijo (`ia-0.1.1`). Diseño y guía de autor en `ia/`.
 
 ## Cómo funciona un curso con prefijo
 

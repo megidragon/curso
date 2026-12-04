@@ -47,6 +47,9 @@ import time
 import traceback
 import warnings
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import markdown  # noqa: E402 — versión Markdown de la clase (markdown.py, en esta carpeta)
+
 # Anaconda y PyTorch traen cada uno su copia de OpenMP en Windows; sin esto, «import torch» aborta.
 os.environ.setdefault('KMP_DUPLICATE_LIB_OK', 'TRUE')
 
@@ -209,11 +212,14 @@ def sincronizar(clase, comprobar=False):
             dif = list(difflib.unified_diff(pagina.splitlines(), nueva.splitlines(), 'página', 'ejecución', lineterm='', n=0))[:24]
             raise SystemExit(f'✘ {clase}: la página no coincide con la ejecución real del código. Vuelve a sincronizar.' + chr(10) + chr(10).join(dif))
         print(f'✔ {clase}: {len(vistos)} bloques, la página coincide con la ejecución ({dt:.1f} s){lento}')
+        if markdown.procesar([clase], comprobar=True):
+            raise SystemExit(f'✘ {clase}: la versión Markdown (public/ia/md/{clase}.md) no está al día. Ejecuta: python _dev/cursos/ia/markdown.py {clase}')
     else:
         with open(ruta_html, 'w', encoding='utf-8', newline='') as f:
             f.write(nueva)
         figs = sum(len(b['figuras']) for b in bloques)
-        print(f'✔ {clase}: {len(vistos)} bloques y {figs} figuras volcados en la página ({dt:.1f} s){lento}')
+        markdown.procesar([clase])
+        print(f'✔ {clase}: {len(vistos)} bloques y {figs} figuras volcados en la página, y su versión Markdown ({dt:.1f} s){lento}')
 
 
 def main():

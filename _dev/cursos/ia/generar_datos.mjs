@@ -68,6 +68,7 @@ window.CURSO_DATA = {
   carpeta: 'ia/',          // carpeta de sus clases dentro de public/
   inicio: 'ia.html',       // portada del curso
   herramientas: false,     // no usa la página de herramientas de Física
+  markdown: true,          // cada clase ofrece su versión Markdown (ia/md/N-M-C.md, de _dev/cursos/ia/markdown.py)
   glosario: null,          // sin glosario emergente por ahora
   ejemploBusqueda: 'gradiente',
   version: '1.0',

@@ -658,6 +658,15 @@
         const etq = el('span', { class: 'etiqueta-id', text: 'Submódulo ' + id });
         cab.insertBefore(etq, migas.nextSibling);
       }
+      // Versión Markdown de la clase (la genera _dev/cursos/ia/markdown.py a partir de esta misma página)
+      if (DATA.markdown && !cab.querySelector('.descarga-md')) {
+        const corto = sinPrefijo(id).replace(/\./g, '-');
+        const caja = el('div', { class: 'descarga-md' });
+        caja.appendChild(el('a', { class: 'btn btn-peq', href: url(CARPETA + 'md/' + corto + '.md'), download: id + '.md',
+          title: 'Toda la clase en un archivo de texto Markdown: explicación, fórmulas, código con su salida, ejercicios y cuestionario con respuestas',
+          text: '⬇ Descargar la clase en Markdown' }));
+        cab.appendChild(caja);
+      }
     }
 
     // Numerar etapas y construir el indicador

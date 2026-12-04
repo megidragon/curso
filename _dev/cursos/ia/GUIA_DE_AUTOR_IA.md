@@ -117,6 +117,10 @@ Ejecuta los bloques, rellena los huecos con el código, la salida y las figuras,
 
 Las afirmaciones de «Cambia esto y observa» («con `k = 15` el acierto baja a 0.93») también son resultados: ejecútalas antes de escribirlas.
 
+### Versión Markdown
+
+Cada clase se ofrece también en Markdown (`public/ia/md/N-M-C.md`), descargable desde un botón de su cabecera. **No se escribe a mano:** `_dev/cursos/ia/markdown.py` la genera a partir de la página HTML y del banco de preguntas, y `sincronizar.py` la rehace cada vez que sincronizas. Si cambias el texto o el banco después de sincronizar, vuelve a sincronizar (o ejecuta `python _dev/cursos/ia/markdown.py N-M-C`): `sincronizar.py --comprobar` falla si el Markdown no está al día. Usa solo los componentes de esta guía; uno nuevo no sabrá convertirlo el generador.
+
 ### Código que no se ejecuta
 
 Las órdenes de terminal (`python --version`, `pip install numpy`) van fuera de `.bloque-py`, así, y copiadas de la documentación oficial que cites:

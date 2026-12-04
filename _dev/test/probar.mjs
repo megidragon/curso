@@ -185,6 +185,10 @@ function estatico(archivo) {
     if (!nBloques && !sinCodigo) r.problemas.push('No hay ningún bloque de código Python (.bloque-py)');
     if (nRellenos !== nBloques) r.problemas.push(nBloques - nRellenos + ' bloque(s) Python sin sincronizar: ejecuta python _dev/cursos/ia/sincronizar.py ' + corto);
     if (nBloques && !fs.existsSync(path.join(WEB, 'ia/codigo', corto + '.py'))) r.problemas.push('Falta el código de la clase: ia/codigo/' + corto + '.py');
+    // Versión Markdown descargable (la genera _dev/cursos/ia/markdown.py; sincronizar.py la rehace sola).
+    const rutaMd = path.join(WEB, 'ia/md', corto + '.md');
+    if (!fs.existsSync(rutaMd)) r.problemas.push('Falta la versión Markdown: ejecuta python _dev/cursos/ia/markdown.py ' + corto);
+    else if (fs.statSync(rutaMd).size < 2000) r.problemas.push('La versión Markdown (ia/md/' + corto + '.md) está casi vacía');
     // Fichas de fórmula: las seis partes y un enlace a Wikipedia.
     for (const f of html.split('<div class="ficha-formula">').slice(1)) {
       const cuerpo = f.split('</dl>')[0], nombre = (cuerpo.match(/<span class="nombre">([^<]*)/) || [])[1] || '?';

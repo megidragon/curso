@@ -24,5 +24,12 @@ const listos = [...new Set([...D.listos, ...pedidos])].sort((a, b) => todos.inde
 const nueva = src.replace(/^(\s*)listos:\s*\[[^\]]*\],/m, (m, sp) => sp + 'listos: [' + listos.map(i => "'" + i + "'").join(', ') + '],');
 const D2 = leer(nueva);
 if (D2.listos.length !== listos.length || D2.fases.flatMap(f => f.modulos.flatMap(m => m.submodulos)).length !== todos.length) { console.error('Comprobación fallida; no se escribe.'); process.exit(1); }
+// Curso de IA: cada clase publicada lleva su versión Markdown al día (_dev/cursos/ia/markdown.py).
+if (prefijos[0] === 'ia') {
+  const { spawnSync } = await import('node:child_process');
+  const cortos = pedidos.map(id => id.slice(3).replace(/\./g, '-'));
+  const r = spawnSync('python', [path.resolve(path.dirname(fileURLToPath(import.meta.url)), 'cursos/ia/markdown.py'), ...cortos], { stdio: 'inherit' });
+  if (r.status !== 0) { console.error('No se pudo generar la versión Markdown; no se publica.'); process.exit(1); }
+}
 fs.writeFileSync(archivo, nueva);
 console.log('Publicadas ' + listos.length + ' clases: ' + listos.join(' '));
