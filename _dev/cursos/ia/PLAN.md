@@ -5,7 +5,7 @@
 - Visión general, mapa de fases, rutas y herramientas: [`README.md`](README.md)
 - Plantilla de clase, ficha de fórmula y convenciones de Python: [`ESTRUCTURA_DE_CLASE.md`](ESTRUCTURA_DE_CLASE.md)
 - Temario detallado, clase a clase: `TEMARIO_FASE_0.md` a `TEMARIO_FASE_8.md` (9 fases, 31 módulos, 127 clases)
-- Para escribir clases: [`GUIA_DE_AUTOR_IA.md`](GUIA_DE_AUTOR_IA.md), la plantilla de `plantilla/` y los encargos por fase (`ENCARGOS_FASE0.md` a `ENCARGOS_FASE6.md`)
+- Para escribir clases: [`GUIA_DE_AUTOR_IA.md`](GUIA_DE_AUTOR_IA.md), la plantilla de `plantilla/` y los encargos por fase (`ENCARGOS_FASE0.md` a `ENCARGOS_FASE7.md`)
 
 | Fase | Estado |
 |---|---|
@@ -16,7 +16,8 @@
 | 4 | Escrita y publicada (04-12-2026): 11 clases, sin revisión independiente |
 | 5 | Escrita y publicada (04-12-2026): 16 clases, sin revisión independiente |
 | 6 | Escrita y publicada (04-12-2026): 13 clases, sin revisión independiente |
-| 7–8 | Diseñadas, sin escribir |
+| 7 | Escrita y publicada (05-12-2026): 15 clases, sin revisión independiente. Los modelos de Hugging Face no se descargan: su código va en bloques `[sin-ejecutar]` que ejecuta el alumno |
+| 8 | Diseñada, sin escribir |
 
 ## Reglas del contenido
 

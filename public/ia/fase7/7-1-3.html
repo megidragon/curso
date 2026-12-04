@@ -1,0 +1,738 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ia-7.1.3 Entrenar a gran escala · Redes neuronales e IA</title>
+<link rel="stylesheet" href="../../assets/css/curso.css">
+<script src="../../assets/js/cursos/ia-data.js"></script>
+<script src="../../assets/js/core.js"></script>
+<script src="../../assets/js/num.js"></script>
+<script src="../../assets/js/viz.js"></script>
+<script src="../../assets/js/quiz.js"></script>
+<script src="../../assets/quiz/ia/7-1-3.js"></script>
+</head>
+<body data-id="ia-7.1.3" data-root="../..">
+<main class="contenido">
+<article class="ancho leccion">
+  <header class="leccion-cabecera">
+    <h1>Entrenar a gran escala</h1>
+    <p class="subtitulo">En una frase: los trucos de ingeniería que hacen posible un entrenamiento enorme.</p>
+    <div class="chips"><span class="chip">⏱ 2–3 h (el código tarda uno o dos minutos en CPU)</span><span class="chip">Nivel: intermedio</span><span class="chip">Necesitas: <a href="7-1-1.html">ia-7.1.1</a> (el cómputo $C \approx 6ND$) y <a href="../fase6/6-3-5.html">ia-6.3.5</a> (el bucle de entrenamiento del GPT)</span></div>
+  </header>
+  <section class="objetivos"><h2>Al terminar sabrás</h2><ul>
+    <li>Explicar de dónde salen los datos de un LLM y programar un filtro sencillo de limpieza y duplicados.</li>
+    <li>Acumular gradientes para simular un lote grande y comprobar que da el mismo gradiente.</li>
+    <li>Leer los formatos <code>float32</code>, <code>float16</code> y <code>bfloat16</code>: cuántos bits, qué precisión y qué rango tiene cada uno.</li>
+    <li>Activar la precisión mixta con <code>torch.autocast</code>, medir si acelera y explicar por qué en una GPU sí y en tu CPU quizá no.</li>
+    <li>Guardar un punto de control y reanudar un entrenamiento exactamente donde se quedó.</li>
+    <li>Estimar el tiempo y el coste de un entrenamiento antes de lanzarlo, con $C \approx 6ND$.</li>
+  </ul></section>
+
+  <section class="etapa" id="para-que" data-corto="¿Para qué?"><h2>¿Para qué sirve?</h2>
+    <p>Tu GPT de <a href="../fase6/6-3-5.html">ia-6.3.5</a> leyó unos tres millones de caracteres del <em>Quijote</em> en pocos minutos. GPT-3 leyó 300 000 millones de tokens con 175 000 millones de parámetros. Si alguien te pide «entrénalo igual, pero con cien veces más datos», o tu jefa te pregunta cuánto costaría un modelo como GPT-3, ¿qué contestas? ¿Cabe en la memoria? ¿Cuánto tarda? ¿Qué pasa si se va la luz a mitad?</p>
+    <p>En esta clase añadirás a tu bucle de entrenamiento las piezas que usan los entrenamientos grandes y construirás una calculadora que responde a esas preguntas antes de gastar un euro.</p>
+  </section>
+
+  <section class="etapa" id="idea" data-corto="La idea"><h2>La idea, sin fórmulas</h2>
+    <p>Entrenar un modelo enorme es como organizar una mudanza gigantesca. Hacen falta cinco cosas:</p>
+    <ul>
+      <li><strong>Elegir qué te llevas (los datos).</strong> No todo lo que hay en internet merece la pena: se tira la basura, lo repetido y lo que no es texto.</li>
+      <li><strong>Cajas más ligeras (precisión mixta).</strong> Guardar cada número con 16 bits en lugar de 32 ocupa la mitad y, en el hardware adecuado, se calcula mucho más deprisa.</li>
+      <li><strong>Viajes cortos que suman uno largo (acumular gradientes).</strong> Si el lote grande no cabe en la memoria, se procesan varios lotes pequeños, se suman sus correcciones y se aplica una sola.</li>
+      <li><strong>Fotos del avance (puntos de control).</strong> Un entrenamiento de semanas falla alguna vez. Guardar el estado cada cierto tiempo permite seguir donde se quedó.</li>
+      <li><strong>Muchos camiones a la vez (repartir entre GPU).</strong> Cada máquina procesa una parte del lote y todas ponen en común sus correcciones.</li>
+    </ul>
+    <p>Y antes de empezar, el presupuesto: con la regla de <a href="7-1-1.html">ia-7.1.1</a>, unas $6$ operaciones por parámetro y por token, sabes cuántas operaciones hacen falta; dividiendo por la velocidad de tus máquinas sale el tiempo.</p>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Precisión mixta</span></div>
+      <p><strong>Qué es:</strong> hacer la mayoría de las cuentas con números de 16 bits y dejar en 32 bits las delicadas (las sumas largas, la pérdida, la copia maestra de los pesos). <strong>Ejemplo:</strong> en el bloque 5 los logits salen en <code>bfloat16</code> y la pérdida en <code>float32</code>. <strong>Por qué importa aquí:</strong> según NVIDIA, sus GPU ofrecen hasta 8 veces más operaciones por segundo en media precisión que en precisión simple.</p></div>
+    <p><strong>Un ejemplo diminuto a mano.</strong> En 16 bits de tipo <code>bfloat16</code> solo caben unas tres cifras significativas: 1.001 se guarda como 1, y 70 000 como 70 144. ¿Importa? Para un peso de una red, casi nunca: la red tolera ese ruido. Para sumar millones de números pequeños, sí: por eso esas sumas se dejan en 32 bits.</p>
+  </section>
+
+  <section class="etapa" id="paso-a-paso" data-corto="Paso a paso"><h2>Paso a paso</h2>
+    <h3 id="s31">3.1 Los datos: de dónde salen y cómo se limpian</h3>
+    <p>La fuente principal es la web. <strong>Common Crawl</strong> es un archivo público que rastrea internet cada mes. Para GPT-3, OpenAI tomó 41 de esas capturas mensuales (de 2016 a 2019): 45 TB de texto comprimido antes de filtrar y 570 GB después, unos 400 000 millones de tokens. Su artículo describe tres pasos: un clasificador de calidad (una regresión logística que distingue páginas parecidas a textos de referencia, como Wikipedia o libros, del rastreo sin filtrar), eliminar documentos casi repetidos (deduplicación «difusa», que redujo los datos un 10 % de media) y añadir colecciones de calidad conocidas: libros, Wikipedia en inglés y WebText.</p>
+    <p>El trabajo sigue: <strong>FineWeb</strong> (Hugging Face, 2024) es un conjunto abierto de 15 billones de tokens sacado de 96 capturas de Common Crawl, con su receta publicada: filtros de idioma, de calidad y deduplicación. Su versión <em>FineWeb-Edu</em> (1.3 billones de tokens) se queda con las páginas que un clasificador juzga educativas.</p>
+    <p>En el bloque 1 haces una versión diminuta con los párrafos del <em>Quijote</em> como «documentos»: tiras los demasiado cortos, los que tienen pocas letras (números, signos) y los repetidos.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿por qué quitar los documentos repetidos?</summary><div><p>Porque el modelo los vería muchas veces y tendería a memorizarlos; y, como dice el artículo de GPT-3, para que no se cuelen en el conjunto de validación y este siga midiendo bien el sobreajuste.</p></div></details>
+
+    <h3 id="s32">3.2 Acumular gradientes</h3>
+    <p>El gradiente de un lote es la <strong>media</strong> de los gradientes de sus ejemplos. Por tanto, el de un lote de 32 es la media de los de cuatro lotes de 8, y lo puedes calcular por trozos. En PyTorch, cada <code>backward()</code> <em>suma</em> en <code>.grad</code>, así que basta con no poner a cero entre microlotes y dividir cada pérdida entre 4.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Acumulación de gradientes</span></div>
+      <div class="ff-formula">$$\nabla_\theta \mathcal{L}_{\text{lote}} = \frac{1}{K} \sum_{k=1}^{K} \nabla_\theta \mathcal{L}_k$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>El gradiente de un lote grande escrito como la media de los gradientes de $K$ microlotes del mismo tamaño.</dd>
+        <dt>Cada símbolo</dt><dd>$\theta$: los parámetros. $K$: número de microlotes. $\mathcal{L}_k$: la pérdida media del microlote $k$. $\mathcal{L}_{\text{lote}}$: la pérdida media del lote entero. $\nabla_\theta$: el gradiente respecto de los parámetros.</dd>
+        <dt>Cómo trabaja</dt><dd>Si cuatro microlotes dan gradientes (en una componente) 0.2, 0.4, 0.1 y 0.3, el del lote es $(0.2 + 0.4 + 0.1 + 0.3)/4 = 0.25$. Si olvidas dividir, sale $1.0$: cuatro veces más, como un paso de aprendizaje cuatro veces mayor. La memoria que hace falta es la de un microlote; el tiempo, el de los cuatro.</dd>
+        <dt>En Python</dt><dd><code>for xb, yb in microlotes: (modelo(xb, yb)[1] / K).backward()</code> y después un único <code>opt.step()</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para entrenar con un lote efectivo de 32 cuando solo caben 8 a la vez (bloques 3 y 7).</dd>
+        <dt>Saber más</dt><dd><a href="https://huggingface.co/docs/transformers/main/en/perf_train_gpu_one" target="_blank" rel="noopener">Documentación de transformers: entrenar en una GPU</a> (en inglés), apartado <em>gradient accumulation</em>, y <a href="https://en.wikipedia.org/wiki/Stochastic_gradient_descent" target="_blank" rel="noopener">Stochastic gradient descent en Wikipedia</a> (en inglés), sobre los minilotes</dd>
+      </dl>
+    </div>
+    <p>La documentación de <code>transformers</code> pone el mismo ejemplo: lotes de 8 con 4 pasos de acumulación dan un lote efectivo de 32, y avisa de que acumular no acelera nada; solo permite lotes que no caben en memoria.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: con microlotes de 4 quieres un lote efectivo de 64. ¿Cuántos pasos de acumulación?</summary><div><p>$64 / 4 = 16$, y divides cada pérdida entre 16.</p></div></details>
+
+    <h3 id="s33">3.3 Números con menos bits</h3>
+    <p>Un ordenador guarda los números reales en <strong>coma flotante</strong>: un signo, un exponente (la escala, como en la notación científica) y una mantisa (las cifras). Con más bits de exponente, más rango; con más bits de mantisa, más precisión.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Coma flotante y precisión</span></div>
+      <div class="ff-formula">$$x = (-1)^{s} \cdot \left(1 + \frac{m}{2^{p}}\right) \cdot 2^{\,e - \text{sesgo}}, \qquad \varepsilon = 2^{-p}$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>Cómo se guarda un número real con un número fijo de bits, y su épsilon: la distancia entre 1 y el siguiente número representable, que mide la precisión relativa.</dd>
+        <dt>Cada símbolo</dt><dd>$s$: el bit de signo. $e$: el exponente guardado, un entero sin signo. sesgo: lo que se resta para permitir exponentes negativos. $m$: la mantisa, un entero de $p$ bits. $\varepsilon$: el épsilon. <code>float32</code>: 1 + 8 + 23 bits, sesgo 127. <code>float16</code>: 1 + 5 + 10 bits, sesgo 15. <code>bfloat16</code>: 1 + 8 + 7 bits, sesgo 127.</dd>
+        <dt>Cómo trabaja</dt><dd>$\varepsilon$ vale $2^{-23} = 1.19 \cdot 10^{-7}$, $2^{-10} = 9.77 \cdot 10^{-4}$ y $2^{-7} = 7.81 \cdot 10^{-3}$: unas 7, 3 y 2–3 cifras. Cerca de $70\,000 \approx 1.07 \cdot 2^{16}$, los números de <code>bfloat16</code> van de $2^{16} \cdot 2^{-7} = 512$ en $512$: $70\,000/512 = 136.7$, se redondea a $137 \cdot 512 = 70\,144$. <code>float16</code> tiene solo 5 bits de exponente: su máximo es $65\,504$ y $70\,000$ se convierte en infinito. <code>bfloat16</code> tiene el exponente de <code>float32</code>: el mismo rango, menos precisión.</dd>
+        <dt>En Python</dt><dd><code>torch.finfo(torch.bfloat16).eps</code>, <code>.max</code>, <code>.tiny</code>; <code>torch.tensor([70000.]).to(torch.bfloat16)</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para entender qué se pierde al entrenar con 16 bits (bloque 4) y por qué se eligen unos formatos u otros.</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Coma_flotante" target="_blank" rel="noopener">Coma flotante en Wikipedia</a> y <a href="https://en.wikipedia.org/wiki/Bfloat16_floating-point_format" target="_blank" rel="noopener">bfloat16 en Wikipedia</a> (en inglés)</dd>
+      </dl>
+    </div>
+    <p>Según Wikipedia, <code>bfloat16</code> lo desarrolló Google Brain y apareció en la segunda generación de sus TPU, en 2017: está pensado justo para redes neuronales, que necesitan rango (gradientes muy pequeños, activaciones grandes) más que muchas cifras.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿qué formato de 16 bits elegirías si te preocupa que un número pase de 100 000?</summary><div><p><code>bfloat16</code>: su máximo es $3.39 \cdot 10^{38}$, como el de <code>float32</code>. En <code>float16</code> el máximo es $65\,504$.</p></div></details>
+
+    <h3 id="s34">3.4 La precisión mixta</h3>
+    <p>Micikevicius y otros (2017) propusieron entrenar guardando pesos, activaciones y gradientes en media precisión, con dos precauciones: una <strong>copia maestra de los pesos en 32 bits</strong>, donde se suman las actualizaciones (pequeñísimas, se perderían en 16 bits), y <strong>escalar la pérdida</strong> para que los gradientes pequeños no se queden en cero en <code>float16</code>. Así la memoria baja casi a la mitad.</p>
+    <p>En PyTorch basta con <code>torch.autocast</code>: dentro de su bloque, cada operación elige su tipo. Según su documentación, las capas lineales y las convoluciones son mucho más rápidas en baja precisión, mientras que las reducciones (sumas, <code>softmax</code>) necesitan el rango de <code>float32</code>; en CPU, <code>cross_entropy</code> está en la lista de operaciones que siguen en <code>float32</code>. En CPU el tipo por defecto es <code>bfloat16</code> (en CUDA, <code>float16</code>), y la documentación desaconseja hacer el <code>backward</code> dentro del <code>autocast</code>.</p>
+    <p><strong>¿Por qué acelera en una GPU?</strong> NVIDIA da tres motivos: menos memoria, menos tráfico de memoria (se mueve la mitad de bytes) y cuentas mucho más rápidas en sus <em>Tensor Cores</em>, unidades que calculan $D = A \cdot B + C$ con matrices, con hasta 8 veces más operaciones por segundo en media precisión. Una CPU de escritorio con instrucciones AVX2 no tiene unidades así para <code>bfloat16</code>: convierte, calcula y vuelve a convertir, y puede ir <em>más lenta</em>. Las extensiones AMX de Intel, en procesadores Xeon desde 2023, sí multiplican matrices en <code>bfloat16</code> e <code>int8</code>. En el bloque 6 lo mides en tu ordenador.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿por qué se deja la pérdida en <code>float32</code>?</summary><div><p>Porque es una media de muchos números (una reducción): en 16 bits los pequeños se perderían al sumarlos a uno grande.</p></div></details>
+
+    <h3 id="s35">3.5 Puntos de control y reparto entre máquinas</h3>
+    <p>Un <strong>punto de control</strong> es una foto de todo lo necesario para seguir: los pesos, el estado del optimizador (AdamW guarda dos medias por parámetro, <a href="../fase2/2-3-1.html">ia-2.3.1</a>), el número de paso y, si quieres repetir exactamente lo mismo, el estado del generador de azar. El tutorial de PyTorch recomienda guardar un diccionario con <code>torch.save</code> y cargarlo con <code>torch.load(…, weights_only=True)</code>.</p>
+    <p><strong>Paralelismo de datos.</strong> Cada GPU tiene una copia del modelo y procesa una parte del lote; después todas promedian sus gradientes (una operación llamada <em>all-reduce</em>) y aplican el mismo paso. Es la acumulación de gradientes repartida en el espacio en vez de en el tiempo. La documentación de <code>DistributedDataParallel</code> de PyTorch lo describe así. Cuando el modelo no cabe en una GPU, se reparte el propio modelo: Megatron-LM (NVIDIA, 2019) partió cada multiplicación de matrices entre varias GPU y entrenó un modelo de 8 300 millones de parámetros en 512 GPU; ZeRO (Microsoft, 2019) reparte entre las GPU los estados del optimizador, los gradientes y los parámetros en vez de copiarlos en todas.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Tiempo de entrenamiento</span></div>
+      <div class="ff-formula">$$t \approx \frac{6\,N\,D}{n \cdot F}$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>El tiempo que tarda un entrenamiento, dividiendo su cómputo ($C \approx 6ND$, ficha de <a href="7-1-1.html">ia-7.1.1</a>) por la velocidad conjunta de las máquinas.</dd>
+        <dt>Cada símbolo</dt><dd>$N$: parámetros. $D$: tokens leídos. $n$: número de GPU. $F$: operaciones por segundo que <em>de verdad</em> consigue cada una (no su máximo teórico). $t$: segundos.</dd>
+        <dt>Cómo trabaja</dt><dd>Megatron-LM midió 39 billones de operaciones por segundo ($3.9 \cdot 10^{13}$) en una sola GPU V100, el 30 % de su máximo. Con ese $F$, GPT-3 ($C = 3.14 \cdot 10^{23}$) necesita $3.14 \cdot 10^{23} / 3.9 \cdot 10^{13} = 8.06 \cdot 10^{9}$ s, unos 256 años en una GPU; con 1000 que se repartan el trabajo sin pérdidas, $93$ días. El coste es $n \cdot t$ en horas de GPU por el precio de cada hora. Es una cota optimista: el reparto nunca es perfecto (Megatron mantuvo un 76 % de eficiencia en 512 GPU).</dd>
+        <dt>En Python</dt><dd><code>segundos = 6 * N * D / (n * F)</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para la calculadora del bloque 10 y para estimar cuánto tardaría tu propio ordenador (bloque 11).</dd>
+        <dt>Saber más</dt><dd><a href="https://en.wikipedia.org/wiki/Neural_scaling_law" target="_blank" rel="noopener">Neural scaling law en Wikipedia</a> (en inglés), sobre el cómputo $C = 6ND$, y <a href="https://arxiv.org/abs/1909.08053" target="_blank" rel="noopener">Shoeybi et al. (2019), Megatron-LM</a></dd>
+      </dl>
+    </div>
+    <details class="pista"><summary>Comprueba que lo has entendido: con el doble de GPU y reparto perfecto, ¿cuánto cuesta el entrenamiento en horas de GPU?</summary><div><p>Lo mismo: tarda la mitad, pero pagas el doble de máquinas. $n \cdot t$ no cambia. En la práctica cuesta algo más, porque el reparto pierde eficiencia.</p></div></details>
+  </section>
+
+  <section class="etapa" id="python" data-corto="Python"><h2>Hazlo en Python</h2>
+    <p>El código completo está en <a href="../codigo/7-1-3.py" download>7-1-3.py</a>. Copia, compacto, el GPT de <a href="../fase6/6-3-5.html">ia-6.3.5</a> (mismas dimensiones: $d = 128$, 4 cabezas, 4 capas, contexto de 64 caracteres) y le añade los trucos de esta clase. Tarda uno o dos minutos en CPU. Los bloques 6 y 11 miden tiempos: su salida depende de tu ordenador.</p>
+    <div class="bloque-py" data-bloque="1" data-titulo="Limpiar los datos: documentos cortos, repetidos y raros">
+      <p>Cada párrafo del <em>Quijote</em> hace de documento. Tres filtros: menos de 40 caracteres, menos de un 70 % de letras, o igual a uno ya visto (en minúsculas y con los espacios normalizados, una deduplicación exacta, no difusa).</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import re
+from collections import Counter
+
+with open('quijote.txt', encoding='utf-8') as f:
+    texto = f.read()
+parrafos = [p.strip() for p in texto.split('\n\n') if p.strip()]       # cada párrafo hará de «documento»
+
+def normalizar(p):
+    return re.sub(r'\s+', ' ', p.lower())
+
+vistos, motivos, ejemplos = set(), Counter(), {}
+for p in parrafos:
+    letras = sum(c.isalpha() for c in p) / len(p)
+    if len(p) &lt; 40:
+        motivo = 'demasiado corto'
+    elif letras &lt; 0.7:
+        motivo = 'pocas letras'
+    elif normalizar(p) in vistos:
+        motivo = 'repetido'
+    else:
+        motivo = 'se queda'
+    vistos.add(normalizar(p))
+    motivos[motivo] += 1
+    ejemplos.setdefault(motivo, p[:60].replace('\n', ' '))
+print('párrafos:', len(parrafos))
+for motivo, n in motivos.most_common():
+    print(f'{motivo:16s} {n:5d}   p. ej.: {ejemplos[motivo]!r}')</code></pre>
+<pre class="salida">párrafos: 5334
+se queda          4953   p. ej.: 'El ingenioso hidalgo don Quijote de la Mancha'
+demasiado corto    366   p. ej.: 'por Miguel de Cervantes Saavedra'
+pocas letras        10   p. ej.: 'Y con esto, Dios te dé salud, y a mí no olvide. Vale.'
+repetido             5   p. ej.: 'El ingenioso hidalgo don Quijote de la Mancha'</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> de 5334 párrafos se quedan 4953. Los cortos son sobre todo títulos y encabezados («por Miguel de Cervantes Saavedra»). Entre los repetidos aparece el título del libro, que el texto de Gutenberg trae más de una vez. El de «pocas letras» muestra un falso positivo: «Y con esto, Dios te dé salud, y a mí no olvide. Vale.» es texto bueno, pero sus espacios y signos bajan la proporción de letras por debajo del 70 %. Cualquier filtro automático se equivoca a veces; con miles de millones de páginas se acepta perder algo bueno a cambio de tirar mucha basura.</p>
+    </div>
+    <div class="bloque-py" data-bloque="2" data-titulo="El GPT de ia-6.3.5, compacto">
+      <p>El modelo y la función que saca lotes al azar, igual que en <a href="../fase6/6-3-5.html">ia-6.3.5</a>. La pérdida se calcula siempre en <code>float32</code> (el <code>.float()</code>), aunque los logits lleguen en 16 bits.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import math
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+
+class Bloque(nn.Module):
+    def __init__(self, d, h):
+        super().__init__()
+        self.h = h
+        self.ln1, self.ln2 = nn.LayerNorm(d), nn.LayerNorm(d)
+        self.qkv, self.proy = nn.Linear(d, 3 * d), nn.Linear(d, d)
+        self.mlp = nn.Sequential(nn.Linear(d, 4 * d), nn.GELU(), nn.Linear(4 * d, d))
+
+    def forward(self, x):
+        B, T, d = x.shape
+        q, k, v = (t.view(B, T, self.h, d // self.h).transpose(1, 2) for t in self.qkv(self.ln1(x)).split(d, dim=2))
+        y = F.scaled_dot_product_attention(q, k, v, is_causal=True)
+        x = x + self.proy(y.transpose(1, 2).reshape(B, T, d))
+        return x + self.mlp(self.ln2(x))
+
+class GPT(nn.Module):
+    def __init__(self, V, T, d, h, L):
+        super().__init__()
+        self.T = T
+        self.tok, self.pos = nn.Embedding(V, d), nn.Embedding(T, d)
+        self.bloques = nn.Sequential(*[Bloque(d, h) for _ in range(L)])
+        self.ln_f, self.cabeza = nn.LayerNorm(d), nn.Linear(d, V)
+        for m in self.modules():
+            if isinstance(m, (nn.Linear, nn.Embedding)):
+                nn.init.normal_(m.weight, std=0.02)
+            if isinstance(m, nn.Linear):
+                nn.init.zeros_(m.bias)
+
+    def forward(self, ids, objetivos=None):
+        B, T = ids.shape
+        logits = self.cabeza(self.ln_f(self.bloques(self.tok(ids) + self.pos(torch.arange(T)))))
+        if objetivos is None:
+            return logits, None
+        return logits, F.cross_entropy(logits.view(B * T, -1).float(), objetivos.view(B * T))
+
+caracteres = sorted(set(texto))
+a_id = {c: i for i, c in enumerate(caracteres)}
+datos = torch.tensor([a_id[c] for c in texto])                       # forma: (2110705,)
+corte = int(0.9 * len(datos))
+entreno, valida = datos[:corte], datos[corte:]
+T = 64
+
+def obtener_lote(parte, g, B):
+    inicio = torch.randint(len(parte) - T - 1, (B,), generator=g)
+    return torch.stack([parte[i:i + T] for i in inicio]), torch.stack([parte[i + 1:i + T + 1] for i in inicio])
+
+torch.manual_seed(0)
+modelo = GPT(len(caracteres), T, d=128, h=4, L=4)
+N = sum(p.numel() for p in modelo.parameters())
+print(f'parámetros: {N:,d}')</code></pre>
+<pre class="salida">parámetros: 825,180</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> 825 180 parámetros, los mismos que contaste a mano en <a href="7-1-1.html">ia-7.1.1</a>.</p>
+    </div>
+    <div class="bloque-py" data-bloque="3" data-titulo="Acumular gradientes: 4 lotes de 8 = 1 lote de 32">
+      <p>El mismo lote de 32 fragmentos, de dos maneras: de golpe, y en cuatro microlotes de 8 dividiendo cada pérdida entre 4. Después, el error típico: olvidar la división.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>x, y = obtener_lote(entreno, torch.Generator().manual_seed(1), 32)    # (32, 64) y (32, 64)
+
+modelo.zero_grad()
+modelo(x, y)[1].backward()                                           # un lote grande de 32
+grande = [p.grad.clone() for p in modelo.parameters()]
+
+modelo.zero_grad()
+for i in range(4):                                                   # 4 microlotes de 8
+    perdida = modelo(x[8 * i:8 * i + 8], y[8 * i:8 * i + 8])[1]
+    (perdida / 4).backward()                                         # backward suma en .grad: dividimos entre 4
+acumulado = [p.grad.clone() for p in modelo.parameters()]
+
+diferencia = max((a - b).abs().max().item() for a, b in zip(grande, acumulado))
+mayor = max(a.abs().max().item() for a in grande)
+print(f'mayor componente del gradiente: {mayor:.3e} | mayor diferencia: {diferencia:.1e}')
+
+modelo.zero_grad()
+for i in range(4):                                                   # el error típico: sin dividir
+    modelo(x[8 * i:8 * i + 8], y[8 * i:8 * i + 8])[1].backward()
+print(f'sin dividir entre 4, el gradiente sale {modelo.tok.weight.grad.norm() / grande[0].norm():.2f} veces mayor')
+modelo.zero_grad()</code></pre>
+<pre class="salida">mayor componente del gradiente: 4.936e-01 | mayor diferencia: 9.7e-08
+sin dividir entre 4, el gradiente sale 4.00 veces mayor</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la mayor diferencia entre los dos gradientes es $9.7 \cdot 10^{-8}$, frente a componentes de hasta $0.49$: el mismo gradiente salvo el redondeo de <code>float32</code>, que suma en otro orden. Sin dividir, el gradiente es exactamente 4.00 veces mayor.</p>
+    </div>
+    <div class="bloque-py" data-bloque="4" data-titulo="Tres formatos de coma flotante">
+      <p><code>torch.finfo</code> da los datos de cada formato. Después guardamos cuatro números en cada uno y los volvemos a leer.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>for tipo in [torch.float32, torch.float16, torch.bfloat16]:
+    info = torch.finfo(tipo)
+    print(f'{str(tipo):15s} bits {info.bits:2d} | épsilon {info.eps:.2e} | máximo {info.max:.2e} | mínimo normal {info.tiny:.2e}')
+
+for tipo in [torch.float32, torch.float16, torch.bfloat16]:
+    valores = torch.tensor([1.001, 3.14159265, 70000.0, 1e-8]).to(tipo)
+    print(f'{str(tipo):15s}', [f'{v:.8g}' for v in valores.float().tolist()])</code></pre>
+<pre class="salida">torch.float32   bits 32 | épsilon 1.19e-07 | máximo 3.40e+38 | mínimo normal 1.18e-38
+torch.float16   bits 16 | épsilon 9.77e-04 | máximo 6.55e+04 | mínimo normal 6.10e-05
+torch.bfloat16  bits 16 | épsilon 7.81e-03 | máximo 3.39e+38 | mínimo normal 1.18e-38
+torch.float32   ['1.001', '3.1415927', '70000', '9.9999999e-09']
+torch.float16   ['1.0009766', '3.140625', 'inf', '0']
+torch.bfloat16  ['1', '3.140625', '70144', '1.0011718e-08']</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> los épsilon son los de la ficha. <code>bfloat16</code> tiene el mismo máximo que <code>float32</code> (del orden de $3.4 \cdot 10^{38}$) y <code>float16</code> se queda en $6.55 \cdot 10^{4}$. Por eso 70 000 se convierte en <code>inf</code> en <code>float16</code> y en 70 144 en <code>bfloat16</code>. El 1.001 sobrevive en <code>float16</code> (1.0009766) y se pierde en <code>bfloat16</code> (1). Y $10^{-8}$ queda en 0 en <code>float16</code>, por debajo de su número más pequeño: es el problema de los gradientes diminutos que resuelve el escalado de la pérdida.</p>
+    </div>
+    <div class="bloque-py" data-bloque="5" data-titulo="Precisión mixta en CPU con torch.autocast">
+      <p>Una pasada hacia delante normal y otra dentro de <code>torch.autocast(device_type='cpu', dtype=torch.bfloat16)</code>, con el mismo lote.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>with torch.no_grad():
+    logits32, perdida32 = modelo(x, y)
+    with torch.autocast(device_type='cpu', dtype=torch.bfloat16):
+        logits16, perdida16 = modelo(x, y)
+print('tipo de los logits:', logits32.dtype, 'frente a', logits16.dtype)
+print(f'pérdida float32 {perdida32.item():.5f} | con autocast bfloat16 {perdida16.item():.5f}')
+print(f'mayor diferencia en los logits: {(logits32 - logits16.float()).abs().max().item():.4f}')</code></pre>
+<pre class="salida">tipo de los logits: torch.float32 frente a torch.bfloat16
+pérdida float32 4.55225 | con autocast bfloat16 4.55225
+mayor diferencia en los logits: 0.0072</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> dentro del <code>autocast</code> los logits salen en <code>bfloat16</code>: las capas lineales se calcularon con 16 bits. La diferencia máxima en los logits es 0.0072 y las dos pérdidas coinciden en las cinco cifras decimales que se muestran (4.55225). Para entrenar, ese ruido no importa.</p>
+    </div>
+    <div class="bloque-py" data-bloque="6" data-titulo="¿Acelera en CPU? [variable]">
+      <p>Ahora el paso completo de entrenamiento (adelante, atrás y AdamW) con lotes de 32, sin y con <code>autocast</code>. Medimos 8 pasos en <code>float32</code> y solo 2 en <code>bfloat16</code>, porque cada uno es lento. Al terminar devolvemos el modelo a sus pesos de antes.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import time
+
+def medir_pasos(mezcla, n):
+    opt = torch.optim.AdamW(modelo.parameters(), lr=1e-4)
+    g = torch.Generator().manual_seed(2)
+    for paso in range(n + 1):                                        # 1 paso de calentamiento sin medir
+        if paso == 1:
+            t0 = time.perf_counter()
+        xb, yb = obtener_lote(entreno, g, 32)
+        with torch.autocast(device_type='cpu', dtype=torch.bfloat16, enabled=mezcla):
+            perdida = modelo(xb, yb)[1]
+        opt.zero_grad()
+        perdida.backward()                                           # backward fuera del autocast
+        opt.step()
+    return (time.perf_counter() - t0) / n
+
+copia = {k: v.clone() for k, v in modelo.state_dict().items()}
+t32, t16 = medir_pasos(False, n=8), medir_pasos(True, n=2)            # pocos pasos: el segundo es lento
+modelo.load_state_dict(copia)                                        # deshacer los pasos de la medida
+print(f'float32: {1000 * t32:.0f} ms por paso | autocast bfloat16: {1000 * t16:.0f} ms por paso | cociente {t16 / t32:.2f}')
+print(f'tokens por segundo en float32: {32 * T / t32:,.0f}')</code></pre>
+<pre class="salida">float32: 95 ms por paso | autocast bfloat16: 4420 ms por paso | cociente 46.50
+tokens por segundo en float32: 21,544</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> en el ordenador donde se preparó esta página (una CPU con AVX2, sin instrucciones para <code>bfloat16</code>), el paso con <code>autocast</code> fue <strong>muchas veces más lento</strong>, no más rápido: entre 12 y 47 veces en distintas ejecuciones, según lo ocupada que estuviera la CPU con otros programas. Convertir de un tipo a otro y calcular en <code>bfloat16</code> sin hardware específico cuesta más de lo que ahorra. En tu ordenador puede salir otra cifra; si tiene AMX o una GPU con Tensor Cores (con <code>device_type='cuda'</code>), lo normal es que acelere. Por eso en el bloque 7 entrenamos en <code>float32</code>.</p>
+    </div>
+    <div class="bloque-py" data-bloque="7" data-titulo="Entrenar con acumulación y un punto de control">
+      <p>El bucle de <a href="../fase6/6-3-5.html">ia-6.3.5</a> con tres cambios: cada paso acumula 4 microlotes de 8 (lote efectivo de 32), recorta el gradiente y, en el paso 60, guarda un punto de control con los pesos, el optimizador y el estado del generador de lotes. Entrenamos 120 pasos.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import os
+import tempfile
+
+carpeta = tempfile.mkdtemp()                                         # una carpeta temporal para el punto de control
+ruta = os.path.join(carpeta, 'punto_de_control.pt')
+PASOS, MICRO, ACUM = 120, 8, 4                                       # lote efectivo: 8 × 4 = 32
+
+def entrenar(modelo, opt, g, desde, hasta, guardar_en=None):
+    for paso in range(desde, hasta):
+        opt.zero_grad()
+        for _ in range(ACUM):
+            xb, yb = obtener_lote(entreno, g, MICRO)
+            perdida = modelo(xb, yb)[1]                              # en float32: en esta CPU es lo rápido
+            (perdida / ACUM).backward()
+        torch.nn.utils.clip_grad_norm_(modelo.parameters(), 1.0)
+        opt.step()
+        if guardar_en and paso + 1 == guardar_en[0]:
+            torch.save({'paso': paso + 1, 'modelo': modelo.state_dict(), 'optimizador': opt.state_dict(),
+                        'generador': g.get_state()}, guardar_en[1])
+            print(f'paso {paso + 1}: punto de control guardado ({os.path.getsize(guardar_en[1]) / 1e6:.1f} MB)')
+    return perdida.item()
+
+torch.manual_seed(0)
+modelo = GPT(len(caracteres), T, d=128, h=4, L=4)
+opt = torch.optim.AdamW(modelo.parameters(), lr=3e-3, weight_decay=0.01)
+g = torch.Generator().manual_seed(1)
+final = entrenar(modelo, opt, g, 0, PASOS, guardar_en=(60, ruta))
+print(f'pérdida del último microlote, paso {PASOS}: {final:.4f}')</code></pre>
+<pre class="salida">paso 60: punto de control guardado (10.0 MB)
+pérdida del último microlote, paso 120: 2.5575</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> el punto de control ocupa 10.0 MB: los 825 180 parámetros en <code>float32</code> son 3.3 MB, y AdamW guarda dos números más por parámetro (otros 6.6 MB). El estado del optimizador pesa el doble que el modelo. Tras 120 pasos la pérdida del último microlote es 2.5575.</p>
+    </div>
+    <div class="bloque-py" data-bloque="8" data-titulo="Reanudar desde el punto de control">
+      <p>Simulamos un corte: creamos <em>otro</em> modelo con otra semilla, cargamos el punto de control del paso 60 y seguimos hasta el 120.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>punto = torch.load(ruta, weights_only=True)
+torch.manual_seed(123)                                               # otra semilla: no debe importar
+otro = GPT(len(caracteres), T, d=128, h=4, L=4)
+otro.load_state_dict(punto['modelo'])
+opt2 = torch.optim.AdamW(otro.parameters(), lr=3e-3, weight_decay=0.01)
+opt2.load_state_dict(punto['optimizador'])
+g2 = torch.Generator()
+g2.set_state(punto['generador'])                                     # también el azar de los lotes
+final2 = entrenar(otro, opt2, g2, punto['paso'], PASOS)
+print(f'reanudado desde el paso {punto["paso"]}: pérdida final {final2:.4f}')
+print('¿pesos idénticos?', all(torch.equal(a, b) for a, b in zip(modelo.state_dict().values(), otro.state_dict().values())))</code></pre>
+<pre class="salida">reanudado desde el paso 60: pérdida final 2.5575
+¿pesos idénticos? True</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la pérdida final es la misma, 2.5575, y los pesos son idénticos bit a bit (<code>torch.equal</code>). Para conseguirlo hace falta guardar también el optimizador (sin sus medias, AdamW daría otros pasos) y el generador (sin él, los lotes serían otros).</p>
+    </div>
+    <div class="bloque-py" data-bloque="9" data-titulo="Repartir el lote entre cuatro «máquinas»">
+      <p>Simulamos el paralelismo de datos: cuatro «copias» del modelo procesan 8 fragmentos cada una y promediamos sus gradientes. Lo comparamos con el lote entero en la matriz de la cabeza.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>x, y = obtener_lote(entreno, torch.Generator().manual_seed(9), 32)
+modelo.zero_grad()
+modelo(x, y)[1].backward()
+gradiente_lote = modelo.cabeza.weight.grad.clone()
+
+gradientes = []
+for maquina in range(4):                                             # cada copia del modelo ve 8 ejemplos
+    modelo.zero_grad()
+    modelo(x[8 * maquina:8 * maquina + 8], y[8 * maquina:8 * maquina + 8])[1].backward()
+    gradientes.append(modelo.cabeza.weight.grad.clone())
+promedio = torch.stack(gradientes).mean(0)                           # lo que hace el «all-reduce»
+print(f'diferencia entre el promedio de las 4 y el lote entero: {(promedio - gradiente_lote).abs().max().item():.1e}')
+print(f'datos que se intercambian por paso: {N:,d} números por máquina ({4 * N / 1e6:.1f} MB en float32)')
+modelo.zero_grad()</code></pre>
+<pre class="salida">diferencia entre el promedio de las 4 y el lote entero: 6.1e-09
+datos que se intercambian por paso: 825,180 números por máquina (3.3 MB en float32)</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> diferencia de $6.1 \cdot 10^{-9}$: el promedio de las cuatro es el gradiente del lote. Lo que cuesta en la realidad es la comunicación: en cada paso cada máquina envía y recibe un gradiente del tamaño del modelo, 825 180 números (3.3 MB). Para un modelo de miles de millones de parámetros son gigabytes por paso; por eso las GPU de un entrenamiento grande se unen con redes muy rápidas.</p>
+    </div>
+    <div class="bloque-py" data-bloque="10" data-titulo="La calculadora de coste">
+      <p>$C = 6ND$ y $t = C/(n F)$, con $F = 3.9 \cdot 10^{13}$ operaciones por segundo, lo que Megatron-LM midió en una GPU V100. $D$ de tu modelo: los 1500 pasos de 32 fragmentos de 64 caracteres de <a href="../fase6/6-3-5.html">ia-6.3.5</a>.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def coste(N, D, flops_por_segundo, n_maquinas=1):
+    C = 6 * N * D
+    segundos = C / (flops_por_segundo * n_maquinas)
+    return C, segundos
+
+D_nuestro = 1500 * 32 * T                                            # lo que leyó en ia-6.3.5
+for nombre, (n, d) in {'GPT propio, ×1': (N, D_nuestro), 'GPT propio, ×100 datos': (N, 100 * D_nuestro),
+                       'GPT-3': (174_600e6, 300e9)}.items():
+    C, s = coste(n, d, 39e12)                                        # una GPU a 39 billones de operaciones por segundo
+    print(f'{nombre:24s} C = {C:.2e} | una GPU: {s:.3g} s = {s / 86400:.3g} días = {s / 86400 / 365:.3g} años')
+C, s = coste(174_600e6, 300e9, 39e12, n_maquinas=1000)
+print(f'GPT-3 con 1000 GPU a la vez (reparto perfecto): {s / 86400:.1f} días')</code></pre>
+<pre class="salida">GPT propio, ×1           C = 1.52e+13 | una GPU: 0.39 s = 4.51e-06 días = 1.24e-08 años
+GPT propio, ×100 datos   C = 1.52e+15 | una GPU: 39 s = 0.000451 días = 1.24e-06 años
+GPT-3                    C = 3.14e+23 | una GPU: 8.06e+09 s = 9.33e+04 días = 256 años
+GPT-3 con 1000 GPU a la vez (reparto perfecto): 93.3 días</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> tu GPT costaría 0.39 s en esa GPU; con cien veces más datos, 39 s. GPT-3, $3.14 \cdot 10^{23}$ operaciones: 256 años en una sola GPU, 93.3 días con 1000. La diferencia entre tu modelo y GPT-3 es de unos diez órdenes de magnitud.</p>
+    </div>
+    <div class="bloque-py" data-bloque="11" data-titulo="Cuánto tardaría tu ordenador [variable]">
+      <p>Usamos la velocidad real de tu CPU en el bloque 6 (tokens por segundo en <code>float32</code>) para convertirla en operaciones útiles por segundo y estimar el tiempo de tu modelo con los datos de <a href="../fase6/6-3-5.html">ia-6.3.5</a> y con cien veces más.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>flops_cpu = 6 * N * (32 * T / t32)                                   # lo que hizo de verdad tu CPU en el bloque 6
+for nombre, d in [('×1 (ia-6.3.5)', D_nuestro), ('×100 datos', 100 * D_nuestro)]:
+    print(f'{nombre:14s} {6 * N * d / flops_cpu / 60:8.1f} minutos')
+print(f'tu CPU: {flops_cpu:.2e} operaciones útiles por segundo')</code></pre>
+<pre class="salida">×1 (ia-6.3.5)       2.4 minutos
+×100 datos        237.6 minutos
+tu CPU: 1.07e+11 operaciones útiles por segundo</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> en las ejecuciones de esta página la CPU hizo entre $2 \cdot 10^{10}$ y algo más de $10^{11}$ operaciones útiles por segundo (más con la CPU libre), cientos de veces menos que la GPU de la calculadora. Con cien veces más datos el tiempo se multiplica por cien: si $\times 1$ son unos minutos, $\times 100$ son horas; con la CPU compartida, casi un día. Es el ejemplo práctico de la clase: la cuenta se hace antes de lanzar nada.</p>
+    </div>
+    <div class="caja aplicacion"><div class="caja-titulo">Cambia esto y observa</div><ul>
+      <li>En el bloque 1, cambia el umbral de letras de 0.7 a 0.8: mira cuántos párrafos buenos empiezas a tirar.</li>
+      <li>En el bloque 3, usa 8 microlotes de 4 en lugar de 4 de 8 (y divide entre 8): la diferencia sigue siendo diminuta.</li>
+      <li>En el bloque 4, añade los valores 65504 y 65520 a la lista: el primero es el máximo de <code>float16</code>; el segundo ya se redondea a infinito.</li>
+      <li>En el bloque 8, quita la línea <code>g2.set_state(…)</code>: los pesos dejan de ser idénticos, porque los lotes son otros.</li>
+      <li>En el bloque 10, pon tu modelo con los datos de GPT-3 (300 000 millones de tokens): ¿cuánto tardaría en esa GPU?</li>
+    </ul></div>
+  </section>
+
+  <section class="etapa" id="laboratorio" data-corto="Laboratorio"><h2>Laboratorio interactivo</h2>
+    <div class="lab" id="lab-flotante">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 1</span><span class="lab-titulo">¿Cómo se guarda este número?</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-flotante-lienzo"></div><div class="lab-panel" id="lab-flotante-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> elige un número con el deslizador (en escala logarítmica, de $10^{-9}$ a $10^{6}$). Las lecturas muestran cómo queda al guardarlo en cada formato. La gráfica muestra el error relativo máximo de redondeo de cada formato según el tamaño del número; las zonas donde una curva desaparece son las que el formato no puede guardar (infinito o cero).</p><ul>
+        <li>Pon el número cerca de 70 000: ¿qué pasa en <code>float16</code>? ¿Y en <code>bfloat16</code>?</li>
+        <li>Bájalo a $10^{-8}$: <code>float16</code> lo convierte en 0. Por debajo de $6.1 \cdot 10^{-5}$ su error crece: son los números «subnormales», con menos cifras.</li>
+        <li>¿En qué zona es <code>float16</code> más preciso que <code>bfloat16</code>?</li>
+      </ul></div>
+    </div>
+    <div class="lab" id="lab-coste">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 2</span><span class="lab-titulo">Calculadora de tiempo y coste</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-coste-lienzo"></div><div class="lab-panel" id="lab-coste-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> elige los parámetros, los tokens, la velocidad real de cada GPU, cuántas usas y el precio de una hora de GPU (pon el que te ofrezca tu proveedor: aquí no damos precios). La gráfica muestra los días que tarda según el número de GPU, con reparto perfecto; el punto es tu elección.</p><ul>
+        <li>Empieza con GPT-3 (botón): unos 93 días con 1000 GPU a 39 TFLOP/s.</li>
+        <li>Duplica las GPU: el tiempo baja a la mitad, pero las horas de GPU (y el coste) no cambian.</li>
+        <li>Prueba Chinchilla (70 000 millones de parámetros, 1.4 billones de tokens): ¿cuesta más o menos que GPT-3?</li>
+      </ul></div>
+    </div>
+  </section>
+
+  <section class="etapa" id="ejemplos" data-corto="Ejemplos"><h2>Ejemplos resueltos</h2>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 1 <span class="nombre">Tu modelo con cien veces más datos</span></span></div>
+      <div class="enunciado"><p>Tu GPT (825 180 parámetros) leyó $D = 1500 \cdot 32 \cdot 64 = 3\,072\,000$ tokens. ¿Cuánto cómputo necesitaría con cien veces más datos, y cuánto tardaría una CPU que haga $2 \cdot 10^{10}$ operaciones útiles por segundo?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Cómputo.</strong> $C = 6 \cdot 825\,180 \cdot 3.072 \cdot 10^{8} = 1.52 \cdot 10^{15}$ operaciones.</p></div>
+        <div class="paso"><p><strong>Tiempo.</strong> $1.52 \cdot 10^{15} / (2 \cdot 10^{10}) = 76\,000$ s, unas 21 horas.</p></div>
+        <div class="paso"><p><span class="resultado">Alrededor de un día de CPU.</span> En una GPU que dé $3.9 \cdot 10^{13}$ operaciones por segundo serían 39 s, como en el bloque 10.</p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 2 <span class="nombre">¿Cabe en la memoria?</span></span></div>
+      <div class="enunciado"><p>El artículo de ZeRO cuenta 16 bytes por parámetro al entrenar con precisión mixta y Adam: 2 de pesos en 16 bits, 2 de gradientes en 16 bits y 12 de la copia maestra en 32 bits más las dos medias de Adam. ¿Cuánta memoria necesita un modelo de 7 000 millones de parámetros, sin contar las activaciones? ¿Cabe en una GPU de 80 GB?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p>$7 \cdot 10^{9} \cdot 16 = 1.12 \cdot 10^{11}$ bytes $= 112$ GB.</p></div>
+        <div class="paso"><p>No cabe en una: hay que repartir esos estados entre varias GPU (es lo que hace ZeRO). Acumular gradientes no ayuda aquí: reduce la memoria de las activaciones, no la de los pesos y el optimizador.</p></div>
+        <div class="paso"><p><span class="resultado">112 GB: al menos dos GPU de 80 GB, repartiendo los estados.</span> Para usarlo (sin entrenar) bastan los 14 GB de sus pesos en 16 bits (<a href="7-1-1.html">ia-7.1.1</a>).</p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 3 <span class="nombre">Por qué hace falta una copia maestra en 32 bits</span></span></div>
+      <div class="enunciado"><p>Un peso vale 1.0 y el optimizador quiere sumarle $0.001$. ¿Qué queda si el peso se guarda en <code>bfloat16</code>? ¿Y en <code>float32</code>?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p>En <code>bfloat16</code>, junto a 1 los números van de $2^{-7} = 0.0078$ en $0.0078$. $1.001$ queda más cerca de 1 que de 1.0078: se redondea a 1 (es lo que viste en el bloque 4).</p></div>
+        <div class="paso"><p>Si todas las actualizaciones son así de pequeñas, el peso nunca cambia: el entrenamiento se para sin dar error.</p></div>
+        <div class="paso"><p><span class="resultado">En <code>bfloat16</code> el peso sigue valiendo 1; en <code>float32</code> vale 1.001.</span> Por eso Micikevicius y otros guardan una copia en 32 bits donde se acumulan las actualizaciones, y PyTorch, con <code>autocast</code>, deja los parámetros en <code>float32</code>.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="etapa" id="errores" data-corto="Errores"><h2>Errores frecuentes y cómo depurarlos</h2>
+    <div class="bloque-py" data-bloque="12" data-titulo="Un error frecuente: cargar un punto de control en otro modelo [error]">
+      <p>Cargamos el punto de control del modelo de $d = 128$ en uno de $d = 64$.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>pequeno = GPT(len(caracteres), T, d=64, h=4, L=4)
+pequeno.load_state_dict(punto['modelo'])</code></pre>
+<pre class="salida error">Traceback (most recent call last):
+  File "7-1-3.py", line 237, in &lt;module&gt;
+    pequeno.load_state_dict(punto['modelo'])
+    ~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^
+  File "C:\Users\Agustin\anaconda3\Lib\site-packages\torch\nn\modules\module.py", line 2639, in load_state_dict
+    raise RuntimeError(
+    ...&lt;3 lines&gt;...
+    )
+RuntimeError: Error(s) in loading state_dict for GPT:
+	size mismatch for tok.weight: copying a param with shape torch.Size([92, 128]) from checkpoint, the shape in current model is torch.Size([92, 64]).
+	size mismatch for pos.weight: copying a param with shape torch.Size([64, 128]) from checkpoint, the shape in current model is torch.Size([64, 64]).
+	size mismatch for bloques.0.ln1.weight: copying a param with shape torch.Size([128]) from checkpoint, the shape in current model is torch.Size([64]).
+	size mismatch for bloques.0.ln1.bias: copying a param with shape torch.Size([128]) from checkpoint, the shape in current model is torch.Size([64]).
+	size mismatch for bloques.0.ln2.weight: copying a param with shape torch.Size([128]) from checkpoint, the shape in current model is torch.Size([64]).
+	size mismatch for bloques.0.ln2.bias: copying a param with shape torch.Size([128]) from checkpoint, the shape in current model is torch.Size([64]).
+	size mismatch for bloques.0.qkv.weight: copying a param with shape torch.Size([384, 128]) from checkpoint, the shape in current model is torch.Size([192, 64]).
+	size mismatch for bloques.0.qkv.bias: copying a param with shape torch.Size([384]) from checkpoint, the shape in current model is torch.Size([192]).
+	size mismatch for bloques.0.proy.weight: copying a param with shape torch.Size([128, 128]) from checkpoint, the shape in current model is torch.Size([64, 64]).
+	size mismatch for bloques.0.proy.bias: copying a param with shape torch.Size([128]) from checkpoint, the shape in current model is torch.Size([64]).
+	size mismatch for bloques.0.mlp.0.weight: copying a param with shape torch.Size([512, 128]) from checkpoint, the shape in current model is torch.Size([256, 64]).
+	size mismatch for bloques.0.mlp.0.bias: copying a param with shape torch.Size([512]) from checkpoint, the shape in current model is torch.Size([256]).
+	size mismatch for bloques.0.mlp.2.weight: copying a param with shape torch.Size([128, 512]) from checkpoint, the shape in current model is torch.Size([64, 256]).
+	size mismatch for bloques.0.mlp.2.bias: copying a param with shape torch.Size([128]) from checkpoint, the shape in current model is torch.Size([64]).
+	size mismatch for bloques.1.ln1.weight: copying a param with shape torch.Size([128]) from checkpoint, the shape in current model is torch.Size([64]).
+	size mismatch for bloques.1.ln1.bias: copying a param with shape torch.Size([128]) from checkpoint, the shape in current model is torch.Size([64]).
+	size mismatch for bloques.1.ln2.weight: copying a param with shape torch.Size([128]) from checkpoint, the shape in current model is torch.Size([64]).
+	size mismatch for bloques.1.ln2.bias: copying a param with shape torch.Size([128]) from checkpoint, the shape in current model is torch.Size([64]).
+	size mismatch for bloques.1.qkv.weight: copying a param with shape torch.Size([384, 128]) from checkpoint, the shape in current model is torch.Size([192, 64]).
+	size mismatch for bloques.1.qkv.bias: copying a param with shape torch.Size([384]) from checkpoint, the shape in current model is torch.Size([192]).
+	size mismatch for bloques.1.proy.weight: copying a param with shape torch.Size([128, 128]) from checkpoint, the shape in current model is torch.Size([64, 64]).
+	size mismatch for bloques.1.proy.bias: copying a param with shape torch.Size([128]) from checkpoint, the shape in current model is torch.Size([64]).
+	size mismatch for bloques.1.mlp.0.weight: copying a param with shape torch.Size([512, 128]) from checkpoint, the shape in current model is torch.Size([256, 64]).
+	size mismatch for bloques.1.mlp.0.bias: copying a param with shape torch.Size([512]) from checkpoint, the shape in current model is torch.Size([256]).
+	size mismatch for bloques.1.mlp.2.weight: copying a param with shape torch.Size([128, 512]) from checkpoint, the shape in current model is torch.Size([64, 256]).
+	size mismatch for bloques.1.mlp.2.bias: copying a param with shape torch.Size([128]) from checkpoint, the shape in current model is torch.Size([64]).
+	size mismatch for bloques.2.ln1.weight: copying a param with shape torch.Size([128]) from checkpoint, the shape in current model is torch.Size([64]).
+	size mismatch for bloques.2.ln1.bias: copying a param with shape torch.Size([128]) from checkpoint, the shape in current model is torch.Size([64]).
+	size mismatch for bloques.2.ln2.weight: copying a param with shape torch.Size([128]) from checkpoint, the shape in current model is torch.Size([64]).
+	size mismatch for bloques.2.ln2.bias: copying a param with shape torch.Size([128]) from checkpoint, the shape in current model is torch.Size([64]).
+	size mismatch for bloques.2.qkv.weight: copying a param with shape torch.Size([384, 128]) from checkpoint, the shape in current model is torch.Size([192, 64]).
+	size mismatch for bloques.2.qkv.bias: copying a param with shape torch.Size([384]) from checkpoint, the shape in current model is torch.Size([192]).
+	size mismatch for bloques.2.proy.weight: copying a param with shape torch.Size([128, 128]) from checkpoint, the shape in current model is torch.Size([64, 64]).
+	size mismatch for bloques.2.proy.bias: copying a param with shape torch.Size([128]) from checkpoint, the shape in current model is torch.Size([64]).
+	size mismatch for bloques.2.mlp.0.weight: copying a param with shape torch.Size([512, 128]) from checkpoint, the shape in current model is torch.Size([256, 64]).
+	size mismatch for bloques.2.mlp.0.bias: copying a param with shape torch.Size([512]) from checkpoint, the shape in current model is torch.Size([256]).
+	size mismatch for bloques.2.mlp.2.weight: copying a param with shape torch.Size([128, 512]) from checkpoint, the shape in current model is torch.Size([64, 256]).
+	size mismatch for bloques.2.mlp.2.bias: copying a param with shape torch.Size([128]) from checkpoint, the shape in current model is torch.Size([64]).
+	size mismatch for bloques.3.ln1.weight: copying a param with shape torch.Size([128]) from checkpoint, the shape in current model is torch.Size([64]).
+	size mismatch for bloques.3.ln1.bias: copying a param with shape torch.Size([128]) from checkpoint, the shape in current model is torch.Size([64]).
+	size mismatch for bloques.3.ln2.weight: copying a param with shape torch.Size([128]) from checkpoint, the shape in current model is torch.Size([64]).
+	size mismatch for bloques.3.ln2.bias: copying a param with shape torch.Size([128]) from checkpoint, the shape in current model is torch.Size([64]).
+	size mismatch for bloques.3.qkv.weight: copying a param with shape torch.Size([384, 128]) from checkpoint, the shape in current model is torch.Size([192, 64]).
+	size mismatch for bloques.3.qkv.bias: copying a param with shape torch.Size([384]) from checkpoint, the shape in current model is torch.Size([192]).
+	size mismatch for bloques.3.proy.weight: copying a param with shape torch.Size([128, 128]) from checkpoint, the shape in current model is torch.Size([64, 64]).
+	size mismatch for bloques.3.proy.bias: copying a param with shape torch.Size([128]) from checkpoint, the shape in current model is torch.Size([64]).
+	size mismatch for bloques.3.mlp.0.weight: copying a param with shape torch.Size([512, 128]) from checkpoint, the shape in current model is torch.Size([256, 64]).
+	size mismatch for bloques.3.mlp.0.bias: copying a param with shape torch.Size([512]) from checkpoint, the shape in current model is torch.Size([256]).
+	size mismatch for bloques.3.mlp.2.weight: copying a param with shape torch.Size([128, 512]) from checkpoint, the shape in current model is torch.Size([64, 256]).
+	size mismatch for bloques.3.mlp.2.bias: copying a param with shape torch.Size([128]) from checkpoint, the shape in current model is torch.Size([64]).
+	size mismatch for ln_f.weight: copying a param with shape torch.Size([128]) from checkpoint, the shape in current model is torch.Size([64]).
+	size mismatch for ln_f.bias: copying a param with shape torch.Size([128]) from checkpoint, the shape in current model is torch.Size([64]).
+	size mismatch for cabeza.weight: copying a param with shape torch.Size([92, 128]) from checkpoint, the shape in current model is torch.Size([92, 64]).</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> <code>RuntimeError: Error(s) in loading state_dict</code> con una línea <code>size mismatch</code> por cada tensor: los nombres coinciden, las formas no. Un punto de control solo sirve para la misma arquitectura; guarda también la configuración (<code>d</code>, <code>h</code>, <code>L</code>) en el diccionario para reconstruirla.</p>
+    </div>
+    <div class="tabla-scroll"><table class="tabla-datos tabla-errores"><thead><tr><th>Síntoma</th><th>Causa probable</th><th>Cómo comprobarlo</th><th>Arreglo</th></tr></thead><tbody>
+      <tr><td>Con acumulación la pérdida diverge, sin ella no</td><td>No divides la pérdida entre el número de microlotes: pasos $K$ veces mayores</td><td>Compara el gradiente acumulado con el del lote entero, como en el bloque 3</td><td><code>(perdida / K).backward()</code></td></tr>
+      <tr><td>Los gradientes se mezclan entre pasos</td><td>Falta <code>opt.zero_grad()</code> al empezar cada paso</td><td>Mira si la norma del gradiente crece paso a paso</td><td>Poner a cero al principio de cada paso, no entre microlotes</td></tr>
+      <tr><td>Pérdida <code>nan</code> o <code>inf</code> con <code>float16</code></td><td>Un número pasó de 65 504, o gradientes que se hacen 0</td><td><code>torch.isfinite(perdida)</code></td><td>Usar <code>bfloat16</code>, o <code>float16</code> con <code>torch.amp.GradScaler</code> (escalado de la pérdida)</td></tr>
+      <tr><td><code>autocast</code> no acelera, o frena</td><td>Tu hardware no tiene unidades para 16 bits</td><td>Mide como en el bloque 6</td><td>En CPU sin AMX, entrenar en <code>float32</code></td></tr>
+      <tr><td>Al reanudar, la pérdida sube de golpe</td><td>No guardaste el estado del optimizador o del planificador del paso de aprendizaje</td><td>Mira las claves del diccionario guardado</td><td>Guardar y cargar <code>opt.state_dict()</code> (y el del planificador)</td></tr>
+      <tr><td><code>size mismatch</code> al cargar</td><td>Arquitectura distinta de la guardada</td><td>Compara las formas del mensaje</td><td>Guardar la configuración con los pesos</td></tr>
+    </tbody></table></div>
+  </section>
+
+  <section class="etapa" id="ejercicios" data-corto="Ejercicios"><h2>Ejercicios</h2>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 1</span><span class="nivel nivel-1">básico</span></div>
+      <p>Tu GPU admite microlotes de 4 y quieres un lote efectivo de 128. ¿Cuántos pasos de acumulación necesitas?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Lote efectivo = microlote × pasos de acumulación.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="32" data-tol="0.0001" data-etiqueta="pasos:"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$128/4 = 32$, dividiendo cada pérdida entre 32.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 2</span><span class="nivel nivel-1">básico</span></div>
+      <p>¿Cuántos GB ocupan los pesos de un modelo de 7 000 millones de parámetros en <code>bfloat16</code>?</p>
+      <details class="pista"><summary>Pista</summary><div><p>16 bits son 2 bytes.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="14" data-tol="0.01" data-etiqueta="GB:"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$7 \cdot 10^{9} \cdot 2 = 1.4 \cdot 10^{10}$ bytes $= 14$ GB.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 3</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Predice la salida: ¿qué valor tiene <code>torch.tensor([1000.3]).to(torch.bfloat16).item()</code>?</p>
+      <details class="pista"><summary>Pista</summary><div><p>$1000 \approx 1.95 \cdot 2^{9}$: los números de <code>bfloat16</code> van de $2^{9} \cdot 2^{-7} = 4$ en 4.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="1000" data-tol="0.0001" data-etiqueta="valor:"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$1000.3/4 = 250.08$, se redondea a $250 \cdot 4 = 1000$. Compruébalo en Python.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 4</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Chinchilla: 70 000 millones de parámetros y 1.4 billones de tokens. ¿Cuántos días tardaría con 1000 GPU a $3.9 \cdot 10^{13}$ operaciones por segundo y reparto perfecto? Un decimal.</p>
+      <details class="pista"><summary>Pista</summary><div><p>$C = 6 \cdot 7 \cdot 10^{10} \cdot 1.4 \cdot 10^{12}$; divide entre $1000 \cdot 3.9 \cdot 10^{13}$ y entre 86 400.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="174.5" data-tol="0.005" data-etiqueta="días:"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$C = 5.88 \cdot 10^{23}$; $5.88 \cdot 10^{23}/3.9 \cdot 10^{16} = 1.508 \cdot 10^{7}$ s $= 174.5$ días.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 5</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Completa la línea que va dentro del bucle de microlotes: <code>(perdida / ____).backward()</code>, con la variable del bloque 7.</p>
+      <details class="pista"><summary>Pista</summary><div><p>Es el número de microlotes por paso.</p></div></details>
+      <div class="comprobar" data-tipo="texto" data-respuesta="ACUM" data-aceptar="ACUM" data-etiqueta="código:"></div>
+      <details class="solucion"><summary>Solución</summary><div><p><code>ACUM</code> (vale 4): así la suma de los cuatro gradientes es su media.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 6</span><span class="nivel nivel-3">avanzado</span></div>
+      <p>Con AdamW, ¿cuántos MB ocuparía el punto de control del bloque 7 para un modelo de 10 millones de parámetros, todo en <code>float32</code>?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Pesos más dos medias de AdamW: tres números de 4 bytes por parámetro.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="120" data-tol="0.01" data-etiqueta="MB:"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$10^{7} \cdot 3 \cdot 4 = 1.2 \cdot 10^{8}$ bytes $= 120$ MB. Con 825 180 parámetros salen $9.9$ MB, los 10.0 MB del bloque 7 (más un poco de información extra).</p></div></details>
+    </div>
+  </section>
+
+  <section class="etapa" id="evaluacion" data-corto="Cuestionario"><h2>Cuestionario</h2>
+    <p>Con un 70 % la clase queda aprobada.</p>
+    <div class="quiz" data-quiz="ia-7.1.3"></div>
+  </section>
+
+  <section id="resumen"><h2>Resumen y siguiente paso</h2>
+    <ul>
+      <li>Los datos salen sobre todo de la web (Common Crawl) y se filtran por calidad y se deduplican: GPT-3 pasó de 45 TB a 570 GB.</li>
+      <li>Acumular gradientes da el mismo gradiente que el lote grande (diferencia de $10^{-7}$ en el bloque 3) con la memoria de un microlote, si divides la pérdida entre $K$.</li>
+      <li><code>float16</code> tiene más precisión y poco rango; <code>bfloat16</code>, el rango de <code>float32</code> y menos precisión. La precisión mixta hace en 16 bits lo que tolera el ruido y deja en 32 bits la copia maestra y las sumas.</li>
+      <li>En una GPU con Tensor Cores la precisión mixta acelera; en una CPU sin unidades para <code>bfloat16</code> puede frenar mucho, como medimos.</li>
+      <li>Un punto de control guarda pesos, optimizador, paso y azar: reanudar da exactamente los mismos pesos.</li>
+      <li>El paralelismo de datos promedia gradientes entre máquinas. El tiempo se estima con $t \approx 6ND/(nF)$.</li>
+    </ul>
+    <div class="caja definicion"><div class="caja-titulo">Chuleta</div>
+      <p>$\nabla\mathcal{L}_{\text{lote}} = \frac{1}{K}\sum_k \nabla\mathcal{L}_k$ · $\varepsilon = 2^{-p}$: <code>float32</code> $1.19 \cdot 10^{-7}$, <code>float16</code> $9.77 \cdot 10^{-4}$, <code>bfloat16</code> $7.81 \cdot 10^{-3}$ · máximo <code>float16</code> 65 504 · $t \approx 6ND/(nF)$ · entrenamiento con Adam en precisión mixta: unos 16 bytes por parámetro</p>
+      <p><code>with torch.autocast(device_type='cpu', dtype=torch.bfloat16):</code> · <code>(perdida / K).backward()</code> · <code>torch.save({'modelo': m.state_dict(), 'optimizador': opt.state_dict(), 'paso': p}, ruta)</code> · <code>torch.load(ruta, weights_only=True)</code> · <code>torch.finfo(tipo)</code></p></div>
+    <p><strong>Volvemos al problema inicial:</strong> con cien veces más datos, tu modelo necesitaría $1.5 \cdot 10^{15}$ operaciones: unos 39 s en una GPU de las de Megatron, entre unas horas y casi un día en una CPU como la de esta página, según lo ocupada que esté. GPT-3, con $3.14 \cdot 10^{23}$, son 256 años de una GPU o tres meses de mil. Para que eso funcione hacen falta datos limpios, precisión mixta, acumulación, puntos de control y reparto entre máquinas.</p>
+    <p><strong>Lo que viene:</strong> en <a href="7-1-4.html">ia-7.1.4</a>, el otro lado: cómo hacer que un modelo ya entrenado genere deprisa y quepa en un ordenador normal.</p>
+  </section>
+
+  <section id="fuentes"><h2>Fuentes</h2>
+    <ul class="referencias">
+      <li><a href="https://arxiv.org/abs/2005.14165" target="_blank" rel="noopener">Brown et al. (2020), «Language Models are Few-Shot Learners» (GPT-3)</a> — sección 2.2 y apéndice A: 41 capturas de Common Crawl de 2016 a 2019, 45 TB comprimidos y 570 GB tras filtrar (unos 400 000 millones de tokens); clasificador de calidad por regresión logística; deduplicación difusa (un 10 % menos); entrenado en GPU V100; tabla D.1: $3.14 \cdot 10^{23}$ operaciones.</li>
+      <li><a href="https://arxiv.org/abs/2406.17557" target="_blank" rel="noopener">Penedo et al. (2024), «The FineWeb Datasets»</a> — 15 billones de tokens de 96 capturas de Common Crawl; FineWeb-Edu, 1.3 billones.</li>
+      <li><a href="https://arxiv.org/abs/1710.03740" target="_blank" rel="noopener">Micikevicius et al. (2017), «Mixed Precision Training»</a> — pesos, activaciones y gradientes en media precisión; copia maestra en 32 bits; escalado de la pérdida; casi la mitad de memoria.</li>
+      <li><a href="https://docs.nvidia.com/deeplearning/performance/mixed-precision-training/index.html" target="_blank" rel="noopener">NVIDIA: Train With Mixed Precision</a> — tres ventajas (memoria, ancho de banda, cuentas más rápidas en Tensor Cores); hasta 8 veces más operaciones en media precisión; un Tensor Core calcula $D = A \cdot B + C$; escalado de la pérdida.</li>
+      <li><a href="https://docs.pytorch.org/docs/2.11/amp.html" target="_blank" rel="noopener">Documentación de PyTorch 2.11: Automatic Mixed Precision</a> — <code>bfloat16</code> por defecto en CPU; lineales y convoluciones más rápidas en baja precisión, reducciones en <code>float32</code>; <code>cross_entropy</code> en <code>float32</code> en CPU; no se recomienda el <code>backward</code> dentro de <code>autocast</code>; <code>torch.amp.GradScaler</code>.</li>
+      <li><a href="https://es.wikipedia.org/wiki/Coma_flotante" target="_blank" rel="noopener">Wikipedia: Coma flotante</a> — formatos de 16, 32 y 64 bits: signo, exponente con sesgo y mantisa.</li>
+      <li><a href="https://en.wikipedia.org/wiki/Bfloat16_floating-point_format" target="_blank" rel="noopener">Wikipedia: bfloat16</a> (en inglés) — 1 + 8 + 7 bits; Google Brain; TPU v2 (2017); mismo rango que <code>float32</code>.</li>
+      <li><a href="https://en.wikipedia.org/wiki/Advanced_Matrix_Extensions" target="_blank" rel="noopener">Wikipedia: Advanced Matrix Extensions</a> (en inglés) — instrucciones de Intel para matrices en <code>bfloat16</code> e <code>int8</code>; primeros procesadores Xeon Sapphire Rapids (enero de 2023).</li>
+      <li><a href="https://huggingface.co/docs/transformers/main/en/perf_train_gpu_one" target="_blank" rel="noopener">Documentación de transformers: entrenamiento eficiente en una GPU</a> — acumulación de gradientes (8 × 4 = 32) y que no mejora la velocidad.</li>
+      <li><a href="https://docs.pytorch.org/tutorials/beginner/saving_loading_models.html" target="_blank" rel="noopener">Tutorial de PyTorch: Saving and Loading Models</a> — punto de control como diccionario con modelo, optimizador y época; <code>weights_only=True</code>.</li>
+      <li><a href="https://docs.pytorch.org/docs/stable/notes/ddp.html" target="_blank" rel="noopener">Documentación de PyTorch: Distributed Data Parallel</a> — una copia por proceso; los gradientes se promedian con <em>all-reduce</em>.</li>
+      <li><a href="https://arxiv.org/abs/1909.08053" target="_blank" rel="noopener">Shoeybi et al. (2019), «Megatron-LM»</a> — 8 300 millones de parámetros en 512 GPU; 39 billones de operaciones por segundo en una GPU (30 % del máximo); 76 % de eficiencia al escalar.</li>
+      <li><a href="https://arxiv.org/abs/1910.02054" target="_blank" rel="noopener">Rajbhandari et al. (2019), «ZeRO»</a> — 16 bytes por parámetro con Adam y precisión mixta; repartir estados del optimizador, gradientes y parámetros.</li>
+      <li><a href="https://arxiv.org/abs/2001.08361" target="_blank" rel="noopener">Kaplan et al. (2020), «Scaling Laws for Neural Language Models»</a> — $C \approx 6N$ operaciones por token de entrenamiento.</li>
+      <li><a href="https://www.gutenberg.org/ebooks/2000" target="_blank" rel="noopener">Proyecto Gutenberg, libro n.º 2000: Don Quijote</a> — el texto de entrenamiento.</li>
+    </ul>
+  </section>
+</article>
+</main>
+<script>
+Curso.alCargar(function () {
+  'use strict';
+  (function () { // Lab 1: coma flotante
+    const formatos = [
+      { nombre: 'float32', p: 23, emin: -126, emax: 127 },
+      { nombre: 'float16', p: 10, emin: -14, emax: 15 },
+      { nombre: 'bfloat16', p: 7, emin: -126, emax: 127 }
+    ];
+    function maximo(f) { return (2 - Math.pow(2, -f.p)) * Math.pow(2, f.emax); }
+    function redondear(x, f) {
+      if (x === 0) return 0;
+      let e = Math.floor(Math.log2(x));
+      if (e < f.emin) e = f.emin;                       // subnormales: paso fijo
+      const paso = Math.pow(2, e - f.p);
+      const r = Math.round(x / paso) * paso;            // empate: suficiente para el laboratorio
+      return r > maximo(f) ? Infinity : r;
+    }
+    let lx = Math.log10(70000);
+    const p = new Viz.Plot2D('#lab-flotante-lienzo', { xmin: -9, xmax: 6, ymin: -9, ymax: 0, height: 300, xlabel: 'log₁₀ del número', ylabel: 'log₁₀ error relativo máx.' });
+    const panel = Viz.panel('#lab-flotante-panel');
+    panel.slider({ label: 'log₁₀ del número', min: -9, max: 6, step: 0.01, value: lx, fmt: function (v) { return Math.pow(10, v).toPrecision(5); }, onInput: function (v) { lx = v; pintar(); } });
+    const lec = panel.readouts([['x', 'Número'], ['a', 'float32'], ['b', 'float16'], ['c', 'bfloat16']]);
+    function cota(f, t) {
+      const x = Math.pow(10, t);
+      if (x > maximo(f)) return NaN;
+      let e = Math.floor(Math.log2(x));
+      if (e < f.emin) e = f.emin;
+      const rel = Math.pow(2, e - f.p) / 2 / x;
+      return rel >= 1 ? NaN : Math.log10(rel);
+    }
+    function pintar() {
+      const x = Math.pow(10, lx);
+      lec.set('x', x.toPrecision(8));
+      ['a', 'b', 'c'].forEach(function (k, i) {
+        const r = redondear(x, formatos[i]);
+        lec.set(k, r === Infinity ? 'inf' : (r === 0 ? '0' : r.toPrecision(8) + ' (error ' + (Math.abs(r - x) / x * 100).toPrecision(2) + ' %)'));
+      });
+      p.redraw();
+    }
+    p.draw = function (q) {
+      formatos.forEach(function (f, i) { q.fn(function (t) { return cota(f, t); }, { color: Viz.color(i), width: 2 }); });
+      q.hline(-0.30103, { color: Viz.color('tenue'), dash: true });
+      q.point(lx, -8.6, { color: Viz.color('rojo'), r: 5 });
+    };
+    p.legend(formatos.map(function (f, i) { return { label: f.nombre, color: Viz.color(i) }; }));
+    pintar();
+  })();
+
+  (function () { // Lab 2: calculadora de coste
+    let lN = Math.log10(174.6e9), lD = Math.log10(300e9), F = 39, ln = 3, precio = 2;
+    const p = new Viz.Plot2D('#lab-coste-lienzo', { xmin: 0, xmax: 5, ymin: -3, ymax: 6, height: 300, xlabel: 'log₁₀ del número de GPU', ylabel: 'log₁₀ de días' });
+    const panel = Viz.panel('#lab-coste-panel');
+    const sN = panel.slider({ label: 'parámetros N', min: 5, max: 12.5, step: 0.01, value: lN, fmt: function (v) { return Math.pow(10, v).toExponential(2); }, onInput: function (v) { lN = v; pintar(); } });
+    const sD = panel.slider({ label: 'tokens D', min: 6, max: 13.5, step: 0.01, value: lD, fmt: function (v) { return Math.pow(10, v).toExponential(2); }, onInput: function (v) { lD = v; pintar(); } });
+    panel.slider({ label: 'TFLOP/s reales por GPU', min: 1, max: 1000, step: 1, value: F, fmt: function (v) { return String(v); }, onInput: function (v) { F = v; pintar(); } });
+    panel.slider({ label: 'número de GPU', min: 0, max: 5, step: 0.01, value: ln, fmt: function (v) { return String(Math.round(Math.pow(10, v))); }, onInput: function (v) { ln = v; pintar(); } });
+    panel.slider({ label: 'precio por hora de GPU (tu dato)', min: 0, max: 20, step: 0.1, value: precio, fmt: function (v) { return v.toFixed(1); }, onInput: function (v) { precio = v; pintar(); } });
+    panel.buttons([
+      { label: 'GPT-3', primary: true, onClick: function () { lN = Math.log10(174.6e9); lD = Math.log10(300e9); sN.set(lN); sD.set(lD); pintar(); } },
+      { label: 'Chinchilla', onClick: function () { lN = Math.log10(70e9); lD = Math.log10(1.4e12); sN.set(lN); sD.set(lD); pintar(); } },
+      { label: 'Tu GPT ×100', onClick: function () { lN = Math.log10(825180); lD = Math.log10(307.2e6); sN.set(lN); sD.set(lD); pintar(); } }
+    ]);
+    const lec = panel.readouts([['c', 'Cómputo C = 6ND'], ['h', 'Horas de GPU'], ['d', 'Días con esas GPU'], ['e', 'Coste (horas × precio)']]);
+    function dias(t) { return 6 * Math.pow(10, lN + lD) / (Math.pow(10, t) * F * 1e12) / 86400; }
+    function pintar() {
+      const n = Math.round(Math.pow(10, ln));
+      const C = 6 * Math.pow(10, lN + lD);
+      const horas = C / (F * 1e12) / 3600;
+      lec.set('c', C.toExponential(2));
+      lec.set('h', horas.toExponential(3));
+      lec.set('d', (C / (n * F * 1e12) / 86400).toPrecision(4));
+      lec.set('e', (horas * precio).toExponential(3));
+      p.redraw();
+    }
+    p.draw = function (q) {
+      q.fn(function (t) { return Math.log10(dias(t)); }, { color: Viz.color(0), width: 2 });
+      q.point(Math.log10(Math.round(Math.pow(10, ln))), Math.log10(dias(Math.log10(Math.round(Math.pow(10, ln))))), { color: Viz.color('rojo'), r: 5 });
+      q.hline(0, { color: Viz.color('tenue'), dash: true });
+      q.text('1 día', 4.6, 0.3, { size: 12 });
+    };
+    pintar();
+  })();
+});
+</script>
+</body>
+</html>

@@ -1,0 +1,721 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ia-7.3.3 Audio y voz · Redes neuronales e IA</title>
+<link rel="stylesheet" href="../../assets/css/curso.css">
+<script src="../../assets/js/cursos/ia-data.js"></script>
+<script src="../../assets/js/core.js"></script>
+<script src="../../assets/js/num.js"></script>
+<script src="../../assets/js/viz.js"></script>
+<script src="../../assets/js/quiz.js"></script>
+<script src="../../assets/quiz/ia/7-3-3.js"></script>
+</head>
+<body data-id="ia-7.3.3" data-root="../..">
+<main class="contenido">
+<article class="ancho leccion">
+  <header class="leccion-cabecera">
+    <h1>Audio y voz</h1>
+    <p class="subtitulo">En una frase: del sonido al texto y del texto al sonido.</p>
+    <div class="chips"><span class="chip">⏱ 2–3 h</span><span class="chip">Nivel: avanzado</span><span class="chip">Necesitas: <a href="7-3-1.html">ia-7.3.1</a> (Transformers para imágenes), <a href="../fase3/3-2-4.html">ia-3.2.4</a> (secuencia a secuencia) y <a href="../fase6/6-3-2.html">ia-6.3.2</a> (senos y cosenos)</span></div>
+  </header>
+  <section class="objetivos"><h2>Al terminar sabrás</h2><ul>
+    <li>Explicar qué es un audio digital (una lista de números a una frecuencia de muestreo) y guardarlo y leerlo en WAV con <code>scipy.io.wavfile</code>.</li>
+    <li>Calcular a mano la transformada discreta de Fourier y el espectrograma de un sonido, y comprobarlos con NumPy y SciPy.</li>
+    <li>Pasar un espectrograma a la escala mel y reconocer la entrada exacta que recibe Whisper.</li>
+    <li>Describir cómo transcribe un Transformer codificador-decodificador y medir una transcripción con la tasa de error de palabras.</li>
+    <li>Transcribir una grabación tuya con <code>openai/whisper-base</code> y explicar, en general, cómo funciona la síntesis de voz.</li>
+  </ul></section>
+
+  <section class="etapa" id="para-que" data-corto="¿Para qué?"><h2>¿Para qué sirve?</h2>
+    <p>Dictas un mensaje al móvil y aparece escrito. Subes un vídeo y salen los subtítulos solos. Pides algo a un altavoz y te contesta con voz. Detrás hay dos problemas: <strong>reconocer</strong> el habla (sonido → texto) y <strong>sintetizarla</strong> (texto → sonido). Los dos se resuelven hoy con las mismas piezas que ya conoces, si antes convertimos el sonido en algo parecido a una imagen.</p>
+    <p><strong>El problema de esta clase:</strong> grabas tu voz diciendo «a» y después «i». ¿Qué números guarda el archivo? ¿Dónde se ve, en esos números, la diferencia entre una vocal y otra? ¿Y qué recibe exactamente un reconocedor como Whisper para escribir lo que has dicho? Como aquí no podemos grabar a nadie, fabricaremos dos vocales sintéticas con números de una tabla; al final transcribirás tu propia grabación en tu ordenador.</p>
+  </section>
+
+  <section class="etapa" id="idea" data-corto="La idea"><h2>La idea, sin fórmulas</h2>
+    <p><strong>Una partitura del sonido.</strong> Una grabación es como escuchar una orquesta a través de una pared: solo te llega cuánto vibra el aire en cada instante, todo mezclado. Una partitura, en cambio, dice qué notas suenan en cada momento. El <strong>espectrograma</strong> es esa partitura sacada de la grabación: en horizontal el tiempo, en vertical las frecuencias (graves abajo, agudos arriba) y el color dice con qué fuerza suena cada frecuencia en cada momento. Las vocales, vistas así, se distinguen a simple vista: cada una tiene sus «bandas» de energía en sitios distintos.</p>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Muestreo y frecuencia de muestreo</span></div>
+      <p><strong>Qué es:</strong> el micrófono mide la presión del aire muchas veces por segundo; cada medida es una <em>muestra</em>, y cuántas se toman por segundo es la frecuencia de muestreo, en hercios (Hz). <strong>Ejemplo:</strong> a 16 000 Hz, un segundo de audio es una lista de 16 000 números. <strong>Por qué importa aquí:</strong> Whisper trabaja con audio a 16 000 Hz; si le das otra frecuencia, falla (bloque 13).</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Frecuencia, armónico y formante</span></div>
+      <p><strong>Qué es:</strong> la frecuencia es cuántas veces por segundo se repite una onda (440 Hz, la nota la). Una voz que suena a 120 Hz contiene también 240, 360, 480 Hz…: son los <em>armónicos</em>. La boca y la garganta refuerzan algunas de esas frecuencias: esos picos de energía son los <em>formantes</em>. <strong>Ejemplo:</strong> según la tabla de Wikipedia que usamos, la «a» tiene formantes cerca de 1000 y 1400 Hz, y la «i» cerca de 320 y 3200 Hz. <strong>Por qué importa aquí:</strong> la vocal la deciden los formantes, no la altura de la voz.</p></div>
+    <figure class="figura"><div id="fig-idea"></div><figcaption>De la onda a la partitura. Arriba, la onda de 25 ms de una vocal (dibujada en el navegador con la misma receta que el bloque 2). Abajo, su contenido por frecuencias: barras en los armónicos de 120 Hz, más altas cerca de los dos formantes (líneas de puntos). Cambia de vocal con el desplegable.</figcaption></figure>
+    <p><strong>Un ejemplo diminuto a mano.</strong> Cuatro muestras: $x = (1, 0, -1, 0)$. Es una onda que sube, baja y vuelve: un ciclo completo cada 4 muestras. Si preguntamos «¿cuánto de una onda de 1 ciclo cada 4 muestras hay aquí?», la respuesta es «mucho»; «¿cuánto de una onda constante?», «nada», porque la media es 0. La transformada de Fourier hace exactamente esas preguntas, una por frecuencia (la ficha de 3.2 lo calcula).</p>
+  </section>
+
+  <section class="etapa" id="paso-a-paso" data-corto="Paso a paso"><h2>Paso a paso</h2>
+    <h3 id="s31">3.1 El sonido como lista de números</h3>
+    <p>Una onda pura de frecuencia $f$ es la función seno de <a href="../fase6/6-3-2.html">ia-6.3.2</a>: $x(t) = A \sin(2\pi f t)$. Al muestrear a $f_s$ muestras por segundo, guardamos sus valores en $t = 0, 1/f_s, 2/f_s, \dots$ Un archivo WAV guarda esa lista, normalmente como enteros de 16 bits (de $-32\,768$ a $32\,767$), más la frecuencia de muestreo.</p>
+    <p><strong>Cálculo a mano.</strong> Un la de 440 Hz a 16 000 Hz: cada periodo dura $1/440 \approx 2.273$ ms, es decir, $16\,000/440 \approx 36.4$ muestras. Medio segundo son $8000$ muestras.</p>
+    <p><strong>Una voz sintética.</strong> Para fabricar una vocal sumamos los armónicos de una frecuencia fundamental $f_0$ (hemos elegido 120 Hz, un valor inventado) y damos más amplitud a los que caen cerca de los dos primeros formantes de la vocal. Es una versión muy simplificada de lo que Wikipedia llama síntesis de formantes, que no usa muestras de voz humana. Suena robótica, pero tiene la «huella» de cada vocal.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿cuántos números ocupa un minuto de audio en estéreo a 44 100 Hz?</summary><div><p>$60 \cdot 44\,100 \cdot 2 = 5\,292\,000$ números (dos canales).</p></div></details>
+
+    <h3 id="s32">3.2 Qué frecuencias contiene: la transformada de Fourier</h3>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Transformada discreta de Fourier (DFT)</span></div>
+      <div class="ff-formula">$$X_k = \sum_{n=0}^{N-1} x_n\, e^{-2\pi i\, k n / N}, \qquad f_k = k\,\frac{f_s}{N}$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>La receta que convierte $N$ muestras de una señal en $N$ números que dicen cuánto contiene de cada frecuencia.</dd>
+        <dt>Cada símbolo</dt><dd>$x_n$: la muestra $n$ (de $0$ a $N-1$). $N$: cuántas muestras analizamos. $k$: el número de la frecuencia (de $0$ a $N-1$): $k$ ciclos completos en las $N$ muestras. $e^{-2\pi i kn/N}$: un número complejo que combina un coseno y un seno de esa frecuencia ($i$ es la unidad imaginaria, $i^2 = -1$); no necesitas manejarlo: piensa en él como «la onda de prueba». $X_k$: el resultado, un número complejo; su tamaño $|X_k|$ es cuánto hay de esa frecuencia. $f_s$: frecuencia de muestreo; $f_k$: la frecuencia en Hz de la casilla $k$.</dd>
+        <dt>Cómo trabaja</dt><dd>Con $x = (1, 0, -1, 0)$: $X_0 = 1 + 0 - 1 + 0 = 0$ (media nula); $X_1 = 1 - (-1)\cdot 1 = 2$, porque $e^{-i\pi} = -1$; $X_2 = 1 - 1 = 0$; $X_3 = 2$. Toda la energía está en $k = 1$ (un ciclo cada 4 muestras) y en su «espejo» $k = 3$. Con $N = 400$ y $f_s = 16\,000$, cada casilla mide $16\,000/400 = 40$ Hz. Para una señal real solo hacen falta las casillas de $0$ a $N/2$ (201), de 0 a 8000 Hz: las demás son el espejo.</dd>
+        <dt>En Python</dt><dd><code>np.exp(-2j * np.pi * k * n / N) @ x</code> a mano; <code>np.fft.fft(x)</code> o, solo la mitad útil, <code>np.fft.rfft(x)</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para ver en qué frecuencias tiene energía cada vocal (bloques 4 y 5) y, ventana a ventana, para construir el espectrograma.</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Transformada_de_Fourier" target="_blank" rel="noopener">Transformada de Fourier en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <p>Calcular la DFT tal cual cuesta del orden de $N^2$ operaciones. La <strong>transformada rápida de Fourier</strong> (FFT) es una familia de algoritmos que da el mismo resultado con del orden de $N \log N$; es lo que usa <code>np.fft</code>.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: con 400 muestras a 16 000 Hz, ¿en qué casilla $k$ cae un armónico de 1200 Hz?</summary><div><p>$k = 1200/40 = 30$.</p></div></details>
+
+    <h3 id="s33">3.3 El espectrograma: Fourier a trocitos</h3>
+    <p>La DFT de una grabación entera mezcla todo: no dice <em>cuándo</em> suena cada frecuencia. La solución es cortar el audio en trozos cortos (<strong>tramas</strong>) que se solapan, multiplicar cada trozo por una <strong>ventana</strong> que suaviza sus bordes y calcular la DFT de cada uno. Cada trama da una columna; puestas en fila, forman el espectrograma.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Espectrograma (transformada de Fourier de tiempo corto)</span></div>
+      <div class="ff-formula">$$S[k, m] = \Big|\sum_{n=0}^{N-1} x_{mH + n}\; w_n\; e^{-2\pi i\, k n / N}\Big|, \qquad M = 1 + \Big\lfloor \frac{L - N}{H} \Big\rfloor$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>La tabla de cuánta energía hay en cada frecuencia ($k$) en cada momento ($m$).</dd>
+        <dt>Cada símbolo</dt><dd>$x$: el audio, de $L$ muestras. $N$: muestras por trama. $H$: salto entre tramas consecutivas. $m$: número de trama; empieza en la muestra $mH$. $w_n$: la ventana (aquí, la de Hann, que vale 0 en los bordes y 1 en el centro). $|\cdot|$: el tamaño del número complejo. $M$: número de tramas; $\lfloor\cdot\rfloor$ redondea hacia abajo. Se suele dibujar en decibelios: $20 \log_{10} S$.</dd>
+        <dt>Cómo trabaja</dt><dd>Con la receta de Whisper: $N = 400$ (25 ms) y $H = 160$ (10 ms). Nuestro audio tiene $L = 23\,200$ muestras: $M = 1 + \lfloor 22\,800/160 \rfloor = 1 + 142 = 143$ tramas, cada una con 201 frecuencias: una tabla de $201 \times 143$. Casos extremos: con $N$ muy grande se distinguen bien las frecuencias pero se emborrona el tiempo; con $N$ muy pequeño, al revés.</dd>
+        <dt>En Python</dt><dd><code>np.abs(np.fft.rfft(tramas * np.hanning(400), axis=1)).T</code>, o <code>scipy.signal.spectrogram</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para ver las vocales como «imagen» (bloque 6) y como paso previo del espectrograma mel.</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Espectrograma" target="_blank" rel="noopener">Espectrograma en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿cuántas tramas tiene un segundo de audio a 16 000 Hz con $N = 400$ y $H = 160$?</summary><div><p>$1 + \lfloor 15\,600/160 \rfloor = 1 + 97 = 98$. Más o menos 100 por segundo: una cada 10 ms.</p></div></details>
+
+    <h3 id="s34">3.4 La escala mel: medir como oímos</h3>
+    <p>No oímos las frecuencias de forma lineal: la diferencia entre 100 y 200 Hz se nota mucho más que entre 7000 y 7100 Hz. La <strong>escala mel</strong>, propuesta en 1937 por Stevens, Volkmann y Newman, mide la altura del sonido como la percibimos: por encima de unos 500 Hz, frecuencias que se multiplican se oyen como pasos iguales. Los reconocedores de voz resumen las 201 frecuencias del espectrograma en unas decenas de <strong>filtros triangulares</strong> repartidos por igual en la escala mel: estrechos en los graves, anchos en los agudos.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Escala mel y espectrograma mel logarítmico</span></div>
+      <div class="ff-formula">$$m = 1127.01048 \,\ln\!\Big(1 + \frac{f}{700}\Big), \qquad \text{mel}[j, t] = \log_{10}\Big(\sum_k M_{jk}\, S[k, t]^2\Big)$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>La conversión de hercios a mels y el resumen del espectrograma en bandas que imitan al oído, en escala logarítmica.</dd>
+        <dt>Cada símbolo</dt><dd>$f$: frecuencia en Hz. $m$: la misma frecuencia en mels. $\ln$: logaritmo natural. $M_{jk}$: cuánto pesa la frecuencia $k$ en el filtro $j$ (un triángulo que vale 1 en su centro y 0 en los centros de sus vecinos). $S[k, t]^2$: la energía de la frecuencia $k$ en la trama $t$. $\log_{10}$: logaritmo decimal, que comprime los valores enormes y pequeños, como hace el oído.</dd>
+        <dt>Cómo trabaja</dt><dd>$m(1000) = 1127.01 \ln(1.4286) = 1000$ mel: es el punto de referencia. $m(2000) \approx 1521$, $m(4000) \approx 2146$ y $m(8000) \approx 2840$: cada duplicación de la frecuencia añade cada vez menos mels. Con 80 filtros entre 0 y 8000 Hz, el filtro 5 abarca 2 casillas de 40 Hz y el 75, 12 (bloque 8).</dd>
+        <dt>En Python</dt><dd><code>1127.01048 * np.log(1 + f / 700)</code>; <code>np.log10(np.maximum(M @ S**2, 1e-10))</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para construir, desde cero, la entrada de un reconocedor de voz (bloque 9) y compararla con la de Whisper (bloque 10).</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Escala_Mel" target="_blank" rel="noopener">Escala Mel en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <p>Whisper usa exactamente este tipo de entrada: según su artículo, el audio se pasa a 16 000 Hz y se calcula un espectrograma mel logarítmico de 80 canales con ventanas de 25 ms y saltos de 10 ms. Su extractor en <code>transformers</code> usa otra variante de la escala mel (la llamada <em>slaney</em>), así que sus filtros no son idénticos a los nuestros, aunque la idea es la misma.</p>
+
+    <h3 id="s35">3.5 Del espectrograma al texto: un Transformer codificador-decodificador</h3>
+    <p>Un espectrograma mel de $80 \times 3000$ es una «imagen» de 80 filas y 3000 columnas. Whisper la trata como en <a href="7-3-1.html">ia-7.3.1</a> se trataban los parches: primero dos convoluciones (la segunda con salto 2, que reduce las 3000 tramas a 1500 posiciones), luego posiciones sinusoidales como las de <a href="../fase6/6-3-2.html">ia-6.3.2</a> y bloques Transformer: es el <strong>codificador</strong>. El <strong>decodificador</strong> es un GPT como el de <a href="../fase6/6-3-4.html">ia-6.3.4</a> que, además de su atención con máscara, atiende a la salida del codificador, y escribe la transcripción token a token. Es el esquema de secuencia a secuencia de <a href="../fase3/3-2-4.html">ia-3.2.4</a>, con Transformers.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Reconocimiento del habla con un codificador-decodificador</span></div>
+      <div class="ff-formula">$$p(y_1, \dots, y_T \mid X) = \prod_{t=1}^{T} p\big(y_t \mid y_1, \dots, y_{t-1},\ \text{Codificador}(X)\big)$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>La probabilidad de una transcripción, escrita como en un modelo de lenguaje, pero con el audio como contexto.</dd>
+        <dt>Cada símbolo</dt><dd>$X$: el espectrograma mel ($80 \times 3000$ en Whisper). Codificador$(X)$: los 1500 vectores que produce el codificador. $y_t$: el token $t$ de la transcripción (Whisper empieza con tokens especiales que indican idioma y tarea). $T$: número de tokens. $\prod$: producto. Es la regla de la cadena de <a href="../fase6/6-1-1.html">ia-6.1.1</a>.</dd>
+        <dt>Cómo trabaja</dt><dd>Para decir «hola», el decodificador recibe el inicio y el audio y da probabilidades para el primer token; si elige «hola» con 0.9 y luego el final con 0.8, la probabilidad de la frase es $0.9 \cdot 0.8 = 0.72$. Con decodificación voraz se elige en cada paso el token más probable, como en <a href="../fase6/6-3-5.html">ia-6.3.5</a>.</dd>
+        <dt>En Python</dt><dd><code>modelo.generate(entrada.input_features, language='spanish', task='transcribe')</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para entender qué hace Whisper con tu grabación en el bloque 14.</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Reconocimiento_del_habla" target="_blank" rel="noopener">Reconocimiento del habla en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <p>Whisper se entrenó con 680 000 horas de audio de internet con su transcripción, en muchos idiomas (117 000 de esas horas, en idiomas distintos del inglés). El modelo que usaremos, Whisper Base, tiene 6 bloques en el codificador y 6 en el decodificador, $d = 512$, 8 cabezas y 74 millones de parámetros. Su ficha avisa de que está diseñado para fragmentos de hasta 30 segundos; para audio más largo, la <code>pipeline</code> lo trocea.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Tasa de error de palabras (WER)</span></div>
+      <div class="ff-formula">$$\text{WER} = \frac{S + D + I}{N}$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>La medida habitual de lo bien que transcribe un reconocedor: cuántas correcciones de palabra hacen falta, por cada palabra de la transcripción correcta.</dd>
+        <dt>Cada símbolo</dt><dd>$S$: palabras sustituidas por otras. $D$: palabras borradas (que faltan). $I$: palabras insertadas (que sobran). $N$: palabras de la referencia. $S + D + I$ es la distancia de edición mínima entre las dos listas de palabras.</dd>
+        <dt>Cómo trabaja</dt><dd>Referencia de 12 palabras: «en un lugar de la mancha de cuyo nombre no quiero acordarme». Si se escribe «lamancha» en lugar de «la mancha», hay una sustitución y un borrado: $\text{WER} = 2/12 \approx 0.167$. Puede pasar de 1 si el reconocedor inventa muchas palabras.</dd>
+        <dt>En Python</dt><dd>La función <code>wer</code> del bloque 12, con una tabla de distancias de edición</dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para que puedas medir la transcripción de tu grabación. El artículo de Whisper compara sus modelos con esta medida y advierte de que penaliza diferencias de formato inofensivas.</dd>
+        <dt>Saber más</dt><dd><a href="https://en.wikipedia.org/wiki/Word_error_rate" target="_blank" rel="noopener">Word error rate en Wikipedia</a> (en inglés)</dd>
+      </dl>
+    </div>
+
+    <h3 id="s36">3.6 Y al revés: la síntesis de voz, en visión general</h3>
+    <p>Un sistema de texto a voz tiene, según Wikipedia, una parte que prepara el texto (desarrolla números y abreviaturas, decide la pronunciación y divide en frases) y otra que lo convierte en sonido. Hay muchas familias: unir trozos grabados (síntesis concatenativa), fabricar la onda con modelos acústicos (síntesis de formantes, como nuestras vocales) y, desde hace unos años, redes neuronales. Un ejemplo influyente, Tacotron 2 (2017), hace el camino inverso al de Whisper en dos pasos: una red de secuencia a secuencia convierte los caracteres en un <strong>espectrograma mel</strong>, y una segunda red (un «vocoder», una WaveNet modificada) convierte ese espectrograma en la onda. Sus autores midieron una nota media de opinión de 4.53 sobre 5, frente a 4.58 de voz grabada profesionalmente. El espectrograma mel es el idioma común de las dos direcciones.</p>
+  </section>
+
+  <section class="etapa" id="python" data-corto="Python"><h2>Hazlo en Python</h2>
+    <p>El código completo está en <a href="../codigo/7-3-3.py" download>7-3-3.py</a>. Los bloques 1 a 13 se ejecutan aquí en pocos segundos. El bloque 2 guarda el audio sintético en <a href="../datos/7-3-3-vocales.wav" download>7-3-3-vocales.wav</a>, que puedes descargar y escuchar.</p>
+    <div class="bloque-py" data-bloque="1" data-titulo="El sonido es una lista de números">
+      <p>Un segundo de un la de 440 Hz muestreado a 16 000 Hz, y los primeros 5 ms dibujados como puntos.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import numpy as np
+import matplotlib.pyplot as plt
+
+fs = 16000                                     # muestras por segundo (la frecuencia de Whisper)
+t = np.arange(fs) / fs                         # un segundo de instantes, forma: (16000,)
+la = 0.5 * np.sin(2 * np.pi * 440 * t)         # un tono de 440 Hz (la nota la)
+print('muestras en un segundo:', la.shape[0])
+print('primeras 6 muestras:', la[:6].round(4))
+print('un periodo dura 1/440 s =', round(1000 / 440, 3), 'ms =', round(fs / 440, 1), 'muestras')
+
+plt.figure(figsize=(7, 2.6))
+plt.plot(1000 * t[:80], la[:80], '-', lw=1, color='gray')
+plt.plot(1000 * t[:80], la[:80], 'o', ms=3)
+plt.xlabel('tiempo (ms)'); plt.ylabel('presión (relativa)'); plt.title('5 ms de un la de 440 Hz: 80 números')
+plt.show()</code></pre>
+<pre class="salida">muestras en un segundo: 16000
+primeras 6 muestras: [0.     0.086  0.1694 0.2477 0.3187 0.3802]
+un periodo dura 1/440 s = 2.273 ms = 36.4 muestras</pre>
+<figure class="salida-fig"><img src="../img/7-3-3-b1-1.png" alt="Gráfica que produce el bloque 1: El sonido es una lista de números" width="770" height="286" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> un segundo son 16 000 números. Cada periodo ocupa unas 36.4 muestras, así que en 5 ms caben algo más de dos ciclos, dibujados con 80 puntos.</p>
+    </div>
+    <div class="bloque-py" data-bloque="2" data-titulo="Fabricar dos vocales y guardarlas en un WAV">
+      <p>La función <code>vocal</code> suma los armónicos de $f_0 = 120$ Hz hasta 7000 Hz, con amplitudes que forman dos picos en los formantes de la tabla de Wikipedia; la rampa evita chasquidos al principio y al final. Ponemos «a», un silencio e «i», guardamos como enteros de 16 bits y volvemos a leer el archivo.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>from scipy.io import wavfile
+
+FORMANTES = {'a': (1000, 1400), 'e': (500, 2300), 'i': (320, 3200), 'o': (500, 1000), 'u': (320, 800)}
+
+def vocal(letra, f0=120.0, dur=0.5, ancho=80.0, escala=1.0, rng=None):
+    F1, F2 = (escala * f for f in FORMANTES[letra])
+    t = np.arange(int(dur * fs)) / fs
+    x = np.zeros_like(t)
+    for k in range(1, int(7000 / f0)):          # armónicos: f0, 2·f0, 3·f0… hasta 7000 Hz
+        f = k * f0
+        A = 1 / (1 + ((f - F1) / ancho) ** 2) + 0.7 / (1 + ((f - F2) / ancho) ** 2) + 0.01
+        fase = 0.0 if rng is None else rng.uniform(0, 2 * np.pi)
+        x += A * np.sin(2 * np.pi * f * t + fase)
+    rampa = np.minimum(1, np.minimum(t, t[-1] - t) / 0.02)   # 20 ms de subida y bajada, sin chasquidos
+    return x * rampa
+
+silencio = np.zeros(int(0.15 * fs))
+audio = np.concatenate([silencio, vocal('a'), silencio, vocal('i'), silencio])
+audio = 0.8 * audio / np.abs(audio).max()                    # entre -0.8 y 0.8
+wavfile.write('7-3-3-vocales.wav', fs, (audio * 32767).astype(np.int16))
+
+frecuencia, datos = wavfile.read('7-3-3-vocales.wav')
+print('frecuencia de muestreo:', frecuencia, '· tipo:', datos.dtype, '· forma:', datos.shape)
+print('duración:', len(datos) / frecuencia, 's · valores entre', datos.min(), 'y', datos.max())
+x = datos.astype(np.float32) / 32768                         # de vuelta a números entre -1 y 1</code></pre>
+<pre class="salida">frecuencia de muestreo: 16000 · tipo: int16 · forma: (23200,)
+duración: 1.45 s · valores entre -26213 y 26213</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> el archivo tiene 23 200 muestras de tipo <code>int16</code> a 16 000 Hz: 1.45 s. Los valores llegan a $\pm 26\,213$, el 80 % del máximo, como pedimos. Para trabajar dividimos entre 32 768 y volvemos a tener números entre $-1$ y $1$.</p>
+    </div>
+    <div class="bloque-py" data-bloque="3" data-titulo="La forma de onda">
+      <p>El audio completo y 25 ms de cada vocal.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>tt = np.arange(len(x)) / fs
+fig, ejes = plt.subplots(1, 3, figsize=(11, 2.8), gridspec_kw={'width_ratios': [2, 1, 1]})
+ejes[0].plot(tt, x, lw=0.5); ejes[0].set_title('«a» e «i» completas'); ejes[0].set_xlabel('tiempo (s)')
+for eje, ini, nombre in [(ejes[1], 0.35, 'a'), (ejes[2], 1.0, 'i')]:
+    tramo = slice(int(ini * fs), int((ini + 0.025) * fs))     # 25 ms
+    eje.plot(1000 * (tt[tramo] - ini), x[tramo], lw=0.8)
+    eje.set_title(f'25 ms de la «{nombre}»'); eje.set_xlabel('ms')
+plt.show()
+print('la «a» empieza en', 0.15, 's y la «i» en', round(0.15 + 0.5 + 0.15, 2), 's')</code></pre>
+<pre class="salida">la «a» empieza en 0.15 s y la «i» en 0.8 s</pre>
+<figure class="salida-fig"><img src="../img/7-3-3-b3-1.png" alt="Gráfica que produce el bloque 3: La forma de onda" width="1210" height="308" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> a lo largo de todo el audio solo se ven dos «manchas» de sonido separadas por silencio: en la forma de onda completa es difícil distinguir una vocal de la otra. De cerca, las dos repiten un dibujo cada 8.3 ms ($1/120$ s, la fundamental), pero el dibujo es distinto: la «i» tiene un temblor rápido montado sobre una onda lenta (sus formantes están muy separados, 320 y 3200 Hz); la «a» oscila a una velocidad intermedia.</p>
+    </div>
+    <div class="bloque-py" data-bloque="4" data-titulo="La transformada discreta de Fourier, a mano">
+      <p>La ficha en una línea de NumPy (una matriz de ondas de prueba por el vector de muestras), sobre 400 muestras de la «a», comparada con <code>np.fft.fft</code>.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def dft(x):                                     # X_k = Σ_n x_n · e^(-2πi·k·n/N)
+    N = len(x)
+    n = np.arange(N)
+    k = n.reshape(-1, 1)
+    return np.exp(-2j * np.pi * k * n / N) @ x  # forma: (N,)
+
+trozo_a = x[int(0.35 * fs): int(0.35 * fs) + 400]            # 400 muestras = 25 ms de la «a»
+X = dft(trozo_a)
+print('¿igual que np.fft.fft?', np.allclose(X, np.fft.fft(trozo_a)))
+print('resolución: 16000 / 400 =', fs / 400, 'Hz por casilla')
+magnitud = np.abs(np.fft.rfft(trozo_a))                      # solo las frecuencias de 0 a 8000 Hz: 201 casillas
+frecs = np.fft.rfftfreq(400, 1 / fs)
+picos = np.argsort(magnitud)[::-1][:6]
+print('las 6 casillas más fuertes (Hz):', sorted(frecs[picos].astype(int).tolist()))</code></pre>
+<pre class="salida">¿igual que np.fft.fft? True
+resolución: 16000 / 400 = 40.0 Hz por casilla
+las 6 casillas más fuertes (Hz): [840, 960, 1080, 1200, 1320, 1440]</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> nuestra DFT coincide con la de NumPy. Las 6 casillas más fuertes son 840, 960, 1080, 1200, 1320 y 1440 Hz: todas son múltiplos de 120 (armónicos 7 a 12) y están entre los dos formantes de la «a», 1000 y 1400 Hz. La DFT ha encontrado lo que pusimos.</p>
+    </div>
+    <div class="bloque-py" data-bloque="5" data-titulo="El espectro de una ventana de cada vocal">
+      <p>Multiplicamos cada trozo de 25 ms por la ventana de Hann y dibujamos el tamaño de su DFT en decibelios.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>ventana = np.hanning(400)                       # suaviza los bordes del trozo
+fig, eje = plt.subplots(figsize=(8, 3.2))
+for ini, nombre in [(0.35, 'a'), (1.0, 'i')]:
+    trozo = x[int(ini * fs): int(ini * fs) + 400] * ventana
+    eje.plot(frecs, 20 * np.log10(np.abs(np.fft.rfft(trozo)) + 1e-6), label=f'«{nombre}»')
+for nombre, (F1, F2) in [('a', FORMANTES['a']), ('i', FORMANTES['i'])]:
+    eje.axvline(F1, ls=':', color='C0' if nombre == 'a' else 'C1'); eje.axvline(F2, ls=':', color='C0' if nombre == 'a' else 'C1')
+eje.set_xlabel('frecuencia (Hz)'); eje.set_ylabel('magnitud (dB)'); eje.set_xlim(0, 4500); eje.legend()
+eje.set_title('Espectro de 25 ms: picos en los armónicos; las líneas de puntos, los formantes')
+plt.show()</code></pre>
+<figure class="salida-fig"><img src="../img/7-3-3-b5-1.png" alt="Gráfica que produce el bloque 5: El espectro de una ventana de cada vocal" width="880" height="352" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> las dos curvas tienen dientes cada 120 Hz (los armónicos), pero su silueta es diferente: la de la «a» se levanta entre 1000 y 1400 Hz; la de la «i» tiene un pico bajo, hacia 320 Hz, y otro alto, hacia 3200 Hz. Esa silueta es lo que distingue las vocales.</p>
+    </div>
+    <div class="bloque-py" data-bloque="6" data-titulo="El espectrograma, a mano">
+      <p>Tramas de 400 muestras cada 160, ventana de Hann y <code>rfft</code> de todas a la vez.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def espectrograma(x, n=400, salto=160):
+    ventana = np.hanning(n)
+    tramas = [x[i:i + n] * ventana for i in range(0, len(x) - n + 1, salto)]
+    return np.abs(np.fft.rfft(np.array(tramas), axis=1)).T   # forma: (frecuencias, tramas)
+
+S = espectrograma(x)
+print('espectrograma:', S.shape, '· 201 frecuencias de', frecs[1] - frecs[0], 'Hz y', S.shape[1], 'tramas de 10 ms')
+plt.figure(figsize=(9, 3.4))
+plt.imshow(20 * np.log10(S + 1e-6), origin='lower', aspect='auto', cmap='magma', vmin=-40,
+           extent=(0, len(x) / fs, 0, fs / 2))
+plt.colorbar(label='dB'); plt.xlabel('tiempo (s)'); plt.ylabel('frecuencia (Hz)')
+plt.title('Espectrograma de «a» … «i»')
+plt.show()</code></pre>
+<pre class="salida">espectrograma: (201, 143) · 201 frecuencias de 40.0 Hz y 143 tramas de 10 ms</pre>
+<figure class="salida-fig"><img src="../img/7-3-3-b6-1.png" alt="Gráfica que produce el bloque 6: El espectrograma, a mano" width="990" height="374" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> 201 frecuencias por 143 tramas, como en el cálculo de la ficha. En la imagen, la «a» muestra una banda fuerte entre 1000 y 1400 Hz; la «i», una banda abajo y otra muy arriba, hacia 3200 Hz. Las rayas horizontales finas son los armónicos. Los silencios quedan negros.</p>
+    </div>
+    <div class="bloque-py" data-bloque="7" data-titulo="Lo mismo con SciPy">
+      <p><code>scipy.signal.spectrogram</code> con la misma ventana, el mismo tamaño y el mismo solapamiento ($400 - 160 = 240$). Su documentación la marca como «heredada» y recomienda <code>ShortTimeFFT</code> para código nuevo; la usamos porque es más corta de escribir.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>from scipy import signal
+
+f_sp, t_sp, S_sp = signal.spectrogram(x, fs=fs, window=np.hanning(400), nperseg=400, noverlap=240,
+                                      detrend=False, mode='magnitude', scaling='spectrum')
+print('SciPy:', S_sp.shape, '· nuestro:', S.shape)
+fuertes = S[:, 50] &gt; 0.01 * S[:, 50].max()                     # trama 50 (0.5 s, dentro de la «a»)
+factor = S_sp[fuertes, 50] / S[fuertes, 50]
+print('cociente SciPy / nuestro:', factor.min().round(6), '…', factor.max().round(6))
+print('1 / suma de la ventana =', round(1 / np.hanning(400).sum(), 6))</code></pre>
+<pre class="salida">SciPy: (201, 143) · nuestro: (201, 143)
+cociente SciPy / nuestro: 0.005013 … 0.005013
+1 / suma de la ventana = 0.005013</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la misma forma, $201 \times 143$, y en las frecuencias con energía la de SciPy es exactamente la nuestra dividida por la suma de la ventana (0.005013): una escala distinta, el mismo espectrograma.</p>
+    </div>
+    <div class="bloque-py" data-bloque="8" data-titulo="La escala mel y su banco de filtros">
+      <p>Las dos fórmulas de la ficha y 80 filtros triangulares con centros equiespaciados en mels entre 0 y 8000 Hz.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def hz_a_mel(f):
+    return 1127.01048 * np.log(1 + f / 700)
+
+def mel_a_hz(m):
+    return 700 * (np.exp(m / 1127.01048) - 1)
+
+for f in [100, 500, 1000, 2000, 4000, 8000]:
+    print(f'{f:5d} Hz -&gt; {hz_a_mel(f):7.1f} mel')
+
+def banco_mel(n_filtros=80, n_fft=400, fmax=8000):
+    bordes = mel_a_hz(np.linspace(0, hz_a_mel(fmax), n_filtros + 2))   # equiespaciados en mel
+    f = np.fft.rfftfreq(n_fft, 1 / fs)                                  # las 201 frecuencias
+    M = np.zeros((n_filtros, len(f)))
+    for j in range(n_filtros):
+        izq, centro, der = bordes[j], bordes[j + 1], bordes[j + 2]
+        M[j] = np.clip(np.minimum((f - izq) / (centro - izq), (der - f) / (der - centro)), 0, None)
+    return M                                                            # forma: (80, 201)
+
+M = banco_mel()
+print('banco de filtros:', M.shape, '· anchura del filtro 5:', int((M[5] &gt; 0).sum()), 'casillas · del 75:', int((M[75] &gt; 0).sum()))
+plt.figure(figsize=(8, 2.6))
+for j in range(0, 80, 4):
+    plt.plot(frecs, M[j], lw=0.8)
+plt.xlabel('frecuencia (Hz)'); plt.title('20 de los 80 filtros triangulares de la escala mel')
+plt.show()</code></pre>
+<pre class="salida">  100 Hz -&gt;   150.5 mel
+  500 Hz -&gt;   607.5 mel
+ 1000 Hz -&gt;  1000.0 mel
+ 2000 Hz -&gt;  1521.4 mel
+ 4000 Hz -&gt;  2146.1 mel
+ 8000 Hz -&gt;  2840.1 mel
+banco de filtros: (80, 201) · anchura del filtro 5: 2 casillas · del 75: 12</pre>
+<figure class="salida-fig"><img src="../img/7-3-3-b8-1.png" alt="Gráfica que produce el bloque 8: La escala mel y su banco de filtros" width="880" height="286" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> 1000 Hz son 1000 mel, y de 4000 a 8000 Hz (una octava) solo se suben 694 mel, frente a los 521 de 1000 a 2000. Los filtros graves son estrechos (el 5 abarca 2 casillas) y los agudos anchos (el 75, 12 casillas): el banco «mira» con detalle donde el oído distingue más.</p>
+    </div>
+    <div class="bloque-py" data-bloque="9" data-titulo="El espectrograma mel logarítmico">
+      <p>Multiplicamos el banco de filtros por la energía de cada trama y tomamos el logaritmo.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>mel = np.log10(np.maximum(M @ S ** 2, 1e-10))                  # (80, 201) @ (201, tramas) -&gt; (80, tramas)
+print('espectrograma mel:', mel.shape, '· de', S.shape[0], 'filas a', mel.shape[0])
+plt.figure(figsize=(9, 3.2))
+plt.imshow(mel, origin='lower', aspect='auto', cmap='magma', vmin=mel.max() - 6, extent=(0, len(x) / fs, 0, 80))
+plt.colorbar(label='log10 de la energía'); plt.xlabel('tiempo (s)'); plt.ylabel('filtro mel (0 = graves)')
+plt.title('Espectrograma mel logarítmico de «a» … «i»')
+plt.show()</code></pre>
+<pre class="salida">espectrograma mel: (80, 143) · de 201 filas a 80</pre>
+<figure class="salida-fig"><img src="../img/7-3-3-b9-1.png" alt="Gráfica que produce el bloque 9: El espectrograma mel logarítmico" width="990" height="352" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> de 201 filas pasamos a 80. Las bandas de las vocales se ven más anchas abajo y más comprimidas arriba, porque los filtros agudos agrupan más frecuencias: la «i» tiene su formante alto (3200 Hz, unos 1936 mel) en los filtros de arriba de la imagen.</p>
+    </div>
+    <div class="bloque-py" data-bloque="10" data-titulo="Así prepara Whisper la entrada">
+      <p><code>WhisperFeatureExtractor</code> se puede crear sin descargar nada: sus valores por defecto (80 filtros, 16 000 Hz, ventana de 400, salto de 160, trozos de 30 s) coinciden con el <code>preprocessor_config.json</code> de <code>openai/whisper-base</code>.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>from transformers import WhisperFeatureExtractor
+
+extractor = WhisperFeatureExtractor()           # valores por defecto: 80 filtros, 16 kHz, n_fft 400, salto 160
+entrada = extractor(x, sampling_rate=16000, return_tensors='np')
+feats = entrada['input_features']
+print('input_features:', feats.shape, '· 3000 tramas de 10 ms = 30 s')
+print(f'valores entre {feats.min():.3f} y {feats.max():.3f}')
+sonido = (len(x) - 400) // 160 + 1
+print('tramas con nuestro audio:', sonido, '· el resto es relleno de silencio hasta los 30 s')
+plt.figure(figsize=(9, 3.2))
+plt.imshow(feats[0][:, :200], origin='lower', aspect='auto', cmap='magma')
+plt.colorbar(); plt.xlabel('trama (10 ms)'); plt.ylabel('filtro mel')
+plt.title('Los 2 primeros segundos de lo que recibe el codificador de Whisper')
+plt.show()</code></pre>
+<pre class="salida">input_features: (1, 80, 3000) · 3000 tramas de 10 ms = 30 s
+valores entre -0.755 y 1.245
+tramas con nuestro audio: 143 · el resto es relleno de silencio hasta los 30 s</pre>
+<figure class="salida-fig"><img src="../img/7-3-3-b10-1.png" alt="Gráfica que produce el bloque 10: Así prepara Whisper la entrada" width="990" height="352" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la entrada de Whisper es siempre una tabla de $80 \times 3000$: 30 s. Nuestro audio solo llena 143 tramas; el resto es relleno. Los valores están reescalados (aquí, entre $-0.755$ y $1.245$), como dice su artículo: entrada llevada aproximadamente a $[-1, 1]$. En la imagen se reconocen las mismas bandas que en nuestro bloque 9.</p>
+    </div>
+    <div class="bloque-py" data-bloque="11" data-titulo="Un reconocedor de vocales en miniatura">
+      <p>Fabricamos 600 vocales (120 de cada), cada una con otra fundamental (de 90 a 250 Hz, voces graves y agudas), formantes desplazados hasta un 10 % y ruido. Como rasgos, la media en el tiempo de su espectrograma mel logarítmico (80 números). Entrenamos una regresión logística (<a href="../fase1/1-2-3.html">ia-1.2.3</a>) con 500 y probamos con 100.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>from sklearn.linear_model import LogisticRegression
+from sklearn.metrics import confusion_matrix
+
+def rasgos(x):                                  # la media en el tiempo del espectrograma mel logarítmico
+    return np.log10(np.maximum(M @ espectrograma(x) ** 2, 1e-10)).mean(axis=1)   # forma: (80,)
+
+rng = np.random.default_rng(0)
+letras = list('aeiou')
+X_v, y_v = [], []
+for rep in range(120):                          # 120 versiones de cada vocal: otra voz, otros formantes
+    for c, letra in enumerate(letras):
+        v = vocal(letra, f0=rng.uniform(90, 250), dur=0.3, escala=rng.uniform(0.9, 1.1), rng=rng)
+        v = v / np.abs(v).max() + 0.02 * rng.standard_normal(len(v))       # algo de ruido
+        X_v.append(rasgos(v)); y_v.append(c)
+X_v, y_v = np.array(X_v), np.array(y_v)          # forma: (600, 80)
+clasif = LogisticRegression(max_iter=2000).fit(X_v[:500], y_v[:500])
+print('acierto con 100 vocales nuevas:', clasif.score(X_v[500:], y_v[500:]))
+print(confusion_matrix(y_v[500:], clasif.predict(X_v[500:])))
+a_del_wav, i_del_wav = x[int(0.2 * fs):int(0.6 * fs)], x[int(0.85 * fs):int(1.25 * fs)]
+print('las vocales del WAV:', [letras[k] for k in clasif.predict([rasgos(a_del_wav), rasgos(i_del_wav)])])</code></pre>
+<pre class="salida">acierto con 100 vocales nuevas: 1.0
+[[20  0  0  0  0]
+ [ 0 20  0  0  0]
+ [ 0  0 20  0  0]
+ [ 0  0  0 20  0]
+ [ 0  0  0  0 20]]
+las vocales del WAV: ['a', 'i']</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> acierta las 100 vocales nuevas (1.0) y reconoce la «a» y la «i» de nuestro WAV. No te dejes impresionar: las vocales sintéticas son muy regulares y la tabla de formantes las separa bien; con voces reales, consonantes y palabras enteras el problema es muchísimo más difícil, y por eso hacen falta modelos como Whisper y cientos de miles de horas de audio. Lo que sí muestra el bloque es que el espectrograma mel contiene la información de la vocal aunque cambie la altura de la voz.</p>
+    </div>
+    <div class="bloque-py" data-bloque="12" data-titulo="Medir una transcripción: la tasa de error de palabras">
+      <p>La WER desde cero, con una tabla de distancias de edición, aplicada a cuatro transcripciones inventadas de la primera frase del <em>Quijote</em>.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def wer(referencia, hipotesis):                 # distancia de edición entre listas de palabras / N
+    r, h = referencia.split(), hipotesis.split()
+    D = np.zeros((len(r) + 1, len(h) + 1), dtype=int)
+    D[:, 0], D[0, :] = np.arange(len(r) + 1), np.arange(len(h) + 1)
+    for i in range(1, len(r) + 1):
+        for j in range(1, len(h) + 1):
+            cambio = 0 if r[i - 1] == h[j - 1] else 1
+            D[i, j] = min(D[i - 1, j] + 1,      # borrado
+                          D[i, j - 1] + 1,      # inserción
+                          D[i - 1, j - 1] + cambio)   # sustitución (o acierto)
+    return D[-1, -1] / len(r)
+
+ref = 'en un lugar de la mancha de cuyo nombre no quiero acordarme'
+for hip in ['en un lugar de la mancha de cuyo nombre no quiero acordarme',
+            'en un lugar de lamancha de cuyo nombre no quiero acordarme',
+            'en un lugar de la mancha de cuyo hombre no quiero acordar me',
+            'un lugar de la mancha']:
+    print(f'WER = {wer(ref, hip):.3f} · «{hip}»')</code></pre>
+<pre class="salida">WER = 0.000 · «en un lugar de la mancha de cuyo nombre no quiero acordarme»
+WER = 0.167 · «en un lugar de lamancha de cuyo nombre no quiero acordarme»
+WER = 0.250 · «en un lugar de la mancha de cuyo hombre no quiero acordar me»
+WER = 0.583 · «un lugar de la mancha»</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> 0 para la transcripción perfecta; 0.167 ($2/12$) para «lamancha»; 0.250 ($3/12$) para «hombre» y «acordar me» (dos sustituciones y una inserción); 0.583 ($7/12$) cuando faltan siete palabras.</p>
+    </div>
+    <h3>Grabar tu voz</h3>
+    <p>Para los dos últimos bloques necesitas un archivo WAV con tu voz. Usa cualquier programa de grabación que guarde en WAV. Por ejemplo, en Audacity grabas y eliges <em>File → Export Audio…</em>; su manual recomienda mono si solo grabas tu voz. Graba unos segundos (menos de 30) diciendo «aaa… iii…» o una frase, guárdalo como <code>mi_voz.wav</code> en la carpeta donde ejecutes el código y ejecuta los bloques. Puedes dibujar su espectrograma con los bloques 6 y 9 cambiando el nombre del archivo del bloque 2: ahí verás tus propios formantes, que no serán exactamente los de la tabla.</p>
+    <div class="bloque-py" data-bloque="14" data-titulo="Transcribir tu propia grabación con Whisper">
+      <p>Este bloque descarga <code>openai/whisper-base</code>: unos 290 MB de pesos (el archivo <code>model.safetensors</code>, según su lista de archivos), con licencia Apache 2.0 según su ficha. Lee tu WAV con SciPy, lo pasa a mono, a números entre $-1$ y $1$ y a 16 000 Hz con <code>resample_poly</code>, y pide a Whisper una transcripción en español.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import numpy as np
+from scipy.io import wavfile
+from scipy.signal import resample_poly
+from transformers import WhisperProcessor, WhisperForConditionalGeneration
+
+procesador = WhisperProcessor.from_pretrained('openai/whisper-base')                 # unos 290 MB de pesos
+modelo = WhisperForConditionalGeneration.from_pretrained('openai/whisper-base')
+
+fs_tuyo, voz = wavfile.read('mi_voz.wav')       # el archivo que has grabado (en la carpeta de trabajo)
+if voz.ndim == 2:
+    voz = voz.mean(axis=1)                      # estéreo -&gt; mono
+if np.issubdtype(voz.dtype, np.integer):
+    voz = voz / np.iinfo(voz.dtype).max         # enteros -&gt; números entre -1 y 1
+voz = resample_poly(voz, 16000, fs_tuyo).astype(np.float32)   # a 16 000 muestras por segundo
+print('duración:', round(len(voz) / 16000, 1), 's')
+
+entrada = procesador(voz, sampling_rate=16000, return_tensors='pt')
+ids = modelo.generate(entrada.input_features, language='spanish', task='transcribe')
+print(procesador.batch_decode(ids, skip_special_tokens=True)[0])</code></pre>
+<p class="sin-ejecutar"><strong>Este bloque no se ha ejecutado al preparar la página:</strong> descarga el modelo <code>openai/whisper-base</code> de Hugging Face. Ejecútalo en tu ordenador para ver su salida; la primera vez tardará mientras se descarga.</p>
+<!-- py:fin -->
+      <p><strong>Qué verás y qué mirar:</strong> la duración de tu grabación y una línea de texto. Escribe tú lo que dijiste y mide la WER con la función del bloque 12. Prueba a quitar <code>language='spanish'</code>: Whisper intentará adivinar el idioma. Graba en un sitio ruidoso o habla muy deprisa y mira cómo cambia la WER.</p>
+    </div>
+    <div class="bloque-py" data-bloque="15" data-titulo="Lo mismo con pipeline, y tus dos vocales">
+      <p>La <code>pipeline</code> de reconocimiento hace todo el preprocesado por ti. Usa la variable <code>voz</code> del bloque 14. Si le das audio a otra frecuencia de muestreo, intenta convertirlo con <code>torchaudio</code>, que no está en el entorno del curso; por eso le pasamos el audio ya a 16 000 Hz. Al final le damos nuestras vocales sintéticas.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>from transformers import pipeline
+
+reconocedor = pipeline('automatic-speech-recognition', model='openai/whisper-base')
+print(reconocedor({'raw': voz, 'sampling_rate': 16000}, generate_kwargs={'language': 'spanish', 'task': 'transcribe'}))
+
+fs_v, vocales = wavfile.read('7-3-3-vocales.wav')   # el audio sintético de esta clase
+print(reconocedor({'raw': (vocales / 32768).astype(np.float32), 'sampling_rate': fs_v}, generate_kwargs={'language': 'spanish'}))</code></pre>
+<p class="sin-ejecutar"><strong>Este bloque no se ha ejecutado al preparar la página:</strong> descarga el modelo <code>openai/whisper-base</code> de Hugging Face. Ejecútalo en tu ordenador para ver su salida; la primera vez tardará mientras se descarga.</p>
+<!-- py:fin -->
+      <p><strong>Qué mirar:</strong> la primera transcripción debería parecerse a la del bloque 14. La segunda es un experimento: dos vocales robóticas no son una palabra. Mira qué escribe Whisper con un sonido que no se parece a su entrenamiento; un reconocedor grande también puede «oír» palabras donde no las hay, y por eso conviene medir con grabaciones de verdad.</p>
+    </div>
+    <div class="caja aplicacion"><div class="caja-titulo">Cambia esto y observa</div><ul>
+      <li>En el bloque 4, cambia <code>0.35</code> por <code>1.0</code> para analizar la «i»: las casillas más fuertes se van a los graves (cerca de 320 Hz).</li>
+      <li>En el bloque 6, usa <code>espectrograma(x, n=1600)</code> (100 ms): las rayas de los armónicos se separan mejor, pero los bordes de las vocales se emborronan. Con <code>n=100</code>, al revés.</li>
+      <li>En el bloque 2, cambia <code>vocal('a')</code> por <code>vocal('a', f0=220)</code>: la voz suena más aguda, los dientes del espectro se separan, y la silueta de los formantes sigue en el mismo sitio.</li>
+    </ul></div>
+  </section>
+
+  <section class="etapa" id="laboratorio" data-corto="Laboratorio"><h2>Laboratorio interactivo</h2>
+    <div class="lab" id="lab-vocal">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 1</span><span class="lab-titulo">Sintetizador de vocales</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-vocal-lienzo"></div><div class="lab-panel" id="lab-vocal-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> las barras son los armónicos de la voz con la amplitud que les da la receta del bloque 2; la curva, la silueta de los dos formantes. El botón reproduce el sonido en tu navegador (medio segundo).</p><ul>
+        <li>Elige «a» y luego «i»: ¿dónde están las barras altas en cada caso? Escucha la diferencia.</li>
+        <li>Con «a», sube $f_0$ de 120 a 250 Hz: hay menos barras y más separadas, pero la silueta no se mueve, y sigue sonando a «a».</li>
+        <li>Mueve $F_2$ poco a poco de 800 a 3200 Hz con $F_1 = 320$: pasas de una vocal parecida a la «u» a una parecida a la «i».</li>
+      </ul></div>
+    </div>
+    <div class="lab" id="lab-ventana">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 2</span><span class="lab-titulo">El tamaño de la ventana del espectrograma</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-ventana-lienzo"></div><div class="lab-panel" id="lab-ventana-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> la rejilla muestra cómo el espectrograma reparte el plano tiempo-frecuencia: cada rectángulo es una casilla de una trama. Las lecturas dan, con las fórmulas de las fichas, la resolución en frecuencia, las tramas por segundo y la forma del espectrograma de 30 s.</p><ul>
+        <li>Con 25 ms y 10 ms (la receta de Whisper), comprueba: 40 Hz por casilla y 3000 tramas en 30 s.</li>
+        <li>Alarga la ventana a 100 ms: ¿qué resolución en frecuencia ganas? ¿Qué le pasa a la forma de los rectángulos?</li>
+        <li>¿Puedes tener a la vez casillas de 10 Hz y ventanas de 10 ms? ¿Por qué no?</li>
+      </ul></div>
+    </div>
+  </section>
+
+  <section class="etapa" id="ejemplos" data-corto="Ejemplos"><h2>Ejemplos resueltos</h2>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 1 <span class="nombre">El tamaño de un audio</span></span></div>
+      <div class="enunciado"><p>¿Cuántos bytes ocupan los datos de 30 s de audio mono a 16 000 Hz guardados como enteros de 16 bits?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> Muestras $=$ segundos $\times$ frecuencia; cada muestra de 16 bits son 2 bytes.</p></div>
+        <div class="paso"><p>$30 \cdot 16\,000 = 480\,000$ muestras; $\cdot 2 = 960\,000$ bytes.</p></div>
+        <div class="paso"><p><span class="resultado">Unos 960 kB</span> (más una pequeña cabecera del WAV). Es la cantidad máxima de audio que Whisper procesa de una vez.</p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 2 <span class="nombre">Lo que ve el codificador de Whisper</span></span></div>
+      <div class="enunciado"><p>Whisper usa tramas de 25 ms cada 10 ms y trozos de 30 s; su primera capa convolucional no cambia la longitud y la segunda tiene salto 2. ¿Cuántos vectores salen hacia los bloques del codificador?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> Tramas $=$ 30 s / 10 ms; el salto 2 divide entre 2.</p></div>
+        <div class="paso"><p>$30 / 0.010 = 3000$ tramas de 80 números; tras el salto 2, $1500$ posiciones.</p></div>
+        <div class="paso"><p><span class="resultado">1500 vectores de $d = 512$ (en Whisper Base).</span> Su atención tiene $1500^2 = 2\,250\,000$ pesos por cabeza: por eso la convolución con salto reduce antes la longitud, igual que los parches del ViT.</p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 3 <span class="nombre">Llevar la idea al límite: ¿cuánto se puede «oír»?</span></span></div>
+      <div class="enunciado"><p>Una DFT de señal real a 16 000 Hz solo da frecuencias hasta 8000 Hz. ¿Qué pasa con un sonido de 9000 Hz?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> Con $f_s = 16\,000$, $\sin(2\pi \cdot 9000\, n/16\,000) = \sin(2\pi n \cdot 9/16)$, y $9/16 = 1 - 7/16$.</p></div>
+        <div class="paso"><p>Como $\sin(2\pi n - \theta) = -\sin\theta$ para $n$ entero, las muestras de 9000 Hz son las de 7000 Hz cambiadas de signo: $\sin(2\pi n \cdot 9/16) = -\sin(2\pi n \cdot 7/16)$.</p></div>
+        <div class="paso"><p><span class="resultado">Muestreado a 16 000 Hz, un tono de 9000 Hz es indistinguible (salvo el signo) de uno de 7000 Hz.</span> Por eso se filtra el audio antes de muestrear, y por eso Whisper solo puede usar lo que hay por debajo de 8000 Hz, donde está casi toda la información de la voz que hemos visto en los formantes.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="etapa" id="errores" data-corto="Errores"><h2>Errores frecuentes y cómo depurarlos</h2>
+    <div class="bloque-py" data-bloque="13" data-titulo="Un error típico: otra frecuencia de muestreo">
+      <p>Le damos al extractor de Whisper un segundo de audio a 44 100 Hz, la frecuencia de un CD.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>try:
+    extractor(np.zeros(44100), sampling_rate=44100)
+except ValueError as error:
+    print('ValueError:', error)</code></pre>
+<pre class="salida">ValueError: The model corresponding to this feature extractor: WhisperFeatureExtractor was trained using a sampling rate of 16000. Please make sure that the provided `raw_speech` input was sampled with 16000 and not 44100.</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> el mensaje lo dice claro: el modelo se entrenó con 16 000 Hz y no acepta otra frecuencia. Si no se indica <code>sampling_rate</code>, no puede comprobarlo y el resultado sería basura. Arreglo: <code>resample_poly(voz, 16000, 44100)</code> antes, como en el bloque 14.</p>
+    </div>
+    <div class="tabla-scroll"><table class="tabla-datos tabla-errores"><thead><tr><th>Síntoma</th><th>Causa probable</th><th>Cómo comprobarlo</th><th>Arreglo</th></tr></thead><tbody>
+      <tr><td><code>ValueError: … was trained using a sampling rate of 16000 …</code></td><td>El audio está a otra frecuencia (44 100, 48 000 Hz)</td><td><code>fs, datos = wavfile.read(…); print(fs)</code></td><td><code>resample_poly(datos, 16000, fs)</code></td></tr>
+      <tr><td>El audio suena a ruido o los valores son enormes</td><td>Enteros de 16 bits tratados como si estuvieran entre $-1$ y $1$</td><td><code>print(datos.dtype, datos.max())</code></td><td>Dividir entre 32 768 (o <code>np.iinfo(dtype).max</code>)</td></tr>
+      <tr><td><code>wavfile.write</code> guarda un audio saturado o vacío</td><td>Números en coma flotante fuera de $[-1, 1]$, o convertidos a <code>int16</code> sin multiplicar por 32 767</td><td>Mirar <code>np.abs(audio).max()</code> antes de guardar</td><td>Normalizar y convertir: <code>(audio * 32767).astype(np.int16)</code></td></tr>
+      <tr><td>Error de formas al pasar el audio al modelo</td><td>El WAV es estéreo: forma $(n, 2)$</td><td><code>print(datos.shape)</code></td><td><code>datos.mean(axis=1)</code></td></tr>
+      <tr><td>El espectrograma se ve todo negro o todo amarillo</td><td>Se dibuja la magnitud sin logaritmo, o los silencios dan $\log 0$</td><td><code>print(S.min(), S.max())</code></td><td>Dibujar en dB y sumar un número pequeño: <code>20 * np.log10(S + 1e-6)</code></td></tr>
+      <tr><td>Whisper transcribe solo el principio de una grabación larga</td><td>El modelo procesa trozos de 30 s</td><td>Mirar la duración del audio</td><td><code>pipeline(…, chunk_length_s=30)</code>, como en la ficha del modelo</td></tr>
+    </tbody></table></div>
+  </section>
+
+  <section class="etapa" id="ejercicios" data-corto="Ejercicios"><h2>Ejercicios</h2>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 1</span><span class="nivel nivel-1">básico</span></div>
+      <p>¿Cuántas muestras tienen 2.5 s de audio mono a 16 000 Hz?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Segundos por muestras por segundo.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="40000" data-tol="0.0001" data-etiqueta="muestras $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$2.5 \cdot 16\,000 = 40\,000$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 2</span><span class="nivel nivel-1">básico</span></div>
+      <p>Con tramas de $N = 512$ muestras a 16 000 Hz, ¿cuántos Hz mide cada casilla de la DFT?</p>
+      <details class="pista"><summary>Pista</summary><div><p>$f_s/N$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="31.25" data-tol="0.001" data-etiqueta="Hz $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$16\,000/512 = 31.25$ Hz.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 3</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>¿Cuántas tramas tiene el espectrograma de 2 s de audio a 16 000 Hz con $N = 400$ y $H = 160$?</p>
+      <details class="pista"><summary>Pista</summary><div><p>$M = 1 + \lfloor (L - N)/H \rfloor$ con $L = 32\,000$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="198" data-tol="0.0001" data-etiqueta="$M =$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$1 + \lfloor 31\,600/160 \rfloor = 1 + 197 = 198$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 4</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>¿Cuántos mels son 500 Hz? (Un decimal.)</p>
+      <details class="pista"><summary>Pista</summary><div><p>$1127.01048 \ln(1 + 500/700)$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="607.5" data-tol="0.001" data-etiqueta="mel $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$1127.01 \cdot \ln(1.7143) = 1127.01 \cdot 0.5390 \approx 607.5$ mel; lo imprime el bloque 8.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 5</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Predice la salida: ¿qué imprime <code>print(np.fft.rfft(np.zeros(400)).shape)</code>?</p>
+      <details class="pista"><summary>Pista</summary><div><p><code>rfft</code> devuelve las casillas de $0$ a $N/2$.</p></div></details>
+      <div class="comprobar" data-tipo="texto" data-respuesta="(201,)" data-aceptar="(201,)|(201, )|201" data-etiqueta="salida:"></div>
+      <details class="solucion"><summary>Solución</summary><div><p><code>(201,)</code>: $400/2 + 1 = 201$ frecuencias, de 0 a 8000 Hz.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 6</span><span class="nivel nivel-3">avanzado</span></div>
+      <p>La referencia es «hola qué tal estás» y el reconocedor escribe «hola que tal estás hoy». Si «qué» y «que» cuentan como palabras distintas, ¿cuál es la WER? (Tres decimales.)</p>
+      <details class="pista"><summary>Pista</summary><div><p>Una sustitución y una inserción, sobre 4 palabras de referencia.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="0.5" data-tol="0.001" data-etiqueta="WER $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$(1 + 0 + 1)/4 = 0.5$. Una tilde cuenta como un error entero: por eso el artículo de Whisper normaliza el texto antes de medir.</p></div></details>
+    </div>
+  </section>
+
+  <section class="etapa" id="evaluacion" data-corto="Cuestionario"><h2>Cuestionario</h2>
+    <p>Con un 70 % la clase queda aprobada.</p>
+    <div class="quiz" data-quiz="ia-7.3.3"></div>
+  </section>
+
+  <section id="resumen"><h2>Resumen y siguiente paso</h2>
+    <ul>
+      <li>Un audio digital es una lista de números tomados $f_s$ veces por segundo; un WAV de 16 bits los guarda como enteros entre $-32\,768$ y $32\,767$.</li>
+      <li>La DFT dice cuánto hay de cada frecuencia; cada casilla mide $f_s/N$ Hz.</li>
+      <li>El espectrograma aplica la DFT a tramas cortas solapadas: una imagen de frecuencias a lo largo del tiempo, donde las vocales se reconocen por sus formantes.</li>
+      <li>Los reconocedores resumen el espectrograma en filtros de la escala mel y toman el logaritmo: Whisper recibe $80 \times 3000$ números por cada 30 s.</li>
+      <li>Whisper es un Transformer codificador-decodificador que escribe la transcripción token a token; se mide con la WER. La síntesis hace el camino inverso, a menudo pasando también por un espectrograma mel.</li>
+    </ul>
+    <div class="caja definicion"><div class="caja-titulo">Chuleta</div>
+      <p>$X_k = \sum_n x_n e^{-2\pi i kn/N}$ · $f_k = k f_s/N$ · $M = 1 + \lfloor (L-N)/H \rfloor$ · $m = 1127.01 \ln(1 + f/700)$ · $\text{WER} = (S+D+I)/N$</p>
+      <p><code>fs, datos = wavfile.read('voz.wav')</code> · <code>np.fft.rfft(trama * np.hanning(400))</code> · <code>WhisperFeatureExtractor()(x, sampling_rate=16000)</code> · <code>modelo.generate(feats, language='spanish', task='transcribe')</code></p></div>
+    <p><strong>Volvemos al problema inicial:</strong> tu grabación de «a» e «i» es una lista de enteros a una frecuencia de muestreo, como el WAV del bloque 2. La diferencia entre las dos vocales no se ve bien en la onda, pero sí en el espectrograma (bloque 6): la «a» concentra su energía entre 1000 y 1400 Hz, la «i» abajo y muy arriba. Y Whisper recibe exactamente lo que construimos en el bloque 10: un espectrograma mel logarítmico de $80 \times 3000$, que su codificador convierte en 1500 vectores y su decodificador en texto.</p>
+    <p><strong>Lo que viene:</strong> en <a href="7-3-4.html">ia-7.3.4</a> cerramos el módulo mirando hacia delante: las líneas de trabajo actuales del campo y cómo leer el artículo original del Transformer reconociendo cada pieza que has construido.</p>
+  </section>
+
+  <section id="fuentes"><h2>Fuentes</h2>
+    <ul class="referencias">
+      <li><a href="https://es.wikipedia.org/wiki/Formante" target="_blank" rel="noopener">Wikipedia: Formante</a> — definición de formante y tabla «Centro formántico de las vocales» (a: 1000/1400 Hz; e: 500/2300; i: 320/3200; o: 500/1000; u: 320/800), que usamos para las vocales sintéticas. La tabla no indica de qué idioma ni de qué hablantes son las medidas.</li>
+      <li><a href="https://es.wikipedia.org/wiki/Transformada_de_Fourier" target="_blank" rel="noopener">Wikipedia: Transformada de Fourier</a> y <a href="https://es.wikipedia.org/wiki/Transformada_de_Fourier_discreta" target="_blank" rel="noopener">Transformada de Fourier discreta</a> — fórmula $X_k = \sum x_n e^{-2\pi i kn/N}$, significado de $k$, y la FFT como familia de algoritmos de coste $O(N \log N)$ frente a $O(N^2)$.</li>
+      <li><a href="https://es.wikipedia.org/wiki/Espectrograma" target="_blank" rel="noopener">Wikipedia: Espectrograma</a> — ventanas sucesivas, transformada de Fourier de tiempo corto, ejes y energía en decibelios.</li>
+      <li><a href="https://es.wikipedia.org/wiki/Escala_Mel" target="_blank" rel="noopener">Wikipedia: Escala Mel</a> — $m = 1127.01048 \ln(1 + f/700)$, su inversa, 1000 Hz $=$ 1000 mel, propuesta de Stevens, Volkmann y Newman (1937).</li>
+      <li><a href="https://arxiv.org/abs/2212.04356" target="_blank" rel="noopener">Radford et al. (2022), «Robust Speech Recognition via Large-Scale Weak Supervision» (Whisper)</a> — 680 000 horas (117 000 en otros idiomas); 16 000 Hz, 80 canales log-mel, ventanas de 25 ms y saltos de 10 ms, entrada reescalada a $[-1, 1]$; dos convoluciones (la segunda con salto 2), posiciones sinusoidales y Transformer codificador-decodificador; trozos de 30 s; tabla de tamaños (Base: 6 capas, 512, 8 cabezas, 74M); WER y normalización del texto.</li>
+      <li><a href="https://huggingface.co/openai/whisper-base" target="_blank" rel="noopener">Ficha de openai/whisper-base</a>, su <a href="https://huggingface.co/openai/whisper-base/tree/main" target="_blank" rel="noopener">lista de archivos</a> y su <a href="https://huggingface.co/openai/whisper-base/raw/main/preprocessor_config.json" target="_blank" rel="noopener">preprocessor_config.json</a> — licencia Apache 2.0, 74M parámetros, multilingüe, uso con <code>WhisperProcessor</code> y <code>generate</code>, audio de hasta 30 s y <code>chunk_length_s</code>; <code>model.safetensors</code> de 290 MB; 80 filtros, salto 160 y trozos de 30 s. En el código instalado de transformers 5.8 comprobamos además los valores por defecto de <code>WhisperFeatureExtractor</code>, su error de frecuencia de muestreo, los argumentos <code>language</code> y <code>task</code> de <code>generate</code> y que la <code>pipeline</code> necesita <code>torchaudio</code> para remuestrear.</li>
+      <li><a href="https://docs.scipy.org/doc/scipy/reference/generated/scipy.io.wavfile.write.html" target="_blank" rel="noopener">SciPy: wavfile.write</a>, <a href="https://docs.scipy.org/doc/scipy/reference/generated/scipy.io.wavfile.read.html" target="_blank" rel="noopener">wavfile.read</a> y <a href="https://docs.scipy.org/doc/scipy/reference/generated/scipy.signal.spectrogram.html" target="_blank" rel="noopener">signal.spectrogram</a> — tipos y rangos del WAV, <code>(rate, data)</code> y forma $(n, \text{canales})$; parámetros del espectrograma y su condición de función heredada (se recomienda <code>ShortTimeFFT</code>).</li>
+      <li><a href="https://es.wikipedia.org/wiki/Reconocimiento_del_habla" target="_blank" rel="noopener">Wikipedia: Reconocimiento del habla</a> — definición y enfoques (modelos ocultos de Márkov y redes neuronales).</li>
+      <li><a href="https://en.wikipedia.org/wiki/Word_error_rate" target="_blank" rel="noopener">Wikipedia: Word error rate</a> (en inglés) — $\text{WER} = (S + D + I)/N$, relación con la distancia de Levenshtein y que puede superar 1.</li>
+      <li><a href="https://es.wikipedia.org/wiki/S%C3%ADntesis_de_habla" target="_blank" rel="noopener">Wikipedia: Síntesis de habla</a> y <a href="https://arxiv.org/abs/1712.05884" target="_blank" rel="noopener">Shen et al. (2017), Tacotron 2</a> — partes de un sistema de texto a voz y familias de síntesis (la de formantes no usa muestras de voz); caracteres → espectrograma mel → WaveNet modificada, nota de 4.53 frente a 4.58.</li>
+      <li><a href="https://support.audacityteam.org/basics/saving-and-exporting-projects" target="_blank" rel="noopener">Audacity: Saving and exporting projects</a> — <em>File → Export Audio…</em> y la recomendación de mono para grabar la voz.</li>
+    </ul>
+  </section>
+</article>
+</main>
+<script>
+Curso.alCargar(function () {
+  'use strict';
+  const FORM = { a: [1000, 1400], e: [500, 2300], i: [320, 3200], o: [500, 1000], u: [320, 800] };
+  function amp(f, F1, F2) { const b = 80; return 1 / (1 + Math.pow((f - F1) / b, 2)) + 0.7 / (1 + Math.pow((f - F2) / b, 2)) + 0.01; }
+  function onda(t, f0, F1, F2) { let s = 0; for (let k = 1; k * f0 < 7000; k++) s += amp(k * f0, F1, F2) * Math.sin(2 * Math.PI * k * f0 * t); return s; }
+
+  (function () { // figura de la idea: onda y espectro
+    let v = 'a';
+    const cont = document.getElementById('fig-idea');
+    const arriba = document.createElement('div'), abajo = document.createElement('div'), ctl = document.createElement('div');
+    cont.appendChild(ctl); cont.appendChild(arriba); cont.appendChild(abajo);
+    const panel = Viz.panel(ctl);
+    panel.select({ label: 'Vocal', options: [['a', 'a'], ['e', 'e'], ['i', 'i'], ['o', 'o'], ['u', 'u']], value: 'a', onChange: function (x) { v = x; p1.redraw(); p2.redraw(); } });
+    const p1 = new Viz.Plot2D(arriba, { xmin: 0, xmax: 25, ymin: -1.1, ymax: 1.1, height: 170, xlabel: 'tiempo (ms)', grid: true });
+    const p2 = new Viz.Plot2D(abajo, { xmin: 0, xmax: 4000, ymin: 0, ymax: 1.1, height: 190, xlabel: 'frecuencia (Hz)', grid: true });
+    p1.draw = function (q) {
+      const F = FORM[v]; let mx = 0; const pts = [];
+      for (let i = 0; i <= 400; i++) { const t = i / 16000, y = onda(t, 120, F[0], F[1]); pts.push([1000 * t, y]); mx = Math.max(mx, Math.abs(y)); }
+      q.path(pts.map(function (p) { return [p[0], p[1] / mx]; }), { color: 'azul', width: 1.4 });
+    };
+    p2.draw = function (q) {
+      const F = FORM[v];
+      for (let k = 1; k * 120 < 4000; k++) q.bars([k * 120], [amp(k * 120, F[0], F[1])], 40, { color: 'azul' });
+      q.vline(F[0], { color: 'naranja' }); q.vline(F[1], { color: 'naranja' });
+      q.text('F1 = ' + F[0] + ' Hz', F[0] + 40, 1.0, { size: 10, color: 'naranja' });
+      q.text('F2 = ' + F[1] + ' Hz', Math.min(F[1] + 40, 3300), 0.85, { size: 10, color: 'naranja' });
+    };
+    p1.redraw(); p2.redraw();
+  })();
+
+  (function () { // Lab 1: sintetizador
+    let f0 = 120, F1 = 1000, F2 = 1400;
+    const p = new Viz.Plot2D('#lab-vocal-lienzo', { xmin: 0, xmax: 4000, ymin: 0, ymax: 1.15, height: 300, xlabel: 'frecuencia (Hz)', ylabel: 'amplitud', grid: true });
+    const panel = Viz.panel('#lab-vocal-panel');
+    let s1, s2;
+    panel.select({ label: 'Vocal de la tabla', options: [['a', 'a'], ['e', 'e'], ['i', 'i'], ['o', 'o'], ['u', 'u']], value: 'a', onChange: function (x) { F1 = FORM[x][0]; F2 = FORM[x][1]; s1.set(F1, true); s2.set(F2, true); pintar(); } });
+    panel.slider({ label: 'fundamental $f_0$', min: 80, max: 300, step: 5, value: f0, unit: 'Hz', onInput: function (x) { f0 = x; pintar(); } });
+    s1 = panel.slider({ label: 'formante $F_1$', min: 200, max: 1200, step: 10, value: F1, unit: 'Hz', onInput: function (x) { F1 = x; pintar(); } });
+    s2 = panel.slider({ label: 'formante $F_2$', min: 600, max: 3500, step: 10, value: F2, unit: 'Hz', onInput: function (x) { F2 = x; pintar(); } });
+    panel.button('▶ Escuchar', function () {
+      const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return;
+      const ctx = new AC(), n = Math.round(0.5 * ctx.sampleRate), buf = ctx.createBuffer(1, n, ctx.sampleRate), d = buf.getChannelData(0);
+      let mx = 0;
+      for (let i = 0; i < n; i++) { const t = i / ctx.sampleRate; d[i] = onda(t, f0, F1, F2) * Math.min(1, t / 0.02, (0.5 - t) / 0.02); mx = Math.max(mx, Math.abs(d[i])); }
+      for (let i = 0; i < n; i++) d[i] *= 0.5 / mx;
+      const src = ctx.createBufferSource(); src.buffer = buf; src.connect(ctx.destination); src.start();
+    }, true);
+    const lec = panel.readouts([['n', 'Armónicos por debajo de 7000 Hz'], ['c1', 'Armónico más cercano a $F_1$'], ['c2', 'Armónico más cercano a $F_2$'], ['m', '$F_1$ y $F_2$ en mel']]);
+    function mel(f) { return 1127.01048 * Math.log(1 + f / 700); }
+    function pintar() {
+      lec.set('n', String(Math.ceil(7000 / f0) - 1));
+      lec.set('c1', (Math.max(1, Math.round(F1 / f0)) * f0) + ' Hz');
+      lec.set('c2', (Math.max(1, Math.round(F2 / f0)) * f0) + ' Hz');
+      lec.set('m', mel(F1).toFixed(0) + ' y ' + mel(F2).toFixed(0) + ' mel');
+      p.redraw();
+    }
+    p.draw = function (q) {
+      for (let k = 1; k * f0 < 4000; k++) q.bars([k * f0], [amp(k * f0, F1, F2)], Math.min(30, f0 * 0.4), { color: 'azul' });
+      q.fn(function (f) { return amp(f, F1, F2); }, { color: 'naranja', width: 1.5 });
+    };
+    pintar();
+  })();
+
+  (function () { // Lab 2: ventana del espectrograma
+    let ms = 25, salto = 10;
+    const p = new Viz.Plot2D('#lab-ventana-lienzo', { xmin: 0, xmax: 200, ymin: 0, ymax: 1000, height: 300, xlabel: 'tiempo (ms)', ylabel: 'frecuencia (Hz)', grid: false });
+    const panel = Viz.panel('#lab-ventana-panel');
+    panel.slider({ label: 'ventana', min: 5, max: 100, step: 5, value: ms, unit: 'ms', onInput: function (x) { ms = x; pintar(); } });
+    panel.slider({ label: 'salto', min: 5, max: 50, step: 5, value: salto, unit: 'ms', onInput: function (x) { salto = x; pintar(); } });
+    const lec = panel.readouts([['N', 'Muestras por trama ($N$)'], ['r', 'Hz por casilla ($f_s/N$)'], ['t', 'Tramas por segundo'], ['s', 'Espectrograma de 30 s']]);
+    function pintar() {
+      const N = Math.round(ms * 16), H = Math.round(salto * 16), M = 1 + Math.floor((480000 - N) / H);
+      lec.set('N', String(N)); lec.set('r', (16000 / N).toFixed(1)); lec.set('t', (1000 / salto).toFixed(1));
+      lec.set('s', (Math.floor(N / 2) + 1) + ' × ' + M);
+      p.redraw();
+    }
+    p.draw = function (q) {
+      const df = 16000 / Math.round(ms * 16);
+      for (let t0 = 0; t0 + ms <= 200; t0 += salto) {
+        for (let f = 0; f < 1000; f += df) q.rect(t0 + salto * 0.1, f, Math.min(ms, salto) * 0.8, df * 0.92, { color: 'azul', fill: 'azul', fillAlpha: 0.15, width: 0.6 });
+      }
+      q.text('cada rectángulo: ' + Math.min(ms, salto) + ' ms (dibujado) × ' + df.toFixed(1) + ' Hz', 100, 960, { size: 11, align: 'center', bg: true });
+    };
+    pintar();
+  })();
+});
+</script>
+</body>
+</html>

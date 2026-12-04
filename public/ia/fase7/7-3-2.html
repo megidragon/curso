@@ -1,0 +1,732 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ia-7.3.2 Unir texto e imagen: modelos multimodales · Redes neuronales e IA</title>
+<link rel="stylesheet" href="../../assets/css/curso.css">
+<script src="../../assets/js/cursos/ia-data.js"></script>
+<script src="../../assets/js/core.js"></script>
+<script src="../../assets/js/num.js"></script>
+<script src="../../assets/js/viz.js"></script>
+<script src="../../assets/js/quiz.js"></script>
+<script src="../../assets/quiz/ia/7-3-2.js"></script>
+</head>
+<body data-id="ia-7.3.2" data-root="../..">
+<main class="contenido">
+<article class="ancho leccion">
+  <header class="leccion-cabecera">
+    <h1>Unir texto e imagen: modelos multimodales</h1>
+    <p class="subtitulo">En una frase: un mismo espacio de vectores para fotos y frases.</p>
+    <div class="chips"><span class="chip">⏱ 2–3 h</span><span class="chip">Nivel: avanzado</span><span class="chip">Necesitas: <a href="../fase3/3-3-4.html">ia-3.3.4</a> (aprendizaje contrastivo), <a href="7-3-1.html">ia-7.3.1</a> (Transformers para imágenes) y <a href="../fase6/6-1-4.html">ia-6.1.4</a> (<em>embeddings</em>)</span></div>
+  </header>
+  <section class="objetivos"><h2>Al terminar sabrás</h2><ul>
+    <li>Explicar cómo CLIP pone imágenes y frases en el mismo espacio con una pérdida contrastiva simétrica.</li>
+    <li>Entrenar un CLIP en miniatura en tu ordenador, con imágenes de CIFAR-10 y frases escritas a partir de su etiqueta.</li>
+    <li>Calcular una matriz de similitudes, buscar fotos por descripción y clasificar sin haber entrenado un clasificador.</li>
+    <li>Usar el CLIP abierto <code>openai/clip-vit-base-patch32</code> con <code>transformers</code> y saber qué mirar en su salida.</li>
+    <li>Describir cómo se conecta un codificador de imágenes a un LLM para que «vea».</li>
+  </ul></section>
+
+  <section class="etapa" id="para-que" data-corto="¿Para qué?"><h2>¿Para qué sirve?</h2>
+    <p>Tienes miles de fotos sin etiquetar y quieres encontrar «un barco en el agua» escribiéndolo, como en un buscador. O tu jefa te pide, a media mañana, separar las fotos en «animales domésticos», «animales salvajes» y «animales de granja», tres categorías que nadie había previsto. Con las redes de la Fase 3 tendrías que etiquetar cientos de fotos por categoría y entrenar un clasificador nuevo cada vez.</p>
+    <p>En 2021, OpenAI publicó <strong>CLIP</strong>, un par de redes (una para imágenes, otra para texto) entrenadas con 400 millones de pares de imagen y texto sacados de internet. Su truco: las dos redes escriben sus vectores en <em>el mismo espacio</em>, así que una foto y la frase que la describe acaban cerca. Para clasificar basta con <em>escribir</em> las categorías. <strong>El problema de esta clase:</strong> construir tú ese buscador y ese clasificador «a la carta», primero con un CLIP diminuto entrenado aquí mismo y después con el CLIP de verdad.</p>
+  </section>
+
+  <section class="etapa" id="idea" data-corto="La idea"><h2>La idea, sin fórmulas</h2>
+    <p><strong>Un juego de parejas.</strong> En una mesa hay 100 fotos boca arriba y, en otra, 100 pies de foto revueltos. Dos jugadores, uno que solo sabe mirar fotos y otro que solo sabe leer, tienen que ponerse de acuerdo en un «idioma» común de puntos en un mapa: cada uno coloca lo suyo en el mapa, y gana el equipo si cada foto queda más cerca de su pie que de los otros 99. Al principio colocan al azar. Ronda tras ronda aprenden: el que mira pone las fotos de agua azul en una zona; el que lee pone ahí «barco» y «agua». Al final, en el mapa, la foto de un barco y la frase «un barco en el agua» están juntas, aunque ninguno de los dos ha visto nunca lo que maneja el otro.</p>
+    <p>Esto es el aprendizaje contrastivo de <a href="../fase3/3-3-4.html">ia-3.3.4</a>, con un cambio: allí las parejas eran dos versiones de la misma imagen; aquí son <strong>una imagen y un texto</strong>.</p>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Modalidad y modelo multimodal</span></div>
+      <p><strong>Qué es:</strong> una modalidad es un tipo de dato (texto, imagen, audio, vídeo). Un modelo multimodal trabaja con más de uno. <strong>Ejemplo:</strong> CLIP recibe imágenes y textos; un asistente que contesta preguntas sobre una foto también es multimodal. <strong>Por qué importa aquí:</strong> el reto es que números tan distintos como píxeles y palabras se puedan comparar.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Espacio común (de <em>embeddings</em>)</span></div>
+      <p><strong>Qué es:</strong> un espacio de vectores en el que escriben las dos redes, de modo que la similitud coseno (<a href="../fase0/0-2-1.html">ia-0.2.1</a>) entre una imagen y una frase dice cuánto se corresponden. <strong>Ejemplo:</strong> en nuestro CLIP diminuto, cada foto y cada frase son un vector de 32 números de longitud 1. <strong>Por qué importa aquí:</strong> buscar y clasificar se reducen a calcular cosenos.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Clasificación sin entrenamiento específico (<em>zero-shot</em>)</span></div>
+      <p><strong>Qué es:</strong> clasificar en categorías para las que no se ha entrenado ningún clasificador, solo describiéndolas con palabras. <strong>Ejemplo:</strong> escribir «un animal» y «un vehículo» y asignar cada foto a la frase más parecida. <strong>Por qué importa aquí:</strong> es lo que hace útil a CLIP: las categorías se inventan en el momento.</p></div>
+    <figure class="figura"><div id="fig-espacio"></div><figcaption>Dos codificadores, un espacio. Las fotos (cuadrados) y las frases (círculos) acaban en el mismo plano; la pérdida contrastiva acerca cada foto a su frase (línea continua) y la aleja de las demás. Para clasificar una foto nueva (estrella) se mira qué frase tiene más cerca. Dibujo esquemático en 2 dimensiones; el modelo real usa 32 (el nuestro) o 512 (CLIP).</figcaption></figure>
+    <p><strong>Un ejemplo diminuto a mano.</strong> Dos fotos y dos frases, ya convertidas en vectores de longitud 1 en un plano: foto de gato $(1, 0)$, foto de barco $(0, 1)$, frase «un gato» $(0.8, 0.6)$, frase «un barco» $(0.6, 0.8)$. Cosenos (productos escalares, porque las longitudes son 1): gato–«un gato» $= 0.8$, gato–«un barco» $= 0.6$, barco–«un gato» $= 0.6$, barco–«un barco» $= 0.8$. La tabla de $2 \times 2$ tiene su máximo en la diagonal: cada foto está más cerca de su frase. El entrenamiento empuja para que la diagonal destaque aún más.</p>
+  </section>
+
+  <section class="etapa" id="paso-a-paso" data-corto="Paso a paso"><h2>Paso a paso</h2>
+    <h3 id="s31">3.1 Dos codificadores y una proyección</h3>
+    <p>CLIP tiene un <strong>codificador de imágenes</strong> (en el modelo que usaremos, un Transformer de visión como el de <a href="7-3-1.html">ia-7.3.1</a>, con parches de $32 \times 32$) y un <strong>codificador de texto</strong> (un Transformer como el de la Fase 6). Cada uno termina en una capa lineal que lleva su vector al tamaño común, 512 en CLIP, y se normaliza a longitud 1. En nuestro CLIP diminuto, el codificador de imágenes es la red convolucional de <a href="7-3-1.html">ia-7.3.1</a> (con pocas fotos ganaba) y el de texto, para ir rápido, una <strong>bolsa de palabras</strong>: la media de los vectores de las palabras de la frase, seguida de dos capas.</p>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Bolsa de palabras</span></div>
+      <p><strong>Qué es:</strong> representar una frase por las palabras que contiene, sin importar el orden. <strong>Ejemplo:</strong> «un perro muerde a un hombre» y «un hombre muerde a un perro» quedan iguales. <strong>Por qué importa aquí:</strong> nos basta para frases cortas como «un barco en el agua» y se entrena en segundos; CLIP usa un Transformer, que sí tiene en cuenta el orden.</p></div>
+    <p><strong>Cálculo a mano.</strong> Con un lote de $n$ pares, las imágenes dan una matriz $I$ de $n \times 32$ y los textos una $T$ de $n \times 32$, con filas de longitud 1. $I\,T^{\top}$ es una tabla de $n \times n$ cosenos: en la fila $i$, la foto $i$ comparada con las $n$ frases. Con $n = 100$, son $10\,000$ cosenos, y solo 100 (la diagonal) son las parejas buenas.</p>
+
+    <h3 id="s32">3.2 La pérdida contrastiva simétrica</h3>
+    <p>Cada fila de la tabla es un problema de clasificación con $n$ opciones: «¿cuál de estas frases es la mía?». La respuesta correcta de la fila $i$ es la columna $i$. Se resuelve con la entropía cruzada de <a href="../fase1/1-2-3.html">ia-1.2.3</a>, aplicada a los cosenos multiplicados por $1/\tau$ (una temperatura, como en <a href="../fase6/6-2-2.html">ia-6.2.2</a>). Y como el juego es de ida y vuelta, se hace también por columnas: «¿cuál de estas fotos es la mía?». La pérdida es la media de las dos.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Pérdida de CLIP (contrastiva simétrica)</span></div>
+      <div class="ff-formula">$$L = \frac{1}{2}\left[-\frac1n\sum_{i=1}^{n} \ln \frac{e^{s_{ii}/\tau}}{\sum_{j} e^{s_{ij}/\tau}} \;-\; \frac1n\sum_{j=1}^{n} \ln \frac{e^{s_{jj}/\tau}}{\sum_{i} e^{s_{ij}/\tau}}\right], \qquad s_{ij} = \cos(v_i, w_j)$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>Lo que paga el modelo si, en un lote de $n$ pares, las fotos no reconocen su frase entre las $n$ y las frases no reconocen su foto.</dd>
+        <dt>Cada símbolo</dt><dd>$n$: pares del lote. $v_i$: vector de la imagen $i$; $w_j$: vector de la frase $j$, los dos de longitud 1. $s_{ij}$: su coseno (entre $-1$ y $1$). $\tau$: la temperatura; $1/\tau$ estira las diferencias. El primer sumatorio recorre filas (imagen → textos); el segundo, columnas (texto → imágenes). $\ln$: logaritmo natural.</dd>
+        <dt>Cómo trabaja</dt><dd>Si todos los $s_{ij}$ son iguales, cada fila es un reparto uniforme y $L = \ln n$: con $n = 3$, $L = \ln 3 \approx 1.0986$; con $n = 100$, $\ln 100 \approx 4.605$. Si la diagonal destaca mucho (por ejemplo, logits $5, 4, 6$ en la diagonal y 0 o 1 fuera), $L \approx 0.033$. Si las parejas están cambiadas, $L$ sube por encima de 5. Lo comprueba el bloque 4.</dd>
+        <dt>En Python</dt><dd><code>(F.cross_entropy(logits, c) + F.cross_entropy(logits.T, c)) / 2</code> con <code>c = torch.arange(n)</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para entrenar el CLIP diminuto del bloque 5. Es la pérdida del pseudocódigo del artículo de CLIP (figura 3).</dd>
+        <dt>Saber más</dt><dd><a href="https://en.wikipedia.org/wiki/Contrastive_Language-Image_Pre-training" target="_blank" rel="noopener">Contrastive Language-Image Pre-training en Wikipedia</a> (en inglés)</dd>
+      </dl>
+    </div>
+    <p>Es la misma idea que la pérdida NT-Xent de <a href="../fase3/3-3-4.html">ia-3.3.4</a>; la diferencia es que allí todos los vectores venían de la misma red y aquí hay dos redes y dos direcciones. En CLIP, $1/\tau$ no se fija a mano: es un parámetro que se aprende, que empieza en el equivalente a $\tau = 0.07$ (es decir, $1/\tau \approx 14.3$). Así lo hacemos también en el bloque 3.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: en un lote de 100 fotos de CIFAR-10 hay unas 10 de cada clase. ¿Puede la pérdida bajar hasta 0?</summary><div><p>No del todo. Si dos fotos de gato llevan frases casi iguales («una foto de un gato»), el modelo no tiene forma de saber cuál de las dos frases es «la suya». Si solo distinguiera la clase, en cada fila habría unas 10 frases igual de buenas y la pérdida rondaría $\ln 10 \approx 2.30$. Los rasgos variados («que ladra», «doméstico») ayudan un poco. Es una limitación de nuestros datos, no del método: los 400 millones de pies de foto de CLIP son casi todos distintos.</p></div></details>
+
+    <h3 id="s33">3.3 Clasificar escribiendo las clases</h3>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Clasificación sin entrenamiento específico con CLIP</span></div>
+      <div class="ff-formula">$$\hat y = \arg\max_{k=1,\dots,K} \ \cos\big(f(x),\, g(t_k)\big)$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>La regla para clasificar una imagen en $K$ categorías descritas solo con texto.</dd>
+        <dt>Cada símbolo</dt><dd>$x$: la imagen. $f$: el codificador de imágenes; $g$: el de texto. $t_k$: la frase que describe la categoría $k$ (por ejemplo, «una foto de un gato»). $\cos$: similitud coseno. $\arg\max$: «el $k$ que da el valor más alto». $\hat y$: la categoría elegida.</dd>
+        <dt>Cómo trabaja</dt><dd>Con el ejemplo de la idea: la foto de gato $(1, 0)$ tiene coseno $0.8$ con «un gato» y $0.6$ con «un barco»: $\hat y$ = «un gato». Si las frases son malas (dos categorías descritas igual), sus cosenos empatan y la regla no puede distinguirlas.</dd>
+        <dt>En Python</dt><dd><code>(F.normalize(I, dim=1) @ F.normalize(T, dim=1).T).argmax(1)</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para clasificar en las 10 clases de CIFAR-10 y en categorías inventadas (bloques 7 y 8), sin entrenar ninguna capa nueva.</dd>
+        <dt>Saber más</dt><dd><a href="https://arxiv.org/abs/2103.00020" target="_blank" rel="noopener">Radford et al. (2021), «Learning Transferable Visual Models From Natural Language Supervision»</a> (en inglés), apartado 3.1; sobre la idea general, <a href="https://en.wikipedia.org/wiki/Zero-shot_learning" target="_blank" rel="noopener">Zero-shot learning en Wikipedia</a> (en inglés)</dd>
+      </dl>
+    </div>
+    <p>El artículo de CLIP añade un consejo práctico: en sus datos, el texto rara vez es una sola palabra, así que conviene escribir la clase dentro de una plantilla como «A photo of a {label}.»; solo con eso ganaron 1.3 puntos en ImageNet. Su mejor modelo llegó al 76.2 % de acierto en ImageNet sin usar ninguna de sus 1.28 millones de fotos etiquetadas, igualando a una ResNet-50 entrenada con ellas.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿qué cambia si quieres añadir una undécima categoría?</summary><div><p>Solo escribir una frase más y calcular su vector con $g$. No hay que reentrenar nada. Con un clasificador normal habría que cambiar la última capa y entrenarla con fotos de la nueva clase.</p></div></details>
+
+    <h3 id="s34">3.4 Cómo «ve» un LLM</h3>
+    <p>CLIP compara imágenes y frases, pero no conversa. Para que un modelo de lenguaje como el GPT de <a href="../fase6/6-3-4.html">ia-6.3.4</a> «vea», una receta muy usada es convertir la imagen en <em>tokens</em> que el LLM pueda leer junto a los de texto. LLaVA (2023) lo hace así: pasa la imagen por el codificador de imágenes de CLIP (un ViT-L/14), toma los vectores de sus parches y los multiplica por una matriz $W$ entrenable que los lleva al tamaño de los <em>embeddings</em> de palabra del LLM. Esos «tokens de imagen» se ponen delante de la pregunta y el LLM genera la respuesta como siempre.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Conector de imagen a LLM (aprendizaje multimodal)</span></div>
+      <div class="ff-formula">$$H_v = W \cdot Z_v, \qquad Z_v = g(X_v)$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>La pieza que traduce los vectores de un codificador de imágenes al «idioma» de los <em>embeddings</em> de un LLM.</dd>
+        <dt>Cada símbolo</dt><dd>$X_v$: la imagen. $g$: el codificador de imágenes (congelado). $Z_v$: sus vectores, uno por parche, de tamaño $d_{\text{img}}$. $W$: la matriz de proyección, de $d_{\text{img}} \times d_{\text{LLM}}$, lo único que se entrena al principio. $H_v$: los tokens de imagen, uno por parche, del tamaño $d_{\text{LLM}}$ de los tokens de texto.</dd>
+        <dt>Cómo trabaja</dt><dd>Si el codificador da 49 vectores de 768 números y el LLM usa vectores de 512, $W$ tiene $768 \cdot 512 = 393\,216$ pesos y la imagen se convierte en 49 tokens de 512 números. Delante de una pregunta de 10 tokens, el LLM recibe 59. Caso extremo: si $W$ fuera cero, todos los tokens de imagen serían ceros y el LLM respondería «a ciegas».</dd>
+        <dt>En Python</dt><dd><code>tokens_imagen = nn.Linear(d_img, d_llm)(Z)</code>; <code>torch.cat([tokens_imagen, tokens_texto], dim=1)</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para entender cómo pasan los modelos de «comparar» a «describir» imágenes. En LLaVA, la primera fase entrena solo $W$ con unos 595 000 pares; la segunda ajusta también el LLM.</dd>
+        <dt>Saber más</dt><dd><a href="https://en.wikipedia.org/wiki/Multimodal_learning" target="_blank" rel="noopener">Multimodal learning en Wikipedia</a> (en inglés)</dd>
+      </dl>
+    </div>
+    <p>Wikipedia describe este método como «tokenizar» la salida de un codificador entrenado, y menciona otra familia, la de Flamingo, que inyecta la información visual con capas de atención cruzada dentro del LLM. No vamos a entrenar un LLM que vea (no cabe en una CPU), pero el bloque 11 cuenta, sin descargar nada, cuántos parámetros tiene el CLIP que sí ejecutarás.</p>
+  </section>
+
+  <section class="etapa" id="python" data-corto="Python"><h2>Hazlo en Python</h2>
+    <p>El código completo está en <a href="../codigo/7-3-2.py" download>7-3-2.py</a>. Los bloques 1 a 11 se ejecutan aquí en algo más de un minuto, sin descargar nada. Los bloques 12 y 13 usan el CLIP de OpenAI: se ejecutan en tu ordenador.</p>
+    <div class="bloque-py" data-bloque="1" data-titulo="Pares de imagen y texto, construidos por nosotros">
+      <p>No tenemos 400 millones de fotos con pie, así que fabricamos los pares: cada foto de CIFAR-10 recibe una frase escrita al azar a partir de su etiqueta, con una plantilla y un rasgo. Los rasgos («con bigotes», «que flota») los hemos escrito nosotros. Cada vez que una foto se usa, recibe una frase nueva.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import numpy as np
+import torch
+
+torch.set_num_threads(4)
+datos = np.load('cifar10.npz')
+x_ent = torch.from_numpy(datos['x_entreno']).permute(0, 3, 1, 2).float() / 255   # forma: (5000, 3, 32, 32)
+x_pru = torch.from_numpy(datos['x_prueba']).permute(0, 3, 1, 2).float() / 255    # forma: (1000, 3, 32, 32)
+y_ent, y_pru = datos['y_entreno'], datos['y_prueba']
+media, desv = x_ent.mean((0, 2, 3), keepdim=True), x_ent.std((0, 2, 3), keepdim=True)
+xn_ent, xn_pru = (x_ent - media) / desv, (x_pru - media) / desv
+
+# para cada clase: (nombre con artículo, grupo, rasgos). Rasgos inventados por nosotros.
+CLASES = [('un avión', 'un vehículo', ['que vuela', 'en el cielo']),
+          ('un automóvil', 'un vehículo', ['en la carretera', 'con ruedas']),
+          ('un pájaro', 'un animal', ['que vuela', 'con plumas']),
+          ('un gato', 'un animal', ['doméstico', 'con bigotes']),
+          ('un ciervo', 'un animal', ['salvaje', 'del bosque']),
+          ('un perro', 'un animal', ['doméstico', 'que ladra']),
+          ('una rana', 'un animal', ['verde', 'que salta']),
+          ('un caballo', 'un animal', ['de granja', 'con crines']),
+          ('un barco', 'un vehículo', ['en el agua', 'que flota']),
+          ('un camión', 'un vehículo', ['en la carretera', 'con ruedas'])]
+PLANTILLAS = ['una foto de {n}', '{n}', '{n} {r}', 'una foto de {g} {r}', '{g} {r}', 'una imagen de {n} {r}']
+
+def frase(clase, rng):
+    n, g, rasgos = CLASES[clase]
+    return rng.choice(PLANTILLAS).format(n=n, g=g, r=rng.choice(rasgos))
+
+rng = np.random.default_rng(0)
+for i in range(6):
+    print(f'imagen {i} ({CLASES[y_ent[i]][0]:13s}) -&gt; «{frase(y_ent[i], rng)}»')</code></pre>
+<pre class="salida">imagen 0 (una rana     ) -&gt; «una imagen de una rana que salta»
+imagen 1 (un camión    ) -&gt; «una foto de un vehículo en la carretera»
+imagen 2 (un barco     ) -&gt; «un barco»
+imagen 3 (un pájaro    ) -&gt; «una foto de un pájaro»
+imagen 4 (un pájaro    ) -&gt; «un pájaro»
+imagen 5 (un barco     ) -&gt; «una foto de un vehículo que flota»</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la misma clase recibe frases distintas: un barco puede ser «un barco» o «una foto de un vehículo que flota». Así el modelo tiene que aprender qué palabras van con qué fotos, no una etiqueta fija.</p>
+    </div>
+    <div class="bloque-py" data-bloque="2" data-titulo="El codificador de texto: una bolsa de palabras">
+      <p>El vocabulario son las palabras de todas las frases posibles; cada frase se convierte en una fila de 8 índices, rellenada con ceros. El codificador hace la media de los vectores de las palabras (sin contar el relleno) y la pasa por dos capas.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import torch.nn as nn
+import torch.nn.functional as F
+
+todas = [PLANTILLAS[k].format(n=n, g=g, r=r) for n, g, rs in CLASES for r in rs for k in range(len(PLANTILLAS))]
+vocab = ['&lt;relleno&gt;'] + sorted({p for f in todas for p in f.split()})
+indice = {p: i for i, p in enumerate(vocab)}
+print('vocabulario:', len(vocab), 'palabras ·', vocab[1:13], '...')
+
+def tokenizar(frases, largo=8):                   # lista de frases -&gt; (n, largo) de índices
+    filas = [[indice[p] for p in f.split()][:largo] for f in frases]
+    return torch.tensor([f + [0] * (largo - len(f)) for f in filas])
+
+class CodificadorTexto(nn.Module):
+    def __init__(self, V, d=64, d_comun=32):
+        super().__init__()
+        self.tabla = nn.Embedding(V, d, padding_idx=0)            # un vector por palabra
+        self.proy = nn.Sequential(nn.Linear(d, d), nn.ReLU(), nn.Linear(d, d_comun))
+
+    def forward(self, ids):                                       # ids: (n, largo)
+        e = self.tabla(ids)                                       # (n, largo, d)
+        hay = (ids &gt; 0).float().unsqueeze(-1)                     # 1 donde hay palabra
+        media_palabras = (e * hay).sum(1) / hay.sum(1)            # (n, d): media de las palabras
+        return self.proy(media_palabras)                          # (n, d_comun)
+
+ids = tokenizar(['una foto de un gato', 'un barco en el agua'])
+print(ids)
+print('salida del codificador de texto:', tuple(CodificadorTexto(len(vocab))(ids).shape))</code></pre>
+<pre class="salida">vocabulario: 40 palabras · ['agua', 'animal', 'automóvil', 'avión', 'barco', 'bigotes', 'bosque', 'caballo', 'camión', 'carretera', 'cielo', 'ciervo'] ...
+tensor([[36, 21, 15, 35, 22,  0,  0,  0],
+        [35,  5, 19, 18,  1,  0,  0,  0]])
+salida del codificador de texto: (2, 32)</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> 40 palabras en total. «una foto de un gato» son 5 índices y 3 ceros de relleno. Cada frase sale como un vector de 32 números, el tamaño del espacio común.</p>
+    </div>
+    <div class="bloque-py" data-bloque="3" data-titulo="El codificador de imágenes y el modelo completo">
+      <p>La red convolucional de <a href="7-3-1.html">ia-7.3.1</a>, ahora terminada en 32 números. <code>MiniCLIP</code> normaliza los dos vectores y devuelve la tabla de cosenos multiplicada por $1/\tau$, guardado como logaritmo (<code>escala</code>) para que siempre sea positivo; empieza en $\ln(1/0.07)$, como CLIP.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>class CodificadorImagen(nn.Module):               # la red convolucional de ia-7.3.1, sin la última capa
+    def __init__(self, d_comun=32):
+        super().__init__()
+        self.red = nn.Sequential(
+            nn.Conv2d(3, 32, 3, padding=1), nn.ReLU(), nn.MaxPool2d(2),
+            nn.Conv2d(32, 64, 3, padding=1), nn.ReLU(), nn.MaxPool2d(2),
+            nn.Conv2d(64, 128, 3, padding=1), nn.ReLU(), nn.MaxPool2d(2),
+            nn.Flatten(), nn.Linear(128 * 4 * 4, 64), nn.ReLU(), nn.Linear(64, d_comun))
+
+    def forward(self, x):                         # (n, 3, 32, 32) -&gt; (n, d_comun)
+        return self.red(x)
+
+class MiniCLIP(nn.Module):
+    def __init__(self, V):
+        super().__init__()
+        self.imagen, self.texto = CodificadorImagen(), CodificadorTexto(V)
+        self.escala = nn.Parameter(torch.tensor(np.log(1 / 0.07), dtype=torch.float32))   # 1/temperatura, en logaritmo
+
+    def forward(self, x, ids):
+        I = F.normalize(self.imagen(x), dim=1)    # (n, 32), cada fila de longitud 1
+        T = F.normalize(self.texto(ids), dim=1)   # (n, 32)
+        return I @ T.T * self.escala.exp()        # (n, n): cosenos multiplicados por 1/temperatura
+
+torch.manual_seed(0)
+modelo = MiniCLIP(len(vocab))
+print('parámetros · imagen', sum(p.numel() for p in modelo.imagen.parameters()),
+      '· texto', sum(p.numel() for p in modelo.texto.parameters()))
+print('logits de 3 imágenes contra 3 frases:', tuple(modelo(xn_ent[:3], tokenizar(['un gato', 'un barco', 'un perro'])).shape))</code></pre>
+<pre class="salida">parámetros · imagen 226464 · texto 8800
+logits de 3 imágenes contra 3 frases: (3, 3)</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> el codificador de imágenes tiene 226 464 parámetros y el de texto solo 8800. Tres imágenes contra tres frases dan una tabla de $3 \times 3$.</p>
+    </div>
+    <div class="bloque-py" data-bloque="4" data-titulo="La pérdida contrastiva simétrica">
+      <p>La ficha en código, probada con tres tablas de $3 \times 3$ escritas a mano: diagonal clara, todo igual y parejas cambiadas.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def perdida_clip(logits):                         # logits: (n, n), la pareja correcta en la diagonal
+    correctas = torch.arange(len(logits))
+    return (F.cross_entropy(logits, correctas) + F.cross_entropy(logits.T, correctas)) / 2
+
+L = torch.tensor([[5.0, 1.0, 0.0], [0.0, 4.0, 1.0], [1.0, 0.0, 6.0]])
+print(f'diagonal clara: {perdida_clip(L):.4f}')
+print(f'todo igual:     {perdida_clip(torch.zeros(3, 3)):.4f} · ln 3 = {np.log(3):.4f}')
+print(f'parejas cambiadas: {perdida_clip(L[[1, 2, 0]]):.4f}')</code></pre>
+<pre class="salida">diagonal clara: 0.0333
+todo igual:     1.0986 · ln 3 = 1.0986
+parejas cambiadas: 5.0333</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> con la diagonal clara la pérdida es 0.0333; con todo igual, exactamente $\ln 3 = 1.0986$; con las parejas cambiadas, 5.0333. La pérdida premia que la pareja correcta destaque en su fila <em>y</em> en su columna.</p>
+    </div>
+    <div class="bloque-py" data-bloque="5" data-titulo="Entrenar el CLIP en miniatura">
+      <p>15 épocas sobre las 5000 fotos en lotes de 100, con frases nuevas en cada lote, espejo al azar y AdamW.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def entrenar(modelo, epocas=15, lote=100, semilla=0):
+    g = torch.Generator().manual_seed(semilla)
+    rng = np.random.default_rng(semilla)
+    opt = torch.optim.AdamW(modelo.parameters(), lr=2e-3, weight_decay=0.05)
+    for epoca in range(epocas):
+        orden, total = torch.randperm(5000, generator=g), 0.0
+        for i in range(0, 5000, lote):
+            idx = orden[i:i + lote]
+            xb = xn_ent[idx]
+            volteo = torch.rand(len(idx), generator=g) &lt; 0.5
+            xb = torch.where(volteo.view(-1, 1, 1, 1), xb.flip(3), xb)
+            frases = [frase(c, rng) for c in y_ent[idx.numpy()]]   # una frase nueva cada vez
+            perdida = perdida_clip(modelo(xb, tokenizar(frases)))
+            opt.zero_grad(); perdida.backward(); opt.step()
+            total += perdida.item()
+        if epoca in (0, 4, 9, 14):
+            print(f'época {epoca + 1:2d} · pérdida media {total / 50:.3f} · 1/temperatura {modelo.escala.exp().item():.1f}')
+
+torch.manual_seed(0)
+modelo = MiniCLIP(len(vocab))
+entrenar(modelo)
+print(f'si no distinguiera nada, la pérdida sería ln 100 = {np.log(100):.3f}')</code></pre>
+<pre class="salida">época  1 · pérdida media 4.621 · 1/temperatura 13.7
+época  5 · pérdida media 3.823 · 1/temperatura 12.9
+época 10 · pérdida media 3.364 · 1/temperatura 12.0
+época 15 · pérdida media 3.070 · 1/temperatura 11.3
+si no distinguiera nada, la pérdida sería ln 100 = 4.605</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la pérdida empieza en 4.621, casi el $\ln 100 = 4.605$ de quien no distingue nada, y baja a 3.070. No se acerca a 0, ni podría: como se explicó en 3.2, con unas 10 fotos por clase en cada lote y frases que se repiten, muchas filas tienen varias respuestas igual de buenas. El parámetro $1/\tau$, que se aprende, ha bajado de 14.3 a 11.3: el modelo ha preferido repartos de probabilidad algo más suaves.</p>
+    </div>
+    <div class="bloque-py" data-bloque="6" data-titulo="La matriz de similitudes">
+      <p>Una foto de prueba de cada una de 8 clases contra las 8 frases «una foto de …». Son fotos que el modelo nunca ha visto.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import matplotlib.pyplot as plt
+
+modelo.eval()
+elegidas = [int(np.where(y_pru == c)[0][0]) for c in range(8)]    # la primera foto de prueba de 8 clases
+textos = [f'una foto de {CLASES[c][0]}' for c in range(8)]
+with torch.no_grad():
+    I = F.normalize(modelo.imagen(xn_pru[elegidas]), dim=1)
+    T = F.normalize(modelo.texto(tokenizar(textos)), dim=1)
+    S = I @ T.T                                                    # cosenos, forma: (8, 8)
+fig, eje = plt.subplots(figsize=(7.5, 6))
+eje.imshow(S, cmap='viridis', vmin=-1, vmax=1)
+for i in range(8):
+    for j in range(8):
+        eje.text(j, i, f'{S[i, j]:.2f}', ha='center', va='center', fontsize=8, color='white' if S[i, j] &lt; 0.5 else 'black')
+eje.set_xticks(range(8), textos, rotation=40, ha='right', fontsize=8)
+eje.set_yticks(range(8), [CLASES[c][0][3:] if c != 6 else 'rana' for c in range(8)], fontsize=8)
+eje.set_ylabel('foto de prueba de…')
+plt.show()
+print('¿la diagonal es el máximo de cada fila?', (S.argmax(1) == torch.arange(8)).tolist())</code></pre>
+<pre class="salida">¿la diagonal es el máximo de cada fila? [True, True, True, True, False, True, True, True]</pre>
+<figure class="salida-fig"><img src="../img/7-3-2-b6-1.png" alt="Gráfica que produce el bloque 6: La matriz de similitudes" width="825" height="660" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> en 7 de las 8 filas la casilla más alta está en la diagonal: la foto está más cerca de su propia descripción. La excepción es la fila 5: el ciervo está más cerca de «una foto de un avión» (0.70) que de la suya (0.64). Fíjate en los cosenos altos fuera de la diagonal: la foto del perro con «un gato» (0.65), la del pájaro con «un gato» (0.67), la del gato con «una rana» (0.70). El automóvil, en cambio, queda lejos de todos los animales (cosenos negativos o cercanos a 0).</p>
+    </div>
+    <div class="bloque-py" data-bloque="7" data-titulo="Clasificar sin haber entrenado un clasificador">
+      <p>Las 1000 fotos de prueba frente a las 10 frases «una foto de …», con la regla del $\arg\max$.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def clasificar(modelo, x, descripciones):
+    with torch.no_grad():
+        I = F.normalize(modelo.imagen(x), dim=1)
+        T = F.normalize(modelo.texto(tokenizar(descripciones)), dim=1)
+    return (I @ T.T).argmax(1).numpy()           # la descripción más parecida a cada imagen
+
+pred = clasificar(modelo, xn_pru, [f'una foto de {n}' for n, g, r in CLASES])
+print(f'10 clases, descritas como «una foto de …»: acierto en las 1000 de prueba {(pred == y_pru).mean():.3f}')
+for c in [0, 3, 5, 8]:
+    print(f'  {CLASES[c][0]:12s} acierto {(pred[y_pru == c] == c).mean():.2f}')</code></pre>
+<pre class="salida">10 clases, descritas como «una foto de …»: acierto en las 1000 de prueba 0.602
+  un avión     acierto 0.76
+  un gato      acierto 0.22
+  un perro     acierto 0.60
+  un barco     acierto 0.78</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> 0.602 de acierto, sin ninguna capa de clasificación: solo comparando con frases. Es algo menos que el 0.635 de la misma red convolucional entrenada directamente para clasificar en <a href="7-3-1.html">ia-7.3.1</a>, pero del mismo orden. Por clases varía mucho: barcos (0.78) y aviones (0.76) van bien; gatos (0.22) mal, porque se confunden con perros.</p>
+    </div>
+    <div class="bloque-py" data-bloque="8" data-titulo="Categorías inventadas en el momento">
+      <p>Tres clasificaciones que nunca se entrenaron como tales: animal o vehículo; «que vuela» o «en el agua» (sobre aviones, pájaros y barcos); y doméstico, salvaje o de granja (sobre gatos, perros, ciervos y caballos).</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>es_vehiculo = np.isin(y_pru, [0, 1, 8, 9]).astype(int)
+pred = clasificar(modelo, xn_pru, ['un animal', 'un vehículo'])
+print(f'«un animal» frente a «un vehículo»: acierto {(pred == es_vehiculo).mean():.3f} (al azar, 0.5; siempre «animal», {1 - es_vehiculo.mean():.1f})')
+vuela = np.isin(y_pru, [0, 2])
+pred = clasificar(modelo, xn_pru[vuela | (y_pru == 8)], ['que vuela', 'en el agua'])
+real = (y_pru[vuela | (y_pru == 8)] == 8).astype(int)
+print(f'«que vuela» frente a «en el agua» (aviones, pájaros y barcos): acierto {(pred == real).mean():.3f}')
+domesticos = np.isin(y_pru, [3, 5])
+sub = np.isin(y_pru, [3, 4, 5, 7])
+pred = clasificar(modelo, xn_pru[sub], ['un animal doméstico', 'un animal salvaje', 'un animal de granja'])
+real = np.select([domesticos[sub], y_pru[sub] == 4], [0, 1], 2)
+print(f'doméstico, salvaje o de granja (gatos, perros, ciervos, caballos): acierto {(pred == real).mean():.3f} (al azar, 0.333)')</code></pre>
+<pre class="salida">«un animal» frente a «un vehículo»: acierto 0.921 (al azar, 0.5; siempre «animal», 0.6)
+«que vuela» frente a «en el agua» (aviones, pájaros y barcos): acierto 0.853
+doméstico, salvaje o de granja (gatos, perros, ciervos, caballos): acierto 0.730 (al azar, 0.333)</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> animal o vehículo, 0.921 (responder siempre «animal» daría 0.6). Volar o flotar, 0.853. Doméstico, salvaje o de granja, 0.730 frente a 0.333 del azar. Estas palabras estaban en las frases de entrenamiento, pero nunca como categorías: el modelo ha aprendido qué fotos van con «vehículo» o con «de granja», y eso basta para inventar clasificadores escribiendo.</p>
+    </div>
+    <div class="bloque-py" data-bloque="9" data-titulo="Un buscador de fotos por descripción">
+      <p>Cuatro consultas escritas; para cada una, las 6 fotos de prueba más parecidas con su coseno, y la clase de las 20 primeras.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def buscar(modelo, texto, k=6):
+    with torch.no_grad():
+        I = F.normalize(modelo.imagen(xn_pru), dim=1)              # las 1000 fotos, (1000, 32)
+        t = F.normalize(modelo.texto(tokenizar([texto])), dim=1)   # (1, 32)
+    sim = (I @ t.T).squeeze(1)
+    mejores = sim.topk(k)
+    return mejores.indices.numpy(), mejores.values.numpy()
+
+consultas = ['un barco en el agua', 'un animal con plumas', 'con ruedas', 'un animal de granja']
+fig, ejes = plt.subplots(4, 6, figsize=(9, 6.6))
+for fila, q in enumerate(consultas):
+    idx, sims = buscar(modelo, q)
+    for j in range(6):
+        ejes[fila, j].imshow(x_pru[idx[j]].permute(1, 2, 0))
+        ejes[fila, j].set_title(f'{CLASES[y_pru[idx[j]]][0][3:] if y_pru[idx[j]] != 6 else "rana"} · {sims[j]:.2f}', fontsize=8)
+        ejes[fila, j].axis('off')
+    ejes[fila, 0].text(-4, 16, f'«{q}»', rotation=90, va='center', ha='right', fontsize=9)
+plt.show()
+for q in consultas:
+    idx, _ = buscar(modelo, q, k=20)
+    print(f'«{q}»: clases de las 20 primeras -&gt;', np.bincount(y_pru[idx], minlength=10).tolist())</code></pre>
+<pre class="salida">«un barco en el agua»: clases de las 20 primeras -&gt; [1, 0, 0, 0, 0, 0, 0, 0, 19, 0]
+«un animal con plumas»: clases de las 20 primeras -&gt; [0, 0, 13, 2, 1, 0, 3, 1, 0, 0]
+«con ruedas»: clases de las 20 primeras -&gt; [0, 4, 0, 1, 0, 0, 0, 0, 0, 15]
+«un animal de granja»: clases de las 20 primeras -&gt; [0, 0, 0, 0, 0, 0, 0, 20, 0, 0]</pre>
+<figure class="salida-fig"><img src="../img/7-3-2-b9-1.png" alt="Gráfica que produce el bloque 9: Un buscador de fotos por descripción" width="990" height="726" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> «un barco en el agua» devuelve 19 barcos y un automóvil entre las 20 primeras; «un animal de granja», 20 caballos de 20. «con ruedas» trae 15 camiones y 4 automóviles, pero su primera foto es un gato (coseno 0.80): un buen recordatorio de que el primer resultado no siempre es el mejor. «un animal con plumas» es la más difícil: 13 pájaros, y el resto ranas, gatos y otros animales. El buscador funciona con frases que nunca se escribieron tal cual en el entrenamiento.</p>
+    </div>
+    <div class="bloque-py" data-bloque="11" data-titulo="El CLIP de verdad, contado sin descargarlo">
+      <p>Copiamos de su <code>config.json</code> los tamaños de <code>openai/clip-vit-base-patch32</code> y creamos con <code>transformers</code> un modelo con esa arquitectura y pesos al azar. No sirve para nada útil, pero se puede contar sin descargar los pesos.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>from transformers import CLIPConfig, CLIPModel
+
+# valores copiados del config.json de openai/clip-vit-base-patch32 en huggingface.co
+config = CLIPConfig(
+    projection_dim=512, logit_scale_init_value=2.6592,
+    text_config=dict(hidden_size=512, num_hidden_layers=12, num_attention_heads=8, intermediate_size=2048,
+                     max_position_embeddings=77, vocab_size=49408),
+    vision_config=dict(hidden_size=768, num_hidden_layers=12, num_attention_heads=12, intermediate_size=3072,
+                       image_size=224, patch_size=32))
+torch.manual_seed(0)
+clip_vacio = CLIPModel(config)                    # misma arquitectura, pesos al azar: no se descarga nada
+for nombre in ['vision_model', 'text_model', 'visual_projection', 'text_projection']:
+    print(f'{nombre:18s} {sum(p.numel() for p in getattr(clip_vacio, nombre).parameters()):&gt;12,d}')
+total = sum(p.numel() for p in clip_vacio.parameters())
+print(f'{"total":18s} {total:&gt;12,d} · en float32: {total * 4 / 1e6:.0f} MB')
+print(f'parches por imagen: (224 / 32)² = {(224 // 32) ** 2} · 1/temperatura inicial: e^2.6592 = {np.exp(2.6592):.2f}')</code></pre>
+<pre class="salida">vision_model         87,456,000
+text_model           63,165,952
+visual_projection       393,216
+text_projection         262,144
+total               151,277,313 · en float32: 605 MB
+parches por imagen: (224 / 32)² = 49 · 1/temperatura inicial: e^2.6592 = 14.28</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> 151 277 313 parámetros: 87.5 millones en el codificador de imágenes (un ViT de 12 capas con $d = 768$, como el ViT-Base de <a href="7-3-1.html">ia-7.3.1</a>) y 63.2 millones en el de texto. En números de 32 bits son unos 605 MB, el tamaño del archivo <code>pytorch_model.bin</code> que descargarás. Cada imagen de $224 \times 224$ son 49 parches de $32 \times 32$, y $1/\tau$ empieza en 14.28: la temperatura 0.07 del artículo.</p>
+    </div>
+    <div class="bloque-py" data-bloque="12" data-titulo="Imágenes y textos con CLIP">
+      <p>Este bloque descarga <code>openai/clip-vit-base-patch32</code> de Hugging Face: unos 605 MB (el archivo de pesos <code>pytorch_model.bin</code>, según la lista de archivos del modelo). CLIP se publicó con licencia MIT; su ficha advierte que es un resultado de investigación, que solo se evaluó en inglés y que no debe usarse para vigilancia ni reconocimiento facial. Usamos seis imágenes que trae scikit-image (una astronauta, la gata Chelsea, una taza de café, un cohete, la silueta de un caballo y una cámara en blanco y negro) y seis frases en inglés.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import numpy as np
+import torch
+import skimage.data
+from PIL import Image
+from transformers import CLIPModel, CLIPProcessor
+
+modelo = CLIPModel.from_pretrained('openai/clip-vit-base-patch32')       # unos 605 MB la primera vez
+procesador = CLIPProcessor.from_pretrained('openai/clip-vit-base-patch32')
+
+def foto(nombre):                                 # imágenes que vienen con scikit-image
+    a = getattr(skimage.data, nombre)()
+    if a.dtype == bool:
+        a = a.astype(np.uint8) * 255
+    return Image.fromarray(a).convert('RGB')
+
+nombres = ['astronaut', 'chelsea', 'coffee', 'rocket', 'horse', 'camera']
+imagenes = [foto(n) for n in nombres]
+textos = ['a photo of an astronaut', 'a photo of a cat', 'a photo of a cup of coffee',
+          'a photo of a rocket', 'a silhouette of a horse', 'a black and white photo of a camera']
+entradas = procesador(text=textos, images=imagenes, return_tensors='pt', padding=True)
+with torch.no_grad():
+    salida = modelo(**entradas)
+S = salida.image_embeds @ salida.text_embeds.T    # cosenos (los embeddings ya vienen normalizados)
+print(np.round(S.numpy(), 2))                     # forma: (6, 6)
+print(salida.logits_per_image.softmax(dim=1).argmax(1))   # el texto más probable de cada imagen</code></pre>
+<p class="sin-ejecutar"><strong>Este bloque no se ha ejecutado al preparar la página:</strong> descarga el modelo <code>openai/clip-vit-base-patch32</code> de Hugging Face. Ejecútalo en tu ordenador para ver su salida; la primera vez tardará mientras se descarga.</p>
+<!-- py:fin -->
+      <p><strong>Qué verás y qué mirar:</strong> una tabla de $6 \times 6$ de cosenos, como la del bloque 6 pero con fotos grandes. Mira si el máximo de cada fila cae en la diagonal y cuánto destaca. No esperes cosenos cercanos a 1: en CLIP, una imagen y su frase suelen quedar lejos de 1 aunque sean la mejor pareja; lo que importa es el orden dentro de la fila. La última línea da, para cada imagen, el número de la frase más probable (0 a 5).</p>
+    </div>
+    <div class="bloque-py" data-bloque="13" data-titulo="Clasificar y buscar con categorías inventadas">
+      <p>Cuatro categorías escritas en el momento y una búsqueda por descripción sobre las seis imágenes.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>categorias = ['a photo of something you can eat or drink', 'a photo of an animal',
+              'a photo of a person', 'a photo of a vehicle or machine']
+entradas = procesador(text=categorias, images=imagenes, return_tensors='pt', padding=True)
+with torch.no_grad():
+    probs = modelo(**entradas).logits_per_image.softmax(dim=1)          # (6 imágenes, 4 categorías)
+for n, p in zip(nombres, probs):
+    print(f'{n:10s} -&gt; {categorias[p.argmax()]} ({p.max():.2f})')
+
+consulta = procesador(text=['a black and white photograph'], return_tensors='pt', padding=True)
+with torch.no_grad():
+    t = modelo(**consulta, pixel_values=entradas['pixel_values']).text_embeds   # (1, 512)
+    orden = (salida.image_embeds @ t.T).squeeze(1).argsort(descending=True)
+print('búsqueda «a black and white photograph»:', [nombres[i] for i in orden])</code></pre>
+<p class="sin-ejecutar"><strong>Este bloque no se ha ejecutado al preparar la página:</strong> descarga un modelo de Hugging Face. Ejecútalo en tu ordenador para ver su salida; la primera vez tardará mientras se descarga.</p>
+<!-- py:fin -->
+      <p><strong>Qué mirar:</strong> si el café acaba en «something you can eat or drink» y el cohete en «vehicle or machine», y con qué probabilidad. Las categorías ambiguas (¿una astronauta es «a person»?, ¿una silueta es «an animal»?) son las interesantes: cambia la redacción y mira cómo se mueven las probabilidades. Es lo que el artículo llama «ingeniería de instrucciones» para CLIP. En la búsqueda, mira qué imágenes quedan primero para «a black and white photograph».</p>
+    </div>
+    <div class="caja aplicacion"><div class="caja-titulo">Cambia esto y observa</div><ul>
+      <li>En el bloque 7, describe las clases sin plantilla, solo con <code>n</code> («un gato»): el acierto sigue en 0.602; con «una imagen de …», 0.594. En nuestro modelo, que hace la media de las palabras y vio todas las plantillas mezcladas, la plantilla apenas importa. En CLIP, cuyos textos de entrenamiento rara vez son una sola palabra, el artículo midió +1.3 puntos con «A photo of a {label}.».</li>
+      <li>En el bloque 9, prueba <code>'un animal doméstico'</code> o <code>'que salta'</code>, y combinaciones que nunca aparecieron, como <code>'un vehículo con plumas'</code>: ¿qué domina, «vehículo» o «plumas»?</li>
+      <li>En el bloque 3, fija la temperatura: <code>self.escala.requires_grad = False</code> tras crearla. Compara la pérdida final del bloque 5.</li>
+    </ul></div>
+  </section>
+
+  <section class="etapa" id="laboratorio" data-corto="Laboratorio"><h2>Laboratorio interactivo</h2>
+    <div class="lab" id="lab-perdida">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 1</span><span class="lab-titulo">La pérdida de CLIP con tres pares</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-perdida-lienzo"></div><div class="lab-panel" id="lab-perdida-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> tres fotos y tres frases en un círculo (vectores de longitud 1 en el plano). Mueve el ángulo de cada frase; la tabla muestra los cosenos y las lecturas, la pérdida de la ficha con la temperatura elegida.</p><ul>
+        <li>Pon cada frase sobre su foto: la pérdida baja. ¿Hasta dónde baja con $\tau = 0.07$? ¿Y con $\tau = 1$?</li>
+        <li>Pon las tres frases en el mismo ángulo: la pérdida vale exactamente $\ln 3 \approx 1.0986$, sea cual sea $\tau$.</li>
+        <li>Cruza dos frases (la del gato sobre la foto del barco y al revés): la pérdida se dispara.</li>
+      </ul></div>
+    </div>
+    <div class="lab" id="lab-zeroshot">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 2</span><span class="lab-titulo">Clasificar con frases</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-zeroshot-lienzo"></div><div class="lab-panel" id="lab-zeroshot-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> 60 «fotos» inventadas en un plano (puntos de colores según su clase real) y las frases de las categorías (estrellas). Cada foto se asigna a la frase de mayor coseno; las zonas coloreadas son las regiones de cada frase. Las posiciones son inventadas, con <code>Num.rng(7)</code>: no son las de Python.</p><ul>
+        <li>Con dos categorías («animal», «vehículo»), ¿cuánto se acierta?</li>
+        <li>Añade una tercera frase y gírala: ¿qué fotos «roba» a las demás?</li>
+        <li>Pon dos frases casi en el mismo ángulo: ¿qué pasa con las fotos que quedan entre ellas?</li>
+      </ul></div>
+    </div>
+  </section>
+
+  <section class="etapa" id="ejemplos" data-corto="Ejemplos"><h2>Ejemplos resueltos</h2>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 1 <span class="nombre">Clasificar con dos frases</span></span></div>
+      <div class="enunciado"><p>Una foto tiene el vector $(0.6, 0.8)$. Las frases «un animal» y «un vehículo» tienen $(1, 0)$ y $(0, 1)$. ¿Qué categoría elige la regla?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> Todos los vectores tienen longitud 1, así que el coseno es el producto escalar.</p></div>
+        <div class="paso"><p>Con «un animal»: $0.6 \cdot 1 + 0.8 \cdot 0 = 0.6$. Con «un vehículo»: $0.6 \cdot 0 + 0.8 \cdot 1 = 0.8$.</p></div>
+        <div class="paso"><p><span class="resultado">$\hat y$ = «un vehículo» (coseno 0.8 frente a 0.6).</span></p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 2 <span class="nombre">La pérdida de una fila</span></span></div>
+      <div class="enunciado"><p>En un lote de 3 pares, la foto 1 tiene cosenos $0.5$, $0.1$ y $0.2$ con las frases 1, 2 y 3, y $\tau = 0.1$. ¿Cuánto aporta su fila a la pérdida (dirección imagen → texto)?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> Logits $= s/\tau = (5, 1, 2)$. La aportación es $-\ln \frac{e^5}{e^5 + e^1 + e^2}$.</p></div>
+        <div class="paso"><p>$e^5 = 148.41$, $e^1 = 2.718$, $e^2 = 7.389$. Suma $= 158.52$. $148.41/158.52 = 0.9362$.</p></div>
+        <div class="paso"><p><span class="resultado">$-\ln 0.9362 \approx 0.066$.</span> Con $\tau = 1$ los logits serían $(0.5, 0.1, 0.2)$ y la aportación subiría a $0.88$: sin una temperatura pequeña, cosenos parecidos no destacan.</p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 3 <span class="nombre">Llevar la idea al límite: el tamaño del lote</span></span></div>
+      <div class="enunciado"><p>CLIP se entrenó con lotes de 32 768 pares. ¿Cuántos cosenos tiene la tabla de un lote? ¿Qué pérdida daría un modelo que no distingue nada?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> La tabla es de $n \times n$; sin distinguir nada, $L = \ln n$.</p></div>
+        <div class="paso"><p>$32\,768^2 = 1\,073\,741\,824$ cosenos (unos mil millones) por paso. $\ln 32\,768 = 15 \ln 2 \approx 10.40$.</p></div>
+        <div class="paso"><p><span class="resultado">Mil millones de comparaciones por lote; la pérdida parte de unos 10.4.</span> Cuantos más «distractores» hay en el lote, más difícil es el juego de parejas y más finas tienen que ser las representaciones; por eso los lotes son tan grandes.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="etapa" id="errores" data-corto="Errores"><h2>Errores frecuentes y cómo depurarlos</h2>
+    <div class="bloque-py" data-bloque="10" data-titulo="Una frase con palabras que no conoce">
+      <p>Nuestro tokenizador solo conoce 40 palabras. Le damos «tigre».</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>tokenizar(['una foto de un tigre'])</code></pre>
+<pre class="salida error">Traceback (most recent call last):
+  File "7-3-2.py", line 204, in &lt;module&gt;
+    tokenizar(['una foto de un tigre'])
+    ~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "7-3-2.py", line 50, in tokenizar
+    filas = [[indice[p] for p in f.split()][:largo] for f in frases]
+              ~~~~~~^^^
+KeyError: 'tigre'</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> un <code>KeyError</code>: «tigre» no está en el diccionario <code>indice</code>. Un tokenizador de verdad, como el BPE de <a href="../fase6/6-1-3.html">ia-6.1.3</a> que usa CLIP, nunca falla así: trocea cualquier palabra en piezas conocidas. Pero si el modelo nunca vio tigres, la frase se tokeniza y el vector resultante puede no significar gran cosa.</p>
+    </div>
+    <div class="tabla-scroll"><table class="tabla-datos tabla-errores"><thead><tr><th>Síntoma</th><th>Causa probable</th><th>Cómo comprobarlo</th><th>Arreglo</th></tr></thead><tbody>
+      <tr><td><code>KeyError: 'tigre'</code></td><td>Palabra fuera del vocabulario de un tokenizador por palabras</td><td><code>'tigre' in indice</code></td><td>Usar solo palabras conocidas, o un tokenizador por subpalabras</td></tr>
+      <tr><td>Las similitudes no están entre $-1$ y $1$</td><td>Se olvidó normalizar los vectores antes del producto</td><td><code>print(I.norm(dim=1))</code>: debe dar unos</td><td><code>F.normalize(v, dim=1)</code></td></tr>
+      <tr><td>La pérdida no baja de $\ln n$</td><td>Las parejas se desordenaron (la frase $i$ no es la de la foto $i$) o la tasa es demasiado alta</td><td>Imprimir algunas parejas del lote, como en el bloque 1</td><td>Construir fotos y frases con los mismos índices</td></tr>
+      <tr><td><code>AttributeError: 'BaseModelOutputWithPooling' object has no attribute 'norm'</code></td><td>En <code>transformers</code> 5, <code>get_image_features</code> y <code>get_text_features</code> devuelven un objeto, no un tensor</td><td><code>type(modelo.get_image_features(**entradas))</code></td><td>Usar <code>.pooler_output</code>, o llamar a <code>modelo(**entradas)</code> y leer <code>image_embeds</code> y <code>text_embeds</code></td></tr>
+      <tr><td>CLIP clasifica mal con nombres sueltos («cat»)</td><td>El texto de entrenamiento rara vez es una sola palabra</td><td>Comparar el acierto con y sin plantilla</td><td>Usar plantillas como «a photo of a {label}.»</td></tr>
+      <tr><td>Resultados raros con textos en español en CLIP</td><td>Su ficha indica que solo se evaluó en inglés</td><td>Probar la misma frase en los dos idiomas</td><td>Escribir las descripciones en inglés, o usar un modelo multilingüe</td></tr>
+    </tbody></table></div>
+  </section>
+
+  <section class="etapa" id="ejercicios" data-corto="Ejercicios"><h2>Ejercicios</h2>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 1</span><span class="nivel nivel-1">básico</span></div>
+      <p>¿Cuántos cosenos tiene la tabla de similitudes de un lote de 100 pares?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Cada foto con cada frase.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="10000" data-tol="0.0001" data-etiqueta="cosenos $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$100 \cdot 100 = 10\,000$, de los que 100 son parejas correctas.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 2</span><span class="nivel nivel-1">básico</span></div>
+      <p>Si el modelo no distingue nada, ¿cuánto vale la pérdida de CLIP con lotes de 50? (Tres decimales.)</p>
+      <details class="pista"><summary>Pista</summary><div><p>$L = \ln n$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="3.912" data-tol="0.001" data-etiqueta="$L =$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$\ln 50 \approx 3.912$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 3</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Una foto tiene el vector $(0.8, 0.6)$ y hay tres frases: $(1, 0)$, $(0, 1)$ y $(0.6, 0.8)$. ¿Qué frase elige la regla (1, 2 o 3)?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Calcula los tres productos escalares.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="3" data-tol="0.001" data-etiqueta="frase:"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$0.8$, $0.6$ y $0.48 + 0.48 = 0.96$: gana la 3.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 4</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Predice la salida: ¿qué imprime <code>print(tokenizar(['un gato']).shape)</code> en el código de la clase?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Una frase, rellenada hasta 8.</p></div></details>
+      <div class="comprobar" data-tipo="texto" data-respuesta="torch.Size([1, 8])" data-aceptar="torch.Size([1, 8])|torch.Size([1,8])|(1, 8)|(1,8)" data-etiqueta="salida:"></div>
+      <details class="solucion"><summary>Solución</summary><div><p><code>torch.Size([1, 8])</code>: una fila de 8 índices, dos palabras y seis ceros.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 5</span><span class="nivel nivel-3">avanzado</span></div>
+      <p>Completa la línea de la pérdida simétrica: <code>return (F.cross_entropy(logits, correctas) + ____) / 2</code>.</p>
+      <details class="pista"><summary>Pista</summary><div><p>La otra dirección son las columnas: la matriz traspuesta.</p></div></details>
+      <div class="comprobar" data-tipo="texto" data-respuesta="F.cross_entropy(logits.T, correctas)" data-aceptar="F.cross_entropy(logits.T, correctas)|F.cross_entropy(logits.T,correctas)|F.cross_entropy(logits.t(), correctas)" data-etiqueta="código:"></div>
+      <details class="solucion"><summary>Solución</summary><div><p><code>F.cross_entropy(logits.T, correctas)</code>: cada frase tiene que reconocer su foto.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 6</span><span class="nivel nivel-3">avanzado</span></div>
+      <p>Un codificador de imágenes da 49 vectores de 768 números y un LLM usa vectores de 896. ¿Cuántos pesos (sin sesgos) tiene la matriz $W$ del conector?</p>
+      <details class="pista"><summary>Pista</summary><div><p>$d_{\text{img}} \cdot d_{\text{LLM}}$; el número de parches no influye.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="688128" data-tol="0.0001" data-etiqueta="pesos $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$768 \cdot 896 = 688\,128$. La misma $W$ se aplica a los 49 parches.</p></div></details>
+    </div>
+  </section>
+
+  <section class="etapa" id="evaluacion" data-corto="Cuestionario"><h2>Cuestionario</h2>
+    <p>Con un 70 % la clase queda aprobada.</p>
+    <div class="quiz" data-quiz="ia-7.3.2"></div>
+  </section>
+
+  <section id="resumen"><h2>Resumen y siguiente paso</h2>
+    <ul>
+      <li>CLIP entrena un codificador de imágenes y uno de texto para que cada foto quede cerca de su frase en un espacio común.</li>
+      <li>La pérdida es una entropía cruzada por filas y otra por columnas sobre la tabla de cosenos divididos por la temperatura.</li>
+      <li>Para clasificar basta con escribir las categorías: gana la frase de mayor coseno.</li>
+      <li>Nuestro CLIP diminuto: 0.602 en las 10 clases, 0.921 en animal o vehículo, y un buscador que trae 19 barcos de 20.</li>
+      <li>Para que un LLM «vea», una proyección $W$ convierte los vectores de los parches en tokens que el LLM lee junto al texto.</li>
+    </ul>
+    <div class="caja definicion"><div class="caja-titulo">Chuleta</div>
+      <p>$s_{ij} = \cos(v_i, w_j)$ · $L = \tfrac12[\text{CE}(S/\tau) + \text{CE}(S^\top/\tau)]$ · $\hat y = \arg\max_k \cos(f(x), g(t_k))$ · $H_v = W Z_v$</p>
+      <p><code>I = F.normalize(f(x), dim=1)</code> · <code>logits = I @ T.T * escala.exp()</code> · <code>CLIPModel.from_pretrained('openai/clip-vit-base-patch32')</code> · <code>salida.image_embeds @ salida.text_embeds.T</code></p></div>
+    <p><strong>Volvemos al problema inicial:</strong> el buscador de fotos por descripción es el bloque 9: dos codificadores, vectores de longitud 1 y un producto de matrices. El clasificador «a la carta» es el bloque 8: doméstico, salvaje o de granja, escrito a media mañana, acierta 0.730 sin entrenar nada nuevo. Con el CLIP de verdad (bloques 12 y 13) se hace lo mismo con fotos cualesquiera y frases libres en inglés.</p>
+    <p><strong>Lo que viene:</strong> en <a href="7-3-3.html">ia-7.3.3</a> pasamos al sonido: veremos que el audio también se convierte en una especie de imagen, el espectrograma, que un Transformer puede leer para transcribir la voz.</p>
+  </section>
+
+  <section id="fuentes"><h2>Fuentes</h2>
+    <ul class="referencias">
+      <li><a href="https://arxiv.org/abs/2103.00020" target="_blank" rel="noopener">Radford et al. (2021), «Learning Transferable Visual Models From Natural Language Supervision»</a> — 400 millones de pares de imagen y texto; pseudocódigo de la figura 3 (proyecciones, normalización, logits por $e^t$, pérdida simétrica); temperatura aprendida que empieza en 0.07; lotes de 32 768; plantilla «A photo of a {label}.» (+1.3 puntos en ImageNet); 76.2 % en ImageNet sin sus 1.28 millones de ejemplos etiquetados, igual que la ResNet-50 original.</li>
+      <li><a href="https://en.wikipedia.org/wiki/Contrastive_Language-Image_Pre-training" target="_blank" rel="noopener">Wikipedia: Contrastive Language-Image Pre-training</a> (en inglés) — fórmula de la pérdida, publicación el 5 de enero de 2021 con licencia MIT, clasificación con «A photo of a {class}.», uso en Flamingo y en Stable Diffusion.</li>
+      <li><a href="https://huggingface.co/openai/clip-vit-base-patch32" target="_blank" rel="noopener">Ficha de openai/clip-vit-base-patch32</a>, su <a href="https://huggingface.co/openai/clip-vit-base-patch32/tree/main" target="_blank" rel="noopener">lista de archivos</a> y su <a href="https://huggingface.co/openai/clip-vit-base-patch32/raw/main/config.json" target="_blank" rel="noopener">config.json</a> — ViT-B/32 y Transformer de texto; uso de investigación, solo inglés, fuera de uso la vigilancia y el reconocimiento facial; <code>pytorch_model.bin</code> de 605 MB; tamaños copiados en el bloque 11.</li>
+      <li><a href="https://huggingface.co/docs/transformers/main/en/model_doc/clip" target="_blank" rel="noopener">Documentación de transformers: CLIP</a> — uso de <code>AutoProcessor</code>/<code>CLIPProcessor</code> con <code>text</code>, <code>images</code>, <code>padding</code> y <code>logits_per_image</code>; valores por defecto de <code>CLIPConfig</code>. Comprobado también en el código instalado (transformers 5.8): <code>CLIPOutput</code> trae <code>image_embeds</code> y <code>text_embeds</code>, y <code>get_image_features</code> devuelve un objeto con <code>pooler_output</code>.</li>
+      <li><a href="https://arxiv.org/abs/2304.08485" target="_blank" rel="noopener">Liu et al. (2023), «Visual Instruction Tuning» (LLaVA)</a> — codificador CLIP ViT-L/14, proyección entrenable $H_v = W \cdot Z_v$ hacia los <em>embeddings</em> de Vicuna, primera fase con solo $W$ entrenable (unos 595 000 pares) y segunda con el LLM.</li>
+      <li><a href="https://en.wikipedia.org/wiki/Multimodal_learning" target="_blank" rel="noopener">Wikipedia: Multimodal learning</a> (en inglés) — definición de modalidad, «tokenizar» la salida de un codificador para un LLM, atención cruzada de Flamingo.</li>
+      <li><a href="https://scikit-image.org/docs/stable/api/skimage.data.html" target="_blank" rel="noopener">Documentación de scikit-image: skimage.data</a> — qué muestran las imágenes <code>astronaut</code>, <code>chelsea</code>, <code>coffee</code>, <code>rocket</code>, <code>horse</code> (silueta booleana) y <code>camera</code>, y sus licencias.</li>
+    </ul>
+  </section>
+</article>
+</main>
+<script>
+Curso.alCargar(function () {
+  'use strict';
+  (function () { // figura: el espacio común
+    const p = new Viz.Plot2D('#fig-espacio', { xmin: -1.6, xmax: 1.6, ymin: -1.25, ymax: 1.25, height: 320, axes: false, grid: false, equal: true });
+    const pares = [['gato', 0.35, 'naranja'], ['perro', 0.75, 'rojo'], ['barco', 2.4, 'azul'], ['avión', 1.9, 'verde']];
+    p.draw = function (q) {
+      q.circle(0, 0, 1, { color: 'gris', dash: true, width: 1 });
+      pares.forEach(function (s) {
+        const a = s[1], xi = Math.cos(a), yi = Math.sin(a), xt = Math.cos(a + 0.12), yt = Math.sin(a + 0.12);
+        q.line(xi, yi, xt, yt, { color: s[2], width: 2 });
+        q.rect(xi - 0.05, yi - 0.05, 0.1, 0.1, { color: s[2], fill: s[2], fillAlpha: 0.8 });
+        q.circle(xt, yt, 0.05, { color: s[2], fill: s[2], fillAlpha: 0.3 });
+        q.text('foto de ' + s[0], 1.2 * xi, 1.2 * yi - 0.05, { size: 10, align: 'center', color: s[2] });
+        q.text('«un ' + s[0] + '»', 1.22 * xt, 1.22 * yt + 0.1, { size: 10, align: 'center' });
+      });
+      const a = 2.2; q.text('★', Math.cos(a), Math.sin(a) - 0.06, { size: 18, align: 'center', color: 'violeta' });
+      q.text('foto nueva', Math.cos(a) * 0.72, Math.sin(a) * 0.72, { size: 10, align: 'center', color: 'violeta' });
+    };
+    p.redraw();
+  })();
+
+  (function () { // Lab 1: pérdida con tres pares
+    const fotos = [0.3, 2.2, 4.2];               // ángulos de las tres fotos
+    let txt = [1.2, 3.0, 5.0], tau = 0.07;
+    const p = new Viz.Plot2D('#lab-perdida-lienzo', { xmin: -1.5, xmax: 3.4, ymin: -1.3, ymax: 1.3, height: 300, axes: false, grid: false, equal: true });
+    const panel = Viz.panel('#lab-perdida-panel');
+    ['gato', 'barco', 'perro'].forEach(function (n, k) {
+      panel.slider({ label: 'ángulo de «un ' + n + '»', min: 0, max: 6.28, step: 0.02, value: txt[k], onInput: function (v) { txt[k] = v; pintar(); } });
+    });
+    panel.slider({ label: 'temperatura $\\tau$', min: 0.02, max: 1, step: 0.01, value: tau, onInput: function (v) { tau = v; pintar(); } });
+    const lec = panel.readouts([['f', 'Pérdida imagen → texto'], ['c', 'Pérdida texto → imagen'], ['l', 'Pérdida $L$ (media)']]);
+    function S() { return fotos.map(function (a) { return txt.map(function (b) { return Math.cos(a - b); }); }); }
+    function ce(M) {   // entropía cruzada media por filas, diagonal correcta
+      let t = 0;
+      for (let i = 0; i < 3; i++) {
+        const m = Math.max.apply(null, M[i]); let s = 0;
+        for (let j = 0; j < 3; j++) s += Math.exp((M[i][j] - m) / tau);
+        t += -((M[i][i] - m) / tau - Math.log(s));
+      }
+      return t / 3;
+    }
+    function pintar() {
+      const M = S(), T = [0, 1, 2].map(function (j) { return M.map(function (r) { return r[j]; }); });
+      const a = ce(M), b = ce(T);
+      lec.set('f', a.toFixed(4)); lec.set('c', b.toFixed(4)); lec.set('l', ((a + b) / 2).toFixed(4));
+      p.redraw();
+    }
+    const col = ['naranja', 'azul', 'rojo'], nom = ['gato', 'barco', 'perro'];
+    p.draw = function (q) {
+      q.circle(0, 0, 1, { color: 'gris', dash: true, width: 1 });
+      for (let k = 0; k < 3; k++) {
+        const a = fotos[k], b = txt[k];
+        q.rect(Math.cos(a) - 0.06, Math.sin(a) - 0.06, 0.12, 0.12, { color: col[k], fill: col[k], fillAlpha: 0.8 });
+        q.text('foto ' + nom[k], 1.25 * Math.cos(a), 1.2 * Math.sin(a), { size: 10, align: 'center', color: col[k] });
+        q.arrow(0, 0, 0.9 * Math.cos(b), 0.9 * Math.sin(b), { color: col[k], width: 1.5 });
+      }
+      const M = S();
+      q.text('cosenos (filas: fotos)', 2.3, 1.05, { size: 10, align: 'center', bold: true });
+      for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) {
+        q.text(M[i][j].toFixed(2), 1.7 + 0.6 * j, 0.6 - 0.45 * i, { size: 11, align: 'center', bold: i === j, color: i === j ? col[i] : 'texto' });
+      }
+    };
+    pintar();
+  })();
+
+  (function () { // Lab 2: clasificar con frases
+    const r = Num.rng(7), fotos = [];
+    const centros = [[0.4, 'animal'], [1.0, 'animal'], [2.6, 'vehículo'], [3.3, 'vehículo']];
+    for (let i = 0; i < 60; i++) {
+      const c = centros[i % 4], a = c[0] + (r() - 0.5) * 0.9;
+      fotos.push([a, c[1]]);
+    }
+    let a1 = 0.7, a2 = 2.9, a3 = 5.5, tres = false;
+    const p = new Viz.Plot2D('#lab-zeroshot-lienzo', { xmin: -1.3, xmax: 1.3, ymin: -1.3, ymax: 1.3, height: 300, axes: false, grid: false, equal: true });
+    const panel = Viz.panel('#lab-zeroshot-panel');
+    panel.slider({ label: 'ángulo de «un animal»', min: 0, max: 6.28, step: 0.02, value: a1, onInput: function (v) { a1 = v; pintar(); } });
+    panel.slider({ label: 'ángulo de «un vehículo»', min: 0, max: 6.28, step: 0.02, value: a2, onInput: function (v) { a2 = v; pintar(); } });
+    panel.checkbox({ label: 'añadir una tercera frase', value: false, onChange: function (v) { tres = v; pintar(); } });
+    panel.slider({ label: 'ángulo de la tercera', min: 0, max: 6.28, step: 0.02, value: a3, onInput: function (v) { a3 = v; pintar(); } });
+    const lec = panel.readouts([['a', 'Acierto (animal/vehículo)'], ['n', 'Fotos asignadas a la tercera']]);
+    function elegir(a) {
+      const ang = tres ? [a1, a2, a3] : [a1, a2];
+      let mejor = 0, mv = -2;
+      ang.forEach(function (b, k) { const c = Math.cos(a - b); if (c > mv) { mv = c; mejor = k; } });
+      return mejor;
+    }
+    function pintar() {
+      let ok = 0, n3 = 0;
+      fotos.forEach(function (f) { const k = elegir(f[0]); if (k === 2) n3++; else if ((k === 0) === (f[1] === 'animal')) ok++; });
+      lec.set('a', (ok / 60).toFixed(3) + ' (' + ok + ' de 60)');
+      lec.set('n', tres ? String(n3) : '—');
+      p.redraw();
+    }
+    const cols = ['naranja', 'azul', 'verde'];
+    p.draw = function (q) {
+      for (let k = 0; k < 120; k++) {
+        const a = k / 120 * 2 * Math.PI, b = (k + 1) / 120 * 2 * Math.PI;
+        q.polygon([[0, 0], [1.15 * Math.cos(a), 1.15 * Math.sin(a)], [1.15 * Math.cos(b), 1.15 * Math.sin(b)]], { color: cols[elegir((a + b) / 2)], fill: cols[elegir((a + b) / 2)], fillAlpha: 0.12, width: 0 });
+      }
+      fotos.forEach(function (f, i) {
+        const rad = 0.75 + 0.2 * ((i * 7) % 10) / 10;
+        q.point(rad * Math.cos(f[0]), rad * Math.sin(f[0]), { color: f[1] === 'animal' ? 'naranja' : 'azul', r: 3.5 });
+      });
+      const ang = tres ? [a1, a2, a3] : [a1, a2], nom = ['animal', 'vehículo', 'tercera'];
+      ang.forEach(function (b, k) {
+        q.text('★', 1.05 * Math.cos(b), 1.05 * Math.sin(b) - 0.05, { size: 16, align: 'center', color: cols[k] });
+        q.text(nom[k], 1.22 * Math.cos(b), 1.22 * Math.sin(b), { size: 10, align: 'center' });
+      });
+    };
+    pintar();
+  })();
+});
+</script>
+</body>
+</html>

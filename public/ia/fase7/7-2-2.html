@@ -1,0 +1,690 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ia-7.2.2 Del modelo base al asistente · Redes neuronales e IA</title>
+<link rel="stylesheet" href="../../assets/css/curso.css">
+<script src="../../assets/js/cursos/ia-data.js"></script>
+<script src="../../assets/js/core.js"></script>
+<script src="../../assets/js/num.js"></script>
+<script src="../../assets/js/viz.js"></script>
+<script src="../../assets/js/quiz.js"></script>
+<script src="../../assets/quiz/ia/7-2-2.js"></script>
+</head>
+<body data-id="ia-7.2.2" data-root="../..">
+<main class="contenido">
+<article class="ancho leccion">
+  <header class="leccion-cabecera">
+    <h1>Del modelo base al asistente</h1>
+    <p class="subtitulo">En una frase: cómo un predictor de texto se convierte en algo que conversa y sigue instrucciones.</p>
+    <div class="chips"><span class="chip">⏱ 2–3 h (el código tarda unos minutos en CPU)</span><span class="chip">Nivel: avanzado</span><span class="chip">Necesitas: <a href="7-2-1.html">ia-7.2.1</a> (ajuste fino) y <a href="../fase6/6-1-3.html">ia-6.1.3</a> (tokenización)</span></div>
+  </header>
+  <section class="objetivos"><h2>Al terminar sabrás</h2><ul>
+    <li>Explicar por qué un modelo base solo continúa texto y qué cambia el ajuste con ejemplos de instrucción y respuesta.</li>
+    <li>Leer el texto exacto que recibe un modelo de conversación: la plantilla, sus tokens especiales y el mensaje de sistema.</li>
+    <li>Aplicar una plantilla de conversación real (la de Qwen2.5) con <code>apply_chat_template</code> de <code>transformers</code>.</li>
+    <li>Hacer un pequeño ajuste de instrucciones de un GPT propio, puntuando solo las respuestas, y medir qué aprende y qué no.</li>
+    <li>Describir a grandes rasgos el ajuste con preferencias humanas (RLHF) y de dónde salen la «personalidad» y las normas de un asistente.</li>
+  </ul></section>
+
+  <section class="etapa" id="para-que" data-corto="¿Para qué?"><h2>¿Para qué sirve?</h2>
+    <p>En Hugging Face hay dos modelos casi iguales: <code>Qwen/Qwen2.5-0.5B</code> y <code>Qwen/Qwen2.5-0.5B-Instruct</code>. Tienen la misma arquitectura y el mismo tamaño (0.49 mil millones de parámetros, según sus fichas). Pero la ficha del primero, el modelo «base», avisa de que no recomiendan usarlo para conversar, y sugiere ajustarlo antes (con ajuste supervisado, con preferencias humanas o con más preentrenamiento). El segundo, «Instruct», es ese modelo ya ajustado para seguir instrucciones.</p>
+    <p>¿Qué ha pasado entre uno y otro? ¿Qué texto recibe exactamente el modelo cuando le escribes en un chat, y cómo sabe dónde termina tu mensaje y dónde debe parar el suyo? En esta clase lo harás tú en pequeño: tomarás el GPT del <em>Quijote</em>, que solo sabe continuar texto, y le enseñarás a responder a tres tipos de petición con la plantilla de conversación de Qwen2.5. Al final sabrás qué consigue un ajuste así y qué no puede conseguir.</p>
+  </section>
+
+  <section class="etapa" id="idea" data-corto="La idea"><h2>La idea, sin fórmulas</h2>
+    <p><strong>Un actor que solo sabe improvisar.</strong> Un modelo base es como un actor que ha leído millones de obras y sabe continuar cualquier escena de forma verosímil. Si le das «¿Cuál es la capital de Francia?», puede contestar… o seguir con otra pregunta, como en una lista de ejercicios, porque en los textos que ha leído las dos cosas pasan. No sabe que tú esperas una respuesta. Para convertirlo en un asistente, le das un <strong>guion con un formato fijo</strong> (aquí habla el usuario, aquí responde el asistente, aquí se acaba su turno) y lo ensayas con muchos ejemplos de buenas respuestas.</p>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Modelo base</span></div>
+      <p><strong>Qué es:</strong> un modelo de lenguaje solo preentrenado: predice el siguiente token de cualquier texto (<a href="7-1-2.html">ia-7.1.2</a>). <strong>Ejemplo:</strong> nuestro GPT del <em>Quijote</em>, o <code>Qwen2.5-0.5B</code>. <strong>Por qué importa aquí:</strong> es el punto de partida; sabe mucho de cómo es el texto, pero no tiene la costumbre de responder y parar.</p></div>
+    <p><strong>El guion: una plantilla de conversación.</strong> Una conversación es una lista de mensajes, cada uno con un papel (<em>system</em>, <em>user</em>, <em>assistant</em>) y un contenido. El modelo, sin embargo, solo lee un texto. La plantilla convierte la lista en ese texto, rodeando cada mensaje con <strong>marcas especiales</strong>. En Qwen2.5 son <code>&lt;|im_start|&gt;</code> (empieza un mensaje, seguido del papel) y <code>&lt;|im_end|&gt;</code> (termina).</p>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Token especial</span></div>
+      <p><strong>Qué es:</strong> un token del vocabulario reservado para marcar estructura, que el tokenizador nunca parte en trozos. <strong>Ejemplo:</strong> <code>&lt;|im_end|&gt;</code> son 10 caracteres, pero un solo token. <strong>Por qué importa aquí:</strong> cuando el asistente genera <code>&lt;|im_end|&gt;</code>, el programa sabe que ha terminado su respuesta.</p></div>
+    <figure class="figura esquema">
+      <svg viewBox="0 0 720 230" role="img" aria-label="Las tres etapas: preentrenamiento con texto, ajuste supervisado con demostraciones y ajuste con preferencias humanas">
+        <g style="fill: var(--bg-elev); stroke: var(--border-strong); stroke-width: 2">
+          <rect x="10" y="40" width="200" height="120" rx="10"></rect>
+          <rect x="260" y="40" width="200" height="120" rx="10" style="fill: var(--primary-bg); stroke: var(--primary)"></rect>
+          <rect x="510" y="40" width="200" height="120" rx="10"></rect>
+        </g>
+        <g style="stroke: var(--text-2); stroke-width: 2.5; fill: none">
+          <path d="M212 100 H252"></path><path d="M244 92 L254 100 L244 108"></path>
+          <path d="M462 100 H502"></path><path d="M494 92 L504 100 L494 108"></path>
+        </g>
+        <g style="fill: var(--text); font-family: var(--font); font-size: 14px" text-anchor="middle">
+          <text x="110" y="30" style="font-weight: 700">1 · Preentrenamiento</text>
+          <text x="360" y="30" style="font-weight: 700">2 · Ajuste supervisado</text>
+          <text x="610" y="30" style="font-weight: 700">3 · Preferencias (RLHF)</text>
+          <text x="110" y="80">mucho texto en bruto</text>
+          <text x="110" y="105">predecir el siguiente</text>
+          <text x="110" y="130">→ modelo base</text>
+          <text x="360" y="80">demostraciones:</text>
+          <text x="360" y="105">instrucción → respuesta</text>
+          <text x="360" y="130">en la plantilla</text>
+          <text x="610" y="80">personas ordenan</text>
+          <text x="610" y="105">varias respuestas</text>
+          <text x="610" y="130">→ modelo de recompensa</text>
+        </g>
+        <text x="360" y="200" text-anchor="middle" style="fill: var(--text-3); font-family: var(--font); font-size: 13px">Los tres pasos del artículo de InstructGPT (Ouyang y otros, 2022). En esta clase programas el 2.</text>
+      </svg>
+      <figcaption>Del texto en bruto al asistente. El paso 1 da el conocimiento; el 2 enseña el formato y la manera de responder; el 3 ajusta las respuestas a lo que las personas prefieren.</figcaption>
+    </figure>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Ajuste de instrucciones (SFT)</span></div>
+      <p><strong>Qué es:</strong> un ajuste fino (<a href="7-2-1.html">ia-7.2.1</a>) con conversaciones de ejemplo escritas en la plantilla, en el que solo se puntúan las respuestas del asistente. SFT son las siglas en inglés de «ajuste fino supervisado». <strong>Ejemplo:</strong> «Escribe en mayúsculas: molino» → «MOLINO». <strong>Por qué importa aquí:</strong> es lo que enseña al modelo a responder dentro del formato y a terminar con <code>&lt;|im_end|&gt;</code>.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Mensaje de sistema</span></div>
+      <p><strong>Qué es:</strong> un primer mensaje, con papel <em>system</em>, que da instrucciones generales para toda la conversación. <strong>Ejemplo:</strong> «Sé breve.» <strong>Por qué importa aquí:</strong> la plantilla de Qwen2.5 pone uno por defecto si tú no lo das; es una de las fuentes de la «personalidad» del asistente.</p></div>
+    <p><strong>Un ejemplo diminuto a mano.</strong> La conversación <code>[{system: «Sé breve.»}, {user: «Repite: molino»}]</code> se convierte, con la plantilla de Qwen2.5 y pidiendo que empiece la respuesta, en este texto (cada <code>↵</code> es un salto de línea):</p>
+    <pre class="codigo" data-lenguaje="texto"><code>&lt;|im_start|&gt;system↵Sé breve.&lt;|im_end|&gt;↵&lt;|im_start|&gt;user↵Repite: molino&lt;|im_end|&gt;↵&lt;|im_start|&gt;assistant↵</code></pre>
+    <p>El modelo solo tiene que hacer lo de siempre, continuar el texto. Si ha aprendido bien, escribirá <code>molino</code> y después <code>&lt;|im_end|&gt;</code>, y ahí el programa deja de pedirle tokens.</p>
+  </section>
+
+  <section class="etapa" id="paso-a-paso" data-corto="Paso a paso"><h2>Paso a paso</h2>
+    <h3 id="s31">3.1 Un modelo base solo continúa texto</h3>
+    <p>Durante el preentrenamiento, el modelo aprende a predecir el siguiente token de textos de todo tipo (<a href="../fase6/6-3-5.html">ia-6.3.5</a>). Por eso, ante una pregunta, su «respuesta» es la continuación más probable según esos textos, que puede ser una respuesta, otra pregunta o cualquier otra cosa. Y no tiene una forma natural de parar: en el texto en bruto no hay «fin de mi turno». La documentación de <code>transformers</code> lo resume así: todos los modelos de lenguaje causales, ajustados para conversar o no, continúan una secuencia de tokens; la conversación sigue siendo, por debajo, una secuencia de tokens.</p>
+    <p><strong>Cálculo a mano.</strong> Nuestro GPT nunca ha visto <code>&lt;|im_end|&gt;</code> durante el preentrenamiento (el <em>Quijote</em> no lo contiene). En cada paso del entrenamiento, la entropía cruzada empuja hacia abajo la probabilidad de todos los tokens que no son el correcto. Un token que nunca es el correcto acaba con una probabilidad minúscula: el modelo base, en el bloque 7, nunca se detiene.</p>
+
+    <h3 id="s32">3.2 Plantillas de conversación y tokens especiales</h3>
+    <p>Cada familia de modelos tiene su plantilla, y la guarda con el tokenizador: en Qwen2.5 está en el campo <code>chat_template</code> de su archivo <code>tokenizer_config.json</code>, escrita en Jinja, un lenguaje de plantillas de texto. <code>apply_chat_template</code> la ejecuta sobre tu lista de mensajes. Con <code>add_generation_prompt=True</code> añade al final <code>&lt;|im_start|&gt;assistant</code> y un salto de línea, para que el modelo sepa que ahora le toca responder.</p>
+    <p>Los tokens especiales se añaden al vocabulario del tokenizador como tokens enteros. Qwen2.5 tiene 22 tokens especiales añadidos en su <code>tokenizer_config.json</code> (entre ellos <code>&lt;|endoftext|&gt;</code>, <code>&lt;|im_start|&gt;</code> y <code>&lt;|im_end|&gt;</code>, con los números 151643, 151644 y 151645). En el modelo Instruct, el token de fin (<code>eos_token</code>) es <code>&lt;|im_end|&gt;</code>; en el base, <code>&lt;|endoftext|&gt;</code>.</p>
+    <p><strong>Cálculo a mano.</strong> El texto del ejemplo de la sección 2 tiene 103 caracteres. Las marcas especiales son tres <code>&lt;|im_start|&gt;</code> (12 caracteres cada una) y dos <code>&lt;|im_end|&gt;</code> (10 cada una): $36 + 20 = 56$ caracteres que se convierten en 5 tokens. Con nuestro tokenizador de un token por carácter, el resto son $103 - 56 = 47$ tokens. Total: $47 + 5 = 52$ tokens, que es lo que imprimirá el bloque 4.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿qué cambia en el texto si llamas a <code>apply_chat_template</code> con <code>add_generation_prompt=False</code>?</summary><div><p>Desaparece la última línea, <code>&lt;|im_start|&gt;assistant↵</code>. Sin ella, el modelo podría seguir escribiendo como si fuera el usuario. Para entrenar, en cambio, no se añade: la conversación ya trae la respuesta.</p></div></details>
+
+    <h3 id="s33">3.3 El mensaje de sistema</h3>
+    <p>La plantilla de Qwen2.5 empieza mirando el primer mensaje. Si es de sistema, lo escribe; si no, escribe uno por defecto. En el modelo Instruct, ese mensaje por defecto es «You are Qwen, created by Alibaba Cloud. You are a helpful assistant.»; en el base, solo «You are a helpful assistant.». Lo verás en el bloque 3. Es decir: aunque tú no escribas nada de sistema, el modelo Instruct siempre recibe un mensaje que le dice quién es y cómo comportarse, el mismo con el que se ajustó.</p>
+    <p><strong>Cálculo a mano.</strong> El mensaje por defecto del Instruct tiene 68 caracteres; «Sé breve.» tiene 9. Con nuestro tokenizador de caracteres, cambiar uno por otro ahorra $68 - 9 = 59$ tokens en cada conversación. Por eso usamos «Sé breve.»: nuestro modelo solo ve 80 tokens a la vez.</p>
+
+    <h3 id="s34">3.4 El ajuste de instrucciones, por dentro</h3>
+    <p>Los datos son conversaciones completas, con la respuesta del asistente incluida, pasadas por la plantilla. El entrenamiento es el de siempre, predecir el siguiente token, con un cambio importante: <strong>solo se puntúan los tokens de la respuesta</strong> (y el <code>&lt;|im_end|&gt;</code> que la cierra). El modelo no tiene que aprender a escribir el mensaje del usuario, que siempre le vendrá dado; tiene que aprender qué escribir después.</p>
+    <p>En PyTorch se hace poniendo <code>-100</code> como objetivo en las posiciones que no cuentan: <code>F.cross_entropy</code> las ignora (su argumento <code>ignore_index</code> vale <code>-100</code>). Las posiciones de relleno (para que todas las conversaciones de un lote midan lo mismo) también llevan <code>-100</code>.</p>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Máscara de la pérdida</span></div>
+      <p><strong>Qué es:</strong> la marca de qué posiciones cuentan para la pérdida y cuáles no. <strong>Ejemplo:</strong> en «…assistant↵MOLINO&lt;|im_end|&gt;↵», solo cuentan «MOLINO», <code>&lt;|im_end|&gt;</code> y el salto final. <strong>Por qué importa aquí:</strong> concentra todo el entrenamiento en la manera de responder.</p></div>
+    <p><strong>Cálculo a mano.</strong> En «Escribe en mayúsculas: molino», lo que se puntúa es <code>MOLINO</code> (6 tokens), <code>&lt;|im_end|&gt;</code> (1) y el salto de línea (1): 8 posiciones. La conversación entera tiene 75 tokens, es decir, 74 objetivos: puntúa $8/74 \approx 10.8\,\%$. En todo el lote, el bloque 8 contará las posiciones que puntúan.</p>
+
+    <h3 id="s35">3.5 Ajustar con preferencias humanas (RLHF), en visión general</h3>
+    <p>El ajuste supervisado imita respuestas escritas por personas. Pero escribir la respuesta perfecta es difícil; elegir la mejor de dos es más fácil. El artículo de InstructGPT (Ouyang y otros, 2022) lo hizo en tres pasos: (1) personas escribieron demostraciones y se ajustó GPT-3 con ellas; (2) personas ordenaron varias respuestas del modelo de mejor a peor; (3) con esas ordenaciones se entrenó un <strong>modelo de recompensa</strong> que puntúa respuestas, y se ajustó el modelo con aprendizaje por refuerzo (<a href="../fase5/5-1-1.html">Fase 5</a>) para que sus respuestas obtengan más puntuación. Es el RLHF, aprendizaje por refuerzo a partir de retroalimentación humana.</p>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Modelo de recompensa</span></div>
+      <p><strong>Qué es:</strong> un modelo que recibe una instrucción y una respuesta, y devuelve un número: cuánto le gustaría a una persona. <strong>Ejemplo:</strong> entrenado con pares «esta respuesta es mejor que aquella». <strong>Por qué importa aquí:</strong> sustituye a las personas durante el aprendizaje por refuerzo, que necesita millones de puntuaciones.</p></div>
+    <p>Según la Wikipedia en inglés, en el paso de refuerzo se suele usar el algoritmo PPO y se añade una penalización que impide al modelo alejarse demasiado del modelo ajustado de partida, para que no aprenda a engañar al modelo de recompensa. Existe una alternativa sin modelo de recompensa ni refuerzo, la optimización directa de preferencias (DPO), que trata las preferencias como un problema supervisado. El resultado más citado de InstructGPT: las personas que evaluaron prefirieron las respuestas del modelo de 1 300 millones de parámetros a las de GPT-3 de 175 000 millones, cien veces más grande.</p>
+    <p><strong>Cálculo a mano.</strong> $175\,000 / 1\,300 \approx 135$: «cien veces» es una forma redonda de decirlo. Lo importante es la dirección: el ajuste puede pesar más que el tamaño cuando lo que se mide es lo útil que resulta la respuesta.</p>
+
+    <h3 id="s36">3.6 La «personalidad» y las normas del asistente</h3>
+    <p>Lo que un asistente parece «ser» (su tono, lo que rechaza, cómo se presenta) no está escrito en ningún sitio como una regla aparte: sale de las tres capas de esta clase. Del mensaje de sistema, que recibe siempre («You are Qwen…»). De los ejemplos del ajuste supervisado, que fijan cómo suena una buena respuesta. Y de las preferencias del paso 3, que premian unas respuestas sobre otras. El artículo de LIMA (Zhou y otros, 2023) defiende que casi todo el conocimiento de un modelo grande se aprende en el preentrenamiento, y que con pocos ejemplos de instrucción bien elegidos (1 000 en su caso) basta para que responda con calidad. Es decir: el ajuste da sobre todo <strong>la forma</strong>, no el saber. Lo comprobarás en tu modelo diminuto.</p>
+    <p><strong>Cálculo a mano.</strong> Nuestro ajuste usa 135 conversaciones. Con 250 pasos de 32 conversaciones, cada una se ve unas $250 \cdot 32 / 135 \approx 59$ veces. Parece de sobra para memorizarlas; el bloque 11 dirá si lo fue.</p>
+  </section>
+
+  <section class="etapa" id="python" data-corto="Python"><h2>Hazlo en Python</h2>
+    <p>El código completo de la clase está en <a href="../codigo/7-2-2.py" download>7-2-2.py</a>. Los bloques 1 a 12 se ejecutan sin descargar nada. La plantilla es la de Qwen2.5 copiada de su <code>tokenizer_config.json</code>, y el GPT, una copia compacta del de <a href="../fase6/6-3-5.html">ia-6.3.5</a> con un contexto de 80 tokens, preentrenado aquí solo 500 pasos para que todo quepa en unos minutos. Las 59 palabras y las tres tareas de instrucción las hemos escrito para esta clase.</p>
+    <div class="bloque-py" data-bloque="1" data-titulo="La plantilla de conversación de Qwen2.5">
+      <p>La plantilla de <code>Qwen/Qwen2.5-0.5B-Instruct</code> tiene dos ramas: una para cuando se le pasan herramientas (<code>tools</code>) y otra para cuando no. Copiamos literalmente la segunda, quitando dentro del bucle los dos casos que solo aparecen con herramientas (mensajes del asistente con <code>tool_calls</code> y mensajes con papel <code>tool</code>); la rama con herramientas se usa en <a href="7-2-5.html">ia-7.2.5</a>.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code># Copiada de tokenizer_config.json de Qwen/Qwen2.5-0.5B-Instruct: la rama que se usa cuando no hay
+# herramientas (la rama con herramientas, que aquí se omite, se ve en ia-7.2.5).
+import re
+
+PLANTILLA = (
+    "{%- if messages[0]['role'] == 'system' %}\n"
+    "    {{- '&lt;|im_start|&gt;system\\n' + messages[0]['content'] + '&lt;|im_end|&gt;\\n' }}\n"
+    "{%- else %}\n"
+    "    {{- '&lt;|im_start|&gt;system\\nYou are Qwen, created by Alibaba Cloud. You are a helpful assistant.&lt;|im_end|&gt;\\n' }}\n"
+    "{%- endif %}\n"
+    "{%- for message in messages %}\n"
+    "    {%- if (message.role == \"user\") or (message.role == \"system\" and not loop.first) or (message.role == \"assistant\" and not message.tool_calls) %}\n"
+    "        {{- '&lt;|im_start|&gt;' + message.role + '\\n' + message.content + '&lt;|im_end|&gt;' + '\\n' }}\n"
+    "    {%- endif %}\n"
+    "{%- endfor %}\n"
+    "{%- if add_generation_prompt %}\n"
+    "    {{- '&lt;|im_start|&gt;assistant\\n' }}\n"
+    "{%- endif %}\n"
+)
+print('líneas de la plantilla:', PLANTILLA.count('\n'))
+print('marcas especiales que usa:', sorted(set(re.findall(r'&lt;\|\w+\|&gt;', PLANTILLA))))</code></pre>
+<pre class="salida">líneas de la plantilla: 13
+marcas especiales que usa: ['&lt;|im_end|&gt;', '&lt;|im_start|&gt;']</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> 13 líneas de Jinja y solo dos marcas especiales. La lógica es corta: escribir el sistema (el tuyo o el de por defecto), cada mensaje entre <code>&lt;|im_start|&gt;papel</code> y <code>&lt;|im_end|&gt;</code>, y, si se pide, el arranque de la respuesta del asistente.</p>
+    </div>
+    <div class="bloque-py" data-bloque="2" data-titulo="Un tokenizador propio con tokens especiales">
+      <p>Con la biblioteca <code>tokenizers</code> construimos un tokenizador de un token por carácter (un BPE sin fusiones: el vocabulario son los 92 caracteres del <em>Quijote</em>) y le añadimos los tres tokens especiales de Qwen2.5 que usaremos. Lo envolvemos en <code>PreTrainedTokenizerFast</code> de <code>transformers</code> (en la versión 5 es el mismo objeto que <code>TokenizersBackend</code>) junto con la plantilla.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>from tokenizers import Tokenizer, models, decoders
+from transformers import PreTrainedTokenizerFast
+
+with open('quijote.txt', encoding='utf-8') as f:
+    quijote = f.read()
+caracteres = sorted(set(quijote))                         # un token por carácter, como en ia-6.3.5
+nucleo = Tokenizer(models.BPE(vocab={c: i for i, c in enumerate(caracteres)}, merges=[]))
+nucleo.decoder = decoders.Fuse()                          # al decodificar, pegar los tokens sin espacios
+nucleo.add_special_tokens(['&lt;|endoftext|&gt;', '&lt;|im_start|&gt;', '&lt;|im_end|&gt;'])
+tok = PreTrainedTokenizerFast(tokenizer_object=nucleo, eos_token='&lt;|im_end|&gt;',
+                              pad_token='&lt;|endoftext|&gt;', chat_template=PLANTILLA)
+V = len(tok)
+FIN = tok.convert_tokens_to_ids('&lt;|im_end|&gt;')
+print('V =', V, '| caracteres:', len(caracteres))
+print({t: tok.convert_tokens_to_ids(t) for t in ['&lt;|endoftext|&gt;', '&lt;|im_start|&gt;', '&lt;|im_end|&gt;']})</code></pre>
+<pre class="salida">V = 95 | caracteres: 92
+{'&lt;|endoftext|&gt;': 92, '&lt;|im_start|&gt;': 93, '&lt;|im_end|&gt;': 94}</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> el vocabulario pasa de 92 a 95 tokens. Los especiales reciben los números 92, 93 y 94, a continuación de los caracteres (en Qwen2.5 son 151643, 151644 y 151645, a continuación de su vocabulario).</p>
+    </div>
+    <div class="bloque-py" data-bloque="3" data-titulo="El texto exacto que recibe el modelo">
+      <p>Primero, la pregunta sola, sin sistema y sin pedir la respuesta. Después, con «Sé breve.» de sistema y <code>add_generation_prompt=True</code>, impresa tal cual y con <code>repr</code> para ver los saltos de línea.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>pregunta = [{'role': 'user', 'content': 'Repite: molino'}]
+print(tok.apply_chat_template(pregunta, tokenize=False))
+print('=' * 30)
+con_sistema = [{'role': 'system', 'content': 'Sé breve.'}] + pregunta
+texto = tok.apply_chat_template(con_sistema, tokenize=False, add_generation_prompt=True)
+print(texto)
+print('=' * 30)
+print(repr(texto))</code></pre>
+<pre class="salida">&lt;|im_start|&gt;system
+You are Qwen, created by Alibaba Cloud. You are a helpful assistant.&lt;|im_end|&gt;
+&lt;|im_start|&gt;user
+Repite: molino&lt;|im_end|&gt;
+
+==============================
+&lt;|im_start|&gt;system
+Sé breve.&lt;|im_end|&gt;
+&lt;|im_start|&gt;user
+Repite: molino&lt;|im_end|&gt;
+&lt;|im_start|&gt;assistant
+
+==============================
+'&lt;|im_start|&gt;system\nSé breve.&lt;|im_end|&gt;\n&lt;|im_start|&gt;user\nRepite: molino&lt;|im_end|&gt;\n&lt;|im_start|&gt;assistant\n'</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> sin mensaje de sistema, la plantilla mete el suyo: «You are Qwen, created by Alibaba Cloud. You are a helpful assistant.». Con el nuestro, aparece «Sé breve.» en su lugar, y al final la línea <code>&lt;|im_start|&gt;assistant</code> con su salto de línea, sin nada detrás: es el hueco que rellenará el modelo. En la versión <code>repr</code> se ven los <code>\n</code> que separan papel y contenido.</p>
+    </div>
+    <div class="bloque-py" data-bloque="4" data-titulo="Los tokens: cada marca especial es un solo token">
+      <p>Tokenizamos el texto y miramos los 16 primeros números y su traducción a tokens.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>ids = tok(texto)['input_ids']
+print(len(texto), 'caracteres -&gt;', len(ids), 'tokens')
+print(ids[:16])
+print(tok.convert_ids_to_tokens(ids[:16]))</code></pre>
+<pre class="salida">103 caracteres -&gt; 52 tokens
+[93, 64, 69, 64, 65, 51, 58, 0, 38, 83, 1, 48, 63, 51, 67, 51]
+['&lt;|im_start|&gt;', 's', 'y', 's', 't', 'e', 'm', '\n', 'S', 'é', ' ', 'b', 'r', 'e', 'v', 'e']</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> 103 caracteres se convierten en 52 tokens, como en el cálculo a mano. El primero es el 93, <code>&lt;|im_start|&gt;</code> entero; después, <code>s</code>, <code>y</code>, <code>s</code>, <code>t</code>, <code>e</code>, <code>m</code> letra a letra (la palabra <em>system</em> no es especial), el salto de línea (0) y el mensaje.</p>
+    </div>
+    <div class="bloque-py" data-bloque="5" data-titulo="El GPT de ia-6.3.5, compacto, preentrenado con el Quijote">
+      <p>El GPT con el vocabulario de 95 tokens (los tres especiales no aparecen en el libro) y un contexto de 80, preentrenado 500 pasos.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import torch
+import torch.nn as nn
+import torch.nn.functional as F
+
+class Bloque(nn.Module):
+    def __init__(self, d, h):
+        super().__init__()
+        self.h = h
+        self.ln1, self.ln2 = nn.LayerNorm(d), nn.LayerNorm(d)
+        self.qkv, self.proy = nn.Linear(d, 3 * d), nn.Linear(d, d)
+        self.mlp = nn.Sequential(nn.Linear(d, 4 * d), nn.GELU(), nn.Linear(4 * d, d))
+
+    def forward(self, x):
+        B, T, d = x.shape
+        q, k, v = (t.view(B, T, self.h, d // self.h).transpose(1, 2) for t in self.qkv(self.ln1(x)).split(d, dim=2))
+        x = x + self.proy(F.scaled_dot_product_attention(q, k, v, is_causal=True).transpose(1, 2).reshape(B, T, d))
+        return x + self.mlp(self.ln2(x))
+
+class GPT(nn.Module):
+    def __init__(self, V, T, d, h, L):
+        super().__init__()
+        self.T = T
+        self.tok, self.pos = nn.Embedding(V, d), nn.Embedding(T, d)
+        self.bloques = nn.Sequential(*[Bloque(d, h) for _ in range(L)])
+        self.ln_f, self.cabeza = nn.LayerNorm(d), nn.Linear(d, V)
+        for m in self.modules():
+            if isinstance(m, (nn.Linear, nn.Embedding)):
+                nn.init.normal_(m.weight, std=0.02)
+            if isinstance(m, nn.Linear):
+                nn.init.zeros_(m.bias)
+
+    def forward(self, ids, objetivos=None):               # objetivos = -100: posición que no cuenta
+        B, T = ids.shape
+        logits = self.cabeza(self.ln_f(self.bloques(self.tok(ids) + self.pos(torch.arange(T)))))
+        if objetivos is None:
+            return logits, None
+        return logits, F.cross_entropy(logits.reshape(B * T, -1), objetivos.reshape(B * T), ignore_index=-100)
+
+T = 80
+datos = torch.tensor(tok(quijote)['input_ids'])          # forma: (2110705,)
+torch.manual_seed(0)
+modelo = GPT(V=V, T=T, d=128, h=4, L=4)
+opt = torch.optim.AdamW(modelo.parameters(), lr=3e-3, weight_decay=0.0)
+g = torch.Generator().manual_seed(1)
+for paso in range(500):
+    i = torch.randint(len(datos) - T - 1, (32,), generator=g)
+    x = torch.stack([datos[j:j + T] for j in i]); y = torch.stack([datos[j + 1:j + T + 1] for j in i])
+    _, perdida = modelo(x, y)
+    opt.zero_grad(); perdida.backward(); torch.nn.utils.clip_grad_norm_(modelo.parameters(), 1.0); opt.step()
+    if paso % 100 == 0 or paso == 499:
+        print(f'paso {paso:3d} | pérdida {perdida.item():.3f}')</code></pre>
+<pre class="salida">paso   0 | pérdida 4.561
+paso 100 | pérdida 2.503
+paso 200 | pérdida 2.362
+paso 300 | pérdida 2.303
+paso 400 | pérdida 2.291
+paso 499 | pérdida 2.269</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la pérdida de cada lote de entrenamiento baja de 4.561 a 2.269 en 500 pasos. El valor de partida es prácticamente el de adivinar al azar entre 95 tokens ($\ln 95 \approx 4.55$). Es un modelo de lenguaje pequeño y poco entrenado, y no ha visto nunca una conversación ni una marca especial.</p>
+    </div>
+    <div class="bloque-py" data-bloque="6" data-titulo="Ejemplos de instrucción y respuesta (escritos para esta clase)">
+      <p>Tres tareas cuya respuesta se puede comprobar con código: repetir una palabra, escribirla en mayúsculas y decir su primera letra. Las 45 primeras palabras son para entrenar; las 14 últimas, para probar con palabras que el ajuste no habrá visto.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>palabras = ('molino gigante caballo escudero lanza rocinante venta aldea camino castillo dama libro '
+            'cura barbero sobrina ama yelmo bacia rebuzno oveja pastor carta duque isla gobierno '
+            'jaula cueva barco puente noche luna sol agua pan vino queso olla capa espada escudo '
+            'rey reina prado monte bosque hierba piedra rio mar cielo fuego viento lobo perro gato '
+            'casa puerta mesa silla').split()
+tareas = [('Repite: {}', lambda p: p),                     # tres tareas cuya respuesta se comprueba
+          ('Escribe en mayúsculas: {}', lambda p: p.upper()),
+          ('¿Cuál es la primera letra de {}?', lambda p: p[0])]
+nombres = ['repetir', 'mayúsculas', 'primera letra']
+def conversacion(plantilla, respuesta, p):
+    return [{'role': 'system', 'content': 'Sé breve.'}, {'role': 'user', 'content': plantilla.format(p)},
+            {'role': 'assistant', 'content': respuesta(p)}]
+entreno = [conversacion(pl, r, p) for p in palabras[:45] for pl, r in tareas]
+prueba = [conversacion(pl, r, p) for p in palabras[45:] for pl, r in tareas]
+print(len(palabras), 'palabras |', len(entreno), 'ejemplos de entrenamiento |', len(prueba), 'de prueba')
+print(tok.apply_chat_template(entreno[1], tokenize=False))</code></pre>
+<pre class="salida">59 palabras | 135 ejemplos de entrenamiento | 42 de prueba
+&lt;|im_start|&gt;system
+Sé breve.&lt;|im_end|&gt;
+&lt;|im_start|&gt;user
+Escribe en mayúsculas: molino&lt;|im_end|&gt;
+&lt;|im_start|&gt;assistant
+MOLINO&lt;|im_end|&gt;</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> 135 conversaciones de entrenamiento y 42 de prueba. Cada una lleva su respuesta, y la plantilla la cierra con <code>&lt;|im_end|&gt;</code>: eso es lo que el modelo aprenderá a escribir.</p>
+    </div>
+    <div class="bloque-py" data-bloque="7" data-titulo="Qué hace el modelo base con una conversación">
+      <p>La función <code>responder</code> aplica la plantilla con <code>add_generation_prompt=True</code> y genera de forma voraz (siempre el token más probable, <a href="../fase6/6-3-5.html">ia-6.3.5</a>) hasta que sale <code>&lt;|im_end|&gt;</code> o hasta 40 tokens. Se la pasamos al modelo base con tres preguntas de prueba.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>@torch.no_grad()
+def responder(modelo, mensajes, n=40):
+    modelo.eval()
+    texto = tok.apply_chat_template(mensajes, tokenize=False, add_generation_prompt=True)
+    ids, nuevos = torch.tensor([tok(texto)['input_ids']]), []
+    for _ in range(n):                                       # voraz: siempre el token más probable
+        siguiente = modelo(ids[:, -T:])[0][0, -1].argmax().item()
+        if siguiente == FIN:                                 # &lt;|im_end|&gt;: el asistente ha terminado
+            return tok.decode(nuevos), True
+        nuevos.append(siguiente)
+        ids = torch.cat([ids, torch.tensor([[siguiente]])], dim=1)
+    return tok.decode(nuevos), False
+
+for c in [prueba[0], prueba[1], prueba[2]]:
+    texto, paro = responder(modelo, c[:2])
+    print(f'{c[1]["content"]!r} -&gt; {texto!r} | ¿se detiene? {paro}')</code></pre>
+<pre class="salida">'Repite: hierba' -&gt; '\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n' | ¿se detiene? False
+'Escribe en mayúsculas: hierba' -&gt; '\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n' | ¿se detiene? False
+'¿Cuál es la primera letra de hierba?' -&gt; '\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n' | ¿se detiene? False</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> el modelo base no responde: tras <code>&lt;|im_start|&gt;assistant</code> escribe un salto de línea detrás de otro, 40 seguidos, y no se detiene en ninguno de los tres casos. Nunca vio <code>&lt;|im_end|&gt;</code> en el <em>Quijote</em>, así que no tiene forma de saber que debe parar.</p>
+    </div>
+    <div class="bloque-py" data-bloque="8" data-titulo="Preparar los ejemplos: solo cuenta la respuesta">
+      <p>Para cada conversación, la parte de la instrucción (plantilla con <code>add_generation_prompt=True</code>) y la conversación entera. Comprobamos que la entera empieza exactamente igual, y ponemos <code>-100</code> en los objetivos de la instrucción y del relleno.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def preparar(c):
+    previo = tok(tok.apply_chat_template(c[:2], tokenize=False, add_generation_prompt=True))['input_ids']
+    todo = tok(tok.apply_chat_template(c, tokenize=False))['input_ids']
+    assert todo[:len(previo)] == previo                    # la conversación completa empieza igual
+    x, y = todo[:-1], todo[1:]
+    y = [-100] * (len(previo) - 1) + y[len(previo) - 1:]   # la instrucción no se puntúa
+    return x, y
+
+pares = [preparar(c) for c in entreno]
+largo = max(len(x) for x, _ in pares)
+PAD = tok.pad_token_id
+X = torch.tensor([x + [PAD] * (largo - len(x)) for x, _ in pares])     # forma: (135, largo)
+Y = torch.tensor([y + [-100] * (largo - len(y)) for _, y in pares])
+print('forma de X:', tuple(X.shape), '| posiciones que puntúan:', int((Y != -100).sum()), 'de', Y.numel())
+x0, y0 = pares[1]
+print('se puntúa:', repr(tok.decode([t for t in y0 if t != -100])))</code></pre>
+<pre class="salida">forma de X: (135, 80) | posiciones que puntúan: 793 de 10800
+se puntúa: 'MOLINO&lt;|im_end|&gt;\n'</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> 135 conversaciones de 80 posiciones: 10 800 objetivos, de los que solo 793 puntúan, alrededor del 7.3 %. En la conversación de ejemplo se puntúa exactamente «MOLINO», el <code>&lt;|im_end|&gt;</code> y el salto de línea final; el sistema y la petición del usuario quedan con <code>-100</code>.</p>
+    </div>
+    <div class="bloque-py" data-bloque="9" data-titulo="El ajuste de instrucciones">
+      <p>Un ajuste completo de una copia del modelo base: 250 pasos de 32 conversaciones con tasa $10^{-3}$. La pérdida que se imprime es solo la de las respuestas.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import copy
+
+asistente = copy.deepcopy(modelo)
+opt = torch.optim.AdamW(asistente.parameters(), lr=1e-3, weight_decay=0.0)
+g = torch.Generator().manual_seed(2)
+asistente.train()
+for paso in range(250):
+    i = torch.randint(len(X), (32,), generator=g)
+    _, perdida = asistente(X[i], Y[i])
+    opt.zero_grad(); perdida.backward(); torch.nn.utils.clip_grad_norm_(asistente.parameters(), 1.0); opt.step()
+    if paso % 50 == 0 or paso == 249:
+        print(f'paso {paso:3d} | pérdida en las respuestas {perdida.item():.3f}')</code></pre>
+<pre class="salida">paso   0 | pérdida en las respuestas 6.655
+paso  50 | pérdida en las respuestas 1.565
+paso 100 | pérdida en las respuestas 1.202
+paso 150 | pérdida en las respuestas 0.983
+paso 200 | pérdida en las respuestas 0.898
+paso 249 | pérdida en las respuestas 0.638</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la pérdida en las respuestas empieza en 6.655, por encima incluso de la de adivinar al azar (4.55): el modelo base daba una probabilidad casi nula a lo que había que escribir, empezando por <code>&lt;|im_end|&gt;</code>. Baja deprisa al principio (1.565 en el paso 50) y termina en 0.638.</p>
+    </div>
+    <div class="bloque-py" data-bloque="10" data-titulo="Antes y después, con palabras que no ha visto">
+      <p>Las mismas tres preguntas del bloque 7 y otras tres, ahora al asistente.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>for c in prueba[:3] + prueba[9:12]:
+    texto, paro = responder(asistente, c[:2])
+    print(f'{c[1]["content"]!r} -&gt; {texto!r} | ¿se detiene? {paro} | esperado {c[2]["content"]!r}')</code></pre>
+<pre class="salida">'Repite: hierba' -&gt; 'prto' | ¿se detiene? True | esperado 'hierba'
+'Escribe en mayúsculas: hierba' -&gt; 'ESNO' | ¿se detiene? True | esperado 'HIERBA'
+'¿Cuál es la primera letra de hierba?' -&gt; 'p' | ¿se detiene? True | esperado 'h'
+'Repite: mar' -&gt; 'prana' | ¿se detiene? True | esperado 'mar'
+'Escribe en mayúsculas: mar' -&gt; 'CAD' | ¿se detiene? True | esperado 'MAR'
+'¿Cuál es la primera letra de mar?' -&gt; 'p' | ¿se detiene? True | esperado 'm'</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> ahora se detiene en los seis casos y la forma es la pedida: una palabra en minúsculas al repetir, mayúsculas cuando se piden mayúsculas, una sola letra para la primera letra. Pero ninguna respuesta es correcta: «prto» en vez de «hierba», «ESNO» en vez de «HIERBA», «p» en vez de «h». Ha aprendido el formato de la respuesta, no la tarea.</p>
+    </div>
+    <div class="bloque-py" data-bloque="11" data-titulo="La tabla: qué ha aprendido de verdad">
+      <p>Para cada modelo, cada tarea y cada grupo de palabras (las del entrenamiento y las de prueba): la fracción de respuestas que terminan con <code>&lt;|im_end|&gt;</code> en menos de 16 tokens, y la fracción exactamente correcta.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import pandas as pd
+
+filas = []
+for nombre, m in [('base', modelo), ('asistente', asistente)]:
+    for parte, convs in [('entrenamiento', entreno[:42]), ('prueba', prueba)]:   # 14 palabras de cada grupo
+        for k in range(3):
+            res = [responder(m, c[:2], n=16) + (c[2]['content'],) for c in convs[k::3]]
+            filas.append({'modelo': nombre, 'palabras': parte, 'tarea': nombres[k],
+                          'se detiene': sum(p for _, p, _ in res) / len(res),
+                          'acierta': sum(t == e for t, _, e in res) / len(res)})
+print(pd.DataFrame(filas).round(2).to_string(index=False))</code></pre>
+<pre class="salida">   modelo      palabras         tarea  se detiene  acierta
+     base entrenamiento       repetir         0.0     0.00
+     base entrenamiento    mayúsculas         0.0     0.00
+     base entrenamiento primera letra         0.0     0.00
+     base        prueba       repetir         0.0     0.00
+     base        prueba    mayúsculas         0.0     0.00
+     base        prueba primera letra         0.0     0.00
+asistente entrenamiento       repetir         1.0     0.14
+asistente entrenamiento    mayúsculas         1.0     0.07
+asistente entrenamiento primera letra         1.0     0.36
+asistente        prueba       repetir         1.0     0.00
+asistente        prueba    mayúsculas         1.0     0.00
+asistente        prueba primera letra         1.0     0.21</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> el modelo base no se detiene nunca (0.0) ni acierta. El asistente se detiene siempre (1.0), con palabras vistas y nuevas. Acierta poco incluso con las 14 palabras con las que se entrenó (0.14, 0.07 y 0.36) y nada al repetir o poner en mayúsculas palabras nuevas. El 0.21 de la primera letra en la prueba son 3 de 14: justo tantas como palabras de prueba que empiezan por «p» (piedra, perro, puerta), la letra que contestó para «hierba» y «mar» en el bloque 10. Probablemente esos aciertos son suerte.</p>
+    </div>
+    <div class="caja aplicacion"><div class="caja-titulo">Cambia esto y observa</div><ul>
+      <li id="cambia-1">En el bloque 9, cambia <code>pasos=250</code> por 50 y vuelve a ejecutar los bloques 10 y 11: ¿se detiene ya siempre? ¿Cambian los aciertos? Así verás qué se aprende antes, la forma o el contenido.</li>
+    </ul></div>
+    <div class="bloque-py" data-bloque="13" data-titulo="La misma pregunta a Qwen2.5-0.5B y a Qwen2.5-0.5B-Instruct">
+      <p>Ahora con los modelos de verdad. Este bloque descarga los dos modelos (cada uno con un <code>model.safetensors</code> de 988 MB, licencia Apache 2.0) y les hace la misma pregunta, primero con la plantilla de cada uno y después como texto suelto, sin plantilla. Genera de forma voraz (<code>do_sample=False</code>). Con <code>apply_chat_template(…, return_tensors='pt')</code>, que tokeniza por defecto, se obtiene un diccionario con <code>input_ids</code> y <code>attention_mask</code> listo para <code>generate</code>.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>from transformers import AutoModelForCausalLM, AutoTokenizer
+
+mensajes = [{'role': 'user', 'content': '¿Cuál es la capital de Francia? Responde en una frase.'}]
+for nombre in ['Qwen/Qwen2.5-0.5B', 'Qwen/Qwen2.5-0.5B-Instruct']:
+    tok_q = AutoTokenizer.from_pretrained(nombre)
+    qwen = AutoModelForCausalLM.from_pretrained(nombre, dtype=torch.float32)
+    entrada = tok_q.apply_chat_template(mensajes, add_generation_prompt=True, return_tensors='pt')
+    salida = qwen.generate(**entrada, max_new_tokens=60, do_sample=False)
+    nuevos = salida[0, entrada['input_ids'].shape[1]:]
+    print(f'=== {nombre} ===')
+    print(tok_q.decode(nuevos, skip_special_tokens=False))
+    print('--- y como texto suelto, sin plantilla ---')
+    suelto = tok_q('¿Cuál es la capital de Francia?', return_tensors='pt')
+    print(tok_q.decode(qwen.generate(**suelto, max_new_tokens=40, do_sample=False)[0]))</code></pre>
+<p class="sin-ejecutar"><strong>Este bloque no se ha ejecutado al preparar la página:</strong> descarga los modelos <code>Qwen/Qwen2.5-0.5B</code>, <code>Qwen/Qwen2.5-0.5B-Instruct</code> de Hugging Face. Ejecútalo en tu ordenador para ver su salida; la primera vez tardará mientras se descarga.</p>
+<!-- py:fin -->
+      <p><strong>Qué mirar en tu salida:</strong> no lo hemos ejecutado, así que no te diremos qué responde cada uno. Fíjate en tres cosas. ¿Termina el modelo base su respuesta, o sigue hasta los 60 tokens, quizá escribiendo otro <code>&lt;|im_start|&gt;</code> como si continuara la conversación? (Decodificamos con <code>skip_special_tokens=False</code> para que lo veas.) ¿Responde el Instruct en una frase, como se le pide? Y sin plantilla, ¿qué hace cada uno con la pregunta suelta? Recuerda lo que dice la ficha del base: no se recomienda para conversar.</p>
+    </div>
+  </section>
+
+  <section class="etapa" id="laboratorio" data-corto="Laboratorio"><h2>Laboratorio interactivo</h2>
+    <div class="lab" id="lab-plantilla">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 1</span><span class="lab-titulo">La plantilla por dentro</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-plantilla-lienzo"></div><div class="lab-panel" id="lab-plantilla-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> el laboratorio repite en JavaScript la plantilla del bloque 1 sobre una conversación de ejemplo, y cuenta caracteres y tokens con nuestro tokenizador (un token por carácter y uno por cada marca especial).</p><ul>
+        <li>Con «Sé breve.», una pregunta y la casilla marcada, comprueba los 103 caracteres y 52 tokens del bloque 4.</li>
+        <li>Pon el sistema «(ninguno)»: ¿cuántos tokens añade el mensaje por defecto?</li>
+        <li>Añade turnos: cada respuesta anterior del asistente queda dentro del contexto, entre sus marcas. ¿Cuántos turnos caben en los 80 tokens de nuestro GPT?</li>
+      </ul></div>
+    </div>
+    <div class="lab" id="lab-mascara">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 2</span><span class="lab-titulo">Qué posiciones puntúan en el ajuste</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-mascara-lienzo"></div><div class="lab-panel" id="lab-mascara-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> una conversación de entrenamiento como en el bloque 8, token a token. Los tokens resaltados son los <em>objetivos</em> que cuentan para la pérdida; el resto llevan <code>-100</code>.</p><ul>
+        <li>Con «molino» y «mayúsculas», cuenta las posiciones que puntúan: 8.</li>
+        <li>Cambia a una palabra larga y a «primera letra»: ¿qué fracción de la conversación puntúa?</li>
+        <li>Marca «puntuar también la instrucción»: ¿cuántas posiciones más? ¿Qué aprendería entonces el modelo que no necesita?</li>
+      </ul></div>
+    </div>
+  </section>
+
+  <section class="etapa" id="ejemplos" data-corto="Ejemplos"><h2>Ejemplos resueltos</h2>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 1 <span class="nombre">Directo: escribir la plantilla a mano</span></span></div>
+      <div class="enunciado"><p>Escribe el texto que produce la plantilla de Qwen2.5 Instruct para <code>[{user: «Hola»}, {assistant: «Buenas.»}, {user: «¿Y tú?»}]</code> con <code>add_generation_prompt=True</code>.</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> No hay mensaje de sistema: va el de por defecto. Después, cada mensaje entre sus marcas, y al final el arranque del asistente.</p></div>
+        <div class="paso"><p><code>&lt;|im_start|&gt;system↵You are Qwen, created by Alibaba Cloud. You are a helpful assistant.&lt;|im_end|&gt;↵&lt;|im_start|&gt;user↵Hola&lt;|im_end|&gt;↵&lt;|im_start|&gt;assistant↵Buenas.&lt;|im_end|&gt;↵&lt;|im_start|&gt;user↵¿Y tú?&lt;|im_end|&gt;↵&lt;|im_start|&gt;assistant↵</code></p></div>
+        <div class="paso"><p><span class="resultado">Cuatro <code>&lt;|im_start|&gt;</code> de mensaje más el del arranque: cinco. Y la respuesta anterior del asistente forma parte del contexto: así «recuerda» la conversación.</span></p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 2 <span class="nombre">Aplicado: leer la tabla del ajuste</span></span></div>
+      <div class="enunciado"><p>Con la tabla del bloque 11, ¿qué ha aprendido nuestro GPT con el ajuste de instrucciones y qué no?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso" id="ej2-paso1"><p><strong>Lo aprendido.</strong> La columna «se detiene» pasa de 0.0 en el base a 1.0 en el asistente, en las tres tareas y también con las 14 palabras nuevas. Ha aprendido la forma de la conversación: cuándo le toca hablar y cuándo escribir <code>&lt;|im_end|&gt;</code>. El bloque 10 muestra además que el formato de cada respuesta es el pedido (mayúsculas, una letra).</p></div>
+        <div class="paso" id="ej2-paso2"><p><strong>Lo no aprendido.</strong> La columna «acierta» se queda en 0.07–0.36 con palabras vistas y en 0.00 al repetir o poner en mayúsculas palabras nuevas; el 0.21 de la primera letra se explica con tres palabras que empiezan por «p». Copiar letras es una habilidad que nuestro GPT no traía del preentrenamiento, y 250 pasos con 135 ejemplos no bastan para enseñársela. Es lo mismo que dice LIMA a lo grande: el ajuste da la forma; el saber tiene que estar antes.</p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 3 <span class="nombre">Llevar la idea al límite: una plantilla equivocada</span></span></div>
+      <div class="enunciado"><p>Usas un modelo ajustado con la plantilla de Qwen2.5 pero le pasas el texto con otra plantilla, por ejemplo con <code>[INST]</code> y <code>[/INST]</code> (la de Mistral, que aparece en la documentación de <code>transformers</code>). ¿Qué esperas?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> El modelo solo aprendió a responder después de <code>&lt;|im_start|&gt;assistant↵</code>, y a parar con <code>&lt;|im_end|&gt;</code>.</p></div>
+        <div class="paso"><p>Con otras marcas, el texto no se parece a sus conversaciones de ajuste: se comportará más como el modelo base, continuando el texto, y puede no detenerse. La documentación de <code>transformers</code> lo advierte: con los tokens de control equivocados, el rendimiento empeora mucho.</p></div>
+        <div class="paso"><p><span class="resultado">Usa siempre la plantilla del propio modelo, con <code>apply_chat_template</code> de su tokenizador.</span> Y si tokenizas después de <code>tokenize=False</code>, cuida de no añadir tokens especiales dos veces (<code>add_special_tokens=False</code>).</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="etapa" id="errores" data-corto="Errores"><h2>Errores frecuentes y cómo depurarlos</h2>
+    <div class="bloque-py" data-bloque="12" data-titulo="Un error frecuente: un tokenizador sin plantilla">
+      <p>Creamos el mismo tokenizador pero sin pasarle <code>chat_template</code>, y le pedimos la plantilla.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>sin_plantilla = PreTrainedTokenizerFast(tokenizer_object=nucleo)      # olvidamos chat_template
+try:
+    sin_plantilla.apply_chat_template(pregunta, tokenize=False)
+except ValueError as e:
+    print('ValueError:', str(e)[:118])</code></pre>
+<pre class="salida">ValueError: Cannot use chat template functions because tokenizer.chat_template is not set and no template argument was passed! For</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> <code>transformers</code> no inventa una plantilla: si el tokenizador no la tiene y no se la pasas, se niega. Ocurre con tokenizadores propios y con algunos modelos base que no traen plantilla.</p>
+    </div>
+    <div class="tabla-scroll"><table class="tabla-datos tabla-errores"><thead><tr><th>Síntoma</th><th>Causa probable</th><th>Cómo comprobarlo</th><th>Arreglo</th></tr></thead><tbody>
+      <tr><td><code>ValueError: Cannot use chat template functions because tokenizer.chat_template is not set…</code></td><td>El tokenizador no tiene plantilla</td><td><code>print(tok.chat_template)</code></td><td>Pasarla al crearlo (<code>chat_template=…</code>) o en la llamada (<code>chat_template=</code>)</td></tr>
+      <tr><td>El modelo no para de escribir</td><td>Modelo base, o no se detiene la generación en <code>&lt;|im_end|&gt;</code></td><td>Decodificar con <code>skip_special_tokens=False</code></td><td>Usar el modelo ajustado; parar en el token de fin (<code>eos_token</code>)</td></tr>
+      <tr><td>El modelo continúa el mensaje del usuario en vez de responder</td><td>Falta <code>add_generation_prompt=True</code></td><td>Imprimir el texto de la plantilla y mirar la última línea</td><td>Añadirlo al generar (no al preparar datos de entrenamiento)</td></tr>
+      <tr><td>Tras el ajuste, el modelo repite la instrucción del usuario</td><td>Se puntuó también la instrucción</td><td>Contar las posiciones con objetivo distinto de <code>-100</code></td><td>Máscara: <code>-100</code> en todo lo anterior a la respuesta</td></tr>
+      <tr><td>La conversación completa no empieza como la instrucción (falla el <code>assert</code> del bloque 8)</td><td>La plantilla escribe distinto según haya o no respuesta, o hay espacios de más</td><td>Comparar los dos textos carácter a carácter</td><td>Construir los dos con la misma plantilla y los mismos mensajes</td></tr>
+      <tr><td>Tokens especiales duplicados al principio</td><td>Se tokenizó con <code>add_special_tokens=True</code> un texto que ya los traía</td><td>Mirar los primeros <code>input_ids</code></td><td><code>apply_chat_template(…, tokenize=True)</code> o <code>add_special_tokens=False</code></td></tr>
+    </tbody></table></div>
+  </section>
+
+  <section class="etapa" id="ejercicios" data-corto="Ejercicios"><h2>Ejercicios</h2>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 1</span><span class="nivel nivel-1">básico</span></div>
+      <p>Con nuestro tokenizador, ¿cuántos tokens ocupa <code>&lt;|im_start|&gt;user↵Hola&lt;|im_end|&gt;↵</code> (con dos saltos de línea)?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Las marcas son un token cada una; lo demás, uno por carácter.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="12" data-tol="0" data-etiqueta="tokens $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>2 marcas + «user» (4) + 2 saltos + «Hola» (4) = 12.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 2</span><span class="nivel nivel-1">básico</span></div>
+      <p>¿Qué número tiene <code>&lt;|im_end|&gt;</code> en el vocabulario de Qwen2.5?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Sección 3.2.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="151645" data-tol="0" data-etiqueta="id $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>151645; <code>&lt;|endoftext|&gt;</code> es 151643 y <code>&lt;|im_start|&gt;</code>, 151644.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 3</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Predice la salida: en el bloque 8, ¿cuántas posiciones puntúan en la conversación «¿Cuál es la primera letra de molino?» → «m»?</p>
+      <details class="pista"><summary>Pista</summary><div><p>La respuesta, el <code>&lt;|im_end|&gt;</code> y el salto de línea final.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="3" data-tol="0" data-etiqueta="posiciones $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>«m», <code>&lt;|im_end|&gt;</code> y el salto: 3.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 4</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Completa la línea que pone la máscara en el bloque 8, sabiendo que <code>previo</code> son los tokens de la instrucción e <code>y</code> los objetivos desplazados: <code>y = [-100] * (len(previo) - 1) + ____</code>.</p>
+      <details class="pista"><summary>Pista</summary><div><p>Los objetivos a partir de la posición <code>len(previo) - 1</code>.</p></div></details>
+      <div class="comprobar" data-tipo="texto" data-respuesta="y[len(previo) - 1:]" data-aceptar="y[len(previo) - 1:]|y[len(previo)-1:]" data-etiqueta="código:"></div>
+      <details class="solucion"><summary>Solución</summary><div><p><code>y[len(previo) - 1:]</code>. La posición <code>len(previo) - 1</code> es el último token de la instrucción, cuyo objetivo es el primer token de la respuesta.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 5</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Escribe una conversación de entrenamiento (sistema, usuario y asistente) que enseñe al asistente a rechazar con educación una petición que no puede cumplir, y explica qué parte se puntúa.</p>
+      <details class="pista"><summary>Pista</summary><div><p>Por ejemplo, una tarea que nuestro modelo no conoce.</p></div></details>
+      <details class="solucion"><summary>Solución</summary><div><p>Sistema «Sé breve.»; usuario «Tradúcelo al alemán: molino»; asistente «No sé hacer eso; puedo repetir, poner en mayúsculas o decir la primera letra.» Se puntúa solo la respuesta del asistente y su <code>&lt;|im_end|&gt;</code>. Así es como el ajuste fija normas: con ejemplos de la conducta deseada.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 6</span><span class="nivel nivel-3">avanzado</span></div>
+      <p>Un asistente debe responder bien en conversaciones de 5 turnos de unas 40 palabras por mensaje, contando el sistema. Si una palabra en español son, a ojo, unos 1.5 tokens de un tokenizador de subpalabras, ¿cuántos tokens ocupa la conversación, sin contar las marcas? (5 turnos = 5 mensajes de usuario y 5 de asistente, más el sistema.)</p>
+      <details class="pista"><summary>Pista</summary><div><p>11 mensajes de 40 palabras.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="660" data-tol="0" data-etiqueta="tokens $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$11 \cdot 40 \cdot 1.5 = 660$ tokens, más 3 o 4 por mensaje de marcas y papel. Cabe de sobra en los 32 768 de Qwen2.5-0.5B-Instruct; en los 80 de nuestro GPT, no cabe ni el primer mensaje. (El 1.5 es una suposición del ejercicio, no una medida.)</p></div></details>
+    </div>
+  </section>
+
+  <section class="etapa" id="evaluacion" data-corto="Cuestionario"><h2>Cuestionario</h2>
+    <p>Con un 70 % la clase queda aprobada.</p>
+    <div class="quiz" data-quiz="ia-7.2.2"></div>
+  </section>
+
+  <section id="resumen"><h2>Resumen y siguiente paso</h2>
+    <ul>
+      <li>Un modelo base continúa texto; no sabe que debe responder ni cuándo parar.</li>
+      <li>La plantilla convierte la lista de mensajes en un texto con marcas especiales (<code>&lt;|im_start|&gt;</code>, <code>&lt;|im_end|&gt;</code>), cada una un solo token; si no das mensaje de sistema, Qwen2.5 pone el suyo.</li>
+      <li>El ajuste de instrucciones entrena con conversaciones completas y puntúa solo las respuestas (<code>-100</code> en lo demás).</li>
+      <li>El RLHF añade preferencias humanas: un modelo de recompensa entrenado con ordenaciones y aprendizaje por refuerzo.</li>
+      <li id="res-5">En nuestro GPT, 250 pasos de ajuste bastaron para que se detuviera siempre (de 0.0 a 1.0), pero acertó poco con palabras vistas (0.07–0.36) y casi nada con palabras nuevas: el ajuste enseña la forma; el saber viene del preentrenamiento.</li>
+    </ul>
+    <div class="caja definicion"><div class="caja-titulo">Chuleta</div>
+      <p><code>tok.apply_chat_template(mensajes, tokenize=False, add_generation_prompt=True)</code> · <code>PreTrainedTokenizerFast(tokenizer_object=…, chat_template=…)</code> · <code>tok.convert_tokens_to_ids('&lt;|im_end|&gt;')</code> · <code>F.cross_entropy(…, ignore_index=-100)</code> · <code>modelo.generate(**entrada, do_sample=False)</code> · <code>tok.decode(ids, skip_special_tokens=False)</code></p></div>
+    <p id="vuelta"><strong>Volvemos al problema inicial:</strong> cuando escribes en un chat, el modelo recibe un único texto: tus mensajes envueltos por la plantilla, con <code>&lt;|im_start|&gt;</code> y <code>&lt;|im_end|&gt;</code> marcando quién habla y dónde acaba cada turno, y <code>&lt;|im_start|&gt;assistant</code> al final para indicarle que le toca. Sabe parar porque el ajuste le enseñó a escribir <code>&lt;|im_end|&gt;</code>: nuestro GPT pasó de escribir 40 saltos de línea sin detenerse a detenerse en todos los casos. Entre Qwen2.5-0.5B y su versión Instruct hay un ajuste de este tipo, a mucha mayor escala. Y lo que un ajuste así no puede dar lo viste en el bloque 11: el saber que el modelo no traía.</p>
+    <p><strong>Lo que viene:</strong> con un asistente que ya sigue instrucciones, lo siguiente es aprender a escribírselas bien: <a href="7-2-3.html">ia-7.2.3</a>.</p>
+  </section>
+
+  <section id="fuentes"><h2>Fuentes</h2>
+    <ul class="referencias">
+      <li><a href="https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct/blob/main/tokenizer_config.json" target="_blank" rel="noopener">tokenizer_config.json de Qwen/Qwen2.5-0.5B-Instruct</a> — la plantilla <code>chat_template</code> copiada en el bloque 1, el mensaje de sistema por defecto, los 22 tokens especiales añadidos con sus números y <code>eos_token</code> <code>&lt;|im_end|&gt;</code>; y el <a href="https://huggingface.co/Qwen/Qwen2.5-0.5B/blob/main/tokenizer_config.json" target="_blank" rel="noopener">del modelo base</a> (sistema «You are a helpful assistant.» y <code>eos_token</code> <code>&lt;|endoftext|&gt;</code>).</li>
+      <li><a href="https://huggingface.co/Qwen/Qwen2.5-0.5B" target="_blank" rel="noopener">Ficha de Qwen/Qwen2.5-0.5B</a> y <a href="https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct" target="_blank" rel="noopener">de Qwen/Qwen2.5-0.5B-Instruct</a> — 0.49 mil millones de parámetros, licencia Apache 2.0, «no recomendamos usar modelos base para conversaciones», contexto de 32 768 tokens y código de uso; las listas de archivos (<a href="https://huggingface.co/Qwen/Qwen2.5-0.5B/tree/main" target="_blank" rel="noopener">base</a>, <a href="https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct/tree/main" target="_blank" rel="noopener">Instruct</a>) dan 988 MB de pesos.</li>
+      <li><a href="https://huggingface.co/docs/transformers/main/en/chat_templating" target="_blank" rel="noopener">Documentación de transformers: Chat templates</a> — todo modelo causal continúa una secuencia de tokens; <code>apply_chat_template</code>, <code>add_generation_prompt</code>, el aviso de no duplicar tokens especiales y el uso de la plantilla para preparar datos de entrenamiento.</li>
+      <li><a href="https://huggingface.co/docs/transformers/main/en/main_classes/tokenizer" target="_blank" rel="noopener">Documentación de transformers: Tokenizer</a> — <code>PreTrainedTokenizerFast</code> / <code>TokenizersBackend</code> con <code>tokenizer_object</code> y <code>chat_template</code>; y <a href="https://huggingface.co/docs/tokenizers/main/en/api/models" target="_blank" rel="noopener">tokenizers: Models</a> — <code>BPE(vocab, merges, …)</code>.</li>
+      <li><a href="https://arxiv.org/abs/2203.02155" target="_blank" rel="noopener">Ouyang y otros (2022), «Training language models to follow instructions with human feedback»</a> — los tres pasos de InstructGPT y la preferencia por el modelo de 1.3 mil millones frente a GPT-3 de 175 000 millones.</li>
+      <li><a href="https://en.wikipedia.org/wiki/Reinforcement_learning_from_human_feedback" target="_blank" rel="noopener">Wikipedia: Reinforcement learning from human feedback</a> (en inglés) — modelo de recompensa a partir de ordenaciones, PPO con penalización KL y la alternativa DPO.</li>
+      <li><a href="https://arxiv.org/abs/2305.11206" target="_blank" rel="noopener">Zhou y otros (2023), «LIMA: Less Is More for Alignment»</a> — 1 000 ejemplos de instrucción; casi todo el conocimiento se aprende en el preentrenamiento.</li>
+      <li><a href="https://docs.pytorch.org/docs/2.11/generated/torch.nn.functional.cross_entropy.html" target="_blank" rel="noopener">Documentación de PyTorch: cross_entropy</a> — <code>ignore_index</code>, que por defecto vale -100.</li>
+    </ul>
+  </section>
+</article>
+</main>
+<script>
+Curso.alCargar(function () {
+  'use strict';
+  const DEF = 'You are Qwen, created by Alibaba Cloud. You are a helpful assistant.';
+  const ESP = ['<|im_start|>', '<|im_end|>', '<|endoftext|>'];
+  function esc(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
+  // La plantilla del bloque 1, en JavaScript
+  function plantilla(msgs, generar) {
+    let s = '';
+    if (msgs.length && msgs[0].role === 'system') s += '<|im_start|>system\n' + msgs[0].content + '<|im_end|>\n';
+    else s += '<|im_start|>system\n' + DEF + '<|im_end|>\n';
+    msgs.forEach(function (m, i) {
+      if (m.role === 'user' || (m.role === 'system' && i > 0) || m.role === 'assistant') s += '<|im_start|>' + m.role + '\n' + m.content + '<|im_end|>\n';
+    });
+    if (generar) s += '<|im_start|>assistant\n';
+    return s;
+  }
+  // Nuestro tokenizador: cada marca especial, un token; lo demás, un token por carácter
+  function tokens(s) {
+    const out = [];
+    let i = 0;
+    while (i < s.length) {
+      const e = ESP.find(function (t) { return s.startsWith(t, i); });
+      if (e) { out.push(e); i += e.length; } else { out.push(s[i]); i += 1; }
+    }
+    return out;
+  }
+  function vista(toks, puntua) {
+    return toks.map(function (t, i) {
+      const txt = t === '\n' ? '↵' : t;
+      const st = puntua && puntua[i] ? 'background: var(--primary-bg); outline: 1px solid var(--primary);' : 'opacity: 0.75;';
+      return '<span style="' + st + ' margin-right: 1px">' + esc(txt) + '</span>' + (t === '\n' ? '<br>' : '');
+    }).join('');
+  }
+  function caja(sel) {
+    const d = document.createElement('div');
+    d.className = 'salida';
+    d.style.fontFamily = 'var(--font-mono)'; d.style.fontSize = '13px'; d.style.whiteSpace = 'normal'; d.style.lineHeight = '1.7'; d.style.padding = '0.6em';
+    document.querySelector(sel).appendChild(d);
+    return d;
+  }
+
+  (function () { // Lab 1: la plantilla
+    const TURNOS = [['Repite: molino', 'molino'], ['Escribe en mayúsculas: luna', 'LUNA'], ['¿Cuál es la primera letra de casa?', 'c']];
+    let sistema = 'Sé breve.', n = 1, generar = true;
+    const d = caja('#lab-plantilla-lienzo');
+    const panel = Viz.panel('#lab-plantilla-panel');
+    panel.select({ label: 'Mensaje de sistema', options: [['Sé breve.', 'Sé breve.'], ['', '(ninguno: el de por defecto)'], ['Eres un escudero fiel. Responde con una sola palabra.', 'Eres un escudero fiel…']], value: sistema, onChange: function (v) { sistema = v; pintar(); } });
+    panel.slider({ label: 'Mensajes del usuario', min: 1, max: 3, step: 1, value: n, onInput: function (v) { n = v; pintar(); } });
+    panel.checkbox({ label: 'add_generation_prompt', value: generar, onChange: function (v) { generar = v; pintar(); } });
+    const lec = panel.readouts([['c', 'Caracteres'], ['t', 'Tokens'], ['e', 'Marcas especiales']]);
+    function pintar() {
+      const msgs = [];
+      if (sistema) msgs.push({ role: 'system', content: sistema });
+      for (let k = 0; k < n; k++) {
+        msgs.push({ role: 'user', content: TURNOS[k][0] });
+        if (k < n - 1) msgs.push({ role: 'assistant', content: TURNOS[k][1] });
+      }
+      const s = plantilla(msgs, generar), t = tokens(s);
+      lec.set('c', String(s.length));
+      lec.set('t', String(t.length));
+      lec.set('e', String(t.filter(function (x) { return ESP.indexOf(x) >= 0; }).length));
+      d.innerHTML = vista(t, null);
+    }
+    pintar();
+  })();
+
+  (function () { // Lab 2: la máscara
+    const TAREAS = { repetir: ['Repite: {}', function (p) { return p; }], mayus: ['Escribe en mayúsculas: {}', function (p) { return p.toUpperCase(); }], letra: ['¿Cuál es la primera letra de {}?', function (p) { return p[0]; }] };
+    let palabra = 'molino', tarea = 'mayus', todo = false;
+    const d = caja('#lab-mascara-lienzo');
+    const panel = Viz.panel('#lab-mascara-panel');
+    panel.select({ label: 'Palabra', options: [['molino', 'molino'], ['rocinante', 'rocinante'], ['sol', 'sol'], ['escudero', 'escudero']], value: palabra, onChange: function (v) { palabra = v; pintar(); } });
+    panel.select({ label: 'Tarea', options: [['repetir', 'repetir'], ['mayus', 'mayúsculas'], ['letra', 'primera letra']], value: tarea, onChange: function (v) { tarea = v; pintar(); } });
+    panel.checkbox({ label: 'puntuar también la instrucción', value: todo, onChange: function (v) { todo = v; pintar(); } });
+    const lec = panel.readouts([['n', 'Tokens de la conversación'], ['p', 'Posiciones que puntúan'], ['f', 'Fracción']]);
+    function pintar() {
+      const tt = TAREAS[tarea];
+      const msgs = [{ role: 'system', content: 'Sé breve.' }, { role: 'user', content: tt[0].replace('{}', palabra) }];
+      const previo = tokens(plantilla(msgs, true));
+      const total = tokens(plantilla(msgs.concat([{ role: 'assistant', content: tt[1](palabra) }]), false));
+      // objetivos: total[1:]; la posición i del objetivo es el token total[i + 1]
+      const puntua = total.map(function (_, i) { return i === 0 ? false : (todo || i >= previo.length); });
+      const n = puntua.filter(Boolean).length;
+      lec.set('n', String(total.length));
+      lec.set('p', String(n));
+      lec.set('f', (n / (total.length - 1)).toFixed(3));
+      d.innerHTML = vista(total, puntua);
+    }
+    pintar();
+  })();
+});
+</script>
+</body>
+</html>

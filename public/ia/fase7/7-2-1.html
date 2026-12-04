@@ -1,0 +1,693 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ia-7.2.1 Ajuste fino: completo y eficiente (LoRA) · Redes neuronales e IA</title>
+<link rel="stylesheet" href="../../assets/css/curso.css">
+<script src="../../assets/js/cursos/ia-data.js"></script>
+<script src="../../assets/js/core.js"></script>
+<script src="../../assets/js/num.js"></script>
+<script src="../../assets/js/viz.js"></script>
+<script src="../../assets/js/quiz.js"></script>
+<script src="../../assets/quiz/ia/7-2-1.js"></script>
+</head>
+<body data-id="ia-7.2.1" data-root="../..">
+<main class="contenido">
+<article class="ancho leccion">
+  <header class="leccion-cabecera">
+    <h1>Ajuste fino: completo y eficiente (LoRA)</h1>
+    <p class="subtitulo">En una frase: especializar un modelo ya entrenado sin volver a entrenarlo entero, añadiéndole unas matrices pequeñas.</p>
+    <div class="chips"><span class="chip">⏱ 2–3 h (el código tarda unos minutos en CPU)</span><span class="chip">Nivel: avanzado</span><span class="chip">Necesitas: <a href="../fase6/6-3-5.html">ia-6.3.5</a> (entrenar el GPT) y <a href="../fase2/2-4-2.html">ia-2.4.2</a> (bucle de PyTorch)</span></div>
+  </header>
+  <section class="objetivos"><h2>Al terminar sabrás</h2><ul>
+    <li>Explicar qué es el ajuste fino, cuándo merece la pena y qué es el olvido catastrófico.</li>
+    <li>Explicar qué es una matriz de bajo rango y por qué un cambio de pesos de bajo rango cuesta muchos menos parámetros.</li>
+    <li>Programar LoRA desde cero sobre una capa lineal de PyTorch y contar sus parámetros entrenables.</li>
+    <li>Aplicar LoRA con la biblioteca <code>peft</code> a un modelo propio, entrenarlo, apagar el adaptador y fusionarlo.</li>
+    <li>Comparar con números el ajuste completo y LoRA: lo que aprenden, lo que olvidan y lo que ocupan.</li>
+  </ul></section>
+
+  <section class="etapa" id="para-que" data-corto="¿Para qué?"><h2>¿Para qué sirve?</h2>
+    <p>Tienes el GPT de la clase <a href="../fase6/6-3-5.html">ia-6.3.5</a>, que aprendió a escribir a la manera del <em>Quijote</em>. Ahora quieres que escriba como los apuntes de este curso: frases modernas, «la red», «el modelo», «los datos». Tienes unos 78 000 caracteres de apuntes, cuarenta veces menos texto que el libro.</p>
+    <p>Tres preguntas prácticas. ¿Hay que entrenar otra vez desde cero? (Con tan poco texto, saldría un modelo peor.) Si sigues entrenando el modelo entero con los apuntes, ¿se olvidará del <em>Quijote</em>? Y si quisieras diez estilos distintos, ¿tendrías que guardar diez copias del modelo entero? Al final de la clase tendrás números para las tres, medidos en tu propio modelo.</p>
+  </section>
+
+  <section class="etapa" id="idea" data-corto="La idea"><h2>La idea, sin fórmulas</h2>
+    <p><strong>Un músico que cambia de estilo.</strong> Un pianista clásico que quiere tocar jazz no vuelve a aprender a leer partituras ni a mover los dedos: eso ya lo sabe. Practica unas cuantas cosas nuevas (otras armonías, otro ritmo) sobre lo que ya domina. El <strong>ajuste fino</strong> es eso: partir de un modelo ya entrenado (preentrenado, <a href="7-1-2.html">ia-7.1.2</a>) y seguir entrenándolo un poco, con pocos datos, para una tarea o un estilo concretos.</p>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Ajuste fino (<em>fine-tuning</em>)</span></div>
+      <p><strong>Qué es:</strong> seguir entrenando un modelo ya entrenado con datos de una tarea nueva, normalmente más pequeña. <strong>Ejemplo:</strong> el GPT que aprendió del <em>Quijote</em>, entrenado unos pasos más con los apuntes del curso. <strong>Por qué importa aquí:</strong> aprovecha todo lo aprendido antes; con pocos datos se llega mucho más lejos que empezando de cero.</p></div>
+    <p><strong>El riesgo: olvidar.</strong> Si el pianista solo toca jazz durante meses, puede perder soltura en lo clásico. A una red le pasa de forma mucho más brusca: al ajustar todos sus pesos para la tarea nueva, puede empeorar mucho en la vieja. Se llama <strong>olvido catastrófico</strong>.</p>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Olvido catastrófico</span></div>
+      <p><strong>Qué es:</strong> la tendencia de una red a perder de golpe lo aprendido cuando aprende algo nuevo. <strong>Ejemplo:</strong> la pérdida del GPT sobre el <em>Quijote</em> sube al ajustarlo con los apuntes. <strong>Por qué importa aquí:</strong> es uno de los motivos para no tocar todos los pesos.</p></div>
+    <p><strong>La solución eficiente: no tocar el original y añadir un parche.</strong> En lugar de cambiar los pesos del modelo, los <em>congelamos</em> (el entrenamiento no los cambia; en PyTorch, <code>p.requires_grad = False</code>) y, al lado de algunas capas, añadimos unas matrices pequeñas que sí se entrenan. Es como poner una hoja de notas encima de la partitura: la partitura no se toca, la hoja se puede quitar, y diez estilos son diez hojas, no diez partituras. Este método se llama <strong>LoRA</strong> (adaptación de bajo rango), y la parte pequeña que se añade, un <strong>adaptador</strong>.</p>
+    <p><strong>¿Por qué basta un parche pequeño?</strong> Una capa lineal de 512 × 512 es una matriz de unos 262 000 números. Los autores de LoRA (Hu y otros, 2021) partieron de la hipótesis de que el cambio que hace falta para adaptar un modelo se puede escribir con pocas direcciones. Un cambio así se guarda como el producto de dos matrices delgadas, una de 512 × 4 y otra de 4 × 512: 4 096 números en vez de 262 144. Esa «riqueza» se mide con el <strong>rango</strong>.</p>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Rango de una matriz</span></div>
+      <p><strong>Qué es:</strong> el número máximo de columnas (o de filas) linealmente independientes: cuántas «direcciones de verdad distintas» contiene. <strong>Ejemplo:</strong> en una matriz cuyas filas son $(1, 0, -1, 2)$, $(2, 0, -2, 4)$ y $(3, 0, -3, 6)$, todas son múltiplos de la primera: rango 1. <strong>Por qué importa aquí:</strong> una matriz de rango $r$ se puede guardar como producto de dos matrices con solo $r$ columnas y $r$ filas.</p></div>
+    <figure class="figura esquema">
+      <svg viewBox="0 0 720 240" role="img" aria-label="Esquema de LoRA: la entrada x pasa por el peso congelado W0 y, en paralelo, por A (de d a r) y B (de r a d); las dos salidas se suman">
+        <g style="fill: var(--bg-elev); stroke: var(--border-strong); stroke-width: 2">
+          <rect x="250" y="30" width="200" height="70" rx="8"></rect>
+          <rect x="230" y="140" width="80" height="70" rx="8" style="fill: var(--primary-bg); stroke: var(--primary)"></rect>
+          <rect x="390" y="140" width="80" height="70" rx="8" style="fill: var(--primary-bg); stroke: var(--primary)"></rect>
+          <circle cx="560" cy="120" r="22"></circle>
+        </g>
+        <g style="stroke: var(--text-2); stroke-width: 2.5; fill: none">
+          <path d="M60 120 H160 V65 H242"></path><path d="M234 57 L244 65 L234 73"></path>
+          <path d="M160 120 V175 H222"></path><path d="M214 167 L224 175 L214 183"></path>
+          <path d="M312 175 H382"></path><path d="M374 167 L384 175 L374 183"></path>
+          <path d="M452 65 H560 V92"></path><path d="M552 86 L560 96 L568 86"></path>
+          <path d="M472 175 H560 V148"></path><path d="M552 154 L560 144 L568 154"></path>
+          <path d="M584 120 H660"></path><path d="M652 112 L662 120 L652 128"></path>
+        </g>
+        <g style="fill: var(--text); font-family: var(--font); font-size: 15px" text-anchor="middle">
+          <text x="45" y="125" style="font-weight: 700">x</text>
+          <text x="350" y="60" style="font-weight: 700">W₀ (congelado)</text>
+          <text x="350" y="84" style="font-size: 13px">d × k: 512 × 512 = 262 144</text>
+          <text x="270" y="172" style="font-weight: 700">A</text>
+          <text x="270" y="194" style="font-size: 13px">r × k</text>
+          <text x="430" y="172" style="font-weight: 700">B</text>
+          <text x="430" y="194" style="font-size: 13px">d × r</text>
+          <text x="560" y="126" style="font-weight: 700">+</text>
+          <text x="690" y="125" style="font-weight: 700">h</text>
+          <text x="350" y="232" style="font-size: 13px; fill: var(--text-3)">se entrenan solo A y B: r · (k + d) = 4 · 1024 = 4 096 números con r = 4</text>
+        </g>
+      </svg>
+      <figcaption>LoRA en una capa lineal: la entrada pasa por el peso original, que no cambia, y por un camino estrecho de dos matrices pequeñas que sí se entrenan. Las dos salidas se suman. Con B a cero al empezar, la capa da al principio exactamente lo mismo que antes.</figcaption>
+    </figure>
+  </section>
+
+  <section class="etapa" id="paso-a-paso" data-corto="Paso a paso"><h2>Paso a paso</h2>
+    <h3 id="s31">3.1 Ajuste fino completo, y cuándo merece la pena</h3>
+    <p>El ajuste fino completo es lo más directo: copias el modelo preentrenado y sigues el bucle de entrenamiento de siempre (<a href="../fase2/2-4-2.html">ia-2.4.2</a>) con los datos nuevos, normalmente con una tasa de aprendizaje más pequeña que en el preentrenamiento, para no destrozar lo aprendido. Todos los pesos cambian. Merece la pena cuando:</p>
+    <ul>
+      <li>la tarea es concreta y repetida (un estilo, un tipo de documento, una forma de responder) y tienes ejemplos de ella;</li>
+      <li>escribir una buena instrucción (<a href="7-2-3.html">ia-7.2.3</a>) no basta, o la instrucción sale demasiado larga para repetirla en cada petición;</li>
+      <li>lo que falta es una <em>forma</em> de responder, más que conocimientos nuevos (para darle documentos que no conoce, es mejor buscarlos y pegarlos en la instrucción, <a href="7-2-4.html">ia-7.2.4</a>).</li>
+    </ul>
+    <p>El precio: necesitas memoria para todos los gradientes y para el estado del optimizador de todos los pesos (AdamW guarda dos números más por peso, <a href="../fase2/2-3-3.html">ia-2.3.3</a>), y al final tienes una copia entera del modelo por cada tarea.</p>
+    <p><strong>Cálculo a mano.</strong> Nuestro GPT tiene 825 180 parámetros. Con AdamW en float32, el ajuste completo guarda pesos, gradientes y dos momentos: $4 \cdot 825\,180 \cdot 4$ bytes $\approx 13.2$ millones de bytes, unos 13 MB. Con un modelo de miles de millones de parámetros, la misma cuenta pasa de 100 GB (ejemplo 3).</p>
+
+    <h3 id="s32">3.2 El rango de una matriz</h3>
+    <p>Una matriz de $d$ filas y $k$ columnas tiene rango como mucho el menor de $d$ y $k$. Si escribes una matriz como producto $B \cdot A$, con $B$ de $d \times r$ y $A$ de $r \times k$, su rango es como mucho $r$: todas sus columnas son combinaciones de las $r$ columnas de $B$.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Rango de un producto de matrices</span></div>
+      <div class="ff-formula">$$\operatorname{rango}(B\,A) \le \min\big(\operatorname{rango}(B),\ \operatorname{rango}(A)\big) \le r, \qquad B \in \mathbb{R}^{d \times r},\ A \in \mathbb{R}^{r \times k}$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>Un límite: multiplicar por una matriz «estrecha» de $r$ columnas produce una matriz que, por grande que sea, solo contiene $r$ direcciones distintas como mucho.</dd>
+        <dt>Cada símbolo</dt><dd>$B$ tiene $d$ filas y $r$ columnas; $A$, $r$ filas y $k$ columnas; su producto $B\,A$ es de $d \times k$; $\mathbb{R}^{d \times r}$ son las matrices de números reales de $d \times r$; $\min$ es el menor de los dos.</dd>
+        <dt>Cómo trabaja</dt><dd>Una columna de 3 números por una fila de 4 da una matriz de 3 × 4 de rango 1, como la de la caja «Rango de una matriz»: 7 números guardan 12. Con $B$ de 512 × 4 y $A$ de 4 × 512 al azar, el producto es de 512 × 512 y su rango es 4, el máximo posible.</dd>
+        <dt>En Python</dt><dd><code>torch.linalg.matrix_rank(B @ A)</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para entender qué tipo de cambio de pesos puede hacer LoRA: uno de rango $r$ como mucho.</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Rango_(álgebra_lineal)" target="_blank" rel="noopener">Rango (álgebra lineal) en Wikipedia</a> · la desigualdad del producto está en <a href="https://en.wikipedia.org/wiki/Rank_(linear_algebra)" target="_blank" rel="noopener">Rank (linear algebra)</a> (en inglés)</dd>
+      </dl>
+    </div>
+    <p><strong>Cálculo a mano.</strong> Guardar $B$ y $A$ cuesta $d \cdot r + r \cdot k = r(d + k)$ números. Con $d = k = 512$ y $r = 4$: $4 \cdot 1024 = 4096$, el $4096 / 262\,144 = 1.56\,\%$ de la matriz completa.</p>
+
+    <h3 id="s33">3.3 LoRA: el peso congelado más un cambio de bajo rango</h3>
+    <p>LoRA no cambia $W_0$, el peso preentrenado. Le suma un cambio $\Delta W = B\,A$ de rango $r$, multiplicado por una escala. En el artículo original, $A$ empieza al azar y $B$ a cero, así que al principio $\Delta W = 0$ y el modelo es exactamente el de partida; durante el entrenamiento solo se actualizan $A$ y $B$.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Ajuste fino con LoRA</span></div>
+      <div class="ff-formula">$$h = W_0\,x + \frac{\alpha}{r}\,B\,A\,x$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>La salida de una capa lineal adaptada con LoRA: la del peso original más la de un camino estrecho entrenable.</dd>
+        <dt>Cada símbolo</dt><dd>$x$ es la entrada ($k$ números); $W_0$, el peso preentrenado de $d \times k$, congelado (igual que el sesgo, si lo hay); $A$ ($r \times k$) y $B$ ($d \times r$) se entrenan; $r$ es el rango, mucho menor que $d$ y $k$; $\alpha$ (alfa) fija la escala del cambio; $h$ es la salida ($d$ números).</dd>
+        <dt>Cómo trabaja</dt><dd>Con $d = k = 512$, $r = 4$ y $\alpha = 8$, la escala es 2; se entrenan 4 096 números y quedan congelados 262 656 (con el sesgo): 266 752 en total, como imprime el bloque 1. Al empezar, $B = 0$ y $h = W_0 x$. Con $r = 512$, el cambio puede ser cualquier matriz, pero ya no hay ahorro.</dd>
+        <dt>En Python</dt><dd><code>self.base(x) + self.escala * (x @ self.A.T @ self.B.T)</code>; con <code>peft</code>: <code>LoraConfig(r=8, lora_alpha=16, target_modules=…)</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para ajustar el GPT a los apuntes entrenando el 7 % de los números, sin tocar el modelo original.</dd>
+        <dt>Saber más</dt><dd><a href="https://en.wikipedia.org/wiki/Fine-tuning_(deep_learning)" target="_blank" rel="noopener">Fine-tuning (deep learning) en Wikipedia</a> (en inglés) y el artículo <a href="https://arxiv.org/abs/2106.09685" target="_blank" rel="noopener">LoRA (Hu y otros, 2021)</a></dd>
+      </dl>
+    </div>
+    <p>¿Por qué $\alpha / r$? La documentación de <code>peft</code> dice que la escala por defecto es <code>lora_alpha/r</code>. Si pruebas varios rangos, dividir por $r$ evita tener que reajustar la tasa de aprendizaje cada vez; la costumbre de poner $\alpha = 2r$ (lo que hacemos aquí) da una escala de 2.</p>
+    <p>¿Dónde se pone? Un Transformer tiene capas lineales de consulta, clave y valor (<a href="../fase6/6-2-2.html">ia-6.2.2</a>), de proyección y de la red de cada bloque (<a href="../fase6/6-3-3.html">ia-6.3.3</a>). El artículo de LoRA la aplica sobre todo a las de consulta y valor. En nuestro GPT, la consulta, la clave y el valor viven juntos en una sola capa, <code>qkv</code>, así que adaptamos las cuatro capas lineales de cada bloque.</p>
+    <p><strong>Cálculo a mano.</strong> Nuestro GPT ($d = 128$, 4 bloques) con $r = 8$ en las cuatro capas lineales de cada bloque: <code>qkv</code> (128 → 384) da $8 \cdot (128 + 384) = 4096$; <code>proy</code> (128 → 128), $8 \cdot 256 = 2048$; <code>mlp.0</code> (128 → 512) y <code>mlp.2</code> (512 → 128), $8 \cdot 640 = 5120$ cada una. Por bloque, $16\,384$; por cuatro bloques, $65\,536$. Es la cifra que imprimirá <code>print_trainable_parameters()</code> en el bloque 6.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: si en el GPT solo adaptas <code>qkv</code> con $r = 8$, ¿cuántos parámetros entrenas?</summary><div><p>$4096$ por bloque y cuatro bloques: $16\,384$.</p></div></details>
+
+    <h3 id="s34">3.4 Qué rango hace falta y cuántos datos</h3>
+    <p>Si el cambio que necesita la tarea es de rango 2, un LoRA de rango 1 no puede representarlo, y uno de rango 2 o más, sí. El bloque 2 lo comprueba con datos inventados. En los modelos reales no se conoce ese rango; el artículo de LoRA encontró que, en GPT-3 y sus tareas, rango 1 ya bastaba en consulta y valor, y advierte de que no tiene por qué cumplirse en cualquier tarea.</p>
+    <p>¿Cuántos datos? No hay una cifra general: depende de cuánto se aleje la tarea de lo que el modelo ya sabe. Siempre hay que medir en datos que el ajuste no ha visto. Aquí usamos unos 70 000 caracteres de apuntes para entrenar y guardamos el último 10 % para validar, como en <a href="../fase6/6-3-5.html">ia-6.3.5</a>.</p>
+    <p><strong>Cálculo a mano.</strong> Cada paso de ajuste ve $32 \cdot 64 = 2048$ caracteres; 200 pasos son $409\,600$, unas $409\,600 / 69\,950 \approx 5.9$ pasadas por los apuntes de entrenamiento. Con tan poco texto, ver cada trozo casi seis veces ya invita a memorizar.</p>
+
+    <h3 id="s35">3.5 Lo que se gana con LoRA</h3>
+    <ul>
+      <li><strong>Menos memoria al entrenar:</strong> gradientes y estado del optimizador solo para los parámetros del adaptador. En GPT-3 175B, según el artículo de LoRA, la memoria de entrenamiento bajó de 1.2 TB a 350 GB.</li>
+      <li><strong>Adaptadores diminutos:</strong> se guarda solo $A$ y $B$. En el mismo artículo, con $r = 4$ en consulta y valor, el punto de control pasó de unos 350 GB a 35 MB. En el bloque 8 lo verás a escala: 256 KB frente a 3 223 KB.</li>
+      <li><strong>Sin olvido del original:</strong> el modelo base no cambia; apagando el adaptador vuelves a él exactamente.</li>
+      <li><strong>Sin coste al usarlo:</strong> se puede fusionar, $W = W_0 + \frac{\alpha}{r} B A$, y la capa vuelve a ser una sola matriz, igual de rápida que la original.</li>
+    </ul>
+  </section>
+
+  <section class="etapa" id="python" data-corto="Python"><h2>Hazlo en Python</h2>
+    <p>El código completo de la clase está en <a href="../codigo/7-2-1.py" download>7-2-1.py</a>. Los bloques 1 a 9 se ejecutan sin descargar nada: el GPT es una copia compacta del de <a href="../fase6/6-3-5.html">ia-6.3.5</a>, preentrenado aquí solo 600 pasos (aquella clase usó 1500). Los apuntes son los párrafos de las clases de las Fases 0 y 1, sacados de sus versiones Markdown (la carpeta <code>../md/</code>).</p>
+    <div class="bloque-py" data-bloque="1" data-titulo="LoRA desde cero sobre una capa lineal">
+      <p>Una clase que envuelve una <code>nn.Linear</code>: congela su peso y su sesgo, y añade $A$ (al azar, pequeña) y $B$ (a cero). Contamos los parámetros y comprobamos que, recién creada, da lo mismo que la capa original.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import torch
+import torch.nn as nn
+
+class LoRALineal(nn.Module):
+    def __init__(self, base, r, alfa):
+        super().__init__()
+        self.base = base
+        for p in self.base.parameters():                # el peso original queda congelado
+            p.requires_grad = False
+        self.A = nn.Parameter(torch.randn(r, base.in_features) * 0.01)   # (r, k): al azar
+        self.B = nn.Parameter(torch.zeros(base.out_features, r))         # (d, r): a cero
+        self.escala = alfa / r
+
+    def forward(self, x):
+        return self.base(x) + self.escala * (x @ self.A.T @ self.B.T)   # W0·x + (α/r)·B·A·x
+
+torch.manual_seed(0)
+capa = nn.Linear(512, 512)
+lora = LoRALineal(capa, r=4, alfa=8)
+contar = lambda m, solo_entrenables: sum(p.numel() for p in m.parameters() if p.requires_grad or not solo_entrenables)
+print('parámetros totales  :', contar(lora, False))
+print('parámetros que se entrenan:', contar(lora, True))
+x = torch.randn(3, 512)                                  # forma: (3, 512)
+print('¿misma salida al empezar?', torch.allclose(capa(x), lora(x)))</code></pre>
+<pre class="salida">parámetros totales  : 266752
+parámetros que se entrenan: 4096
+¿misma salida al empezar? True</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> 266 752 parámetros en total, de los que solo 4 096 se entrenan ($A$ y $B$): el 1.5 %. Y <code>True</code>: con $B = 0$, el camino nuevo suma cero y la capa adaptada es idéntica a la original.</p>
+    </div>
+    <div class="bloque-py" data-bloque="2" data-titulo="¿Qué rango hace falta? Un cambio de rango 2">
+      <p>Un experimento con datos inventados: un peso «preentrenado» $W_0$ de 64 × 64 y una tarea nueva cuya respuesta correcta es $W_0 + \Delta W$, con $\Delta W$ de rango 2. Ajustamos con LoRA de rango 1, 2, 4 y 8 y con ajuste completo (600 pasos de Adam) y medimos el error cuadrático medio.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>torch.manual_seed(2)
+W0 = torch.randn(64, 64) / 8                             # el peso «preentrenado» (inventado)
+cambio = torch.randn(64, 2) @ torch.randn(2, 64) / 8     # la tarea nueva pide un cambio de rango 2
+X = torch.randn(2000, 64)                                # entradas de la tarea nueva
+Y = X @ (W0 + cambio).T                                  # salidas correctas
+
+def ajustar(r):
+    torch.manual_seed(3)
+    base = nn.Linear(64, 64, bias=False)
+    base.weight.data = W0.clone()
+    m = LoRALineal(base, r, alfa=r) if r else base       # r = 0: ajuste completo, sin LoRA
+    opt = torch.optim.Adam([p for p in m.parameters() if p.requires_grad], lr=0.01)
+    for _ in range(600):
+        perdida = ((m(X) - Y) ** 2).mean()
+        opt.zero_grad(); perdida.backward(); opt.step()
+    return contar(m, True), perdida.item()
+
+print(f'sin ajustar: error {((X @ W0.T - Y) ** 2).mean().item():.5f}')
+for r in [1, 2, 4, 8, 0]:
+    n, e = ajustar(r)
+    print(f'{"completo" if r == 0 else f"LoRA r = {r}":&gt;11}: {n:5d} parámetros entrenados | error {e:.5f}')</code></pre>
+<pre class="salida">sin ajustar: error 1.79425
+ LoRA r = 1:   128 parámetros entrenados | error 0.73562
+ LoRA r = 2:   256 parámetros entrenados | error 0.00000
+ LoRA r = 4:   512 parámetros entrenados | error 0.00001
+ LoRA r = 8:  1024 parámetros entrenados | error 0.00000
+   completo:  4096 parámetros entrenados | error 0.00000</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> sin ajustar, el error es 1.79. Con $r = 1$ baja a 0.736, pero no más: un cambio de rango 1 no puede imitar uno de rango 2. Desde $r = 2$ el error es prácticamente cero, igual que con el ajuste completo, que entrena 4 096 números frente a 256.</p>
+    </div>
+    <div class="bloque-py" data-bloque="3" data-titulo="Los datos: el Quijote y los apuntes del curso">
+      <p>El vocabulario son los caracteres del <em>Quijote</em>, como en <a href="../fase6/6-3-5.html">ia-6.3.5</a>; de los apuntes se saltan los caracteres que el libro no tiene (por ejemplo, las cifras 8 y 9 o la letra k). Cada texto se parte en 90 % para entrenar y 10 % para validar.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import glob, re
+
+with open('quijote.txt', encoding='utf-8') as f:
+    quijote = f.read()
+caracteres = sorted(set(quijote))
+V = len(caracteres)
+a_id = {c: i for i, c in enumerate(caracteres)}
+codificar = lambda s: [a_id[c] for c in s if c in a_id]          # lo que no esté en el Quijote se salta
+decodificar = lambda ids: ''.join(caracteres[i] for i in ids)
+
+def prosa(ruta):                                          # solo los párrafos de texto de un .md del curso
+    lineas, en_codigo = [], False
+    for l in open(ruta, encoding='utf-8').read().split('\n'):
+        if l.startswith('```'):
+            en_codigo = not en_codigo
+        elif not en_codigo and re.match(r'[A-ZÁÉÍÓÚÑ¿¡]', l) and not re.search(r'[$`|]', l):
+            lineas.append(l)
+    return '\n'.join(lineas)
+
+apuntes = '\n'.join(prosa(r) for r in sorted(glob.glob('../md/0-*.md') + glob.glob('../md/1-*.md')))
+q = torch.tensor(codificar(quijote))                      # forma: (2110705,)
+a = torch.tensor(codificar(apuntes))
+q_ent, q_val = q[:int(0.9 * len(q))], q[int(0.9 * len(q)):]
+a_ent, a_val = a[:int(0.9 * len(a))], a[int(0.9 * len(a)):]
+print('V =', V, '| Quijote:', len(q), 'caracteres | apuntes:', len(a))
+print(repr(decodificar(a_ent[:150].tolist())))</code></pre>
+<pre class="salida">V = 92 | Quijote: 2110705 caracteres | apuntes: 77723
+'En una frase: montar el entorno de trabajo, escribir un programa de tres líneas, ejecutarlo y entender lo que te responde el ordenador, incluso cuando'</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> 92 caracteres de vocabulario, 2 110 705 caracteres de <em>Quijote</em> y 77 723 de apuntes: 27 veces menos. Los apuntes empiezan con la presentación de ia-0.1.1: castellano moderno, muy distinto del de Cervantes.</p>
+    </div>
+    <div class="bloque-py" data-bloque="4" data-titulo="El GPT de ia-6.3.5, compacto, y su preentrenamiento">
+      <p>El mismo GPT ($d = 128$, 4 cabezas, 4 bloques, contexto de 64), preentrenado 600 pasos con el <em>Quijote</em>. Después medimos su pérdida de validación en los dos textos.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import math
+import torch.nn.functional as F
+
+class Bloque(nn.Module):
+    def __init__(self, d, h):
+        super().__init__()
+        self.h = h
+        self.ln1, self.ln2 = nn.LayerNorm(d), nn.LayerNorm(d)
+        self.qkv, self.proy = nn.Linear(d, 3 * d), nn.Linear(d, d)
+        self.mlp = nn.Sequential(nn.Linear(d, 4 * d), nn.GELU(), nn.Linear(4 * d, d))
+
+    def forward(self, x):
+        B, T, d = x.shape
+        q_, k_, v_ = (t.view(B, T, self.h, d // self.h).transpose(1, 2) for t in self.qkv(self.ln1(x)).split(d, dim=2))
+        y = F.scaled_dot_product_attention(q_, k_, v_, is_causal=True)
+        x = x + self.proy(y.transpose(1, 2).reshape(B, T, d))
+        return x + self.mlp(self.ln2(x))
+
+class GPT(nn.Module):
+    def __init__(self, V, T, d, h, L):
+        super().__init__()
+        self.T = T
+        self.tok, self.pos = nn.Embedding(V, d), nn.Embedding(T, d)
+        self.bloques = nn.Sequential(*[Bloque(d, h) for _ in range(L)])
+        self.ln_f, self.cabeza = nn.LayerNorm(d), nn.Linear(d, V)
+        for m in self.modules():
+            if isinstance(m, (nn.Linear, nn.Embedding)):
+                nn.init.normal_(m.weight, std=0.02)
+            if isinstance(m, nn.Linear):
+                nn.init.zeros_(m.bias)
+
+    def forward(self, ids, objetivos=None):
+        B, T = ids.shape
+        logits = self.cabeza(self.ln_f(self.bloques(self.tok(ids) + self.pos(torch.arange(T)))))
+        if objetivos is None:
+            return logits, None
+        return logits, F.cross_entropy(logits.reshape(B * T, -1), objetivos.reshape(B * T))
+
+T, Bl = 64, 32
+def lote(parte, g):
+    i = torch.randint(len(parte) - T - 1, (Bl,), generator=g)
+    return torch.stack([parte[j:j + T] for j in i]), torch.stack([parte[j + 1:j + T + 1] for j in i])
+
+@torch.no_grad()
+def perdida(modelo, parte, n=10):
+    modelo.eval()
+    g = torch.Generator().manual_seed(123)
+    media = sum(modelo(*lote(parte, g))[1].item() for _ in range(n)) / n
+    modelo.train()
+    return media
+
+def entrenar(modelo, parte, pasos, tasa, semilla, historia=None):
+    g = torch.Generator().manual_seed(semilla)
+    opt = torch.optim.AdamW([p for p in modelo.parameters() if p.requires_grad], lr=tasa, weight_decay=0.0)
+    for paso in range(pasos + 1):
+        if historia is not None and paso % 40 == 0:          # cada 40 pasos: las dos pérdidas de validación
+            historia.append((paso, perdida(modelo, a_val), perdida(modelo, q_val)))
+        if paso == pasos:
+            break
+        _, l = modelo(*lote(parte, g))
+        opt.zero_grad(); l.backward()
+        torch.nn.utils.clip_grad_norm_(modelo.parameters(), 1.0)
+        opt.step()
+
+torch.manual_seed(0)
+base = GPT(V=V, T=T, d=128, h=4, L=4)
+print(f'parámetros: {sum(p.numel() for p in base.parameters()):,d}')
+entrenar(base, q_ent, pasos=600, tasa=3e-3, semilla=1)
+print(f'base | Quijote (validación) {perdida(base, q_val):.3f} | apuntes (validación) {perdida(base, a_val):.3f}')</code></pre>
+<pre class="salida">parámetros: 825,180
+base | Quijote (validación) 2.233 | apuntes (validación) 2.652</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> 825 180 parámetros, como en ia-6.3.5. Tras 600 pasos, la pérdida sobre el <em>Quijote</em> es 2.233 y sobre los apuntes, 2.652: predice peor un texto que no se parece al suyo. Los dos ajustes parten de copias de este modelo base.</p>
+    </div>
+    <div class="bloque-py" data-bloque="5" data-titulo="Ajuste fino completo con los apuntes">
+      <p>Copiamos el modelo base con <code>copy.deepcopy</code> y lo entrenamos 200 pasos con los apuntes, todos los pesos y tasa $10^{-3}$. Cada 40 pasos medimos las dos pérdidas de validación.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import copy
+
+completo = copy.deepcopy(base)
+hist_completo = []
+entrenar(completo, a_ent, pasos=200, tasa=1e-3, semilla=2, historia=hist_completo)
+print(f'parámetros entrenados: {sum(p.numel() for p in completo.parameters()):,d}')
+for paso, la, lq in hist_completo:
+    print(f'paso {paso:3d} | apuntes {la:.3f} | Quijote {lq:.3f}')</code></pre>
+<pre class="salida">parámetros entrenados: 825,180
+paso   0 | apuntes 2.652 | Quijote 2.233
+paso  40 | apuntes 2.390 | Quijote 2.366
+paso  80 | apuntes 2.337 | Quijote 2.391
+paso 120 | apuntes 2.285 | Quijote 2.395
+paso 160 | apuntes 2.247 | Quijote 2.407
+paso 200 | apuntes 2.208 | Quijote 2.402</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> se entrenan los 825 180 parámetros. En los apuntes la pérdida cae enseguida (de 2.652 a 2.337 en 80 pasos) y sigue bajando. Pero en el <em>Quijote</em> sube desde el primer tramo (de 2.233 a 2.391 en 80 pasos): el modelo aprende lo nuevo y, a la vez, olvida lo viejo.</p>
+    </div>
+    <div class="bloque-py" data-bloque="6" data-titulo="El mismo ajuste con LoRA y peft">
+      <p>Con <code>peft</code>, LoRA se aplica a cualquier <code>nn.Module</code>: miramos los nombres de las capas lineales y una expresión regular en <code>target_modules</code> elige <code>qkv</code>, <code>proy</code>, <code>mlp.0</code> y <code>mlp.2</code>. Mismos pasos, tasa y lotes.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>from peft import LoraConfig, get_peft_model
+
+print([n for n, m in base.named_modules() if isinstance(m, nn.Linear)][:5])
+config = LoraConfig(r=8, lora_alpha=16, target_modules=r'.*\.(qkv|proy|mlp\.0|mlp\.2)')
+torch.manual_seed(4)                                     # A se inicia al azar: semilla fija
+con_lora = get_peft_model(copy.deepcopy(base), config)
+con_lora.print_trainable_parameters()
+hist_lora = []
+entrenar(con_lora, a_ent, pasos=200, tasa=1e-3, semilla=2, historia=hist_lora)
+for paso, la, lq in hist_lora:
+    print(f'paso {paso:3d} | apuntes {la:.3f} | Quijote {lq:.3f}')</code></pre>
+<pre class="salida">['bloques.0.qkv', 'bloques.0.proy', 'bloques.0.mlp.0', 'bloques.0.mlp.2', 'bloques.1.qkv']
+trainable params: 65,536 || all params: 890,716 || trainable%: 7.3577
+paso   0 | apuntes 2.652 | Quijote 2.233
+paso  40 | apuntes 2.567 | Quijote 2.290
+paso  80 | apuntes 2.486 | Quijote 2.330
+paso 120 | apuntes 2.453 | Quijote 2.316
+paso 160 | apuntes 2.440 | Quijote 2.327
+paso 200 | apuntes 2.415 | Quijote 2.339</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> <code>print_trainable_parameters()</code> confirma la cuenta a mano: 65 536 parámetros entrenables, el 7.36 % de los 890 716 que tiene ahora el modelo. En los apuntes la pérdida baja más despacio que con el ajuste completo (2.486 en el paso 80, frente a 2.337), y en el <em>Quijote</em> sube menos (2.330 frente a 2.391).</p>
+    </div>
+    <div class="bloque-py" data-bloque="7" data-titulo="Las curvas: aprender lo nuevo y olvidar lo viejo">
+      <p>Las dos pérdidas de validación de los dos ajustes, una al lado de otra, y sus valores al principio y al final.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import matplotlib.pyplot as plt
+
+fig, ejes = plt.subplots(1, 2, figsize=(9, 3.4))
+for hist, nombre in [(hist_completo, 'ajuste completo'), (hist_lora, 'LoRA r = 8')]:
+    pasos_h, ap, qu = zip(*hist)
+    ejes[0].plot(pasos_h, ap, marker='o', label=nombre)
+    ejes[1].plot(pasos_h, qu, marker='o', label=nombre)
+ejes[0].set_title('apuntes (lo nuevo): baja = aprende')
+ejes[1].set_title('Quijote (lo viejo): sube = olvida')
+for e in ejes:
+    e.set_xlabel('paso del ajuste'); e.set_ylabel('pérdida de validación'); e.legend()
+plt.tight_layout()
+plt.show()
+for hist, nombre in [(hist_completo, 'completo'), (hist_lora, 'LoRA')]:
+    print(f'{nombre:8s}: apuntes {hist[0][1]:.3f} -&gt; {hist[-1][1]:.3f} | Quijote {hist[0][2]:.3f} -&gt; {hist[-1][2]:.3f}')</code></pre>
+<pre class="salida">completo: apuntes 2.652 -&gt; 2.208 | Quijote 2.233 -&gt; 2.402
+LoRA    : apuntes 2.652 -&gt; 2.415 | Quijote 2.233 -&gt; 2.339</pre>
+<figure class="salida-fig"><img src="../img/7-2-1-b7-1.png" alt="Gráfica que produce el bloque 7: Las curvas: aprender lo nuevo y olvidar lo viejo" width="990" height="374" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> con la misma tasa y los mismos lotes, el ajuste completo bajó la pérdida de los apuntes 0.444 (de 2.652 a 2.208) y LoRA, 0.237 (hasta 2.415): casi el doble. Pero el completo también subió la del <em>Quijote</em> 0.169 (hasta 2.402) y LoRA, 0.106 (hasta 2.339). Aprender más y olvidar más van juntos; LoRA hace menos de las dos cosas.</p>
+    </div>
+    <div class="bloque-py" data-bloque="8" data-titulo="El adaptador se apaga, se guarda aparte y se fusiona">
+      <p>Apagamos el adaptador con <code>disable_adapter()</code>, medimos lo que ocupa y lo fusionamos en los pesos con <code>merge_and_unload()</code>.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>with con_lora.disable_adapter():                          # sin el adaptador: el modelo base intacto
+    print(f'LoRA apagado | Quijote {perdida(con_lora, q_val):.3f} (base: {perdida(base, q_val):.3f})')
+print(f'LoRA encendido | Quijote {perdida(con_lora, q_val):.3f}')
+n_lora = sum(p.numel() for n, p in con_lora.named_parameters() if 'lora_' in n)
+print(f'adaptador: {n_lora:,d} números = {4 * n_lora / 1024:.0f} KB en float32 | '
+      f'modelo entero: {4 * sum(p.numel() for p in base.parameters()) / 1024:.0f} KB')
+fusionado = con_lora.merge_and_unload()                  # W = W0 + (α/r)·B·A, ya sin capas extra
+print(type(fusionado).__name__, f'| apuntes {perdida(fusionado, a_val):.3f}')</code></pre>
+<pre class="salida">LoRA apagado | Quijote 2.233 (base: 2.233)
+LoRA encendido | Quijote 2.339
+adaptador: 65,536 números = 256 KB en float32 | modelo entero: 3223 KB
+GPT | apuntes 2.415</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> con el adaptador apagado, la pérdida sobre el <em>Quijote</em> es 2.233, idéntica a la del base: el original sigue intacto debajo. Encendido, 2.339. El adaptador son 65 536 números, 256 KB en float32, frente a 3 223 KB del modelo entero. Tras fusionar vuelve a ser un <code>GPT</code> sin capas extra, con la misma pérdida en los apuntes que con LoRA (2.415).</p>
+    </div>
+    <div class="caja aplicacion"><div class="caja-titulo">Cambia esto y observa</div><ul>
+      <li>En el bloque 6, sube la tasa del ajuste LoRA a <code>3e-3</code> (la del preentrenamiento): al final de los 200 pasos, la pérdida en los apuntes baja a 2.357 y la del <em>Quijote</em> sube a 2.342. LoRA suele pedir tasas más altas que el ajuste completo; aun así, aquí no llega al 2.208 del ajuste completo.</li>
+      <li>En el bloque 6, pon <code>r=1, lora_alpha=2</code>: 8 192 parámetros entrenables (el 0.98 %), apuntes 2.502 y <em>Quijote</em> 2.331. Con <code>r=32, lora_alpha=64</code>: 262 144 (el 24.1 %), apuntes 2.357 y <em>Quijote</em> 2.340. Con $r = 8$ eran 2.415 y 2.339: más rango aprende más; el olvido apenas cambia.</li>
+      <li>En el bloque 2, pon <code>torch.randn(64, 4) @ torch.randn(4, 64)</code> (un cambio de rango 4): ahora $r = 2$ ya no basta y hace falta $r \ge 4$. Ejecútalo y compruébalo.</li>
+    </ul></div>
+    <div class="bloque-py" data-bloque="10" data-titulo="El mismo ajuste sobre Qwen2.5-0.5B">
+      <p>Con un modelo de verdad cambia poco el código. Este bloque descarga <code>Qwen/Qwen2.5-0.5B</code>, el modelo base de la familia Qwen2.5: según su ficha, 0.49 mil millones de parámetros y licencia Apache 2.0; su <code>model.safetensors</code> ocupa 988 MB. Le pone LoRA de rango 8 en <code>q_proj</code> y <code>v_proj</code> (sus capas de consulta y valor), lo entrena con 40 trozos de los apuntes y guarda solo el adaptador.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>from transformers import AutoModelForCausalLM, AutoTokenizer
+
+nombre = 'Qwen/Qwen2.5-0.5B'
+tok = AutoTokenizer.from_pretrained(nombre)
+qwen = AutoModelForCausalLM.from_pretrained(nombre, dtype=torch.float32)
+config_q = LoraConfig(r=8, lora_alpha=16, target_modules=['q_proj', 'v_proj'], task_type='CAUSAL_LM')
+qwen = get_peft_model(qwen, config_q)
+qwen.print_trainable_parameters()
+
+opt = torch.optim.AdamW([p for p in qwen.parameters() if p.requires_grad], lr=2e-4)
+trozos = [apuntes[i:i + 400] for i in range(0, 400 * 40, 400)]      # 40 trozos de los apuntes
+qwen.train()
+for paso, trozo in enumerate(trozos):
+    lote_q = tok(trozo, return_tensors='pt')
+    salida = qwen(**lote_q, labels=lote_q['input_ids'])           # transformers desplaza las etiquetas
+    opt.zero_grad(); salida.loss.backward(); opt.step()
+    if paso % 10 == 0:
+        print(paso, round(salida.loss.item(), 3))
+qwen.save_pretrained('lora-qwen-apuntes')                          # solo guarda el adaptador</code></pre>
+<p class="sin-ejecutar"><strong>Este bloque no se ha ejecutado al preparar la página:</strong> descarga el modelo <code>Qwen/Qwen2.5-0.5B</code> de Hugging Face. Ejecútalo en tu ordenador para ver su salida; la primera vez tardará mientras se descarga.</p>
+<!-- py:fin -->
+      <p><strong>Qué verás:</strong> primero la línea de <code>print_trainable_parameters()</code>. Con su <code>config.json</code> (tamaño 896, 24 capas, 14 cabezas de consulta y 2 de clave y valor, de 64), la cuenta a mano da $24 \cdot 8 \cdot \big((896 + 896) + (896 + 128)\big) = 540\,672$ parámetros entrenables, alrededor del 0.11 % del modelo: compruébalo con tu salida. Después, la pérdida en los pasos 0, 10, 20 y 30: no sabemos qué valores saldrán, y como cada uno es de un solo trozo, oscilan. Al terminar, mira cuánto ocupa la carpeta <code>lora-qwen-apuntes</code> frente a los 988 MB del modelo. En CPU, los 40 pasos tardan varios minutos. Ojo: <code>transformers</code> desplaza las etiquetas por dentro, así que <code>labels</code> es la misma secuencia que la entrada.</p>
+    </div>
+  </section>
+
+  <section class="etapa" id="laboratorio" data-corto="Laboratorio"><h2>Laboratorio interactivo</h2>
+    <div class="lab" id="lab-cuenta">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 1</span><span class="lab-titulo">Calculadora de parámetros: ajuste completo frente a LoRA</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-cuenta-lienzo"></div><div class="lab-panel" id="lab-cuenta-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> cuántos números se entrenan al adaptar con rango $r$ las capas elegidas de un Transformer: $r(d_\text{entrada} + d_\text{salida})$ por capa. Escala logarítmica.</p><ul>
+        <li>Con el modelo «GPT de la clase» (128, 4 bloques, $r = 8$, las cuatro capas), comprueba los 65 536 del bloque 6.</li>
+        <li>Elige el modelo «Qwen2.5-0.5B (consulta y valor)» con $r = 8$: comprueba los 540 672 de la cuenta a mano del bloque 10.</li>
+        <li>Sube $r$ hasta que el porcentaje pase del 10 %. ¿Cuánto vale entonces $r$ frente a $d$?</li>
+      </ul></div>
+    </div>
+    <div class="lab" id="lab-rango">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 2</span><span class="lab-titulo">Aproximar una matriz con rango r</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-rango-lienzo"></div><div class="lab-panel" id="lab-rango-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> a la izquierda, una matriz de 24 × 24 inventada: tres patrones de rango 1 más algo de ruido (<code>Num.rng(7)</code>). A la derecha, su mejor aproximación de rango $r$. «Error» es lo que falta, relativo al tamaño de la matriz.</p><ul>
+        <li>Con $r = 1, 2, 3$ el error cae mucho; a partir de $r = 3$, casi nada: lo que queda es el ruido.</li>
+        <li>Compara los números guardados, $r(24 + 24)$, con los 576 de la matriz entera.</li>
+        <li>Sube el ruido: ¿cambia el $r$ a partir del cual ya no compensa añadir más?</li>
+      </ul></div>
+    </div>
+  </section>
+
+  <section class="etapa" id="ejemplos" data-corto="Ejemplos"><h2>Ejemplos resueltos</h2>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 1 <span class="nombre">Directo: contar parámetros de LoRA</span></span></div>
+      <div class="enunciado"><p>Una capa lineal de 1024 entradas y 4096 salidas. ¿Cuántos números entrena LoRA con $r = 16$, y qué porcentaje es de la matriz completa?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> $A$ es de $16 \times 1024$ y $B$ de $4096 \times 16$: $r(k + d)$.</p></div>
+        <div class="paso"><p>$16 \cdot (1024 + 4096) = 16 \cdot 5120 = 81\,920$. La matriz completa: $1024 \cdot 4096 = 4\,194\,304$.</p></div>
+        <div class="paso"><p><span class="resultado">$81\,920$ números, el $1.95\,\%$.</span></p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 2 <span class="nombre">Aplicado: decidir entre ajuste completo y LoRA</span></span></div>
+      <div class="enunciado"><p>Con los resultados del bloque 7, una editorial quiere un modelo que escriba como sus manuales técnicos y que siga sirviendo para continuar textos clásicos. ¿Qué ajuste elige y qué haría además?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Datos.</strong> El ajuste completo baja más la pérdida en los apuntes, pero sube más la del <em>Quijote</em>. LoRA aprende menos con la misma tasa y olvida menos; y, sobre todo, apagando el adaptador se recupera el modelo base exacto (bloque 8).</p></div>
+        <div class="paso"><p><strong>Decisión.</strong> LoRA: un adaptador «manuales» que se enciende cuando hace falta y se apaga para los clásicos. Para que aprenda más, se puede subir la tasa o el rango (mira «Cambia esto y observa»).</p></div>
+        <div class="paso"><p><span class="resultado">LoRA, midiendo siempre las dos pérdidas, la de lo nuevo y la de lo viejo.</span> Con el ajuste completo, habría que guardar dos modelos enteros.</p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 3 <span class="nombre">Llevar la idea al límite: el ahorro de memoria de un modelo grande</span></span></div>
+      <div class="enunciado"><p>Un modelo de 7 000 millones de parámetros en float32 con AdamW. ¿Cuánta memoria necesitan, sin contar activaciones, el ajuste completo y un LoRA que entrena 20 millones de parámetros?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Completo.</strong> Pesos, gradientes y dos momentos: $4$ números de 4 bytes por parámetro, $16 \cdot 7 \cdot 10^9 = 112 \cdot 10^9$ bytes: 112 GB.</p></div>
+        <div class="paso"><p><strong>LoRA.</strong> Los pesos congelados: $4 \cdot 7 \cdot 10^9 = 28$ GB. El adaptador con sus gradientes y momentos: $16 \cdot 20 \cdot 10^6 = 0.32$ GB. Total: unos 28.3 GB.</p></div>
+        <div class="paso"><p><span class="resultado">De 112 GB a unos 28 GB: unas 4 veces menos.</span> Casi todo lo que queda son los pesos congelados; por eso se combinan LoRA y cuantización (<a href="7-1-4.html">ia-7.1.4</a>), que guarda esos pesos con menos bits.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="etapa" id="errores" data-corto="Errores"><h2>Errores frecuentes y cómo depurarlos</h2>
+    <div class="bloque-py" data-bloque="9" data-titulo="Un error frecuente: nombres de capa que no existen">
+      <p>Copiamos una configuración pensada para Qwen (<code>q_proj</code>) y la aplicamos a nuestro GPT, cuyas capas se llaman de otra forma.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>config_mal = LoraConfig(r=8, target_modules=['q_proj'])   # un nombre de Qwen, no de nuestro GPT
+try:
+    get_peft_model(copy.deepcopy(base), config_mal)
+except ValueError as e:
+    print('ValueError:', e)</code></pre>
+<pre class="salida">ValueError: Target modules {'q_proj'} not found in the base model. Please check the target modules and try again.</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> <code>peft</code> se niega: ninguna capa se llama <code>q_proj</code>. Los nombres de <code>target_modules</code> dependen de cómo esté escrito cada modelo; se consultan con <code>named_modules()</code>, como en el bloque 6.</p>
+    </div>
+    <div class="tabla-scroll"><table class="tabla-datos tabla-errores"><thead><tr><th>Síntoma</th><th>Causa probable</th><th>Cómo comprobarlo</th><th>Arreglo</th></tr></thead><tbody>
+      <tr><td><code>Target modules {...} not found in the base model</code></td><td>Nombres de capa de otro modelo</td><td><code>[n for n, m in modelo.named_modules()]</code></td><td>Usar los nombres reales, o una expresión regular que los cubra</td></tr>
+      <tr><td>La pérdida de la tarea nueva no se mueve</td><td>El optimizador recibe parámetros congelados, o la tasa es demasiado baja para LoRA</td><td>Contar <code>p.requires_grad</code> en lo que recibe el optimizador</td><td>Pasar solo los entrenables; probar una tasa mayor</td></tr>
+      <tr><td>El modelo ajustado escribe bien lo nuevo y fatal lo de antes</td><td>Olvido catastrófico (ajuste completo, muchos pasos, tasa alta)</td><td>Medir también la pérdida de la tarea vieja, como en el bloque 7</td><td>LoRA, menos pasos, tasa menor, o mezclar datos viejos</td></tr>
+      <tr><td>Tras ajustar, el modelo «base» también ha cambiado</td><td>Se ajustó el mismo objeto, no una copia</td><td>Comparar la pérdida del base antes y después</td><td><code>copy.deepcopy(base)</code> antes de ajustar (bloques 5 y 6)</td></tr>
+      <tr><td>Resultados distintos cada vez que se crea el adaptador</td><td>$A$ se inicia al azar</td><td>Crear dos veces y comparar <code>lora_A</code></td><td><code>torch.manual_seed</code> justo antes de <code>get_peft_model</code></td></tr>
+    </tbody></table></div>
+  </section>
+
+  <section class="etapa" id="ejercicios" data-corto="Ejercicios"><h2>Ejercicios</h2>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 1</span><span class="nivel nivel-1">básico</span></div>
+      <p>¿Cuántos números entrena LoRA con $r = 8$ en una capa de 512 entradas y 512 salidas?</p>
+      <details class="pista"><summary>Pista</summary><div><p>$r(k + d)$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="8192" data-tol="0" data-etiqueta="parámetros $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$8 \cdot (512 + 512) = 8192$, el doble que con $r = 4$ en el bloque 1.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 2</span><span class="nivel nivel-1">básico</span></div>
+      <p>¿Qué rango tiene el producto de una matriz de 6 × 2 por otra de 2 × 9, como mucho?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Mira la ficha del rango de un producto.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="2" data-tol="0" data-etiqueta="rango $\le$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>Como mucho 2, aunque el producto tenga 6 × 9 = 54 números.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 3</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Predice la salida: si en el bloque 6 usas <code>target_modules=r'.*\.qkv'</code> con $r = 8$, ¿qué número de parámetros entrenables imprimirá <code>print_trainable_parameters()</code>?</p>
+      <details class="pista"><summary>Pista</summary><div><p><code>qkv</code> va de 128 a 384, y hay 4 bloques.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="16384" data-tol="0" data-etiqueta="entrenables $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$4 \cdot 8 \cdot (128 + 384) = 16\,384$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 4</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Completa la línea de <code>LoRALineal.__init__</code> que crea $B$ para que, recién creada, la capa dé lo mismo que la original: <code>self.B = nn.Parameter(____)</code>.</p>
+      <details class="pista"><summary>Pista</summary><div><p>$B$ tiene <code>base.out_features</code> filas y <code>r</code> columnas, y empieza a cero.</p></div></details>
+      <div class="comprobar" data-tipo="texto" data-respuesta="torch.zeros(base.out_features, r)" data-aceptar="torch.zeros(base.out_features, r)|torch.zeros(base.out_features,r)|torch.zeros((base.out_features, r))" data-etiqueta="código:"></div>
+      <details class="solucion"><summary>Solución</summary><div><p><code>torch.zeros(base.out_features, r)</code>. Con $B = 0$, $\frac{\alpha}{r} B A x = 0$ y la salida es la de $W_0$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 5</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>¿Qué escala $\alpha / r$ aplica <code>peft</code> con <code>r=8, lora_alpha=16</code>? ¿Y con <code>r=32, lora_alpha=16</code>?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Divide.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="0.5" data-tol="0.001" data-etiqueta="escala con $r=32$: "></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$16/8 = 2$ y $16/32 = 0.5$. Si subes $r$ sin subir $\alpha$, el cambio inicial pesa menos; por eso se suele mantener $\alpha$ proporcional a $r$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 6</span><span class="nivel nivel-3">avanzado</span></div>
+      <p>Quieres 20 estilos distintos de nuestro GPT. ¿Cuántos KB ocupan en float32 con ajuste completo (20 modelos de 3 223 KB) y con LoRA (un modelo más 20 adaptadores de 256 KB)? Responde la razón entre los dos, con dos decimales.</p>
+      <details class="pista"><summary>Pista</summary><div><p>$20 \cdot 3223$ frente a $3223 + 20 \cdot 256$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="7.73" data-tol="0.01" data-etiqueta="razón $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$64\,460$ KB frente a $3\,223 + 5\,120 = 8\,343$ KB: $64\,460 / 8\,343 = 7.73$ veces menos. Con un modelo grande y un adaptador del 0.1 %, la razón se acercaría a 20.</p></div></details>
+    </div>
+  </section>
+
+  <section class="etapa" id="evaluacion" data-corto="Cuestionario"><h2>Cuestionario</h2>
+    <p>Con un 70 % la clase queda aprobada.</p>
+    <div class="quiz" data-quiz="ia-7.2.1"></div>
+  </section>
+
+  <section id="resumen"><h2>Resumen y siguiente paso</h2>
+    <ul>
+      <li>Ajustar es seguir entrenando un modelo preentrenado con datos nuevos; el ajuste completo cambia todos los pesos y puede olvidar.</li>
+      <li>Una matriz de rango $r$ cabe en $r(d + k)$ números.</li>
+      <li>LoRA congela $W_0$ y aprende $\frac{\alpha}{r} B A$, con $B = 0$ al empezar; en nuestro GPT, 65 536 parámetros entrenables, el 7.36 %.</li>
+      <li>El ajuste completo aprendió y olvidó más que LoRA con la misma tasa.</li>
+      <li>Un adaptador se apaga, se guarda aparte (256 KB) y se fusiona en los pesos sin coste al usarlo.</li>
+    </ul>
+    <div class="caja definicion"><div class="caja-titulo">Chuleta</div>
+      <p>$h = W_0 x + \frac{\alpha}{r} B A x$ · parámetros $= r(d + k)$ · $\operatorname{rango}(BA) \le r$</p>
+      <p><code>LoraConfig(r=8, lora_alpha=16, target_modules=r'.*\.(qkv|proy)')</code> · <code>get_peft_model(modelo, config)</code> · <code>.print_trainable_parameters()</code> · <code>with m.disable_adapter():</code> · <code>m.merge_and_unload()</code> · <code>m.save_pretrained('carpeta')</code> · <code>torch.linalg.matrix_rank(M)</code></p></div>
+    <p id="vuelta"><strong>Volvemos al problema inicial:</strong> no hizo falta entrenar desde cero: 200 pasos bajaron la pérdida de los apuntes de 2.652 a 2.208 (completo) o a 2.415 (LoRA). El ajuste completo olvida: el <em>Quijote</em> subió de 2.233 a 2.402; con LoRA, menos, y apagando el adaptador, nada. Y diez estilos son un modelo y diez adaptadores de 256 KB.</p>
+    <p><strong>Lo que viene:</strong> el ajuste fino más importante de todos es el que convierte un modelo que solo continúa texto en un asistente que responde. Lo verás en la clase <a href="7-2-2.html">ia-7.2.2</a>.</p>
+  </section>
+
+  <section id="fuentes"><h2>Fuentes</h2>
+    <ul class="referencias">
+      <li><a href="https://arxiv.org/abs/2106.09685" target="_blank" rel="noopener">Hu y otros (2021), «LoRA: Low-Rank Adaptation of Large Language Models»</a> — la fórmula $h = W_0 x + BAx$, las formas de $A$ y $B$, la iniciación ($A$ al azar, $B$ a cero), la escala $\alpha/r$, la aplicación a $W_q$ y $W_v$, el rango 1 suficiente en sus experimentos y las cifras de GPT-3 175B (10 000 veces menos parámetros entrenables, 3 veces menos memoria, de 1.2 TB a 350 GB y de 350 GB a 35 MB).</li>
+      <li><a href="https://huggingface.co/docs/peft/developer_guides/custom_models" target="_blank" rel="noopener">Documentación de PEFT: Custom models</a> — LoRA sobre cualquier <code>nn.Module</code> eligiendo <code>target_modules</code> con <code>named_modules()</code>; expresiones regulares; <code>targeted_module_names</code>.</li>
+      <li><a href="https://huggingface.co/docs/peft/main/en/package_reference/lora" target="_blank" rel="noopener">Documentación de PEFT: LoRA</a> — <code>r</code>, <code>lora_alpha</code> y la escala <code>lora_alpha/r</code>; <code>target_modules</code> como lista o expresión regular; $B$ a cero por defecto; <code>merge_and_unload</code> y <code>disable_adapter</code>.</li>
+      <li><a href="https://en.wikipedia.org/wiki/Fine-tuning_(deep_learning)" target="_blank" rel="noopener">Wikipedia: Fine-tuning (deep learning)</a> (en inglés) — definición de ajuste fino, capas congeladas, adaptadores y LoRA.</li>
+      <li><a href="https://en.wikipedia.org/wiki/Catastrophic_interference" target="_blank" rel="noopener">Wikipedia: Catastrophic interference</a> (en inglés) — definición de olvido catastrófico; término acuñado por McCloskey y Cohen (1989).</li>
+      <li><a href="https://es.wikipedia.org/wiki/Rango_(álgebra_lineal)" target="_blank" rel="noopener">Wikipedia: Rango (álgebra lineal)</a> — definición de rango y cota por el mínimo de filas y columnas; <a href="https://en.wikipedia.org/wiki/Rank_(linear_algebra)" target="_blank" rel="noopener">Rank (linear algebra)</a> (en inglés) — $\operatorname{rango}(AB) \le \min(\operatorname{rango} A, \operatorname{rango} B)$ y factorización de rango.</li>
+      <li><a href="https://huggingface.co/Qwen/Qwen2.5-0.5B" target="_blank" rel="noopener">Ficha de Qwen/Qwen2.5-0.5B</a> — modelo base, 0.49 mil millones de parámetros, licencia Apache 2.0; su <a href="https://huggingface.co/Qwen/Qwen2.5-0.5B/blob/main/config.json" target="_blank" rel="noopener">config.json</a> (tamaño 896, 24 capas, 14 y 2 cabezas) y la <a href="https://huggingface.co/Qwen/Qwen2.5-0.5B/tree/main" target="_blank" rel="noopener">lista de archivos</a> (988 MB de pesos).</li>
+    </ul>
+  </section>
+</article>
+</main>
+<script>
+Curso.alCargar(function () {
+  'use strict';
+  function fmtN(n) { return Math.round(n).toLocaleString('es-ES'); }
+
+  (function () { // Lab 1: calculadora de parámetros
+    const MODELOS = {
+      gpt: { d: 128, L: 4, capas: function (d) { return [[d, 3 * d], [d, d], [d, 4 * d], [4 * d, d]]; }, total: 825180 },
+      qwen: { d: 896, L: 24, capas: function () { return [[896, 896], [896, 128]]; }, total: 494e6 }
+    };
+    let modelo = 'gpt', r = 8;
+    const p = new Viz.Plot2D('#lab-cuenta-lienzo', { xmin: 0.3, xmax: 2.7, ymin: 3, ymax: 10, height: 260, xlabel: 'completo (1) y LoRA (2)', ylabel: 'log₁₀ parámetros', xticks: 1 });
+    const panel = Viz.panel('#lab-cuenta-panel');
+    panel.select({ label: 'Modelo', options: [['gpt', 'GPT de la clase (4 capas por bloque)'], ['qwen', 'Qwen2.5-0.5B (consulta y valor)']], value: 'gpt', onChange: function (v) { modelo = v; pintar(); } });
+    panel.slider({ label: 'rango $r$', min: 1, max: 128, step: 1, value: r, onInput: function (v) { r = v; pintar(); } });
+    const lec = panel.readouts([['c', 'Pesos de las capas adaptadas'], ['l', 'Entrenables con LoRA'], ['p', 'Porcentaje de esas capas']]);
+    function cuentas() {
+      const m = MODELOS[modelo];
+      let completo = 0, lora = 0;
+      m.capas(m.d).forEach(function (c) { completo += c[0] * c[1]; lora += r * (c[0] + c[1]); });
+      return { completo: completo * m.L, lora: lora * m.L };
+    }
+    function pintar() {
+      const c = cuentas();
+      lec.set('c', fmtN(c.completo));
+      lec.set('l', fmtN(c.lora));
+      lec.set('p', (100 * c.lora / c.completo).toFixed(2) + ' %');
+      p.redraw();
+    }
+    p.draw = function (q) {
+      const c = cuentas();
+      q.bars([1], [Math.log10(c.completo)], 0.5, { color: 'gris' });
+      q.bars([2], [Math.log10(c.lora)], 0.5, { color: 'azul' });
+    };
+    pintar();
+  })();
+
+  (function () { // Lab 2: aproximación de rango r
+    const n = 24;
+    let r = 1, ruido = 0.1;
+    function construir() {
+      const g = Num.rng(7), M = [];
+      const u = [], v = [];
+      for (let k = 0; k < 3; k++) {
+        u.push([]); v.push([]);
+        for (let i = 0; i < n; i++) { u[k].push(Math.sin((k + 1) * (i + 1) / 5)); v[k].push(Math.cos((k + 2) * (i + 1) / 7)); }
+      }
+      const pesos = [3, 2, 1];
+      for (let i = 0; i < n; i++) {
+        M.push([]);
+        for (let j = 0; j < n; j++) {
+          let s = 0;
+          for (let k = 0; k < 3; k++) s += pesos[k] * u[k][i] * v[k][j];
+          M[i].push(s + ruido * g.gauss());
+        }
+      }
+      return M;
+    }
+    function aproximar(M, rr) { // potencia con deflación: las rr direcciones principales
+      const R = M.map(function (f) { return f.slice(); }), A = M.map(function (f) { return f.map(function () { return 0; }); });
+      for (let k = 0; k < rr; k++) {
+        let v = []; for (let j = 0; j < n; j++) v.push(1 + j / n);
+        let s = 0, u = [];
+        for (let it = 0; it < 200; it++) {
+          u = R.map(function (f) { return f.reduce(function (a, x, j) { return a + x * v[j]; }, 0); });
+          const nu = Math.hypot.apply(null, u) || 1; u = u.map(function (x) { return x / nu; });
+          v = []; for (let j = 0; j < n; j++) { let t = 0; for (let i = 0; i < n; i++) t += R[i][j] * u[i]; v.push(t); }
+          s = Math.hypot.apply(null, v) || 1; v = v.map(function (x) { return x / s; });
+        }
+        for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) { const d = s * u[i] * v[j]; A[i][j] += d; R[i][j] -= d; }
+      }
+      return A;
+    }
+    function norma(M) { let t = 0; M.forEach(function (f) { f.forEach(function (x) { t += x * x; }); }); return Math.sqrt(t); }
+    const caja = document.querySelector('#lab-rango-lienzo');
+    const d1 = document.createElement('div'), d2 = document.createElement('div');
+    d1.style.display = d2.style.display = 'inline-block'; d1.style.width = d2.style.width = '49%';
+    caja.appendChild(d1); caja.appendChild(d2);
+    const p1 = new Viz.Plot2D(d1, { xmin: 0, xmax: n, ymin: 0, ymax: n, height: 240, title: 'original', equal: true });
+    const p2 = new Viz.Plot2D(d2, { xmin: 0, xmax: n, ymin: 0, ymax: n, height: 240, title: 'rango r', equal: true });
+    const panel = Viz.panel('#lab-rango-panel');
+    panel.slider({ label: 'rango $r$', min: 1, max: 12, step: 1, value: r, onInput: function (v) { r = v; pintar(); } });
+    panel.slider({ label: 'ruido', min: 0, max: 0.5, step: 0.05, value: ruido, onInput: function (v) { ruido = v; pintar(); } });
+    const lec = panel.readouts([['e', 'Error relativo'], ['g', 'Números guardados'], ['t', 'Matriz entera']]);
+    let M = [], A = [], lim = 1;
+    function celda(X, x, y) { const i = Math.min(n - 1, Math.floor(n - y)), j = Math.min(n - 1, Math.floor(x)); return X[i][j]; }
+    function pintar() {
+      M = construir(); A = aproximar(M, r);
+      lim = Math.max.apply(null, M.map(function (f) { return Math.max.apply(null, f.map(Math.abs)); }));
+      const dif = M.map(function (f, i) { return f.map(function (x, j) { return x - A[i][j]; }); });
+      lec.set('e', (norma(dif) / norma(M)).toFixed(3));
+      lec.set('g', String(r * (n + n)));
+      lec.set('t', String(n * n));
+      p1.redraw(); p2.redraw();
+    }
+    p1.draw = function (q) { q.heatmap(function (x, y) { return celda(M, x, y); }, { colormap: 'azulrojo', min: -lim, max: lim, res: 6 }); };
+    p2.draw = function (q) { q.heatmap(function (x, y) { return celda(A, x, y); }, { colormap: 'azulrojo', min: -lim, max: lim, res: 6 }); };
+    pintar();
+  })();
+});
+</script>
+</body>
+</html>

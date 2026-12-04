@@ -1,0 +1,620 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ia-7.3.4 Fronteras: hacia dónde va el campo · Redes neuronales e IA</title>
+<link rel="stylesheet" href="../../assets/css/curso.css">
+<script src="../../assets/js/cursos/ia-data.js"></script>
+<script src="../../assets/js/core.js"></script>
+<script src="../../assets/js/num.js"></script>
+<script src="../../assets/js/viz.js"></script>
+<script src="../../assets/js/quiz.js"></script>
+<script src="../../assets/quiz/ia/7-3-4.js"></script>
+</head>
+<body data-id="ia-7.3.4" data-root="../..">
+<main class="contenido">
+<article class="ancho leccion">
+  <header class="leccion-cabecera">
+    <h1>Fronteras: hacia dónde va el campo</h1>
+    <p class="subtitulo">En una frase: un mapa para seguir aprendiendo por tu cuenta.</p>
+    <div class="chips"><span class="chip">⏱ 2–3 h</span><span class="chip">Nivel: avanzado</span><span class="chip">Necesitas: el módulo ia-6.3 (<a href="../fase6/6-3-1.html">ia-6.3.1</a> a <a href="../fase6/6-3-5.html">ia-6.3.5</a>) y, para las fronteras, <a href="../fase7/7-1-1.html">ia-7.1.1</a> y <a href="7-2-5.html">ia-7.2.5</a></span></div>
+  </header>
+  <section class="objetivos"><h2>Al terminar sabrás</h2><ul>
+    <li>Leer «Attention Is All You Need», el artículo que presentó el Transformer, sección a sección, reconociendo cada pieza que construiste en el módulo ia-6.3.</li>
+    <li>Localizar cada ecuación y cada tabla del artículo en código propio de pocas líneas y comprobarlas contra PyTorch.</li>
+    <li>Describir, con fecha y fuente, las líneas de trabajo abiertas: razonar antes de responder, contextos largos, agentes que trabajan horas, modelos pequeños y eficiencia.</li>
+    <li>Aplicar una lista de preguntas para distinguir un avance real de la publicidad.</li>
+    <li>Saber dónde mirar para mantenerte al día cuando este curso se quede viejo.</li>
+  </ul></section>
+
+  <section class="etapa" id="para-que" data-corto="¿Para qué?"><h2>¿Para qué sirve?</h2>
+    <p>Este curso tiene fecha. Lo que se enseña en él sobre cómo funciona una red, un gradiente o la atención no caducará pronto; lo que dice sobre «el mejor modelo» o «lo que hoy se puede hacer» caducará en meses. Dentro de un año alguien te enseñará un titular: «un modelo nuevo razona como un doctor», «otro trabaja solo durante días». Necesitas dos herramientas para no depender de nadie: saber leer el artículo original de donde sale la noticia, y saber qué preguntas hacerle a una cifra antes de creerla.</p>
+    <p><strong>El problema de esta clase:</strong> leer de principio a fin un artículo de investigación de verdad, el del Transformer (2017), comprobando con código cada ecuación, y después usar lo aprendido para trazar un mapa fechado de las fronteras actuales del campo, con las fuentes para seguir actualizándolo tú.</p>
+  </section>
+
+  <section class="etapa" id="idea" data-corto="La idea"><h2>La idea, sin fórmulas</h2>
+    <p><strong>Un artículo es un mapa de un edificio que ya conoces.</strong> Has construido el Transformer pieza a pieza en el módulo ia-6.3: la atención, las cabezas, la máscara, la posición, el bloque, el GPT completo y su entrenamiento. El artículo de 2017 es el plano original de ese edificio. Leerlo no va a enseñarte nada que no hayas programado ya; lo que aprendes es a <em>reconocer</em> en un texto denso las piezas que conoces, que es justo lo que necesitarás para leer artículos nuevos, donde casi todo será conocido y solo una pieza será nueva.</p>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Artículo de investigación (<em>paper</em>)</span></div>
+      <p><strong>Qué es:</strong> el texto en el que un grupo presenta un método nuevo, con sus experimentos y resultados. En IA casi todos se publican gratis en arXiv antes (o en vez) de en una revista o congreso. <strong>Ejemplo:</strong> «Attention Is All You Need» tiene el identificador arXiv 1706.03762: 17 es el año (2017) y 06 el mes (junio). <strong>Por qué importa aquí:</strong> casi todas las cifras de este curso salen de artículos así, y aprenderás a ir a la fuente.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Frontera (de un campo)</span></div>
+      <p><strong>Qué es:</strong> una pregunta en la que se trabaja activamente y que no tiene aún una respuesta establecida. <strong>Ejemplo:</strong> ¿cuánto tiempo puede trabajar un modelo solo, sin que un humano lo corrija? <strong>Por qué importa aquí:</strong> lo que digamos de las fronteras va siempre con fecha y fuente, porque cambia en meses.</p></div>
+    <figure class="figura"><div id="fig-mapa"></div><figcaption>El Transformer del artículo (su figura 1, redibujada de forma esquemática): a la izquierda el codificador, a la derecha el decodificador, cada uno con $N = 6$ bloques. Junto a cada pieza, la sección del artículo que la describe y la clase del curso en la que la construiste. Pasa el ratón por encima: se resalta la pieza.</figcaption></figure>
+    <p><strong>Un ejemplo diminuto a mano.</strong> El artículo dice que el modelo base usa $d_{\text{modelo}} = 512$ y $h = 8$ cabezas, y que cada cabeza trabaja con $d_k = d_{\text{modelo}}/h$. Sin leer más: $512/8 = 64$. Eso es lo que hace una lectura activa: cada número del texto se puede comprobar con otro número del texto. Si $d_k$ hubiera salido 60, sabrías que algo no encaja.</p>
+  </section>
+
+  <section class="etapa" id="paso-a-paso" data-corto="Paso a paso"><h2>Paso a paso</h2>
+    <h3 id="s31">3.1 El artículo, de la primera a la última sección</h3>
+    <p>«Attention Is All You Need» (Vaswani y otros, 2017) tiene siete secciones. Esta es la lectura guiada, con la clase del curso donde construiste cada pieza y el bloque de Python que la comprueba.</p>
+    <div class="tabla-scroll"><table class="tabla-datos"><thead><tr><th>Sección del artículo</th><th>Qué cuenta</th><th>Dónde lo construiste</th><th>Bloque</th></tr></thead><tbody>
+      <tr><td>1 Introduction · 2 Background</td><td>Las redes recurrentes procesan una posición tras otra y no se pueden paralelizar dentro de una frase; la propuesta es quitar la recurrencia y quedarse solo con atención.</td><td><a href="../fase3/3-2-4.html">ia-3.2.4</a> (codificador-decodificador recurrente)</td><td>—</td></tr>
+      <tr><td>3.1 Encoder and Decoder Stacks</td><td>6 bloques en cada lado; cada subcapa con conexión residual y normalización: $\text{LayerNorm}(x + \text{Subcapa}(x))$.</td><td><a href="../fase6/6-3-3.html">ia-6.3.3</a> (el bloque Transformer)</td><td>11</td></tr>
+      <tr><td>3.2.1 Scaled Dot-Product Attention</td><td>La ecuación 1, y por qué se divide entre $\sqrt{d_k}$.</td><td><a href="../fase6/6-2-4.html">ia-6.2.4</a></td><td>1, 2</td></tr>
+      <tr><td>3.2.2 Multi-Head Attention</td><td>8 cabezas de $d_k = d_v = 64$ en paralelo, concatenadas y proyectadas con $W^O$.</td><td><a href="../fase6/6-3-1.html">ia-6.3.1</a></td><td>3</td></tr>
+      <tr><td>3.2.3 Applications of Attention</td><td>Tres usos: autoatención en el codificador, autoatención con máscara en el decodificador, y atención codificador-decodificador.</td><td><a href="../fase6/6-3-1.html">ia-6.3.1</a> (máscara causal)</td><td>4</td></tr>
+      <tr><td>3.3 Position-wise Feed-Forward Networks</td><td>La ecuación 2: dos capas lineales con ReLU, $d_{ff} = 2048$.</td><td><a href="../fase6/6-3-3.html">ia-6.3.3</a></td><td>5</td></tr>
+      <tr><td>3.4 Embeddings and Softmax</td><td>La misma matriz para los <em>embeddings</em> y para la capa de salida; los <em>embeddings</em> se multiplican por $\sqrt{d_{\text{modelo}}}$.</td><td><a href="../fase6/6-3-4.html">ia-6.3.4</a></td><td>6</td></tr>
+      <tr><td>3.5 Positional Encoding</td><td>Senos y cosenos de frecuencias distintas.</td><td><a href="../fase6/6-3-2.html">ia-6.3.2</a></td><td>7</td></tr>
+      <tr><td>4 Why Self-Attention</td><td>Tabla 1: coste por capa, operaciones en serie y longitud de los caminos entre posiciones.</td><td>—</td><td>8</td></tr>
+      <tr><td>5 Training</td><td>Datos (5.1), máquinas y tiempo (5.2), Adam con calentamiento, ecuación 3 (5.3), y regularización: <em>dropout</em> y suavizado de etiquetas (5.4).</td><td><a href="../fase6/6-1-3.html">ia-6.1.3</a> (BPE), <a href="../fase2/2-3-4.html">ia-2.3.4</a> (calentamiento), <a href="../fase2/2-3-3.html">ia-2.3.3</a> (<em>dropout</em>), <a href="../fase6/6-3-5.html">ia-6.3.5</a> (entrenar)</td><td>9, 10</td></tr>
+      <tr><td>6 Results</td><td>Traducción (6.1), variaciones del modelo, tabla 3 (6.2), y análisis sintáctico del inglés (6.3).</td><td>—</td><td>11</td></tr>
+      <tr><td>7 Conclusion</td><td>Planes: aplicar el Transformer a imágenes, audio y vídeo.</td><td><a href="7-3-1.html">ia-7.3.1</a> a <a href="7-3-3.html">ia-7.3.3</a></td><td>—</td></tr>
+    </tbody></table></div>
+    <p>Fíjate en la última fila: en 2017, los autores escribieron que querían llevar el Transformer a «imágenes, audio y vídeo». Las tres clases anteriores de este módulo (ViT, CLIP, Whisper) son exactamente eso, unos años después.</p>
+
+    <h3 id="s32">3.2 Las secciones 1 a 3: el modelo</h3>
+    <p><strong>Introducción y antecedentes.</strong> El argumento es de ingeniería: una red recurrente necesita calcular el estado de la posición $t-1$ antes que el de la $t$, así que no puede repartir una frase entre muchos núcleos de una GPU. Con atención, todas las posiciones se calculan a la vez. Es el mismo argumento que viste en <a href="../fase6/6-2-4.html">ia-6.2.4</a>.</p>
+    <p><strong>Sección 3.1.</strong> Cada bloque del codificador tiene dos subcapas (autoatención multicabeza y red de avance); cada bloque del decodificador, tres (añade la atención sobre la salida del codificador). Alrededor de cada subcapa: $\text{LayerNorm}(x + \text{Subcapa}(x))$. Es la «norma después» (<em>post-norm</em>); el GPT que construiste en <a href="../fase6/6-3-3.html">ia-6.3.3</a> pone la norma antes, una variante posterior al artículo. Al leer código de 2017, fíjate en ese detalle.</p>
+    <p><strong>Sección 3.2.1, ecuación 1.</strong> $\text{Attention}(Q, K, V) = \text{softmax}\!\left(\frac{QK^\top}{\sqrt{d_k}}\right)V$, la de <a href="../fase6/6-2-4.html">ia-6.2.4</a>. La nota al pie 4 explica la raíz: si las componentes de $q$ y $k$ son independientes, de media 0 y varianza 1, su producto escalar tiene media 0 y varianza $d_k$. Con $d_k = 64$, las puntuaciones son del orden de $\pm 8$, y el softmax se satura: casi todo el peso a una sola clave, y gradientes diminutos para las demás. El bloque 2 lo mide.</p>
+    <p><strong>Sección 3.2.2.</strong> $\text{MultiHead}(Q,K,V) = \text{Concat}(\text{head}_1, \dots, \text{head}_h)\,W^O$, con $\text{head}_i = \text{Attention}(QW_i^Q, KW_i^K, VW_i^V)$. El modelo base usa $h = 8$ y $d_k = d_v = 64$; el artículo señala que, como cada cabeza es más pequeña, el coste total es parecido al de una sola cabeza de tamaño completo.</p>
+    <p><strong>Sección 3.2.3.</strong> Tres usos de la misma operación. En el decodificador, la máscara pone $-\infty$ en las posiciones futuras antes del softmax, como hiciste en <a href="../fase6/6-3-1.html">ia-6.3.1</a>. En la atención codificador-decodificador, las consultas vienen del decodificador y las claves y valores, del codificador: así «mira» el traductor la frase original. Un GPT no tiene codificador, así que solo usa el segundo tipo.</p>
+    <p><strong>Sección 3.3, ecuación 2.</strong> $\text{FFN}(x) = \max(0, xW_1 + b_1)W_2 + b_2$, con entrada y salida de 512 y capa interna de 2048: la red de avance de <a href="../fase6/6-3-3.html">ia-6.3.3</a>. «Por posición» significa que se aplica igual, y por separado, a cada token.</p>
+    <p><strong>Sección 3.4.</strong> Las dos tablas de <em>embeddings</em> (entrada y salida) y la capa lineal antes del softmax comparten la misma matriz de pesos, y en las capas de <em>embedding</em> los pesos se multiplican por $\sqrt{d_{\text{modelo}}}$.</p>
+    <p><strong>Sección 3.5.</strong> $PE_{(pos, 2i)} = \sin(pos/10000^{2i/d_{\text{modelo}}})$ y $PE_{(pos, 2i+1)} = \cos(pos/10000^{2i/d_{\text{modelo}}})$, la de <a href="../fase6/6-3-2.html">ia-6.3.2</a>. El artículo dice que las longitudes de onda van «de $2\pi$ a $10000 \cdot 2\pi$» en progresión geométrica, y que probaron también posiciones aprendidas, con resultados casi idénticos.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿cuántas subcapas, con su residual y su norma, tiene el modelo base entero?</summary><div><p>Codificador: 6 bloques × 2 subcapas = 12. Decodificador: 6 × 3 = 18. Total, 30 subcapas, cada una envuelta en $\text{LayerNorm}(x + \text{Subcapa}(x))$.</p></div></details>
+
+    <h3 id="s33">3.3 La sección 4: por qué atención</h3>
+    <p>La tabla 1 compara tres tipos de capa con tres criterios. Para una secuencia de $n$ posiciones con vectores de tamaño $d$: la autoatención cuesta $O(n^2 \cdot d)$ por capa, una recurrente $O(n \cdot d^2)$ y una convolucional $O(k \cdot n \cdot d^2)$, con $k$ el tamaño del núcleo. La autoatención hace $O(1)$ operaciones en serie (todo a la vez), frente a $O(n)$ de la recurrente; y el camino más largo entre dos posiciones es $O(1)$ (cualquier token mira a cualquier otro directamente), frente a $O(n)$.</p>
+    <p>El artículo saca la conclusión: la autoatención es más barata que la recurrente cuando $n &lt; d$, lo habitual en traducción de frases. Pero fíjate en la otra cara, que es la clave de una de las fronteras de hoy: el coste crece con $n^2$. Con $d = 512$ y $n = 4096$, la atención ya cuesta 8 veces más que la recurrente (bloque 8). Los contextos largos son caros precisamente por esta fila de la tabla.</p>
+
+    <h3 id="s34">3.4 Las secciones 5 a 7: entrenamiento y resultados</h3>
+    <p><strong>5.1 Datos.</strong> Inglés-alemán: unos 4.5 millones de pares de frases de WMT 2014, con un vocabulario compartido de unos 37 000 tokens de BPE (<a href="../fase6/6-1-3.html">ia-6.1.3</a>). Inglés-francés: 36 millones de frases, con 32 000 piezas de palabra. <strong>5.2 Máquinas.</strong> Una máquina con 8 GPU NVIDIA P100. El modelo base: 100 000 pasos en unas 12 horas. El grande: 300 000 pasos, 3.5 días.</p>
+    <p><strong>5.3 Optimizador.</strong> Adam con $\beta_1 = 0.9$, $\beta_2 = 0.98$ y $\epsilon = 10^{-9}$, y un ritmo de aprendizaje que sube y luego baja: la ecuación 3. Es la única fórmula de la lectura que no has programado tal cual antes.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Ritmo de aprendizaje del Transformer (ecuación 3)</span></div>
+      <div class="ff-formula">$$\text{lrate} = d_{\text{modelo}}^{-0.5} \cdot \min\!\left(\text{paso}^{-0.5},\ \text{paso} \cdot \text{calentamiento}^{-1.5}\right)$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>El ritmo de aprendizaje de Adam en cada paso del entrenamiento: crece en línea recta durante los primeros pasos de calentamiento y después baja como la inversa de la raíz del número de paso.</dd>
+        <dt>Cada símbolo</dt><dd>$d_{\text{modelo}}$: tamaño de los vectores (512 en el modelo base). $\text{paso}$: número del paso de entrenamiento, empezando en 1. $\text{calentamiento}$: pasos de subida (4000 en el artículo). $\min$: el menor de los dos valores.</dd>
+        <dt>Cómo trabaja</dt><dd>Los dos términos del $\min$ se cruzan cuando $\text{paso} = \text{calentamiento}$: ahí está el máximo, $512^{-0.5} \cdot 4000^{-0.5} \approx 0.000699$. En el paso 100 000, el final del modelo base, ha bajado a $0.00014$. Con un calentamiento de 1 paso, no hay subida: se empieza en el máximo, $d_{\text{modelo}}^{-0.5} \approx 0.044$, demasiado alto para un modelo recién inicializado.</dd>
+        <dt>En Python</dt><dd><code>d**-0.5 * min(paso**-0.5, paso * calentamiento**-1.5)</code>, y con PyTorch, <code>LambdaLR(opt, lambda p: lrate(p + 1))</code> sobre un Adam con <code>lr=1.0</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para entender el calentamiento de <a href="../fase2/2-3-4.html">ia-2.3.4</a> en su forma original. El bloque 9 lo calcula y lo comprueba con <code>LambdaLR</code>; el laboratorio 1 te deja moverlo.</dd>
+        <dt>Saber más</dt><dd><a href="https://en.wikipedia.org/wiki/Attention_Is_All_You_Need" target="_blank" rel="noopener">Attention Is All You Need en Wikipedia</a> (en inglés)</dd>
+      </dl>
+    </div>
+    <p><strong>5.4 Regularización.</strong> <em>Dropout</em> (<a href="../fase2/2-3-3.html">ia-2.3.3</a>) de 0.1 a la salida de cada subcapa, antes de sumarla al residual, y a la suma de <em>embeddings</em> y posiciones. Y <strong>suavizado de etiquetas</strong> de 0.1: en vez de pedir probabilidad 1 a la palabra correcta, se le pide 0.9 más un reparto del 0.1 entre todas. El artículo anota que empeora la perplejidad (el modelo aprende a estar menos seguro) pero mejora el BLEU.</p>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">BLEU</span></div>
+      <p><strong>Qué es:</strong> una medida automática de calidad de traducción que cuenta cuántos trozos de palabras de la traducción del modelo aparecen en traducciones de referencia hechas por personas; va de 0 a 100. <strong>Ejemplo:</strong> el Transformer grande obtuvo 28.4 en inglés-alemán. <strong>Por qué importa aquí:</strong> la tabla de resultados del artículo está en BLEU; un punto de diferencia ya se consideraba un avance.</p></div>
+    <p><strong>6 Resultados.</strong> 6.1: el modelo grande logró 28.4 de BLEU en inglés-alemán, más de 2 puntos por encima de lo mejor publicado hasta entonces, incluidos conjuntos de modelos, y con una fracción de su coste de entrenamiento (la tabla 2 da los costes en operaciones). 6.2: la tabla 3 cambia una cosa cada vez: con una sola cabeza, el BLEU baja 0.9 puntos respecto al mejor ajuste, y con demasiadas también baja; el modelo base tiene 65 millones de parámetros y el grande 213 millones. 6.3: el mismo modelo, sin ajustes específicos, analiza la sintaxis de frases en inglés mejor que todos los modelos anteriores salvo uno. <strong>7 Conclusión:</strong> los planes de llevarlo a otras modalidades.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿por qué es buena idea que la tabla 3 cambie una sola cosa en cada fila?</summary><div><p>Porque así cada diferencia de resultado se puede atribuir a ese cambio. Si cambiaras a la vez las cabezas y el tamaño, no sabrías cuál de las dos cosas explica la mejora. Es un estudio de ablación (<em>ablation</em>), y es de lo primero que hay que buscar en un artículo.</p></div></details>
+
+    <h3 id="s35">3.5 Cómo leer un artículo de investigación</h3>
+    <p>Lo que acabas de hacer se puede convertir en un método. Esta lista es una propuesta de este curso, construida a partir de lo que pide la lectura del Transformer; no es la de ningún autor concreto.</p>
+    <ol>
+      <li><strong>Primera pasada, 10 minutos:</strong> título, resumen, figuras, tablas de resultados y conclusión. Pregunta: ¿qué afirman haber conseguido, y frente a qué?</li>
+      <li><strong>Segunda pasada:</strong> el método. Para cada pieza, ¿la conoces? Marca la que no; normalmente es una sola. En el Transformer, para ti, era la ecuación 3.</li>
+      <li><strong>Comprueba números con números:</strong> $d_k = d_{\text{modelo}}/h$, los parámetros que debería tener el modelo, el máximo del ritmo. Si algo no cuadra, o te falta información o el texto tiene un error.</li>
+      <li><strong>Busca la ablación:</strong> ¿qué pasa si se quita la pieza nueva? Si no hay ablación, no sabes si la mejora viene de ella.</li>
+      <li><strong>Lee los detalles de entrenamiento:</strong> datos, máquinas, tiempo. Te dicen si podrías reproducirlo y cuánto costaría.</li>
+      <li><strong>Escríbelo en código pequeño:</strong> como el bloque de Python de esta clase. Lo que se puede programar en diez líneas, se ha entendido.</li>
+    </ol>
+
+    <h3 id="s36">3.6 Las fronteras, con fecha</h3>
+    <p>Todo lo que sigue describe el estado del campo según fuentes concretas, con su fecha. Cuando leas esto más tarde, la fecha te dirá cuánto puede haber cambiado. Esta página se escribió en diciembre de 2026.</p>
+    <p><strong>Modelos que razonan paso a paso antes de responder.</strong> En enero de 2022, Wei y otros mostraron que pedir a un modelo grande que escriba los pasos intermedios («cadena de pensamiento», <em>chain of thought</em>) antes de la respuesta mejoraba mucho sus resultados en problemas de aritmética y razonamiento. En septiembre de 2024, OpenAI presentó o1, entrenado con aprendizaje por refuerzo (la Fase 5 del curso) para usar esa cadena de pensamiento; según su blog del 12 de septiembre de 2024, el rendimiento mejoraba tanto con más cómputo en el entrenamiento como con más tiempo de «pensar» al responder. En enero de 2025, DeepSeek publicó R1 (arXiv 2501.12948), que mostró que esa capacidad podía surgir con aprendizaje por refuerzo sin ejemplos de razonamiento escritos por personas, y que podía destilarse en modelos más pequeños.</p>
+    <p><strong>Contextos cada vez más largos, y memoria.</strong> Por la tabla 1, la atención completa cuesta $n^2$. Aun así, el informe de Gemini 1.5 (Google, marzo de 2024) declaraba recuperar datos concretos con más del 99 % de acierto en contextos de hasta 10 millones de tokens. Que se pueda leer un contexto no significa que se use bien: el estudio «Lost in the Middle» (Liu y otros, julio de 2023) encontró que los modelos usaban peor la información situada en el medio de un contexto largo que la del principio o el final. La otra vía de «memoria» es buscar y traer solo lo necesario, la recuperación de <a href="7-2-4.html">ia-7.2.4</a>.</p>
+    <p><strong>Agentes que trabajan durante horas.</strong> METR mide el «horizonte temporal» de un modelo: la duración (en tiempo de un experto humano) de las tareas que completa con un 50 % de éxito. En su publicación del 20 de noviembre de 2026, estimaba que ese horizonte se duplicaba cada 3.6 meses (intervalo del 95 %: de 2.08 a 4.94 meses), y situaba a los mejores modelos en torno a 40 horas, con intervalos de confianza muy anchos. La misma publicación advierte de sus límites: la duración de cada tarea es una estimación, hay juicio humano al puntuar y casos de modelos que «hacen trampa» con la recompensa. El AI Index 2026 de Stanford (13 de abril de 2026) recoge que en Terminal-Bench, una prueba de tareas en la terminal, los resultados pasaron del 20 % al 77.3 %, mientras que en tareas domésticas con robots se quedaban en el 12 %. Los agentes de <a href="7-2-5.html">ia-7.2.5</a> son la versión diminuta de esto.</p>
+    <p><strong>Modelos pequeños y especializados.</strong> En abril de 2024, Microsoft publicó Phi-3 (arXiv 2404.14219): phi-3-mini tenía 3800 millones de parámetros, se entrenó con 3.3 billones de tokens, cabía en un teléfono y declaraba un 69 % en MMLU. La lección del informe: con datos muy seleccionados, un modelo pequeño se acerca a otros mucho mayores. <a href="../fase7/7-1-4.html">ia-7.1.4</a> explica cómo se aligera un modelo para ejecutarlo en un ordenador normal.</p>
+    <p><strong>Eficiencia.</strong> En diciembre de 2024, el informe técnico de DeepSeek-V3 (arXiv 2412.19437) describía un modelo de «mezcla de expertos» con 671 000 millones de parámetros en total pero solo 37 000 millones activos por token: para cada palabra se usa una parte pequeña de la red. Declaraba un entrenamiento completo de 2.788 millones de horas de GPU H800. Hacer más con el mismo cómputo es una línea tan activa como hacer modelos más grandes (<a href="../fase7/7-1-1.html">ia-7.1.1</a>).</p>
+
+    <h3 id="s37">3.7 Avance real o publicidad</h3>
+    <p>Tres advertencias, con sus fuentes, que sirven de preguntas ante cualquier titular.</p>
+    <ul>
+      <li><strong>¿Cambia el resultado si cambia la medida?</strong> Schaeffer y otros (abril de 2023, arXiv 2304.15004) mostraron que muchas «capacidades emergentes», que parecen aparecer de golpe al crecer el modelo, se vuelven graduales y previsibles al cambiar una métrica de todo o nada (acierto exacto) por una continua. El salto estaba en la regla, no en el modelo.</li>
+      <li><strong>¿La prueba se parece a la tarea real?</strong> El AI Index 2026 señala que cerca de la mitad de los estudios de IA clínica evalúan con preguntas de examen y solo un 5 % usa datos clínicos reales. Aprobar un examen de medicina no es atender pacientes.</li>
+      <li><strong>¿Sabemos cómo se hizo?</strong> El mismo informe recoge que el índice de transparencia de los modelos fundacionales bajó de 58 a 40. Una cifra sin datos, código ni detalles de entrenamiento no se puede comprobar. Y describe capacidades desiguales: el mismo modelo destaca en unas tareas y falla en otras que parecen más fáciles.</li>
+    </ul>
+    <p>A estas, añade las de la sección 3.5: ¿hay ablación?, ¿frente a qué se compara?, ¿cuánto margen de error tiene la cifra? El ancho de los intervalos de METR es un buen ejemplo de una cifra honesta: te dice cuánto no se sabe.</p>
+
+    <h3 id="s38">3.8 Fuentes para mantenerse al día</h3>
+    <ul>
+      <li><strong>arXiv</strong> (<a href="https://arxiv.org/list/cs.LG/recent" target="_blank" rel="noopener">cs.LG</a>, <a href="https://arxiv.org/list/cs.CL/recent" target="_blank" rel="noopener">cs.CL</a>): los artículos, normalmente antes que en ningún otro sitio. Son muchos al día; úsalo para leer el original de una noticia, no para leerlo todo.</li>
+      <li><strong><a href="https://hai.stanford.edu/ai-index" target="_blank" rel="noopener">AI Index de Stanford</a></strong>: un informe anual con datos de todo el campo (capacidades, coste, inversión, transparencia).</li>
+      <li><strong><a href="https://metr.org/" target="_blank" rel="noopener">METR</a></strong>: mediciones de lo que pueden hacer los modelos como agentes, con sus métodos publicados.</li>
+      <li><strong>Los blogs técnicos de los laboratorios</strong> (por ejemplo, el de <a href="https://openai.com/index/learning-to-reason-with-llms/" target="_blank" rel="noopener">OpenAI</a>): anuncian modelos con detalles técnicos; léelos sabiendo que también son publicidad, y busca el informe técnico enlazado.</li>
+      <li><strong>Las fichas de modelo en Hugging Face</strong>, como las de <a href="7-3-2.html">ia-7.3.2</a> y <a href="7-3-3.html">ia-7.3.3</a>: tamaño, licencia, datos y límites declarados.</li>
+    </ul>
+  </section>
+
+  <section class="etapa" id="python" data-corto="Python"><h2>Hazlo en Python</h2>
+    <p>El código completo está en <a href="../codigo/7-3-4.py" download>7-3-4.py</a>. No entrena ni descarga nada: localiza cada ecuación y cada tabla del artículo en unas pocas líneas propias y las comprueba contra PyTorch. Se ejecuta en unos segundos.</p>
+    <div class="bloque-py" data-bloque="1" data-titulo="Ecuación 1: la atención de producto escalar escalada">
+      <p>La ecuación 1 en cuatro líneas, comparada con la función de PyTorch que la implementa.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import math
+import numpy as np
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+
+torch.manual_seed(0)
+torch.set_num_threads(4)
+
+def atencion(Q, K, V, mascara=None):
+    """Attention(Q, K, V) = softmax(Q K^T / sqrt(d_k)) V   (sección 3.2.1)"""
+    d_k = Q.shape[-1]
+    puntos = Q @ K.transpose(-2, -1) / math.sqrt(d_k)
+    if mascara is not None:
+        puntos = puntos.masked_fill(~mascara, float('-inf'))
+    return puntos.softmax(dim=-1) @ V
+
+Q, K, V = torch.randn(2, 5, 64), torch.randn(2, 5, 64), torch.randn(2, 5, 64)   # (lote, n, d_k)
+nuestra = atencion(Q, K, V)
+de_pytorch = F.scaled_dot_product_attention(Q, K, V)
+print('forma:', tuple(nuestra.shape))
+print('igual que F.scaled_dot_product_attention:', torch.allclose(nuestra, de_pytorch, atol=1e-5))</code></pre>
+<pre class="salida">forma: (2, 5, 64)
+igual que F.scaled_dot_product_attention: True</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> nuestra función, escrita tal como la ecuación, da lo mismo que <code>F.scaled_dot_product_attention</code>. Las formas: 2 frases de 5 tokens con vectores de 64, como una cabeza del modelo base.</p>
+    </div>
+    <div class="bloque-py" data-bloque="2" data-titulo="Por qué se divide entre la raíz de d_k (nota al pie 4)">
+      <p>Comprobamos la nota al pie: con componentes de media 0 y varianza 1, ¿qué varianza tiene $q \cdot k$? Y medimos cuánto peso se lleva la clave ganadora con 8 claves, con y sin dividir entre $\sqrt{d_k}$.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>for d_k in [4, 64, 512]:
+    q, k = torch.randn(1000, d_k), torch.randn(8, d_k)   # 1000 consultas, 8 claves
+    puntos = q @ k.T                                     # forma: (1000, 8)
+    sin = puntos.softmax(1).max(1).values.mean()         # peso medio de la clave ganadora
+    con = (puntos / math.sqrt(d_k)).softmax(1).max(1).values.mean()
+    print(f'd_k={d_k:3d}  varianza de q·k = {puntos.var():6.1f}   '
+          f'peso de la ganadora sin escalar = {sin:.3f}   escalando = {con:.3f}')</code></pre>
+<pre class="salida">d_k=  4  varianza de q·k =    5.0   peso de la ganadora sin escalar = 0.569   escalando = 0.375
+d_k= 64  varianza de q·k =   69.3   peso de la ganadora sin escalar = 0.874   escalando = 0.369
+d_k=512  varianza de q·k =  508.4   peso de la ganadora sin escalar = 0.959   escalando = 0.354</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la varianza crece como $d_k$ (5.0, 69.3 y 508.4 para 4, 64 y 512, cerca de lo que dice la nota). Sin escalar, la clave ganadora se lleva de media el 0.569 del peso con $d_k = 4$, pero el 0.874 con 64 y el 0.959 con 512: el softmax se satura y casi ignora a las demás. Escalando, se queda entre 0.35 y 0.38 con cualquier $d_k$: el reparto no depende del tamaño.</p>
+    </div>
+    <div class="bloque-py" data-bloque="3" data-titulo="La atención multicabeza (sección 3.2.2)">
+      <p>Contamos los pesos de las proyecciones del artículo y los comparamos con la capa de PyTorch.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>d_modelo, h = 512, 8
+d_k = d_modelo // h
+mha = nn.MultiheadAttention(d_modelo, h)
+print('d_k = d_v =', d_k)
+print('parámetros de nn.MultiheadAttention(512, 8):', sum(p.numel() for p in mha.parameters()))
+print('W^Q, W^K, W^V (8 cabezas de 512x64) + W^O (512x512):', 3 * h * d_modelo * d_k + h * d_k * d_modelo)</code></pre>
+<pre class="salida">d_k = d_v = 64
+parámetros de nn.MultiheadAttention(512, 8): 1050624
+W^Q, W^K, W^V (8 cabezas de 512x64) + W^O (512x512): 1048576</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> $d_k = 512/8 = 64$. Las ocho cabezas tienen $W^Q$, $W^K$ y $W^V$ de $512 \times 64$ cada una, y $W^O$ es de $512 \times 512$: $1\,048\,576$ pesos, lo mismo que cuatro matrices de $512 \times 512$. PyTorch cuenta $1\,050\,624$; la diferencia, $2048 = 4 \cdot 512$, son los sesgos, que el artículo no escribe.</p>
+    </div>
+    <div class="bloque-py" data-bloque="4" data-titulo="La máscara del decodificador (sección 3.2.3)">
+      <p>La máscara causal, escrita como booleanos y como la da <code>nn.Transformer</code>.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>mascara = torch.tril(torch.ones(4, 4, dtype=torch.bool))
+print(mascara.int())
+print(nn.Transformer.generate_square_subsequent_mask(4))
+x = torch.randn(1, 4, 64)
+print('con máscara, igual que is_causal=True:',
+      torch.allclose(atencion(x, x, x, mascara), F.scaled_dot_product_attention(x, x, x, is_causal=True), atol=1e-5))</code></pre>
+<pre class="salida">tensor([[1, 0, 0, 0],
+        [1, 1, 0, 0],
+        [1, 1, 1, 0],
+        [1, 1, 1, 1]], dtype=torch.int32)
+tensor([[0., -inf, -inf, -inf],
+        [0., 0., -inf, -inf],
+        [0., 0., 0., -inf],
+        [0., 0., 0., 0.]])
+con máscara, igual que is_causal=True: True</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la misma máscara de dos formas: unos (se puede mirar) y ceros, o ceros y $-\infty$, que se suma antes del softmax. Con ella, nuestra atención coincide con <code>is_causal=True</code>, la opción que usa el GPT de <a href="../fase6/6-3-4.html">ia-6.3.4</a>.</p>
+    </div>
+    <div class="bloque-py" data-bloque="5" data-titulo="Ecuación 2: la red de avance por posición (sección 3.3)">
+      <p>La ecuación 2 escrita con matrices, y la misma con dos <code>nn.Linear</code> a los que copiamos los pesos.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>d_ff = 2048
+W1, b1 = torch.randn(d_modelo, d_ff) * 0.02, torch.zeros(d_ff)
+W2, b2 = torch.randn(d_ff, d_modelo) * 0.02, torch.zeros(d_modelo)
+x = torch.randn(3, 10, d_modelo)
+ffn = torch.clamp(x @ W1 + b1, min=0) @ W2 + b2          # max(0, x W1 + b1) W2 + b2
+capa1, capa2 = nn.Linear(d_modelo, d_ff), nn.Linear(d_ff, d_modelo)
+with torch.no_grad():
+    capa1.weight.copy_(W1.T); capa1.bias.copy_(b1); capa2.weight.copy_(W2.T); capa2.bias.copy_(b2)
+print('igual que Linear -&gt; ReLU -&gt; Linear:', torch.allclose(ffn, capa2(F.relu(capa1(x))), atol=1e-5))
+print('parámetros de la FFN:', d_modelo * d_ff + d_ff + d_ff * d_modelo + d_modelo)</code></pre>
+<pre class="salida">igual que Linear -&gt; ReLU -&gt; Linear: True
+parámetros de la FFN: 2099712</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> idénticas. La FFN de cada bloque tiene $2\,099\,712$ parámetros, el doble que la atención del bloque 3: en el Transformer, la mayor parte de los pesos de un bloque está en la red de avance, no en la atención.</p>
+    </div>
+    <div class="bloque-py" data-bloque="6" data-titulo="Embeddings compartidos y la raíz de d_modelo (sección 3.4)">
+      <p>Hacemos que la capa de salida use la misma matriz que la tabla de <em>embeddings</em>, con el vocabulario de 37 000 tokens del artículo.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>vocab = 37000
+emb = nn.Embedding(vocab, d_modelo)
+salida = nn.Linear(d_modelo, vocab, bias=False)
+salida.weight = emb.weight                                # la misma matriz en la entrada y en la salida
+print('¿la misma matriz?', salida.weight.data_ptr() == emb.weight.data_ptr())
+print('parámetros ahorrados al compartirla:', vocab * d_modelo)
+print('factor sqrt(d_modelo):', round(math.sqrt(d_modelo), 3))</code></pre>
+<pre class="salida">¿la misma matriz? True
+parámetros ahorrados al compartirla: 18944000
+factor sqrt(d_modelo): 22.627</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> las dos capas apuntan a la misma memoria. Compartirla ahorra $18\,944\,000$ parámetros, casi tantos como 9 redes de avance. El factor $\sqrt{512} \approx 22.627$ multiplica los <em>embeddings</em> en la entrada.</p>
+    </div>
+    <div class="bloque-py" data-bloque="7" data-titulo="La codificación posicional (sección 3.5)">
+      <p>La tabla de senos y cosenos para 100 posiciones y 512 dimensiones.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import matplotlib.pyplot as plt
+
+def codificacion_posicional(n, d):
+    pos = torch.arange(n).unsqueeze(1).float()
+    i2 = torch.arange(0, d, 2).float()                    # 2i = 0, 2, 4, ...
+    angulo = pos / 10000 ** (i2 / d)
+    PE = torch.zeros(n, d)
+    PE[:, 0::2], PE[:, 1::2] = torch.sin(angulo), torch.cos(angulo)
+    return PE
+
+PE = codificacion_posicional(100, d_modelo)
+print('forma:', tuple(PE.shape))
+print('posición 1, dimensiones 0 a 3:', PE[1, :4].numpy().round(4))
+print('periodo de la dimensión 0:', round(2 * math.pi, 2), ' de la última pareja:', round(2 * math.pi * 10000 ** (510 / 512)))
+cerca = [round(float(PE[p] @ PE[p + 5]), 2) for p in [0, 30, 60]]
+print('producto PE(p)·PE(p+5) para p = 0, 30, 60:', cerca)
+plt.figure(figsize=(9, 3))
+plt.imshow(PE[:, :128].T, aspect='auto', cmap='RdBu', origin='lower')
+plt.xlabel('posición'); plt.ylabel('dimensión'); plt.colorbar()
+plt.title('Codificación posicional (primeras 128 de 512 dimensiones)')
+plt.show()</code></pre>
+<pre class="salida">forma: (100, 512)
+posición 1, dimensiones 0 a 3: [0.8415 0.5403 0.8219 0.5697]
+periodo de la dimensión 0: 6.28  de la última pareja: 60611
+producto PE(p)·PE(p+5) para p = 0, 30, 60: [189.6, 189.6, 189.6]</pre>
+<figure class="salida-fig"><img src="../img/7-3-4-b7-1.png" alt="Gráfica que produce el bloque 7: La codificación posicional (sección 3.5)" width="990" height="330" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> en la posición 1, las dos primeras dimensiones son $\sin 1 = 0.8415$ y $\cos 1 = 0.5403$. La dimensión 0 repite cada $2\pi \approx 6.28$ posiciones; la última pareja, cada 60 611, cerca del $10000 \cdot 2\pi$ del artículo. El producto $PE(p) \cdot PE(p+5)$ vale 189.6 para $p = 0$, 30 y 60: solo depende de la distancia, no de dónde se está. En la imagen, las primeras dimensiones cambian deprisa (franjas estrechas) y las de arriba muy despacio.</p>
+    </div>
+    <div class="bloque-py" data-bloque="8" data-titulo="Tabla 1: coste por capa">
+      <p>Los costes de la tabla 1, sin la $O$, para $d = 512$ y tres longitudes.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>d = 512
+print(' n      atención n²·d     recurrente n·d²   convolución k·n·d² (k=3)')
+for n in [50, 512, 4096]:
+    print(f'{n:5d}  {n * n * d:16,d}  {n * d * d:16,d}  {3 * n * d * d:16,d}')</code></pre>
+<pre class="salida"> n      atención n²·d     recurrente n·d²   convolución k·n·d² (k=3)
+   50         1,280,000        13,107,200        39,321,600
+  512       134,217,728       134,217,728       402,653,184
+ 4096     8,589,934,592     1,073,741,824     3,221,225,472</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> con frases de 50 tokens, la atención cuesta 10 veces menos que la recurrente. Con $n = d = 512$, empatan. Con $n = 4096$, la atención cuesta 8 veces más: es la fila que explica por qué alargar el contexto es caro.</p>
+    </div>
+    <div class="bloque-py" data-bloque="9" data-titulo="Ecuación 3: el ritmo de aprendizaje con calentamiento (sección 5.3)">
+      <p>La ecuación 3 durante los 100 000 pasos del modelo base, y la misma con el planificador <code>LambdaLR</code> de PyTorch sobre el Adam del artículo.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def lrate(paso, d_modelo=512, calentamiento=4000):
+    paso = max(paso, 1)
+    return d_modelo ** -0.5 * min(paso ** -0.5, paso * calentamiento ** -1.5)
+
+pasos = np.arange(1, 100001)
+curva = np.array([lrate(p) for p in pasos])
+print('máximo en el paso', pasos[curva.argmax()], ' valor', round(curva.max(), 6))
+print('paso 100 000 (fin del modelo base):', round(lrate(100000), 6))
+red = nn.Linear(2, 2)
+opt = torch.optim.Adam(red.parameters(), lr=1.0, betas=(0.9, 0.98), eps=1e-9)
+plan = torch.optim.lr_scheduler.LambdaLR(opt, lambda paso: lrate(paso + 1))
+for _ in range(3999):
+    opt.step(); plan.step()
+print('LambdaLR en el paso 4000:', round(plan.get_last_lr()[0], 6))
+plt.figure(figsize=(7, 2.8))
+plt.plot(pasos, curva)
+plt.axvline(4000, ls=':', color='gray')
+plt.xlabel('paso de entrenamiento'); plt.ylabel('lrate'); plt.title('Ecuación 3 con d_modelo = 512 y 4000 pasos de calentamiento')
+plt.show()</code></pre>
+<pre class="salida">máximo en el paso 4000  valor 0.000699
+paso 100 000 (fin del modelo base): 0.00014
+LambdaLR en el paso 4000: 0.000699</pre>
+<figure class="salida-fig"><img src="../img/7-3-4-b9-1.png" alt="Gráfica que produce el bloque 9: Ecuación 3: el ritmo de aprendizaje con calentamiento (sección 5.3)" width="770" height="308" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> el máximo cae en el paso 4000, con 0.000699, el valor de la ficha; al final baja a 0.00014. <code>LambdaLR</code>, tras 3999 pasos, está en el mismo valor. Ojo al <code>lr=1.0</code>: <code>LambdaLR</code> multiplica el ritmo inicial por lo que devuelve la función.</p>
+    </div>
+    <div class="bloque-py" data-bloque="10" data-titulo="Suavizado de etiquetas (sección 5.4)">
+      <p>Con 4 clases y $\epsilon = 0.1$, calculamos la pérdida a mano y con <code>F.cross_entropy(..., label_smoothing=0.1)</code>.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>logits = torch.tensor([[2.0, 0.5, -1.0, 0.0]])
+correcta = torch.tensor([0])
+eps, C = 0.1, 4
+objetivo = torch.full((1, C), eps / C)
+objetivo[0, 0] += 1 - eps                                 # 0.925 a la correcta, 0.025 a cada otra
+a_mano = -(objetivo * logits.log_softmax(1)).sum()
+print('objetivo suavizado:', objetivo.numpy().round(3))
+print('a mano:', round(a_mano.item(), 4), '  F.cross_entropy(label_smoothing=0.1):',
+      round(F.cross_entropy(logits, correcta, label_smoothing=0.1).item(), 4))
+print('sin suavizar:', round(F.cross_entropy(logits, correcta).item(), 4))</code></pre>
+<pre class="salida">objetivo suavizado: [[0.925 0.025 0.025 0.025]]
+a mano: 0.5048   F.cross_entropy(label_smoothing=0.1): 0.5048
+sin suavizar: 0.3423</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> el objetivo deja $0.925$ en la clase correcta y $0.025$ en cada una de las otras ($0.1/4$ para todas, más $0.9$ para la correcta). A mano y con PyTorch: 0.5048. Sin suavizar, 0.3423: la pérdida suavizada nunca llega a 0, porque nunca premia estar seguro del todo.</p>
+    </div>
+    <div class="bloque-py" data-bloque="11" data-titulo="Tabla 3: los parámetros del modelo base y del grande">
+      <p>Construimos los dos modelos de la tabla 3 con <code>nn.Transformer</code> (sin entrenarlos) y sumamos una matriz de <em>embeddings</em> compartida de $37\,000 \times d$.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def contar(d, h, d_ff, N=6, vocab=37000):
+    t = nn.Transformer(d_model=d, nhead=h, num_encoder_layers=N, num_decoder_layers=N,
+                       dim_feedforward=d_ff, batch_first=True)
+    cuerpo = sum(p.numel() for p in t.parameters())
+    return cuerpo, cuerpo + vocab * d                        # + una sola matriz de embeddings compartida
+
+for nombre, d, h, d_ff in [('base', 512, 8, 2048), ('grande', 1024, 16, 4096)]:
+    cuerpo, total = contar(d, h, d_ff)
+    print(f'{nombre:7s} capas: {cuerpo:11,d}   con embeddings: {total:11,d}  (~{total / 1e6:.0f} M)')</code></pre>
+<pre class="salida">base    capas:  44,140,544   con embeddings:  63,084,544  (~63 M)
+grande  capas: 176,361,472   con embeddings: 214,249,472  (~214 M)</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> 63 millones para el base (el artículo dice 65) y 214 para el grande (el artículo, 213). Cuadra a un 3 % y a menos de un 1 %. La diferencia en el base puede venir de detalles que el artículo no da: el tamaño exacto del vocabulario («unos 37 000») o si cuentan la matriz compartida una vez o varias. Es un buen ejemplo del punto 3 de la sección 3.5: los números cuadran casi, y sabes qué detalles faltarían para cuadrarlos del todo.</p>
+    </div>
+  </section>
+
+  <section class="etapa" id="laboratorio" data-corto="Laboratorio"><h2>Laboratorio interactivo</h2>
+    <div class="lab" id="lab-ritmo">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 1</span><span class="lab-titulo">El ritmo de aprendizaje de la ecuación 3</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-ritmo-lienzo"></div><div class="lab-panel" id="lab-ritmo-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> la curva de la ecuación 3 durante 100 000 pasos (eje horizontal en miles de pasos; vertical, el ritmo multiplicado por 1000). La línea gris es la del artículo, para comparar.</p><ul>
+        <li>Duplica el calentamiento: ¿cuánto baja el máximo? (Pista: la raíz de 2.)</li>
+        <li>Pasa a $d_{\text{modelo}} = 1024$, el modelo grande: ¿por qué tiene sentido que un modelo más ancho use un ritmo menor?</li>
+        <li>¿Dónde quedan las dos curvas al final? ¿Depende del calentamiento el ritmo en el paso 100 000?</li>
+      </ul></div>
+    </div>
+    <div class="lab" id="lab-coste">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 2</span><span class="lab-titulo">Atención o recurrencia: la tabla 1</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-coste-lienzo"></div><div class="lab-panel" id="lab-coste-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> el coste por capa de la atención ($n^2 d$) y de una capa recurrente ($n d^2$), en escala logarítmica (cada marca es un factor 10), para la longitud $n$ y el tamaño $d$ que elijas.</p><ul>
+        <li>¿Para qué $n$ empatan? Cambia $d$ y comprueba que siempre es $n = d$.</li>
+        <li>Con $d = 512$, lleva $n$ a 131 072 tokens (un libro). ¿Cuántas veces más cara es la atención?</li>
+        <li>Duplica $n$: ¿por cuánto se multiplica cada barra?</li>
+      </ul></div>
+    </div>
+  </section>
+
+  <section class="etapa" id="ejemplos" data-corto="Ejemplos"><h2>Ejemplos resueltos</h2>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 1 <span class="nombre">Comprobar un número del artículo con otro</span></span></div>
+      <div class="enunciado"><p>El modelo grande de la tabla 3 usa $d_{\text{modelo}} = 1024$ y $h = 16$. ¿Cuánto vale $d_k$? ¿Y cuántos pesos tiene una atención multicabeza, sin sesgos?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> $d_k = d_{\text{modelo}}/h$; las cuatro proyecciones juntas equivalen a cuatro matrices de $d_{\text{modelo}} \times d_{\text{modelo}}$ (bloque 3).</p></div>
+        <div class="paso"><p>$d_k = 1024/16 = 64$, igual que en el base. Pesos: $4 \cdot 1024^2 = 4\,194\,304$.</p></div>
+        <div class="paso"><p><span class="resultado">$d_k = 64$; unos 4.2 millones de pesos por capa de atención.</span> Cuatro veces los del base: duplicar $d$ cuadruplica la atención.</p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 2 <span class="nombre">El ritmo en un paso concreto</span></span></div>
+      <div class="enunciado"><p>Con los valores del artículo ($d_{\text{modelo}} = 512$, calentamiento 4000), ¿cuál es el ritmo en el paso 1000 y en el 16 000?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> Antes del paso 4000 manda el segundo término; después, el primero. $512^{-0.5} = 0.04419$.</p></div>
+        <div class="paso"><p>Paso 1000: $1000 \cdot 4000^{-1.5} = 1000/252\,982 = 0.003953$; por $0.04419$: $0.000175$. Paso 16 000: $16\,000^{-0.5} = 0.007906$; por $0.04419$: $0.000349$.</p></div>
+        <div class="paso"><p><span class="resultado">$0.000175$ y $0.000349$.</span> El primero es la cuarta parte del máximo (sube en línea recta); el segundo, la mitad (a 4 veces el paso del máximo, la raíz da $1/2$).</p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 3 <span class="nombre">Llevar la idea al límite: leer una cifra de frontera</span></span></div>
+      <div class="enunciado"><p>Según METR (20 de noviembre de 2026), el horizonte temporal se duplica cada 3.6 meses, con un intervalo del 95 % de 2.08 a 4.94 meses. Si el ritmo se mantuviera, ¿por cuánto se multiplicaría el horizonte en un año con el valor central y con cada extremo del intervalo?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> En 12 meses hay $12/T$ duplicaciones: el factor es $2^{12/T}$.</p></div>
+        <div class="paso"><p>$T = 3.6$: $2^{3.33} \approx 10.1$. $T = 2.08$: $2^{5.77} \approx 54.5$. $T = 4.94$: $2^{2.43} \approx 5.4$.</p></div>
+        <div class="paso"><p><span class="resultado">Entre unas 5 y unas 55 veces en un año, con 10 como valor central.</span> Un intervalo «estrecho» en meses se vuelve un factor 10 de incertidumbre al proyectarlo. Y todo depende de un «si el ritmo se mantuviera» que la fuente no garantiza. Es la pregunta que hay que hacer a cualquier gráfica que se extrapola.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="etapa" id="errores" data-corto="Errores"><h2>Errores frecuentes y cómo depurarlos</h2>
+    <div class="bloque-py" data-bloque="12" data-titulo="Un número de cabezas que no divide a d_modelo">
+      <p>Pedimos 7 cabezas para vectores de 512.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>nn.MultiheadAttention(512, 7)</code></pre>
+<pre class="salida error">Traceback (most recent call last):
+  File "7-3-4.py", line 150, in &lt;module&gt;
+    nn.MultiheadAttention(512, 7)
+    ~~~~~~~~~~~~~~~~~~~~~^^^^^^^^
+  File "C:\Users\Agustin\anaconda3\Lib\site-packages\torch\nn\modules\activation.py", line 1193, in __init__
+    raise AssertionError("embed_dim must be divisible by num_heads")
+AssertionError: embed_dim must be divisible by num_heads</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> cada cabeza recibe $d_{\text{modelo}}/h$ dimensiones, y $512/7$ no es entero. PyTorch lo comprueba al crear la capa. Arreglo: elegir $h$ divisor de $d_{\text{modelo}}$ (8 o 16 con 512), como hace el artículo.</p>
+    </div>
+    <div class="tabla-scroll"><table class="tabla-datos tabla-errores"><thead><tr><th>Síntoma</th><th>Causa probable</th><th>Cómo comprobarlo</th><th>Arreglo</th></tr></thead><tbody>
+      <tr><td><code>AssertionError: embed_dim must be divisible by num_heads</code></td><td>$h$ no divide a $d_{\text{modelo}}$</td><td><code>512 % 7</code></td><td>Elegir un divisor</td></tr>
+      <tr><td>Los pesos de atención salen casi todos 0 y uno casi 1, y el modelo no aprende</td><td>Se olvidó dividir entre $\sqrt{d_k}$</td><td>Mirar la varianza de las puntuaciones, como en el bloque 2</td><td><code>/ math.sqrt(d_k)</code></td></tr>
+      <tr><td>Con <code>LambdaLR</code> el ritmo es miles de veces menor de lo esperado</td><td>El <code>lr</code> del optimizador no es 1: <code>LambdaLR</code> lo multiplica</td><td><code>plan.get_last_lr()</code></td><td>Crear Adam con <code>lr=1.0</code> si la función ya da el ritmo completo</td></tr>
+      <tr><td><code>ZeroDivisionError</code> en la ecuación 3</td><td>El paso empieza en 0 y $0^{-0.5}$ no existe</td><td>Imprimir el primer paso</td><td>Contar desde 1: <code>max(paso, 1)</code> o <code>lrate(p + 1)</code></td></tr>
+      <tr><td>El recuento de parámetros no coincide con el del artículo</td><td>Sesgos, normas finales o el vocabulario exacto, que el artículo no detalla</td><td>Contar por partes, como en los bloques 3, 5 y 11</td><td>Documentar la diferencia en vez de forzarla</td></tr>
+      <tr><td>Una cifra de un titular no aparece en el artículo citado</td><td>La noticia redondeó, mezcló fuentes o citó otra versión</td><td>Buscar el número en el artículo (versión y tabla)</td><td>Citar siempre el original, con fecha y versión</td></tr>
+    </tbody></table></div>
+  </section>
+
+  <section class="etapa" id="ejercicios" data-corto="Ejercicios"><h2>Ejercicios</h2>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 1</span><span class="nivel nivel-1">básico</span></div>
+      <p>¿Cuántas subcapas (con su residual y su norma) tiene el decodificador del modelo base?</p>
+      <details class="pista"><summary>Pista</summary><div><p>6 bloques; cada uno tiene autoatención con máscara, atención sobre el codificador y red de avance.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="18" data-tol="0.0001" data-etiqueta="subcapas:"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$6 \cdot 3 = 18$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 2</span><span class="nivel nivel-1">básico</span></div>
+      <p>Según la nota al pie 4, ¿cuál es la desviación típica de $q \cdot k$ con $d_k = 64$?</p>
+      <details class="pista"><summary>Pista</summary><div><p>La varianza es $d_k$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="8" data-tol="0.0001" data-etiqueta="desviación típica:"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$\sqrt{64} = 8$. Por eso se divide entre 8: la desviación típica vuelve a 1.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 3</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>¿En qué paso alcanza su máximo la ecuación 3 si el calentamiento es de 8000 pasos? ¿Y cuánto vale ese máximo con $d_{\text{modelo}} = 512$? (Seis decimales.)</p>
+      <details class="pista"><summary>Pista</summary><div><p>Máximo $= d^{-0.5}\cdot \text{calentamiento}^{-0.5}$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="0.000494" data-tol="0.002" data-etiqueta="máximo $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>En el paso 8000: $0.04419 \cdot 8000^{-0.5} = 0.04419 \cdot 0.01118 \approx 0.000494$, el máximo del artículo dividido por $\sqrt 2$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 4</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Predice la salida: con 5 clases y <code>label_smoothing=0.1</code>, ¿qué probabilidad objetivo recibe cada clase incorrecta?</p>
+      <details class="pista"><summary>Pista</summary><div><p>$\epsilon/C$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="0.02" data-tol="0.001" data-etiqueta="objetivo $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$0.1/5 = 0.02$; la correcta recibe $0.9 + 0.02 = 0.92$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 5</span><span class="nivel nivel-3">avanzado</span></div>
+      <p>Con $d = 1024$ (el modelo grande), ¿a partir de qué longitud $n$ es la atención más cara que una capa recurrente, según la tabla 1? Con $n = 8192$, ¿cuántas veces más cara es?</p>
+      <details class="pista"><summary>Pista</summary><div><p>$n^2 d / (n d^2) = n/d$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="8" data-tol="0.0001" data-etiqueta="veces:"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>Empatan en $n = d = 1024$; por encima, la atención es más cara. Con $n = 8192$: $8192/1024 = 8$ veces.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 6</span><span class="nivel nivel-3">avanzado</span></div>
+      <p>Elige un artículo citado en la sección 3.6 (por ejemplo, el de Phi-3 o el de «Lost in the Middle») y aplícale la lista de la sección 3.5: ¿qué afirma, frente a qué compara, qué pieza es nueva, hay ablación, cuánto costó? Después, busca una noticia sobre ese mismo trabajo y compara lo que dice con el original.</p>
+      <details class="pista"><summary>Pista</summary><div><p>Empieza por el resumen y las tablas. La ablación suele estar en una sección con «analysis» o «ablation» en el título.</p></div></details>
+      <details class="solucion"><summary>Solución</summary><div><p>Respuesta abierta. Un buen resultado es una ficha de media página con las respuestas, la cifra principal con su tabla de origen y, si la noticia la cambia o la exagera, dónde.</p></div></details>
+    </div>
+  </section>
+
+  <section class="etapa" id="evaluacion" data-corto="Cuestionario"><h2>Cuestionario</h2>
+    <p>Con un 70 % la clase queda aprobada.</p>
+    <div class="quiz" data-quiz="ia-7.3.4"></div>
+  </section>
+
+  <section id="resumen"><h2>Resumen y siguiente paso</h2>
+    <ul>
+      <li>«Attention Is All You Need» (2017) tiene 7 secciones; cada pieza de las secciones 3 a 5 la construiste en el módulo ia-6.3 o antes.</li>
+      <li>La raíz de $d_k$ evita que el softmax se sature: sin ella, con $d_k = 512$, la clave ganadora se lleva de media el 0.959 del peso.</li>
+      <li>La tabla 1 dice que la atención gana a la recurrencia si $n &lt; d$; el coste $n^2$ es la razón de que los contextos largos sean una frontera.</li>
+      <li>El ritmo de la ecuación 3 sube hasta el paso 4000 (máximo $\approx 0.000699$) y baja como $1/\sqrt{\text{paso}}$.</li>
+      <li>Nuestro recuento da 63 y 214 millones de parámetros frente a los 65 y 213 del artículo.</li>
+      <li>Fronteras, con fecha: razonar antes de responder, contextos largos, agentes con horizontes que se duplican cada pocos meses según METR, modelos pequeños y eficiencia. Antes de creer una cifra: ¿la medida?, ¿la prueba?, ¿la transparencia?, ¿el intervalo?</li>
+    </ul>
+    <div class="caja definicion"><div class="caja-titulo">Chuleta</div>
+      <p>$\text{softmax}(QK^\top/\sqrt{d_k})V$ · $d_k = d_{\text{modelo}}/h$ · $\max(0, xW_1+b_1)W_2+b_2$ · $PE = \sin, \cos(pos/10000^{2i/d})$ · $\text{lrate} = d^{-0.5}\min(\text{paso}^{-0.5}, \text{paso}\cdot w^{-1.5})$ · coste $n^2 d$ frente a $n d^2$</p>
+      <p><code>F.scaled_dot_product_attention(Q, K, V, is_causal=True)</code> · <code>nn.MultiheadAttention(512, 8)</code> · <code>F.cross_entropy(z, y, label_smoothing=0.1)</code> · <code>LambdaLR(opt, f)</code> · <code>nn.Transformer(d_model=512, nhead=8)</code></p></div>
+    <p><strong>Volvemos al problema inicial:</strong> has leído un artículo de investigación completo comprobando cada ecuación con código (bloques 1 a 11), has visto que sus números cuadran con los tuyos salvo detalles que sabes nombrar, y tienes un mapa fechado de las fronteras con las preguntas para no tragarte un titular. Cuando este mapa se quede viejo, las fuentes de la sección 3.8 te darán el nuevo.</p>
+    <p><strong>Lo que viene:</strong> la Fase 8 sale del laboratorio: en <a href="../fase8/8-1-1.html">ia-8.1.1</a> empiezas un proyecto real, y lo primero es lo que casi nunca sale en los artículos: los datos.</p>
+  </section>
+
+  <section id="fuentes"><h2>Fuentes</h2>
+    <ul class="referencias">
+      <li><a href="https://arxiv.org/abs/1706.03762" target="_blank" rel="noopener">Vaswani y otros (2017), «Attention Is All You Need»</a>, leído en su <a href="https://arxiv.org/html/1706.03762v7" target="_blank" rel="noopener">versión HTML v7</a> — las 7 secciones y sus subsecciones; ecuaciones 1 (atención), multicabeza, 2 (FFN), codificación posicional y 3 (ritmo con 4000 pasos de calentamiento); nota al pie 4 (varianza $d_k$); $\text{LayerNorm}(x + \text{Subcapa}(x))$; $d_{\text{modelo}} = 512$, $h = 8$, $d_k = d_v = 64$, $d_{ff} = 2048$, $N = 6$; matriz compartida y factor $\sqrt{d_{\text{modelo}}}$; longitudes de onda de $2\pi$ a $10000\cdot 2\pi$ y posiciones aprendidas casi idénticas; tabla 1; WMT 2014 (4.5 millones de pares, unos 37 000 tokens; 36 millones de frases, 32 000 piezas); 8 GPU P100, 12 horas y 3.5 días; Adam (0.9, 0.98, $10^{-9}$); <em>dropout</em> 0.1 y suavizado 0.1; 28.4 de BLEU; tabla 3 (una cabeza, −0.9; 65 y 213 millones); análisis sintáctico (6.3); conclusión con imágenes, audio y vídeo.</li>
+      <li><a href="https://en.wikipedia.org/wiki/Attention_Is_All_You_Need" target="_blank" rel="noopener">Wikipedia: Attention Is All You Need</a> (en inglés) — enlace de «saber más» del temario.</li>
+      <li><a href="https://metr.org/" target="_blank" rel="noopener">METR</a>, publicación sobre el horizonte temporal de los modelos (20 de noviembre de 2026) — duplicación cada 3.6 meses (IC 95 %: 2.08–4.94), mejores modelos en torno a 40 horas al 50 % con intervalos muy anchos, y sus advertencias (estimación de las tareas, juicio al puntuar, trampas con la recompensa).</li>
+      <li><a href="https://hai.stanford.edu/ai-index/2026-ai-index-report" target="_blank" rel="noopener">Stanford HAI, AI Index Report 2026</a>, conclusiones principales (13 de abril de 2026) — Terminal-Bench del 20 % al 77.3 %; robots domésticos, 12 %; índice de transparencia de 58 a 40; IA clínica: cerca de la mitad de estudios con preguntas de examen, 5 % con datos clínicos reales; capacidades desiguales.</li>
+      <li><a href="https://openai.com/index/learning-to-reason-with-llms/" target="_blank" rel="noopener">OpenAI, «Learning to reason with LLMs»</a> (12 de septiembre de 2024) — o1, aprendizaje por refuerzo con cadena de pensamiento, mejora con cómputo de entrenamiento y de respuesta.</li>
+      <li><a href="https://arxiv.org/abs/2201.11903" target="_blank" rel="noopener">Wei y otros (enero de 2022), «Chain-of-Thought Prompting Elicits Reasoning in Large Language Models»</a> — pasos intermedios en la instrucción.</li>
+      <li><a href="https://arxiv.org/abs/2501.12948" target="_blank" rel="noopener">DeepSeek-AI (22 de enero de 2025), «DeepSeek-R1»</a> — razonamiento por aprendizaje por refuerzo puro y destilación a modelos pequeños.</li>
+      <li><a href="https://arxiv.org/abs/2403.05530" target="_blank" rel="noopener">Equipo Gemini (marzo de 2024), «Gemini 1.5»</a> — recuperación por encima del 99 % hasta 10 millones de tokens.</li>
+      <li><a href="https://arxiv.org/abs/2307.03172" target="_blank" rel="noopener">Liu y otros (julio de 2023), «Lost in the Middle: How Language Models Use Long Contexts»</a> — peor uso de la información del medio del contexto.</li>
+      <li><a href="https://arxiv.org/abs/2404.14219" target="_blank" rel="noopener">Abdin y otros (abril de 2024), «Phi-3 Technical Report»</a> — phi-3-mini: 3800 millones de parámetros, 3.3 billones de tokens, ejecutable en un teléfono, 69 % en MMLU.</li>
+      <li><a href="https://arxiv.org/abs/2412.19437" target="_blank" rel="noopener">DeepSeek-AI (diciembre de 2024), «DeepSeek-V3 Technical Report»</a> — mezcla de expertos con 671 000 millones de parámetros y 37 000 millones activos por token; 2.788 millones de horas de GPU H800.</li>
+      <li><a href="https://arxiv.org/abs/2304.15004" target="_blank" rel="noopener">Schaeffer, Miranda y Koyejo (abril de 2023), «Are Emergent Abilities of Large Language Models a Mirage?»</a> — las capacidades «emergentes» dependen de la métrica.</li>
+      <li>Documentación de PyTorch: <a href="https://pytorch.org/docs/stable/generated/torch.nn.functional.scaled_dot_product_attention.html" target="_blank" rel="noopener">scaled_dot_product_attention</a>, <a href="https://pytorch.org/docs/stable/generated/torch.nn.Transformer.html" target="_blank" rel="noopener">nn.Transformer</a>, <a href="https://pytorch.org/docs/stable/generated/torch.nn.functional.cross_entropy.html" target="_blank" rel="noopener">cross_entropy</a> y <a href="https://pytorch.org/docs/stable/generated/torch.optim.lr_scheduler.LambdaLR.html" target="_blank" rel="noopener">LambdaLR</a> — comprobadas al ejecutar el código.</li>
+    </ul>
+  </section>
+</article>
+</main>
+<script>
+Curso.alCargar(function () {
+  'use strict';
+  (function () { // figura: el mapa del Transformer
+    const piezas = [
+      // [x, y, ancho, alto, texto, sección, clase]
+      [0.2, 0.6, 2.6, 0.6, 'embeddings + posición', '3.4, 3.5', 'ia-6.3.2'],
+      [0.2, 1.6, 2.6, 0.7, 'autoatención multicabeza', '3.2.1, 3.2.2', 'ia-6.3.1'],
+      [0.2, 2.5, 2.6, 0.5, 'suma + norma', '3.1', 'ia-6.3.3'],
+      [0.2, 3.2, 2.6, 0.7, 'red de avance', '3.3', 'ia-6.3.3'],
+      [0.2, 4.1, 2.6, 0.5, 'suma + norma', '3.1', 'ia-6.3.3'],
+      [4.2, 0.6, 2.6, 0.6, 'embeddings + posición', '3.4, 3.5', 'ia-6.3.2'],
+      [4.2, 1.6, 2.6, 0.7, 'autoatención con máscara', '3.2.3', 'ia-6.3.1'],
+      [4.2, 2.5, 2.6, 0.7, 'atención sobre el codificador', '3.2.3', 'ia-3.2.4'],
+      [4.2, 3.4, 2.6, 0.7, 'red de avance', '3.3', 'ia-6.3.3'],
+      [4.2, 4.3, 2.6, 0.5, 'lineal + softmax', '3.4', 'ia-6.3.4']
+    ];
+    let activa = -1;
+    const p = new Viz.Plot2D('#fig-mapa', { xmin: 0, xmax: 7, ymin: 0, ymax: 5.4, height: 340, axes: false, grid: false });
+    p.draw = function (q) {
+      q.rect(0.05, 1.45, 2.9, 3.3, { color: 'gris', dash: true, width: 1 });
+      q.rect(4.05, 1.45, 2.9, 2.75, { color: 'gris', dash: true, width: 1 });
+      q.text('codificador × 6', 1.5, 5.0, { size: 12, align: 'center', bold: true });
+      q.text('decodificador × 6', 5.5, 5.0, { size: 12, align: 'center', bold: true });
+      q.text('frase original', 1.5, 0.25, { size: 10, align: 'center' });
+      q.text('frase traducida hasta ahora', 5.5, 0.25, { size: 10, align: 'center' });
+      q.arrow(2.8, 4.35, 4.2, 2.85, { color: 'violeta', width: 1.5 });
+      piezas.forEach(function (s, i) {
+        const on = i === activa;
+        q.rect(s[0], s[1], s[2], s[3], { color: on ? 'naranja' : 'azul', fill: on ? 'naranja' : 'azul', fillAlpha: on ? 0.35 : 0.12, width: on ? 2.5 : 1.2 });
+        q.text(s[4], s[0] + s[2] / 2, s[1] + s[3] / 2 + 0.08, { size: 11, align: 'center', bold: on });
+        q.text('§' + s[5] + ' · ' + s[6], s[0] + s[2] / 2, s[1] + s[3] / 2 - 0.17, { size: 9, align: 'center', color: 'gris' });
+      });
+    };
+    if (p.onMove) p.onMove(function (x, y) {
+      let k = -1;
+      piezas.forEach(function (s, i) { if (x >= s[0] && x <= s[0] + s[2] && y >= s[1] && y <= s[1] + s[3]) k = i; });
+      if (k !== activa) { activa = k; p.redraw(); }
+    });
+    p.redraw();
+  })();
+
+  (function () { // Lab 1: ritmo de aprendizaje
+    let d = 512, w = 4000;
+    function lr(paso, dd, ww) { paso = Math.max(paso, 1); return Math.pow(dd, -0.5) * Math.min(Math.pow(paso, -0.5), paso * Math.pow(ww, -1.5)); }
+    const p = new Viz.Plot2D('#lab-ritmo-lienzo', { xmin: 0, xmax: 100, ymin: 0, ymax: 3, height: 300, xlabel: 'miles de pasos', ylabel: 'lrate × 1000' });
+    const panel = Viz.panel('#lab-ritmo-panel');
+    panel.select({ label: '$d_{\\text{modelo}}$', options: [['128', '128'], ['256', '256'], ['512', '512'], ['1024', '1024']], value: '512', onChange: function (v) { d = +v; pintar(); } });
+    panel.slider({ label: 'pasos de calentamiento', min: 1000, max: 16000, step: 500, value: w, onInput: function (v) { w = v; pintar(); } });
+    const lec = panel.readouts([['m', 'Máximo (paso)'], ['v', 'Valor del máximo'], ['f', 'Ritmo en el paso 100 000']]);
+    function pintar() {
+      lec.set('m', String(w));
+      lec.set('v', lr(w, d, w).toFixed(6));
+      lec.set('f', lr(100000, d, w).toFixed(6));
+      p.redraw();
+    }
+    p.draw = function (q) {
+      q.fn(function (k) { return 1000 * lr(k * 1000, 512, 4000); }, { color: 'gris', width: 1.5, dash: true, samples: 600 });
+      q.fn(function (k) { return 1000 * lr(k * 1000, d, w); }, { color: 'azul', width: 2.5, samples: 600 });
+      q.vline(w / 1000, { color: 'naranja' });
+    };
+    pintar();
+  })();
+
+  (function () { // Lab 2: coste de atención y recurrencia
+    let ln = 9, d = 512;
+    const p = new Viz.Plot2D('#lab-coste-lienzo', { xmin: 0, xmax: 3, ymin: 0, ymax: 16, height: 300, xlabel: '', ylabel: 'log₁₀ operaciones', grid: true });
+    const panel = Viz.panel('#lab-coste-panel');
+    panel.slider({ label: 'longitud $n = 2^k$, $k$', min: 4, max: 17, step: 1, value: ln, onInput: function (v) { ln = v; pintar(); } });
+    panel.select({ label: 'tamaño $d$', options: [['256', '256'], ['512', '512'], ['1024', '1024'], ['4096', '4096']], value: '512', onChange: function (v) { d = +v; pintar(); } });
+    const lec = panel.readouts([['n', 'Longitud $n$'], ['a', 'Atención $n^2 d$'], ['r', 'Recurrente $n d^2$'], ['c', 'Atención / recurrente']]);
+    function pintar() {
+      const n = Math.pow(2, ln);
+      lec.set('n', n.toLocaleString('es-ES'));
+      lec.set('a', (n * n * d).toExponential(2));
+      lec.set('r', (n * d * d).toExponential(2));
+      lec.set('c', (n / d).toFixed(3));
+      p.redraw();
+    }
+    p.draw = function (q) {
+      const n = Math.pow(2, ln);
+      q.bars([0.9, 2.1], [Math.log10(n * n * d), Math.log10(n * d * d)], 0.7, { color: 'azul' });
+      q.text('atención', 0.9, 0.5, { size: 12, align: 'center', bold: true });
+      q.text('recurrente', 2.1, 0.5, { size: 12, align: 'center', bold: true });
+    };
+    pintar();
+  })();
+});
+</script>
+</body>
+</html>

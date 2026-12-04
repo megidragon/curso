@@ -31,6 +31,9 @@ Etiquetas al final del título de un bloque:
     [error]     se espera que el bloque lance una excepción; se muestra el mensaje real de Python
     [variable]  la salida cambia en cada ejecución (tiempos); --comprobar no la compara
     [oculto]    se ejecuta pero no se muestra (preparar un archivo de datos, por ejemplo)
+    [sin-ejecutar]  no se ejecuta aquí porque necesita descargar un modelo de Hugging Face, que el alumno
+                descarga en su ordenador al ejecutarlo; la página muestra el código y un aviso, sin salida.
+                Ningún bloque ejecutado puede usar lo que define un bloque [sin-ejecutar].
 
 Los bloques se ejecutan con la carpeta public/ia/datos como directorio de trabajo.
 """
@@ -54,11 +57,19 @@ import markdown  # noqa: E402 — versión Markdown de la clase (markdown.py, en
 os.environ.setdefault('KMP_DUPLICATE_LIB_OK', 'TRUE')
 # pygame (lo usa Gymnasium para dibujar) saluda por la salida estándar al importarse; eso no es salida de la clase.
 os.environ.setdefault('PYGAME_HIDE_SUPPORT_PROMPT', '1')
+# Fase 7: aquí no se descarga ni se usa ningún modelo de Hugging Face (los bloques que los necesitan van
+# marcados [sin-ejecutar]); sin red y con una caché vacía, un bloque sin marcar falla en vez de usar uno.
+os.environ['HF_HUB_OFFLINE'] = '1'
+os.environ['HF_HUB_CACHE'] = os.path.join(__import__('tempfile').gettempdir(), 'curso-ia-cache-hf-vacia')
+os.environ.setdefault('HF_HUB_DISABLE_PROGRESS_BARS', '1')
+os.environ.setdefault('TRANSFORMERS_VERBOSITY', 'error')
+os.environ.setdefault('TOKENIZERS_PARALLELISM', 'false')
 
 RAIZ = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', '..'))
 IA = os.path.join(RAIZ, 'public', 'ia')
 MARCA = re.compile(r'^# %% (\d+) · (.+?)\s*$')
-ETIQUETA = re.compile(r'\s*\[(error|variable|oculto)\]')
+ETIQUETA = re.compile(r'\s*\[(error|variable|oculto|sin-ejecutar)\]')
+MODELO_HF = re.compile(r'''['"]([A-Za-z0-9][\w.-]*/[\w.-]+)['"]''')
 HUECO = re.compile(r'(<div class="bloque-py"[^>]*\bdata-bloque="(\d+)"[^>]*>)(.*?)<!-- py:inicio -->(.*?)<!-- py:fin -->', re.S)
 
 
@@ -130,6 +141,9 @@ def ejecutar(clase, ruta_py, bloques, lineas, guardar_figuras=True):
         for b in bloques:
             estado['n'] = b['n']
             figuras_bloque.clear()
+            if 'sin-ejecutar' in b['etiquetas']:
+                b['salida'], b['fallo'], b['figuras'] = '', False, []
+                continue
             salida, fallo = io.StringIO(), None
             with contextlib.redirect_stdout(salida), warnings.catch_warnings():
                 warnings.simplefilter('ignore')
@@ -159,6 +173,10 @@ def ejecutar(clase, ruta_py, bloques, lineas, guardar_figuras=True):
 
 def html_bloque(b):
     partes = ['<!-- py:inicio -->', '<pre class="codigo"><code>' + html.escape(b['codigo'], quote=False) + '</code></pre>']
+    if 'sin-ejecutar' in b['etiquetas']:
+        modelos = sorted(set(m for m in MODELO_HF.findall(b['codigo']) if not m.startswith(('http', '.'))))
+        cuales = ('el modelo ' if len(modelos) == 1 else 'los modelos ') + ', '.join(f'<code>{html.escape(m)}</code>' for m in modelos) if modelos else 'un modelo'
+        partes.append(f'<p class="sin-ejecutar"><strong>Este bloque no se ha ejecutado al preparar la página:</strong> descarga {cuales} de Hugging Face. Ejecútalo en tu ordenador para ver su salida; la primera vez tardará mientras se descarga.</p>')
     if b['salida']:
         partes.append('<pre class="salida' + (' error' if b['fallo'] else '') + '">' + html.escape(b['salida'], quote=False) + '</pre>')
     for archivo, ancho, alto in b['figuras']:

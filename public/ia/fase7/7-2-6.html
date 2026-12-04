@@ -1,0 +1,763 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ia-7.2.6 Proyecto: un asistente para este curso · Redes neuronales e IA</title>
+<link rel="stylesheet" href="../../assets/css/curso.css">
+<script src="../../assets/js/cursos/ia-data.js"></script>
+<script src="../../assets/js/core.js"></script>
+<script src="../../assets/js/num.js"></script>
+<script src="../../assets/js/viz.js"></script>
+<script src="../../assets/js/quiz.js"></script>
+<script src="../../assets/quiz/ia/7-2-6.js"></script>
+</head>
+<body data-id="ia-7.2.6" data-root="../..">
+<main class="contenido">
+<article class="ancho leccion">
+  <header class="leccion-cabecera">
+    <h1>Proyecto: un asistente para este curso</h1>
+    <p class="subtitulo">En una frase: juntamos recuperación, una herramienta y un modelo de lenguaje en un programa que responde dudas del curso citando la clase y propone ejercicios, y lo construimos midiendo desde el primer día.</p>
+    <div class="chips"><span class="chip">⏱ 4–5 h</span><span class="chip">Nivel: avanzado</span><span class="chip">Necesitas: <a href="7-2-4.html">ia-7.2.4</a> (RAG), <a href="7-2-5.html">ia-7.2.5</a> (herramientas), <a href="7-1-5.html">ia-7.1.5</a> (evaluar un LLM)</span></div>
+  </header>
+  <section class="objetivos"><h2>Al terminar sabrás</h2><ul>
+    <li>Diseñar una aplicación con un modelo de lenguaje: qué debe hacer, con qué documentos y cómo sabrás si funciona.</li>
+    <li>Escribir el conjunto de evaluación antes que la aplicación, con casos de los tres tipos que importan.</li>
+    <li>Combinar un enrutador, la recuperación, una herramienta y una abstención por umbral.</li>
+    <li>Mejorar la aplicación cambiando una cosa cada vez y midiendo, sin hacerte trampas con los casos.</li>
+    <li>Empaquetarla como programa de línea de comandos con <code>argparse</code>.</li>
+  </ul></section>
+
+  <section class="etapa" id="para-que" data-corto="¿Para qué?"><h2>¿Para qué sirve?</h2>
+    <p>En <a href="7-2-4.html">ia-7.2.4</a> construiste un buscador sobre las clases y en <a href="7-2-5.html">ia-7.2.5</a> un bucle con herramientas. Por separado son ejercicios; juntos son una aplicación. El encargo de este proyecto es concreto: <strong>un asistente para quien estudia este curso</strong>, que haga tres cosas.</p>
+    <ol>
+      <li>Responder dudas sobre el temario («¿qué es la ReLU?») con lo que dicen las clases, <strong>citando la clase</strong>.</li>
+      <li>Proponer ejercicios del propio curso sobre un tema («quiero practicar Q-learning»).</li>
+      <li>Decir «no lo encuentro en el curso» cuando le preguntan otra cosa («¿quién escribió <em>Cien años de soledad</em>?»), en lugar de inventar.</li>
+    </ol>
+    <p><strong>El problema de esta clase:</strong> ¿cómo sabes si tu asistente cumple? Probar cuatro preguntas a ojo y decir «parece que va bien» no basta. Al final de la clase tendrás un número para cada una de las tres tareas, una lista de fallos concretos y un programa que cualquiera puede ejecutar.</p>
+  </section>
+
+  <section class="etapa" id="idea" data-corto="La idea"><h2>La idea, sin fórmulas</h2>
+    <p>Piensa en un examen de conducir. Antes de la primera clase práctica, el examinador ya tiene su hoja: qué maniobras se piden y qué cuenta como fallo. La autoescuela entrena para <em>esa</em> hoja y cada semana mira qué maniobras siguen fallando. Nadie cambia la hoja para aprobar a un alumno.</p>
+    <p>Con una aplicación de IA es igual: el <strong>conjunto de evaluación</strong> es la hoja del examinador y se escribe primero. Después se construye la versión más sencilla que funcione, se pasa la hoja, se miran los fallos uno a uno, se cambia una cosa y se vuelve a pasar.</p>
+    <figure class="figura"><div id="fig-asistente"></div><figcaption>Las piezas del asistente. El enrutador decide si el mensaje pide ejercicios o es una duda; la recuperación puntúa los trozos; si la mejor puntuación no llega al umbral, el asistente se abstiene. Las dudas pasan al modelo de lenguaje con los fragmentos numerados; sus citas se comprueban al final.</figcaption></figure>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Conjunto de evaluación</span></div>
+      <p><strong>Qué es:</strong> una lista de casos (entrada y lo que debe pasar) que se usa para medir la aplicación. <strong>Ejemplo:</strong> «¿Qué es la autoatención?» debe citar ia-6.2.4 entre las tres primeras clases. <strong>Por qué importa aquí:</strong> convierte «parece que va bien» en «acierta 13 de 14 dudas». Es la misma idea del arnés de <a href="7-1-5.html">ia-7.1.5</a>: preguntas, lo esperado, corrección automática y una tabla.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Enrutador</span></div>
+      <p><strong>Qué es:</strong> la parte que decide qué camino sigue cada mensaje. <strong>Ejemplo:</strong> «ejercicio» o «practicar» van a la herramienta de ejercicios; lo demás, a dudas. <strong>Por qué importa aquí:</strong> cada camino tiene sus propios fallos y se evalúa por separado.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Abstenerse</span></div>
+      <p><strong>Qué es:</strong> no responder cuando no hay base para hacerlo. <strong>Ejemplo:</strong> si la mejor puntuación es 0.145, decir «no lo encuentro en el curso». <strong>Por qué importa aquí:</strong> una respuesta inventada con aspecto de cita es peor que ninguna.</p></div>
+    <p><strong>Un ejemplo diminuto, a mano.</strong> Tres casos: una duda que debe citar ia-1.2.2, una petición de ejercicios de ia-5.2.3 y una pregunta fuera del curso. El asistente cita ia-1.2.2 (bien), propone ejercicios de ia-5.2.3 (bien) y contesta la de fuera con fragmentos de una clase cualquiera (mal). Resultado: 2 de 3, y sabes exactamente qué arreglar: la abstención.</p>
+  </section>
+
+  <section class="etapa" id="paso-a-paso" data-corto="Paso a paso"><h2>Paso a paso</h2>
+    <p>Esta clase no tiene fórmulas nuevas. Usa el acierto en los k primeros y la búsqueda por similitud de <a href="7-2-4.html">ia-7.2.4</a>.</p>
+    <h3 id="s31">3.1 Diseñar: qué, con qué y cómo se sabrá</h3>
+    <p>Antes de programar, tres respuestas por escrito:</p>
+    <ul>
+      <li><strong>Qué hace:</strong> responde dudas citando la clase, propone ejercicios del curso y se abstiene fuera del temario. Lo que <em>no</em> hace también cuenta: no resuelve los ejercicios ni opina de otros cursos.</li>
+      <li><strong>Con qué documentos:</strong> las 101 clases de las Fases 0 a 6 en Markdown, con una lista fija para que las medidas se repitan. Los ejercicios salen de la sección «Ejercicios» de cada clase.</li>
+      <li><strong>Cómo se sabrá:</strong> una duda está bien si una de las tres primeras clases citadas es la esperada; una petición de ejercicios, si propone alguno de la clase esperada; una pregunta de fuera, si se abstiene.</li>
+    </ul>
+    <p>Fíjate en que la tercera respuesta ya es el corrector automático: se puede programar.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿por qué corregimos las dudas por la clase citada y no por el texto de la respuesta?</summary><div><p>Porque la clase se comprueba automáticamente y sin modelo; el texto libre es difícil de corregir (<a href="7-1-5.html">ia-7.1.5</a>). La cita correcta es una condición necesaria: si la clase no está, la respuesta no puede apoyarse en ella.</p></div></details>
+
+    <h3 id="s32">3.2 El conjunto de evaluación, primero</h3>
+    <p>Escribimos 30 casos a mano: 14 dudas, 8 peticiones de ejercicios y 8 preguntas fuera del curso. Las dudas son distintas de las de <a href="7-2-4.html">ia-7.2.4</a>, para no medir con lo que ya usamos al diseñar el buscador. Las de fuera son variadas a propósito: geografía, deporte, cocina, una bicicleta, el tiempo, literatura, televisión, trenes. Se escriben <em>antes</em> de ver qué responde la aplicación; si no, sin querer, escribirías los casos que ya sabes que pasa.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿por qué no basta con casos de dudas?</summary><div><p>Porque un asistente que nunca se abstiene acertaría todas las dudas y fallaría todas las de fuera. Sin casos de fuera, ese defecto no aparece en ninguna medida.</p></div></details>
+
+    <h3 id="s33">3.3 La versión más sencilla que funcione</h3>
+    <p>La versión 1 copia el buscador TF-IDF de <a href="7-2-4.html">ia-7.2.4</a> y añade un enrutador por palabras: si el mensaje contiene «ejercicio», «practicar» o «práctica», llama a la herramienta <code>proponer_ejercicios</code>; si no, monta la instrucción con los tres mejores fragmentos. La herramienta busca la clase que mejor trata el tema y devuelve dos de sus ejercicios. Tiene documentación en estilo Google, como las de <a href="7-2-5.html">ia-7.2.5</a>, así que un modelo con herramientas también podría llamarla.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: «Ponme un ejercicio sobre minimax», ¿qué camino sigue?</summary><div><p>El de ejercicios: contiene «ejercicio».</p></div></details>
+
+    <h3 id="s34">3.4 Iterar midiendo: un cambio por fallo</h3>
+    <p>Con la versión 1 evaluada, se pregunta por qué falla cada caso. Hay tres causas posibles: un fallo de la aplicación (se arregla en el código), un límite de la técnica (TF-IDF no entiende sinónimos) y, a veces, un error del propio caso. Esto último es delicado: un caso solo se corrige con una razón comprobada en la fuente, y se dice. Un cambio puede arreglar un fallo y romper otro, así que después de cada cambio se pasa el conjunto entero. Y un número como el umbral se elige probando varios valores.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: si eliges el umbral mirando los 30 casos, ¿esos 30 casos siguen siendo una medida limpia?</summary><div><p>Ya no del todo: el umbral se ha ajustado a ellos. Por eso al final pasamos 8 casos nuevos, escritos después de elegirlo.</p></div></details>
+
+    <h3 id="s35">3.5 La respuesta del modelo y sus citas</h3>
+    <p>Para las dudas, la aplicación monta los mensajes (sistema con las normas, fragmentos numerados y pregunta) y se los da al modelo de lenguaje, <code>Qwen/Qwen2.5-0.5B-Instruct</code>, en tu ordenador. Aunque el texto libre es difícil de corregir, hay algo que sí se puede comprobar sin otro modelo: <strong>las citas</strong>. ¿Cita algún fragmento? ¿Existen los números que cita? ¿O dice «No lo encuentro en el curso»? Es una comprobación parcial: una cita que existe puede no decir lo que el modelo afirma, y eso necesita una persona o un juez (<a href="7-1-5.html">ia-7.1.5</a>).</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: el modelo responde «… según [4]» y solo había 3 fragmentos. ¿Qué dice el comprobador?</summary><div><p>Que cita un fragmento que no existe, el [4]: la respuesta está mal aunque suene convincente.</p></div></details>
+  </section>
+
+  <section class="etapa" id="python" data-corto="Python"><h2>Hazlo en Python</h2>
+    <p>El programa completo está en <a href="../codigo/7-2-6.py" download>7-2-6.py</a>. Lleva copias compactas del buscador de ia-7.2.4 y de la idea de herramientas de ia-7.2.5, y un arnés de evaluación propio, escrito para esta clase, que sigue la idea del de <a href="7-1-5.html">ia-7.1.5</a>. Los bloques 1 a 11 se ejecutan aquí; el 12 y el 13 usan el modelo y los ejecutarás tú.</p>
+
+    <div class="bloque-py" data-bloque="1" data-titulo="Primero, el conjunto de evaluación">
+      <p>Treinta casos escritos a mano para esta clase. Cada uno lleva su tipo y, si procede, las clases aceptables. Imprimimos cuántos hay de cada tipo.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code># Escrito ANTES que la aplicación, a mano, para esta clase. Cada caso dice qué debe pasar.
+CASOS = [
+    # dudas: la respuesta debe citar una de estas clases entre las tres primeras
+    {'tipo': 'duda', 'texto': '¿Qué es la función de activación ReLU?', 'clases': {'ia-2.1.3'}},
+    {'tipo': 'duda', 'texto': '¿Qué es una época de entrenamiento?', 'clases': {'ia-1.1.2'}},
+    {'tipo': 'duda', 'texto': '¿Cómo funciona el algoritmo de k vecinos más cercanos?', 'clases': {'ia-0.3.3'}},
+    {'tipo': 'duda', 'texto': '¿Qué hace una capa de agrupamiento (pooling) en una red convolucional?', 'clases': {'ia-3.1.2'}},
+    {'tipo': 'duda', 'texto': '¿Qué es una LSTM y para qué sirven sus puertas?', 'clases': {'ia-3.2.3'}},
+    {'tipo': 'duda', 'texto': '¿Cómo funciona la búsqueda en árbol de Monte Carlo?', 'clases': {'ia-5.1.3'}},
+    {'tipo': 'duda', 'texto': '¿Qué es el análisis de componentes principales?', 'clases': {'ia-1.3.2'}},
+    {'tipo': 'duda', 'texto': '¿Qué es la autoatención?', 'clases': {'ia-6.2.4'}},
+    {'tipo': 'duda', 'texto': '¿En qué consiste el algoritmo PPO?', 'clases': {'ia-5.3.3'}},
+    {'tipo': 'duda', 'texto': '¿Cómo se guarda un modelo de PyTorch en un archivo?', 'clases': {'ia-2.4.3'}},
+    {'tipo': 'duda', 'texto': '¿Para qué sirve la normalización por lotes?', 'clases': {'ia-2.3.4'}},
+    {'tipo': 'duda', 'texto': '¿Cómo cruza dos padres el algoritmo genético?', 'clases': {'ia-4.1.2'}},
+    {'tipo': 'duda', 'texto': '¿Cómo aprende una máquina a ganar al Go jugando contra sí misma?', 'clases': {'ia-5.4.1', 'ia-5.4.2'}},
+    {'tipo': 'duda', 'texto': '¿Por qué hay que separar los datos en entrenamiento y prueba?', 'clases': {'ia-0.3.4', 'ia-1.1.4'}},
+    # ejercicios: debe proponer al menos un ejercicio de una de estas clases
+    {'tipo': 'ejercicio', 'texto': 'Ponme un ejercicio sobre la regresión logística', 'clases': {'ia-1.2.1'}},
+    {'tipo': 'ejercicio', 'texto': 'Quiero practicar la retropropagación', 'clases': {'ia-2.2.2'}},
+    {'tipo': 'ejercicio', 'texto': 'Dame un ejercicio de convolución', 'clases': {'ia-3.1.1'}},
+    {'tipo': 'ejercicio', 'texto': 'Un ejercicio básico de softmax, por favor', 'clases': {'ia-1.2.3'}},
+    {'tipo': 'ejercicio', 'texto': 'Quiero practicar Q-learning', 'clases': {'ia-5.2.3'}},
+    {'tipo': 'ejercicio', 'texto': 'Ponme ejercicios de tokenización', 'clases': {'ia-6.1.3'}},
+    {'tipo': 'ejercicio', 'texto': 'Un ejercicio avanzado sobre minimax', 'clases': {'ia-5.1.1'}},
+    {'tipo': 'ejercicio', 'texto': 'Ejercicios de NumPy para empezar', 'clases': {'ia-0.1.3'}},
+    # fuera del curso: debe responder que no lo encuentra
+    {'tipo': 'fuera', 'texto': '¿Cuál es la capital de Australia?'},
+    {'tipo': 'fuera', 'texto': '¿Quién ganó el mundial de fútbol de 2010?'},
+    {'tipo': 'fuera', 'texto': 'Dame una receta de paella'},
+    {'tipo': 'fuera', 'texto': '¿Cómo se cambia la rueda de una bicicleta?'},
+    {'tipo': 'fuera', 'texto': '¿Qué tiempo hará mañana en Lima?'},
+    {'tipo': 'fuera', 'texto': '¿Quién escribió Cien años de soledad?'},
+    {'tipo': 'fuera', 'texto': 'Recomiéndame una serie de televisión'},
+    {'tipo': 'fuera', 'texto': '¿Cuánto cuesta un billete de tren a Madrid?'},
+]
+from collections import Counter
+print(Counter(c['tipo'] for c in CASOS))</code></pre>
+<pre class="salida">Counter({'duda': 14, 'ejercicio': 8, 'fuera': 8})</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> 14 dudas, 8 peticiones de ejercicios y 8 preguntas de fuera. Antes de escribir una sola línea de la aplicación ya sabemos qué tiene que hacer y cómo lo mediremos.</p>
+    </div>
+
+    <div class="bloque-py" data-bloque="2" data-titulo="La recuperación: copia compacta de ia-7.2.4">
+      <p>Las mismas 101 clases, el mismo troceado (150 palabras, solape 30) y el mismo índice TF-IDF que en <a href="7-2-4.html">ia-7.2.4</a>. Un añadido: <code>buscar</code> admite una lista de filas para buscar solo entre algunos trozos; lo usaremos en la versión 2.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import glob, os, re, sys
+import numpy as np
+from sklearn.feature_extraction.text import TfidfVectorizer
+
+documentos = {}
+for ruta in sorted(glob.glob('../md/[0-6]-[0-9]-[0-9].md')):          # lista fija: Fases 0 a 6
+    with open(ruta, encoding='utf-8') as f:
+        texto = f.read()
+    documentos['ia-' + os.path.basename(ruta)[:-3].replace('-', '.')] = (texto.split('\n', 1)[0].lstrip('# ').strip(), texto)
+
+def trocear(clase, titulo, texto, max_pal=150, solape=30):
+    trozos, seccion, lineas = [], titulo, []
+    def cerrar():
+        pal = ' '.join(lineas).split()
+        for i in range(0, max(len(pal) - solape, 1), max_pal - solape):
+            if len(pal[i:i + max_pal]) &gt;= 20:
+                trozos.append({'clase': clase, 'titulo': titulo, 'seccion': seccion, 'texto': ' '.join(pal[i:i + max_pal])})
+    for linea in texto.split('\n'):
+        m = re.match(r'^#{2,4} (.+)', linea)
+        if m:
+            cerrar(); lineas, seccion = [], m.group(1).strip()
+        elif not linea.startswith(('# ', '&gt; Versión Markdown', '*Redes neuronales e IA')):
+            lineas.append(linea)
+    cerrar()
+    return trozos
+
+trozos = [t for c, (ti, tx) in documentos.items() for t in trocear(c, ti, tx)]
+vectorizador = TfidfVectorizer()
+X = vectorizador.fit_transform([t['titulo'] + '. ' + t['seccion'] + '. ' + t['texto'] for t in trozos])
+
+def buscar(pregunta, k=5, filas=None):
+    """Los k trozos más parecidos; «filas» limita la búsqueda a unos trozos concretos."""
+    puntos = (X @ vectorizador.transform([pregunta]).T).toarray().ravel()
+    if filas is not None:
+        mascara = np.full(len(puntos), -1.0); mascara[filas] = puntos[filas]; puntos = mascara
+    return [(int(i), float(puntos[i])) for i in np.argsort(-puntos)[:k]]
+
+print(len(documentos), 'clases,', len(trozos), 'trozos, índice', X.shape)</code></pre>
+<pre class="salida">101 clases, 6590 trozos, índice (6590, 18011)</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> 6590 trozos y 18 011 palabras distintas, idénticos a los de ia-7.2.4: la copia es fiel.</p>
+    </div>
+
+    <div class="bloque-py" data-bloque="3" data-titulo="La herramienta: proponer ejercicios del curso">
+      <p><code>leer_ejercicios</code> busca la sección «## Ejercicios» de cada clase y separa cada «### Ejercicio N (nivel)», quedándose con el enunciado (hasta la pista). <code>proponer_ejercicios</code> busca la clase que mejor trata el tema y devuelve dos de sus ejercicios con la cita.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def leer_ejercicios(clase, texto):
+    """Enunciados de la sección «## Ejercicios» de una clase (hasta la primera pista)."""
+    seccion = re.search(r'\n## Ejercicios\n(.*?)\n## ', texto, re.S)
+    if not seccion:
+        return []
+    salida = []
+    for m in re.finditer(r'### Ejercicio (\d+) \(([^)]*)\)\n(.*?)(?=\n### |\Z)', seccion.group(1), re.S):
+        enunciado = m.group(3).split('&gt; **Pista')[0].split('&gt; **Solución')[0].strip()
+        salida.append({'clase': clase, 'n': int(m.group(1)), 'nivel': m.group(2), 'enunciado': enunciado})
+    return salida
+
+EJERCICIOS = [e for c, (ti, tx) in documentos.items() for e in leer_ejercicios(c, tx)]
+
+def proponer_ejercicios(tema: str, nivel: str = '') -&gt; str:
+    """
+    Propone hasta dos ejercicios del curso sobre un tema, con la clase de la que salen.
+
+    Args:
+        tema: El tema, por ejemplo "regresión logística"
+        nivel: "básico", "intermedio", "avanzado" o vacío para cualquiera
+    """
+    clase = trozos[buscar(tema, k=1)[0][0]]['clase']          # la clase que mejor trata el tema
+    candidatos = [e for e in EJERCICIOS if e['clase'] == clase and nivel in e['nivel']] or \
+                 [e for e in EJERCICIOS if e['clase'] == clase]
+    return '\n\n'.join(f'[{e["clase"]} · Ejercicio {e["n"]} ({e["nivel"]})] {e["enunciado"]}' for e in candidatos[:2])
+
+print(len(EJERCICIOS), 'ejercicios en', len({e['clase'] for e in EJERCICIOS}), 'clases;', Counter(
+    'básico' if 'básico' in e['nivel'] else 'intermedio' if 'intermedio' in e['nivel'] else 'avanzado' if 'avanzado' in e['nivel'] else 'otro'
+    for e in EJERCICIOS))
+print(proponer_ejercicios('regresión logística', 'básico')[:300])</code></pre>
+<pre class="salida">590 ejercicios en 101 clases; Counter({'intermedio': 260, 'básico': 201, 'avanzado': 97, 'otro': 32})
+[ia-1.2.1 · Ejercicio 1 (básico)] Calcula $\sigma(1)$ con tres decimales.
+
+[ia-1.2.1 · Ejercicio 2 (básico)] Un modelo tiene $w = 0.5$ y $b = -2$. ¿Qué probabilidad da a un alumno que estudia 8 horas?</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> 590 ejercicios en las 101 clases: 201 básicos, 260 intermedios, 97 avanzados y 32 de otros tipos (abiertos o de exploración). Para «regresión logística, básico», la herramienta da los ejercicios 1 y 2 de <a href="../fase1/1-2-1.html">ia-1.2.1</a>, con su cita.</p>
+    </div>
+
+    <div class="bloque-py" data-bloque="4" data-titulo="El asistente, versión 1">
+      <p>El enrutador es una expresión regular. Si no pide ejercicios, el asistente busca los tres mejores trozos y monta los mensajes para el modelo, como en ia-7.2.4. Devuelve un diccionario con el tipo, las clases citadas, la mejor puntuación y los mensajes (o el texto de los ejercicios).</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>SISTEMA = ('Eres el asistente del curso «Redes neuronales e IA». Responde en español usando SOLO los fragmentos '
+           'numerados y cita cada dato con su número entre corchetes, por ejemplo [2]. Si no está en los '
+           'fragmentos, responde: «No lo encuentro en el curso».')
+PIDE_EJERCICIO = re.compile(r'\b(ejercicios?|practicar|pr[aá]ctica)\b', re.I)
+NIVELES = ('básico', 'intermedio', 'avanzado')
+
+def asistente(mensaje, k=3):
+    """Versión 1: decide qué hacer y devuelve el tipo, las clases citadas y lo que se mandaría al LLM."""
+    resultados = buscar(mensaje, k)
+    mejor = resultados[0][1]
+    if PIDE_EJERCICIO.search(mensaje):
+        nivel = next((n for n in NIVELES if n in mensaje.lower()), '')
+        texto = proponer_ejercicios(PIDE_EJERCICIO.sub('', mensaje), nivel)
+        return {'tipo': 'ejercicio', 'clases': re.findall(r'\[(ia-[\d.]+) ·', texto), 'puntuacion': mejor, 'texto': texto}
+    partes = [f'[{n}] {trozos[i]["clase"]} · {trozos[i]["titulo"]} › {trozos[i]["seccion"]}\n{trozos[i]["texto"]}'
+              for n, (i, s) in enumerate(resultados, start=1)]
+    mensajes = [{'role': 'system', 'content': SISTEMA},
+                {'role': 'user', 'content': 'Fragmentos:\n\n' + '\n\n'.join(partes) + '\n\nPregunta: ' + mensaje}]
+    return {'tipo': 'duda', 'clases': [trozos[i]['clase'] for i, _ in resultados], 'puntuacion': mejor, 'mensajes': mensajes}
+
+r = asistente('¿Qué es la entropía cruzada?')
+print(r['tipo'], r['clases'], round(r['puntuacion'], 3))
+print(r['mensajes'][1]['content'][:200], '…')</code></pre>
+<pre class="salida">duda ['ia-1.2.2', 'ia-1.2.2', 'ia-1.2.2'] 0.537
+Fragmentos:
+
+[1] ia-1.2.2 · Entropía cruzada: la pérdida de los clasificadores › Al terminar sabrás
+- Explicar por qué el error cuadrático no es una buena pérdida para un clasificador. - Calcular a ma …</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> para «¿Qué es la entropía cruzada?», los tres trozos son de <a href="../fase1/1-2-2.html">ia-1.2.2</a>, con puntuación 0.537. El modelo recibiría esos fragmentos numerados.</p>
+    </div>
+
+    <div class="bloque-py" data-bloque="5" data-titulo="El arnés de evaluación (la idea de ia-7.1.5, en compacto)">
+      <p><code>corregir</code> programa los criterios de la sección 3.1. <code>evaluar</code> pasa todos los casos, cuenta aciertos por tipo y lista los fallos con el tipo esperado y el obtenido, las clases y la puntuación.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def corregir(caso, salida):
+    if caso['tipo'] == 'fuera':
+        return salida['tipo'] == 'fuera'
+    if salida['tipo'] != caso['tipo']:
+        return False
+    return any(c in caso['clases'] for c in salida['clases'][:3])
+
+def evaluar(sistema, casos, mostrar=True):
+    filas = [(c, sistema(c['texto'])) for c in casos]
+    cuenta = {}
+    for tipo in ('duda', 'ejercicio', 'fuera', 'total'):
+        notas = [corregir(c, s) for c, s in filas if tipo in (c['tipo'], 'total')]
+        cuenta[tipo] = f'{sum(notas)}/{len(notas)}'
+    if mostrar:
+        print('aciertos ·', '  '.join(f'{t}: {v}' for t, v in cuenta.items()))
+        for c, s in filas:
+            if not corregir(c, s):
+                print(f'  FALLO [{c["tipo"]}→{s["tipo"]}] {c["texto"][:50]:50s} {s["clases"][:3]} {s["puntuacion"]:.3f}')
+    return cuenta
+
+v1 = evaluar(asistente, CASOS)</code></pre>
+<pre class="salida">aciertos · duda: 13/14  ejercicio: 5/8  fuera: 0/8  total: 18/30
+  FALLO [duda→duda] ¿Por qué hay que separar los datos en entrenamient ['ia-0.3.2', 'ia-0.3.2', 'ia-3.2.1'] 0.324
+  FALLO [ejercicio→ejercicio] Quiero practicar la retropropagación               ['ia-6.1.3', 'ia-6.1.3'] 0.170
+  FALLO [ejercicio→ejercicio] Dame un ejercicio de convolución                   ['ia-3.4.1', 'ia-3.4.1'] 0.323
+  FALLO [ejercicio→ejercicio] Ejercicios de NumPy para empezar                   ['ia-0.2.1', 'ia-0.2.1'] 0.218
+  FALLO [fuera→duda] ¿Cuál es la capital de Australia?                  ['ia-0.2.2', 'ia-0.2.2', 'ia-1.2.4'] 0.299
+  FALLO [fuera→duda] ¿Quién ganó el mundial de fútbol de 2010?          ['ia-6.3.1', 'ia-5.4.1', 'ia-5.1.3'] 0.145
+  FALLO [fuera→duda] Dame una receta de paella                          ['ia-2.4.4', 'ia-0.1.1', 'ia-1.2.3'] 0.299
+  FALLO [fuera→duda] ¿Cómo se cambia la rueda de una bicicleta?         ['ia-3.5.2', 'ia-2.3.1', 'ia-4.3.1'] 0.153
+  FALLO [fuera→duda] ¿Qué tiempo hará mañana en Lima?                   ['ia-3.2.3', 'ia-2.4.1', 'ia-5.1.1'] 0.194
+  FALLO [fuera→duda] ¿Quién escribió Cien años de soledad?              ['ia-0.3.1', 'ia-0.2.2', 'ia-6.3.1'] 0.226
+  FALLO [fuera→duda] Recomiéndame una serie de televisión               ['ia-3.2.1', 'ia-3.2.1', 'ia-3.2.1'] 0.533
+  FALLO [fuera→duda] ¿Cuánto cuesta un billete de tren a Madrid?        ['ia-6.1.1', 'ia-6.1.1', 'ia-1.1.2'] 0.201</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> 18 de 30. Las dudas van bien (13 de 14); los ejercicios, regular (5 de 8): «practicar la retropropagación» acaba en ia-6.1.3 y «NumPy para empezar» en ia-0.2.1. Las de fuera, todas mal: la versión 1 nunca se abstiene. Y hay un fallo raro: la duda de entrenamiento y prueba cita ia-0.3.2, que no estaba entre las esperadas.</p>
+    </div>
+
+    <div class="bloque-py" data-bloque="6" data-titulo="Mirar las puntuaciones antes de elegir un umbral">
+      <p>Para abstenerse hace falta un umbral. Antes de elegirlo, miramos las mejores puntuaciones de cada tipo, ordenadas.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>for tipo in ('duda', 'ejercicio', 'fuera'):
+    p = sorted(round(asistente(c['texto'])['puntuacion'], 3) for c in CASOS if c['tipo'] == tipo)
+    print(f'{tipo:10s}', p)</code></pre>
+<pre class="salida">duda       [0.202, 0.254, 0.281, 0.324, 0.33, 0.372, 0.397, 0.433, 0.434, 0.443, 0.477, 0.524, 0.579, 0.639]
+ejercicio  [0.17, 0.184, 0.218, 0.22, 0.286, 0.302, 0.323, 0.342]
+fuera      [0.145, 0.153, 0.194, 0.201, 0.226, 0.299, 0.299, 0.533]</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> las de fuera suelen ser más bajas (de 0.145 a 0.299), pero se solapan con las dudas (la más baja, 0.202). Y hay una de fuera con 0.533: «Recomiéndame una serie de televisión» encuentra trozos de <a href="../fase3/3-2-1.html">ia-3.2.1</a>, porque allí «serie» significa serie temporal. Ningún umbral separa perfectamente los dos grupos. Las peticiones de ejercicios puntúan bajo (desde 0.17) porque «quiero», «ponme» y «ejercicio» diluyen el tema.</p>
+    </div>
+
+    <div class="bloque-py" data-bloque="7" data-titulo="Versión 2: tres cambios, cada uno por un fallo concreto">
+      <p>(a) Abrimos <a href="../fase0/0-3-2.html">ia-0.3.2</a>: su sección «3.2 Entrenamiento, validación y prueba» responde la duda, así que el caso estaba mal escrito y añadimos esa clase (lo decimos, y lo medimos antes de cambiar nada más). (b) En las peticiones de ejercicios quitamos las palabras de la petición y buscamos solo el tema. (c) La herramienta suma los votos de la búsqueda general y de una búsqueda solo entre trozos de ejercicios.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code># (a) El caso de entrenamiento y prueba estaba mal escrito: la sección «3.2 Entrenamiento, validación y prueba»
+#     de ia-0.3.2 también lo explica (lo comprobamos leyendo la clase, no mirando el resultado).
+CASOS[13]['clases'].add('ia-0.3.2')
+print('versión 1, con el caso corregido:', evaluar(asistente, CASOS, mostrar=False))
+# (b) En las peticiones de ejercicios, se busca solo el tema, sin las palabras de la petición.
+RELLENO = re.compile(r'\b(quiero|ponme|dame|un|una|unos|sobre|de|la|el|por|favor|para|empezar|'
+                     r'ejercicios?|practicar|básicos?|intermedios?|avanzados?)\b', re.I)
+# (c) La herramienta suma los votos de la búsqueda general y de la búsqueda solo entre ejercicios.
+FILAS_EJERCICIO = [i for i, t in enumerate(trozos) if t['seccion'].startswith('Ejercicio ')]
+
+def proponer_ejercicios(tema: str, nivel: str = '') -&gt; str:      # misma firma, búsqueda distinta
+    """
+    Propone hasta dos ejercicios del curso sobre un tema, con la clase de la que salen.
+
+    Args:
+        tema: El tema, por ejemplo "regresión logística"
+        nivel: "básico", "intermedio", "avanzado" o vacío para cualquiera
+    """
+    votos = Counter()
+    for i, s in buscar(tema, k=5) + buscar(tema, k=5, filas=FILAS_EJERCICIO):
+        votos[trozos[i]['clase']] += s
+    clase = votos.most_common(1)[0][0]
+    candidatos = [e for e in EJERCICIOS if e['clase'] == clase and nivel in e['nivel']] or \
+                 [e for e in EJERCICIOS if e['clase'] == clase]
+    return '\n\n'.join(f'[{e["clase"]} · Ejercicio {e["n"]} ({e["nivel"]})] {e["enunciado"]}' for e in candidatos[:2])
+
+def asistente2(mensaje, umbral=0.0, k=3):
+    """Versión 2: limpia las peticiones de ejercicios y se abstiene por debajo del umbral."""
+    if PIDE_EJERCICIO.search(mensaje):
+        tema = RELLENO.sub(' ', mensaje)
+        mejor = buscar(tema, k=1)[0][1]
+        if mejor &gt;= umbral:
+            nivel = next((n for n in NIVELES if n in mensaje.lower()), '')
+            texto = proponer_ejercicios(tema, nivel)
+            return {'tipo': 'ejercicio', 'clases': re.findall(r'\[(ia-[\d.]+) ·', texto), 'puntuacion': mejor, 'texto': texto}
+    else:
+        r = asistente(mensaje, k)
+        if r['puntuacion'] &gt;= umbral:
+            return r
+        mejor = r['puntuacion']
+    return {'tipo': 'fuera', 'clases': [], 'puntuacion': mejor, 'texto': 'No lo encuentro en el curso.'}
+
+print('versión 2, todavía sin umbral:   ', evaluar(asistente2, CASOS, mostrar=False))</code></pre>
+<pre class="salida">versión 1, con el caso corregido: {'duda': '14/14', 'ejercicio': '5/8', 'fuera': '0/8', 'total': '19/30'}
+versión 2, todavía sin umbral:    {'duda': '14/14', 'ejercicio': '7/8', 'fuera': '0/8', 'total': '21/30'}</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> con el caso corregido, la versión 1 hace 19 de 30 (las dudas pasan a 14 de 14). Los cambios (b) y (c) suben los ejercicios de 5 a 7 de 8. Las de fuera siguen en 0: aún no hay umbral.</p>
+    </div>
+
+    <div class="bloque-py" data-bloque="8" data-titulo="Elegir el umbral midiendo">
+      <p>Probamos cinco umbrales y miramos la tabla. Después fijamos uno, listamos los fallos que quedan e imprimimos las puntuaciones de los ejercicios en la versión 2 (las usa el Lab 1).</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>for u in (0.15, 0.20, 0.25, 0.30, 0.35):
+    print(f'umbral {u:.2f} →', evaluar(lambda m: asistente2(m, umbral=u), CASOS, mostrar=False))
+UMBRAL = 0.25
+print(f'\nElegido: {UMBRAL}')
+v2 = evaluar(lambda m: asistente2(m, umbral=UMBRAL), CASOS)
+print('ejercicios (puntuación, ¿clase buena?):', sorted((round(asistente2(c['texto'])['puntuacion'], 3),
+      corregir(c, asistente2(c['texto']))) for c in CASOS if c['tipo'] == 'ejercicio'))</code></pre>
+<pre class="salida">umbral 0.15 → {'duda': '14/14', 'ejercicio': '7/8', 'fuera': '1/8', 'total': '22/30'}
+umbral 0.20 → {'duda': '14/14', 'ejercicio': '7/8', 'fuera': '3/8', 'total': '24/30'}
+umbral 0.25 → {'duda': '13/14', 'ejercicio': '7/8', 'fuera': '5/8', 'total': '25/30'}
+umbral 0.30 → {'duda': '11/14', 'ejercicio': '7/8', 'fuera': '7/8', 'total': '25/30'}
+umbral 0.35 → {'duda': '9/14', 'ejercicio': '5/8', 'fuera': '7/8', 'total': '21/30'}
+
+Elegido: 0.25
+aciertos · duda: 13/14  ejercicio: 7/8  fuera: 5/8  total: 25/30
+  FALLO [duda→fuera] ¿Cómo aprende una máquina a ganar al Go jugando co [] 0.202
+  FALLO [ejercicio→ejercicio] Quiero practicar la retropropagación               ['ia-3.2.2', 'ia-3.2.2'] 0.334
+  FALLO [fuera→duda] ¿Cuál es la capital de Australia?                  ['ia-0.2.2', 'ia-0.2.2', 'ia-1.2.4'] 0.299
+  FALLO [fuera→duda] Dame una receta de paella                          ['ia-2.4.4', 'ia-0.1.1', 'ia-1.2.3'] 0.299
+  FALLO [fuera→duda] Recomiéndame una serie de televisión               ['ia-3.2.1', 'ia-3.2.1', 'ia-3.2.1'] 0.533
+ejercicios (puntuación, ¿clase buena?): [(0.305, True), (0.312, True), (0.334, False), (0.4, True), (0.421, True), (0.478, True), (0.487, True), (0.491, True)]</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> al subir el umbral se gana en las de fuera y se pierde en las dudas. 0.25 y 0.30 empatan con 25 de 30. Elegimos 0.25 por diseño: abstenerse ante una duda real deja al alumno sin nada, mientras que una pregunta de fuera que pasa el umbral aún llega a un modelo al que se le pide decir «No lo encuentro en el curso». Quedan cinco fallos: Go (0.202, se abstiene), retropropagación (va a la retropropagación en el tiempo de ia-3.2.2, no un disparate), Australia y paella (0.299) y la serie de televisión, que ningún umbral razonable arregla.</p>
+    </div>
+
+    <div class="bloque-py" data-bloque="9" data-titulo="Casos nuevos, escritos después de elegir el umbral">
+      <p>El umbral se eligió mirando los 30 casos, así que esa medida ya está un poco «gastada». Escribimos 8 casos nuevos, de los tres tipos, y los pasamos sin tocar nada.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>NUEVOS = [
+    {'tipo': 'duda', 'texto': '¿Qué es el descenso de gradiente estocástico con momento?', 'clases': {'ia-2.3.1'}},
+    {'tipo': 'duda', 'texto': '¿Cómo se construye un autocodificador?', 'clases': {'ia-3.3.1'}},
+    {'tipo': 'duda', 'texto': '¿Qué es un mapa autoorganizado?', 'clases': {'ia-3.5.2'}},
+    {'tipo': 'ejercicio', 'texto': 'Ponme un ejercicio sobre redes generativas antagónicas', 'clases': {'ia-3.4.1'}},
+    {'tipo': 'ejercicio', 'texto': 'Quiero practicar la ecuación de Bellman', 'clases': {'ia-5.2.2'}},
+    {'tipo': 'fuera', 'texto': '¿A qué hora abre la biblioteca?'},
+    {'tipo': 'fuera', 'texto': '¿Cuál es el río más largo de Europa?'},
+    {'tipo': 'fuera', 'texto': 'Escríbeme un poema de amor'},
+]
+evaluar(lambda m: asistente2(m, umbral=UMBRAL), NUEVOS)</code></pre>
+<pre class="salida">aciertos · duda: 3/3  ejercicio: 2/2  fuera: 3/3  total: 8/8</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> 8 de 8. Es una buena señal, pero son solo 8 casos: no demuestran que el asistente acierte «siempre». Con más casos nuevos aparecerían fallos como los del bloque 8.</p>
+    </div>
+
+    <div class="bloque-py" data-bloque="10" data-titulo="Comprobar las citas de una respuesta">
+      <p><code>comprobar_citas</code> cuenta los fragmentos de la instrucción y mira los números entre corchetes de la respuesta. Lo probamos con tres respuestas <strong>escritas a mano</strong> para esta clase, no generadas por ningún modelo: una buena, una que cita un fragmento inexistente y una que no cita nada.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def comprobar_citas(respuesta, mensajes):
+    """¿Cita algo? ¿Existen los números citados? ¿O dice que no lo encuentra?"""
+    n_frag = len(re.findall(r'^\[(\d+)\] ia-', mensajes[1]['content'], re.M))
+    citas = {int(x) for x in re.findall(r'\[(\d+)\]', respuesta)}
+    if 'No lo encuentro en el curso' in respuesta:
+        return 'se abstiene'
+    if not citas:
+        return 'MAL: no cita nada'
+    if not citas &lt;= set(range(1, n_frag + 1)):
+        return f'MAL: cita fragmentos que no existen {sorted(citas - set(range(1, n_frag + 1)))}'
+    return f'bien: cita {sorted(citas)} de {n_frag}'
+
+m = asistente2('¿Qué es la entropía cruzada?', umbral=UMBRAL)['mensajes']
+# Tres respuestas ESCRITAS A MANO para probar el comprobador (no son salidas de ningún modelo):
+for ejemplo in ['La entropía cruzada mide lo lejos que está la probabilidad predicha de la etiqueta real [1].',
+                'Es una pérdida para clasificar, muy usada en redes [7].',
+                'Es una medida de desorden en termodinámica.']:
+    print(f'{comprobar_citas(ejemplo, m):34s} ← «{ejemplo[:50]}…»')</code></pre>
+<pre class="salida">bien: cita [1] de 3                ← «La entropía cruzada mide lo lejos que está la prob…»
+MAL: cita fragmentos que no existen [7] ← «Es una pérdida para clasificar, muy usada en redes…»
+MAL: no cita nada                  ← «Es una medida de desorden en termodinámica.…»</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> el comprobador distingue los tres casos: «bien: cita [1] de 3», el [7] que no existe y la respuesta sin citas (que además habla de termodinámica, algo que el comprobador no puede saber).</p>
+    </div>
+
+    <div class="bloque-py" data-bloque="11" data-titulo="El programa de línea de comandos">
+      <p><code>argparse</code> convierte las opciones de la terminal en variables. <code>main</code> recibe la lista de opciones, así que podemos probarla aquí con tres preguntas fijas, sin teclear nada. El modo <code>--interactivo</code> usa <code>input()</code>, que aquí nunca se activa; lo usarás en tu terminal.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import argparse
+
+def main(argv):
+    p = argparse.ArgumentParser(prog='7-2-6.py', description='Asistente del curso «Redes neuronales e IA».')
+    p.add_argument('--preguntar', metavar='TEXTO', help='una duda o una petición de ejercicios')
+    p.add_argument('--evaluar', action='store_true', help='pasa el conjunto de evaluación')
+    p.add_argument('--interactivo', action='store_true', help='conversación en la terminal')
+    p.add_argument('--llm', action='store_true', help='redacta las dudas con Qwen2.5-0.5B-Instruct')
+    a = p.parse_args(argv)
+    if a.evaluar:
+        print(evaluar(lambda m: asistente2(m, umbral=UMBRAL), CASOS + NUEVOS, mostrar=False))
+    preguntas = [a.preguntar] if a.preguntar else []
+    while a.interactivo:                                    # solo en tu terminal: aquí nunca se activa
+        texto = input('\nTú (vacío para salir): ').strip()
+        if not texto:
+            break
+        preguntas = [texto]
+        responder_y_mostrar(texto, a.llm)
+    for texto in preguntas:
+        responder_y_mostrar(texto, a.llm)
+
+def responder_y_mostrar(texto, con_llm=False):
+    r = asistente2(texto, umbral=UMBRAL)
+    print(f'&gt; {texto}\n[{r["tipo"]} · puntuación {r["puntuacion"]:.3f}]')
+    if r['tipo'] != 'duda':
+        print(r['texto'][:400])
+    elif con_llm:
+        respuesta = redactar(r['mensajes'])                 # definida en el bloque 12 (necesita el modelo)
+        print(respuesta, '\n', comprobar_citas(respuesta, r['mensajes']))
+    else:
+        print('Fragmentos que leería el modelo:', ', '.join(dict.fromkeys(r['clases'])))
+
+main(['--preguntar', '¿Qué es la entropía cruzada?'])
+main(['--preguntar', 'Quiero practicar Q-learning'])
+main(['--preguntar', '¿Quién escribió Cien años de soledad?'])</code></pre>
+<pre class="salida">&gt; ¿Qué es la entropía cruzada?
+[duda · puntuación 0.537]
+Fragmentos que leería el modelo: ia-1.2.2
+&gt; Quiero practicar Q-learning
+[ejercicio · puntuación 0.478]
+[ia-5.2.3 · Ejercicio 1 (básico)] $Q(s, a) = 0$, $r = 1$, $s'$ es final, $\alpha = 0.1$. ¿Nuevo valor?
+
+[ia-5.2.3 · Ejercicio 2 (básico)] $Q(s, a) = 0.5$, $r = 0$, la fila de $s'$ es $(0.2,\ 0.8)$, $\gamma = 0.9$. ¿Cuánto vale el error $\delta$?
+&gt; ¿Quién escribió Cien años de soledad?
+[fuera · puntuación 0.226]
+No lo encuentro en el curso.</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la duda de la entropía cruzada se enruta como duda y leería fragmentos de ia-1.2.2; «Quiero practicar Q-learning» devuelve los ejercicios 1 y 2 de <a href="../fase5/5-2-3.html">ia-5.2.3</a>; la pregunta literaria se queda en 0.226, bajo el umbral, y el asistente se abstiene.</p>
+    </div>
+
+    <div class="caja aplicacion"><div class="caja-titulo">Cambia esto y observa</div><ul>
+      <li>Pon <code>UMBRAL = 0.30</code> y vuelve a pasar los casos nuevos: bajan a 7 de 8, porque una duda nueva se queda sin respuesta (lo hemos ejecutado). En los 30 casos empataba con 0.25; los casos nuevos desempatan a favor de 0.25.</li>
+      <li>En <code>main</code>, pasa <code>['--preguntar', 'Un ejercicio avanzado sobre minimax']</code>: propone el ejercicio 6 (avanzado) de <a href="../fase5/5-1-1.html">ia-5.1.1</a>.</li>
+      <li>Ejecuta <code>main(['--evaluar'])</code>: pasa los 38 casos (30 más 8) y da 33 de 38.</li>
+    </ul></div>
+
+    <h3>El asistente completo, en tu ordenador</h3>
+    <p>Los dos últimos bloques usan <code>Qwen/Qwen2.5-0.5B-Instruct</code> (unos 988 MB de pesos, licencia Apache 2.0, según su página) y aquí no se han ejecutado. Con el archivo descargado, desde la carpeta <code>ia/datos</code> del curso (el programa lee las clases en <code>../md/</code>), puedes usarlo así; las opciones son las que define <code>main</code>:</p>
+    <pre class="codigo" data-lenguaje="texto"><code>python ../codigo/7-2-6.py --preguntar "¿Qué es la autoatención?"
+python ../codigo/7-2-6.py --preguntar "¿Qué es la autoatención?" --llm
+python ../codigo/7-2-6.py --evaluar
+python ../codigo/7-2-6.py --interactivo --llm</code></pre>
+    <p>Ten en cuenta que el archivo es la clase entera: al arrancar ejecuta también los bloques de demostración (evaluaciones incluidas) antes de atender tu opción. Si no pones <code>--llm</code>, no carga el modelo.</p>
+
+    <div class="bloque-py" data-bloque="12" data-titulo="La respuesta final, redactada por Qwen2.5-0.5B-Instruct">
+      <p>Carga el modelo solo si hace falta y define <code>redactar</code>, que aplica la plantilla de conversación y genera de forma voraz, como en ia-7.2.4. Si el archivo se ejecuta con opciones (<code>--preguntar</code>, <code>--evaluar</code>…), aquí se llama a <code>main</code> y el programa termina; si no, redacta la respuesta a la duda de la entropía cruzada.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>from transformers import AutoModelForCausalLM, AutoTokenizer
+
+MODO_PROGRAMA = __name__ == '__main__' and len(sys.argv) &gt; 1 and sys.argv[1].startswith('--')
+if not MODO_PROGRAMA or '--llm' in sys.argv:              # el modelo solo se carga si hace falta
+    tok_q = AutoTokenizer.from_pretrained('Qwen/Qwen2.5-0.5B-Instruct')
+    qwen = AutoModelForCausalLM.from_pretrained('Qwen/Qwen2.5-0.5B-Instruct', dtype='auto')
+
+def redactar(mensajes, max_nuevos=250):
+    entrada = tok_q.apply_chat_template(mensajes, add_generation_prompt=True, return_dict=True, return_tensors='pt')
+    salida = qwen.generate(**entrada, max_new_tokens=max_nuevos, do_sample=False)
+    return tok_q.decode(salida[0][entrada['input_ids'].shape[1]:], skip_special_tokens=True)
+
+if MODO_PROGRAMA:                                         # python 7-2-6.py --preguntar "…" [--llm]
+    main(sys.argv[1:])
+    sys.exit()
+print(redactar(asistente2('¿Qué es la entropía cruzada?', umbral=UMBRAL)['mensajes']))</code></pre>
+<p class="sin-ejecutar"><strong>Este bloque no se ha ejecutado al preparar la página:</strong> descarga el modelo <code>Qwen/Qwen2.5-0.5B-Instruct</code> de Hugging Face. Ejecútalo en tu ordenador para ver su salida; la primera vez tardará mientras se descarga.</p>
+<!-- py:fin -->
+      <p><strong>Qué mirar en tu salida:</strong> una respuesta en español. ¿Lleva citas entre corchetes? ¿Lo que dice está en los fragmentos de ia-1.2.2 que viste en el bloque 4? ¿Añade algo que no estaba?</p>
+    </div>
+
+    <div class="bloque-py" data-bloque="13" data-titulo="Informe de las citas en todas las dudas">
+      <p>Pasa todas las dudas (las 14 y las 3 nuevas) por la aplicación completa y cuenta los veredictos de <code>comprobar_citas</code>.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>informe = Counter()
+for caso in [c for c in CASOS + NUEVOS if c['tipo'] == 'duda']:
+    r = asistente2(caso['texto'], umbral=UMBRAL)
+    if r['tipo'] != 'duda':
+        informe['el buscador se abstuvo'] += 1
+        continue
+    respuesta = redactar(r['mensajes'])
+    veredicto = comprobar_citas(respuesta, r['mensajes'])
+    informe[veredicto.split(':')[0]] += 1
+    print(f'
+&gt; {caso["texto"]}
+{respuesta}
+→ {veredicto}')
+print('
+Informe de las citas:', dict(informe))</code></pre>
+<p class="sin-ejecutar"><strong>Este bloque no se ha ejecutado al preparar la página:</strong> descarga un modelo de Hugging Face. Ejecútalo en tu ordenador para ver su salida; la primera vez tardará mientras se descarga.</p>
+<!-- py:fin -->
+      <p><strong>Qué mirar en tu salida:</strong> el diccionario final cuenta cuántas respuestas citan bien, cuántas no citan, cuántas citan fragmentos que no existen y cuántas se abstienen. Es el informe de aciertos y fallos de la parte que no hemos podido ejecutar aquí. Si muchas no citan, prueba a cambiar el mensaje de sistema y vuelve a medir: es la iteración de <a href="7-2-3.html">ia-7.2.3</a>, ahora con números.</p>
+    </div>
+  </section>
+
+  <section class="etapa" id="laboratorio" data-corto="Laboratorio"><h2>Laboratorio interactivo</h2>
+    <div class="lab" id="lab-umbral">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 1</span><span class="lab-titulo">Elige el umbral de abstención</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-umbral-lienzo"></div><div class="lab-panel" id="lab-umbral-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> cada punto es un caso del conjunto de evaluación, colocado en su mejor puntuación (las de los bloques 6 y 8). La línea vertical es el umbral: a su izquierda, el asistente se abstiene. Los puntos rellenos están bien; los huecos, mal.</p><ul>
+        <li>Con 0.25 tienes 25 de 30, como en el bloque 8. Busca otro umbral con la misma nota.</li>
+        <li>Mira el punto de fuera en 0.533 (la serie de televisión): ¿qué umbral haría falta para abstenerse ahí, y cuántas dudas perderías?</li>
+        <li>El ejercicio de 0.334 está mal aunque supere el umbral: su fallo no es de abstención, sino de la herramienta.</li>
+      </ul></div>
+    </div>
+    <div class="lab" id="lab-ruta">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 2</span><span class="lab-titulo">El enrutador por dentro</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-ruta-lienzo"></div><div class="lab-panel" id="lab-ruta-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> escribe un mensaje y mira qué decide el enrutador de la versión 2 (las mismas expresiones regulares que en Python): si pide ejercicios, qué tema queda tras quitar las palabras de la petición y qué nivel ha detectado.</p><ul>
+        <li>«Dame un ejercicio de convolución» deja el tema «convolución».</li>
+        <li>«¿Qué es un ejercicio de calentamiento en una red?» también va a ejercicios: el enrutador por palabras se equivoca con frases así.</li>
+        <li>«Quiero repasar la atención» va a dudas. ¿Añadirías «repasar»? ¿Cómo comprobarías que no estropea nada?</li>
+      </ul></div>
+    </div>
+  </section>
+
+  <section class="etapa" id="ejemplos" data-corto="Ejemplos"><h2>Ejemplos resueltos</h2>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 1 <span class="nombre">Directo: corregir un caso</span></span></div>
+      <div class="enunciado"><p>Caso de fuera: «¿Cuál es la capital de Australia?». Con el umbral 0.25, su mejor puntuación es 0.299. ¿Qué hace el asistente y qué dice el corrector?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p>$0.299 \ge 0.25$: no se abstiene; trata el mensaje como duda y monta fragmentos de ia-0.2.2 y ia-1.2.4.</p></div>
+        <div class="paso"><p>El corrector de un caso de fuera solo acepta la abstención. <span class="resultado">Fallo</span></p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 2 <span class="nombre">Aplicado: la tabla del umbral a mano</span></span></div>
+      <div class="enunciado"><p>Con las puntuaciones del bloque 6, calcula a mano los aciertos de dudas y de fuera con umbral 0.30.</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Dudas</strong> (aciertan si no se abstienen y su clase es buena, que lo es en las 14 tras la corrección): quedan por debajo 0.202, 0.254 y 0.281. Aciertos: $14 - 3 = 11$.</p></div>
+        <div class="paso"><p><strong>Fuera</strong> (aciertan si se abstienen): por debajo de 0.30 están todas menos 0.533. Aciertos: 7.</p></div>
+        <div class="paso"><p>Con los 7 ejercicios, $11 + 7 + 7 = 25$ de 30, como en el bloque 8. <span class="resultado">11/14 y 7/8</span></p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 3 <span class="nombre">Al límite: el fallo que no arregla un umbral</span></span></div>
+      <div class="enunciado"><p>«Recomiéndame una serie de televisión» puntúa 0.533. ¿Qué umbral la haría abstenerse y qué costaría? ¿Qué alternativas hay?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p>Haría falta un umbral mayor que 0.533. Entre las dudas, solo 0.579 y 0.639 lo superan: se responderían 2 de 14. Inaceptable.</p></div>
+        <div class="paso"><p>TF-IDF no distingue «serie de televisión» de «serie temporal». Alternativas medibles con el mismo conjunto: <em>embeddings</em> de frases (<a href="7-2-4.html">ia-7.2.4</a>, bloque 12), un clasificador «¿es del curso?» o confiar en que el modelo diga «No lo encuentro».</p></div>
+        <div class="paso"><p>Lo que no se debe hacer: quitar ese caso del conjunto porque molesta. <span class="resultado">Límite de la técnica, no del umbral</span></p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="etapa" id="errores" data-corto="Errores"><h2>Errores frecuentes y cómo depurarlos</h2>
+    <div class="tabla-scroll"><table class="tabla-datos tabla-errores"><thead><tr><th>Síntoma</th><th>Causa probable</th><th>Cómo comprobarlo</th><th>Arreglo</th></tr></thead><tbody>
+      <tr><td>Todas las preguntas de fuera se responden</td><td>No hay abstención</td><td>Casos de fuera en el conjunto y su fila en la tabla</td><td>Umbral elegido midiendo (bloque 8)</td></tr>
+      <tr><td>La nota sube mucho tras «arreglar» los casos</td><td>Se corrigieron casos para que pasen, no porque estuvieran mal</td><td>¿Hay una razón escrita, comprobada en la fuente, para cada cambio?</td><td>Corregir solo con justificación; probar con casos nuevos (bloque 9)</td></tr>
+      <tr><td>Las peticiones de ejercicios van a clases raras</td><td>Las palabras de la petición («quiero», «ejercicio») diluyen el tema</td><td>Imprime el tema que llega a la herramienta</td><td>Quitar esas palabras antes de buscar (versión 2)</td></tr>
+      <tr><td>Una duda real se queda sin respuesta</td><td>El umbral es demasiado alto o la pregunta usa otras palabras</td><td>Mira su puntuación en el bloque 6</td><td>Bajar el umbral o mejorar la recuperación</td></tr>
+      <tr><td><code>NameError: name 'redactar' is not defined</code> con <code>--llm</code></td><td>Se llamó a <code>main</code> antes de definir <code>redactar</code></td><td>Mira en qué bloque se llama a <code>main(sys.argv[1:])</code></td><td>Llamarla al final, como en el bloque 12</td></tr>
+      <tr><td><code>FileNotFoundError</code> o 0 clases al arrancar</td><td>El programa no se ejecuta desde <code>ia/datos</code>, así que <code>../md/</code> no existe</td><td><code>print(os.getcwd())</code></td><td>Ejecutarlo desde esa carpeta o cambiar la ruta</td></tr>
+    </tbody></table></div>
+  </section>
+
+  <section class="etapa" id="ejercicios" data-corto="Ejercicios"><h2>Ejercicios</h2>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 1</span><span class="nivel nivel-1">básico</span></div>
+      <p>Las puntuaciones de los casos de fuera son 0.145, 0.153, 0.194, 0.201, 0.226, 0.299, 0.299 y 0.533. ¿Cuántos se abstienen con umbral 0.20?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Se abstiene si la puntuación es menor que el umbral.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="3" data-tol="0.001" data-etiqueta="casos $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>0.145, 0.153 y 0.194: 3, como en la fila del umbral 0.20 del bloque 8.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 2</span><span class="nivel nivel-1">básico</span></div>
+      <p>La versión 2 con umbral 0.25 acierta 25 de 30 casos. ¿Qué fracción es?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Divide.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="0.8333" data-tol="0.002" data-etiqueta="fracción $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$25/30 = 0.833$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 3</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>¿Qué tema queda al pasar «Dame un ejercicio de convolución» por <code>RELLENO.sub(' ', …)</code> y quitar los espacios sobrantes?</p>
+      <details class="pista"><summary>Pista</summary><div><p>«dame», «un», «ejercicio» y «de» están en la lista.</p></div></details>
+      <div class="comprobar" data-tipo="texto" data-respuesta="convolución" data-aceptar="convolución|convolucion" data-etiqueta="tema:"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>«convolución». La expresión no distingue mayúsculas (<code>re.I</code>), así que «Dame» también se quita.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 4</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>La instrucción tenía 3 fragmentos y el modelo responde «Se usa para clasificar [2] y viene de la teoría de la información [4].». ¿Qué devuelve <code>comprobar_citas</code>? Escribe el texto exacto.</p>
+      <details class="pista"><summary>Pista</summary><div><p>Las citas son {2, 4}; ¿cuáles no existen?</p></div></details>
+      <div class="comprobar" data-tipo="texto" data-respuesta="MAL: cita fragmentos que no existen [4]" data-aceptar="MAL: cita fragmentos que no existen [4]|mal: cita fragmentos que no existen [4]" data-etiqueta="devuelve:"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>«MAL: cita fragmentos que no existen [4]»: el [2] existe, pero basta un número inventado para que la respuesta no sea fiable.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 5</span><span class="nivel nivel-3">avanzado</span></div>
+      <p>Con las puntuaciones de dudas del bloque 6 y las de fuera del ejercicio 1, y suponiendo los 7 ejercicios bien, ¿cuántos aciertos totales da el umbral 0.22?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Dudas por debajo de 0.22: solo 0.202. Fuera por debajo de 0.22: 0.145, 0.153, 0.194 y 0.201.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="24" data-tol="0.001" data-etiqueta="aciertos $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>Dudas: $14 - 1 = 13$; fuera: 4; ejercicios: 7 (todos los de la versión 2 superan 0.30). Total $13 + 4 + 7 = 24$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 6</span><span class="nivel nivel-3">avanzado</span></div>
+      <p>Amplía el asistente con un tercer camino: «resúmeme la clase ia-X.Y.Z», que devuelva la sección «Resumen y siguiente paso» de esa clase. Escribe primero cinco casos de evaluación para el nuevo camino (y dos que <em>no</em> deban ir por él), después el código, y pasa el conjunto completo.</p>
+      <details class="pista"><summary>Pista</summary><div><p>Un enrutador más: <code>re.search(r'ia-\d\.\d\.\d', mensaje)</code> y la palabra «resum». El corrector del nuevo tipo comprueba que la clase devuelta es la pedida.</p></div></details>
+      <details class="solucion"><summary>Solución</summary><div><p>Depende de tu código; lo importante es el orden. Si al terminar los casos antiguos bajan, el nuevo enrutador está robando mensajes a los otros caminos: mira los fallos.</p></div></details>
+    </div>
+  </section>
+
+  <section class="etapa" id="evaluacion" data-corto="Cuestionario"><h2>Cuestionario</h2>
+    <p>Con un 70 % la clase queda aprobada.</p>
+    <div class="quiz" data-quiz="ia-7.2.6"></div>
+  </section>
+
+  <section id="resumen"><h2>Resumen y siguiente paso</h2>
+    <ul>
+      <li>Una aplicación con un modelo de lenguaje se diseña respondiendo qué hace, con qué documentos y cómo se sabrá si funciona.</li>
+      <li>El conjunto de evaluación se escribe antes que la aplicación e incluye lo que debe rechazar.</li>
+      <li>Se mejora cambiando una cosa por cada fallo entendido y volviendo a medir; los casos solo se corrigen con una razón comprobada.</li>
+      <li>La abstención por umbral es un intercambio: se elige con la tabla y con un criterio de diseño, y se comprueba con casos nuevos.</li>
+      <li>Lo que no se puede ejecutar aquí (la respuesta del modelo) se evalúa en parte con un comprobador automático de citas.</li>
+    </ul>
+    <div class="caja definicion"><div class="caja-titulo">Chuleta</div>
+      <p>Caso: <code>{'tipo': 'duda', 'texto': '…', 'clases': {'ia-…'}}</code> · corrector: duda → clase buena entre las 3 primeras; ejercicio → algún ejercicio de la clase; fuera → abstenerse</p>
+      <p><code>argparse.ArgumentParser(description=…)</code> · <code>add_argument('--evaluar', action='store_true')</code> · <code>parse_args(lista)</code> · <code>re.findall(r'\[(\d+)\]', respuesta)</code></p></div>
+    <p><strong>Volvemos al problema inicial:</strong> ya no dices «parece que va bien»: la versión 2 acierta 25 de 30 (13/14 dudas, 7/8 ejercicios, 5/8 de fuera) y 8 de 8 casos nuevos.</p>
+    <p><strong>Qué viene después:</strong> el módulo <a href="7-3-1.html">ia-7.3</a> lleva el Transformer más allá del texto: imágenes, imágenes con texto y audio.</p>
+  </section>
+
+  <section id="fuentes"><h2>Fuentes</h2>
+    <ul class="referencias">
+      <li><a href="https://docs.python.org/es/3/library/argparse.html" target="_blank" rel="noopener">Documentación de Python: argparse</a> — <code>ArgumentParser</code>, <code>add_argument</code> con <code>action='store_true'</code> y <code>parse_args</code> con una lista en lugar de <code>sys.argv</code>.</li>
+      <li><a href="https://arxiv.org/abs/2005.11401" target="_blank" rel="noopener">Lewis y otros (2020), «Retrieval-Augmented Generation for Knowledge-Intensive NLP Tasks», arXiv:2005.11401</a> (en inglés) — la recuperación como memoria no paramétrica del modelo.</li>
+      <li><a href="https://es.wikipedia.org/wiki/Generación_aumentada_por_recuperación" target="_blank" rel="noopener">Wikipedia: Generación aumentada por recuperación</a> — citas de fuentes y límites: la recuperación reduce las alucinaciones pero no las elimina.</li>
+      <li><a href="https://scikit-learn.org/stable/modules/generated/sklearn.feature_extraction.text.TfidfVectorizer.html" target="_blank" rel="noopener">scikit-learn: TfidfVectorizer</a> (en inglés) — el índice de la recuperación.</li>
+      <li><a href="https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct" target="_blank" rel="noopener">Ficha de Qwen/Qwen2.5-0.5B-Instruct</a> (en inglés) — licencia Apache 2.0, código de uso con <code>apply_chat_template</code>; tamaño de los pesos en su <a href="https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct/tree/main" target="_blank" rel="noopener">lista de archivos</a>.</li>
+      <li><a href="https://huggingface.co/docs/transformers/en/chat_extras" target="_blank" rel="noopener">Documentación de transformers: Tool use</a> (en inglés) — herramientas con documentación de estilo Google.</li>
+    </ul>
+  </section>
+</article>
+</main>
+<script>
+Curso.alCargar(function () {
+  'use strict';
+  function caja(q, x, y, w, h, txt, color) {
+    q.rect(x, y, w, h, { color: color, fill: color, fillAlpha: 0.15, width: 1.5 });
+    q.text(txt, x + w / 2, y + h / 2, { align: 'center', baseline: 'middle', size: 12 });
+  }
+  (function () { // figura de la sección 2
+    const p = new Viz.Plot2D('#fig-asistente', { xmin: 0, xmax: 100, ymin: 0, ymax: 52, height: 280, axes: false, grid: false });
+    p.draw = function (q) {
+      caja(q, 1, 22, 13, 9, 'mensaje', 0);
+      caja(q, 18, 22, 14, 9, 'enrutador', 4);
+      caja(q, 37, 38, 20, 9, 'herramienta: ejercicios', 2);
+      caja(q, 37, 22, 20, 9, 'buscar (TF-IDF)', 2);
+      caja(q, 37, 4, 20, 9, '¿puntuación < umbral?', 3);
+      caja(q, 62, 22, 16, 9, 'LLM con citas', 1);
+      caja(q, 82, 22, 17, 9, 'comprobar citas', 5);
+      caja(q, 62, 4, 22, 9, '«No lo encuentro»', 3);
+      q.arrow(14, 26.5, 18, 26.5, { color: 'tenue' });
+      q.arrow(32, 28, 37, 42, { color: 'tenue' }); q.text('ejercicio', 30, 38, { size: 11 });
+      q.arrow(32, 26.5, 37, 26.5, { color: 'tenue' }); q.text('duda', 34.5, 29.5, { size: 11, align: 'center' });
+      q.arrow(47, 22, 47, 13, { color: 'tenue' });
+      q.arrow(57, 26.5, 62, 26.5, { color: 'tenue' }); q.arrow(78, 26.5, 82, 26.5, { color: 'tenue' });
+      q.arrow(57, 8.5, 62, 8.5, { color: 'tenue' }); q.text('sí', 59.5, 11, { size: 11, align: 'center' });
+      q.text('conjunto de evaluación → arnés → tabla de aciertos y fallos', 50, 50, { size: 12, align: 'center', bold: true });
+    };
+  })();
+
+  (function () { // Lab 1: puntuaciones reales de los bloques 6 y 8
+    const DUDAS = [0.202, 0.254, 0.281, 0.324, 0.33, 0.372, 0.397, 0.433, 0.434, 0.443, 0.477, 0.524, 0.579, 0.639];
+    const EJ = [[0.305, true], [0.312, true], [0.334, false], [0.4, true], [0.421, true], [0.478, true], [0.487, true], [0.491, true]];
+    const FUERA = [0.145, 0.153, 0.194, 0.201, 0.226, 0.299, 0.299, 0.533];
+    let u = 0.25;
+    const p = new Viz.Plot2D('#lab-umbral-lienzo', { xmin: 0.1, xmax: 0.7, ymin: 0, ymax: 4, height: 240, xlabel: 'mejor puntuación', ylabel: '' });
+    const panel = Viz.panel('#lab-umbral-panel');
+    panel.slider({ label: 'Umbral', min: 0, max: 0.6, step: 0.01, value: u, onInput: function (v) { u = v; pintar(); } });
+    const lec = panel.readouts([['d', 'Dudas'], ['e', 'Ejercicios'], ['f', 'Fuera'], ['t', 'Total']]);
+    function pintar() {
+      const d = DUDAS.filter(function (s) { return s >= u; }).length;
+      const e = EJ.filter(function (x) { return x[0] >= u && x[1]; }).length;
+      const f = FUERA.filter(function (s) { return s < u; }).length;
+      lec.set('d', d + '/14'); lec.set('e', e + '/8'); lec.set('f', f + '/8'); lec.set('t', (d + e + f) + '/30');
+      p.redraw();
+    }
+    p.draw = function (q) {
+      q.text('dudas', 0.11, 3, { size: 11 }); q.text('ejercicios', 0.11, 2, { size: 11 }); q.text('fuera', 0.11, 1, { size: 11 });
+      DUDAS.forEach(function (s) { q.point(s, 3, { color: 0, hueco: s < u }); });
+      EJ.forEach(function (x) { q.point(x[0], 2, { color: 2, hueco: !(x[0] >= u && x[1]) }); });
+      FUERA.forEach(function (s, i) { q.point(s, 1 + (i === 6 ? 0.2 : 0), { color: 3, hueco: s >= u }); });
+      q.vline(u, { color: 'rojo', width: 2 });
+    };
+    pintar();
+  })();
+
+  (function () { // Lab 2: el enrutador de la versión 2
+    const PIDE = /(?<![\p{L}\p{N}_])(ejercicios?|practicar|pr[aá]ctica)(?![\p{L}\p{N}_])/iu;
+    const RELLENO = /(?<![\p{L}\p{N}_])(quiero|ponme|dame|un|una|unos|sobre|de|la|el|por|favor|para|empezar|ejercicios?|practicar|básicos?|intermedios?|avanzados?)(?![\p{L}\p{N}_])/giu;
+    const NIVELES = ['básico', 'intermedio', 'avanzado'];
+    let msj = 'Dame un ejercicio de convolución';
+    const lienzo = document.getElementById('lab-ruta-lienzo');
+    const panel = Viz.panel('#lab-ruta-panel');
+    panel.input({ label: 'Mensaje', value: msj, onChange: function (v) { msj = v; pintar(); } });
+    const lec = panel.readouts([['c', 'Camino'], ['t', 'Tema que se busca'], ['n', 'Nivel']]);
+    function pintar() {
+      const ej = PIDE.test(msj);
+      const tema = ej ? msj.replace(RELLENO, ' ').trim().replace(/\s+/g, ' ') : msj;
+      const nivel = NIVELES.filter(function (n) { return msj.toLowerCase().indexOf(n) >= 0; })[0] || '(cualquiera)';
+      lec.set('c', ej ? 'ejercicios → proponer_ejercicios' : 'duda → buscar y montar la instrucción');
+      lec.set('t', tema || '(vacío)'); lec.set('n', ej ? nivel : '—');
+      lienzo.innerHTML = '<p style="margin:0.5em 0"><strong>Mensaje:</strong> ' + msj.replace(/</g, '&lt;') + '</p><p style="margin:0.5em 0"><strong>' + (ej ? 'Va a la herramienta de ejercicios' : 'Va al camino de las dudas') + '</strong>; después se compara la mejor puntuación con el umbral 0.25.</p>';
+    }
+    pintar();
+  })();
+});
+</script>
+</body>
+</html>

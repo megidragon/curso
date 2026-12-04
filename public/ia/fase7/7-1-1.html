@@ -1,0 +1,631 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ia-7.1.1 Datos, parámetros y cómputo · Redes neuronales e IA</title>
+<link rel="stylesheet" href="../../assets/css/curso.css">
+<script src="../../assets/js/cursos/ia-data.js"></script>
+<script src="../../assets/js/core.js"></script>
+<script src="../../assets/js/num.js"></script>
+<script src="../../assets/js/viz.js"></script>
+<script src="../../assets/js/quiz.js"></script>
+<script src="../../assets/quiz/ia/7-1-1.js"></script>
+</head>
+<body data-id="ia-7.1.1" data-root="../..">
+<main class="contenido">
+<article class="ancho leccion">
+  <header class="leccion-cabecera">
+    <h1>Datos, parámetros y cómputo</h1>
+    <p class="subtitulo">En una frase: la misma arquitectura, multiplicada por mil o por un millón.</p>
+    <div class="chips"><span class="chip">⏱ 2–3 h (el código tarda uno o dos minutos en CPU)</span><span class="chip">Nivel: intermedio</span><span class="chip">Necesitas: <a href="../fase6/6-3-5.html">ia-6.3.5</a> (entrenar el GPT) y <a href="../fase6/6-3-3.html">ia-6.3.3</a> (el bloque Transformer)</span></div>
+  </header>
+  <section class="objetivos"><h2>Al terminar sabrás</h2><ul>
+    <li>Contar los parámetros de un Transformer a partir de su configuración, sin construirlo, y comprobarlo con un modelo real (Qwen2.5-0.5B).</li>
+    <li>Estimar cuánta memoria ocupa un modelo según el formato de sus números, y cuánta más hace falta para entrenarlo.</li>
+    <li>Calcular el cómputo de un entrenamiento con la regla $C \approx 6ND$ y compararlo con el de GPT-3.</li>
+    <li>Leer una ley de escala: qué dicen las de Kaplan y de Chinchilla, y dibujar la de tu propio GPT entrenado en tres tamaños.</li>
+    <li>Explicar qué es la ventana de contexto y por qué alargarla encarece cada token.</li>
+  </ul></section>
+
+  <section class="etapa" id="para-que" data-corto="¿Para qué?"><h2>¿Para qué sirve?</h2>
+    <p>Tu GPT de <a href="../fase6/6-3-5.html">ia-6.3.5</a> tiene 825 180 parámetros, leyó el <em>Quijote</em> y escribe palabras sueltas con sabor cervantino. Un amigo te dice que se ha descargado «un modelo de siete mil millones de parámetros» para usarlo en su portátil de 16 GB de memoria, y que quiere además «afinarlo un poco» con sus apuntes. Tres preguntas concretas:</p>
+    <ul>
+      <li>¿Le cabe ese modelo en la memoria? ¿Y entrenarlo?</li>
+      <li>¿Cuántas veces más cálculo que tu GPT necesitó un modelo así para aprender?</li>
+      <li>Si hacer el modelo más grande lo mejora, ¿por qué no hacerlo enorme y ya está? ¿Qué conviene más: más parámetros o más texto?</li>
+    </ul>
+    <p>Al final de la clase responderás a las tres con números.</p>
+  </section>
+
+  <section class="etapa" id="idea" data-corto="La idea"><h2>La idea, sin fórmulas</h2>
+    <p><strong>La misma receta, en una cocina industrial.</strong> Un modelo de lenguaje grande (LLM) no es un invento distinto de tu GPT: es la misma receta (tokens, <em>embeddings</em>, bloques de atención y MLP, predecir el siguiente token) cocinada en cantidades enormes. Lo que cambia son tres números: cuántos parámetros tiene el modelo ($N$), cuántos tokens de texto lee al entrenarse ($D$) y cuántas operaciones cuesta todo ($C$, el cómputo). Al pasar de cocinar para cuatro a cocinar para un millón aparecen problemas nuevos (dónde guardas los ingredientes, cuántos fogones necesitas), pero la receta es la misma.</p>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Modelo de lenguaje grande (LLM)</span></div>
+      <p><strong>Qué es:</strong> un modelo de lenguaje (<a href="../fase6/6-1-2.html">ia-6.1.2</a>) con muchísimos parámetros, entrenado con una fracción importante del texto disponible. Wikipedia lo define como un modelo de IA de ese tipo y señala que los mayores superan los 100 000 millones de parámetros. <strong>Ejemplo:</strong> GPT-3 tiene 175 000 millones; Qwen2.5-0.5B, uno pequeño y abierto, 490 millones. <strong>Por qué importa aquí:</strong> toda la Fase 7 trata de qué cambia al llegar a esos tamaños.</p></div>
+    <figure class="figura"><div id="fig-escalas"></div><figcaption>Parámetros de cuatro modelos en escala logarítmica (cada marca es multiplicar por 10): tu GPT (825 180), BERT-base (110 millones), Qwen2.5-0.5B (494 millones) y GPT-3 (175 000 millones). Las cifras salen de sus artículos y fichas (ver Fuentes).</figcaption></figure>
+    <p><strong>Tres preguntas, tres cuentas sencillas.</strong></p>
+    <ul>
+      <li><strong>¿Cuánto ocupa?</strong> Cada parámetro es un número guardado en memoria. Si cada uno ocupa 2 bytes, un modelo de 7 000 millones ocupa 14 000 millones de bytes: 14 GB. Para entrenarlo hace falta guardar además los gradientes y el estado del optimizador: varias veces más.</li>
+      <li><strong>¿Cuánto cálculo cuesta entrenarlo?</strong> Por cada token leído, cada parámetro interviene en unas pocas multiplicaciones y sumas hacia delante y hacia atrás. Multiplicando parámetros por tokens sale el total.</li>
+      <li><strong>¿Merece la pena crecer?</strong> Los investigadores entrenaron cientos de modelos de tamaños distintos y vieron que la pérdida baja de forma muy regular, siguiendo una curva sencilla: una <em>ley de escala</em>. Con ella se puede predecir cuánto mejorará un modelo diez veces mayor antes de gastar el dinero en entrenarlo.</li>
+    </ul>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Ley de escala</span></div>
+      <p><strong>Qué es:</strong> una regla empírica (sale de medir, no de una demostración) que dice cómo cambia la pérdida de un modelo al aumentar sus parámetros, sus datos o su cómputo. <strong>Ejemplo:</strong> «cada vez que multiplicas los parámetros por 10, la pérdida se multiplica por 0.84». <strong>Por qué importa aquí:</strong> es lo que permitió a los laboratorios decidir el tamaño de sus modelos antes de entrenarlos.</p></div>
+    <p><strong>Un ejemplo diminuto a mano.</strong> Tu GPT leyó $1500 \cdot 32 \cdot 64 = 3\,072\,000$ caracteres con 825 180 parámetros. Si cada parámetro cuesta unas 6 operaciones por carácter leído, son $6 \cdot 825\,180 \cdot 3\,072\,000 \approx 1.5 \cdot 10^{13}$ operaciones. Un ordenador que haga $10^{10}$ operaciones útiles por segundo tardaría unos $1500$ segundos, 25 minutos; el tuyo tardó dos minutos y medio porque hace más. GPT-3 necesitó unos $3 \cdot 10^{23}$: veinte mil millones de veces más.</p>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Ventana de contexto</span></div>
+      <p><strong>Qué es:</strong> el número máximo de tokens que el modelo puede mirar a la vez. <strong>Ejemplo:</strong> tu GPT, 64 caracteres; GPT-3, 2048 tokens; Qwen2.5-0.5B, 32 768 tokens según su ficha. <strong>Por qué importa aquí:</strong> la atención compara cada token con todos los anteriores, así que una ventana más larga encarece cada token, como verás en el bloque 5.</p></div>
+  </section>
+
+  <section class="etapa" id="paso-a-paso" data-corto="Paso a paso"><h2>Paso a paso</h2>
+    <h3 id="s31">3.1 Contar parámetros sin construir el modelo</h3>
+    <p>En <a href="../fase6/6-3-3.html">ia-6.3.3</a> viste que un bloque Transformer como el nuestro tiene $12d^2 + 13d$ parámetros, donde $d$ es el tamaño del vector de cada token. Un GPT entero suma, además, las dos tablas de <em>embeddings</em> (tokens y posiciones) y la cabeza final:</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Tamaño y memoria de un modelo de lenguaje</span></div>
+      <div class="ff-formula">$$N = \underbrace{Vd + Td}_{\text{tablas}} + L\,(12d^2 + 13d) + \underbrace{2d + dV + V}_{\text{final}}, \qquad M = N \cdot b$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>Cuántos números tiene un GPT como el nuestro, y cuántos bytes ocupan en memoria.</dd>
+        <dt>Cada símbolo</dt><dd>$V$: tamaño del vocabulario. $T$: longitud máxima del contexto. $d$: tamaño del vector de cada token. $L$: número de bloques. $N$: parámetros. $b$: bytes por parámetro (4 en <code>float32</code>, 2 en <code>bfloat16</code>, 1 en 8 bits, 0.5 en 4 bits). $M$: memoria de los pesos, en bytes.</dd>
+        <dt>Cómo trabaja</dt><dd>Con $V = 92$, $T = 64$, $d = 128$, $L = 4$: tablas $11\,776 + 8\,192 = 19\,968$; bloques $4 \cdot (196\,608 + 1\,664) = 793\,088$; final $256 + 11\,776 + 92 = 12\,124$. Total $825\,180$. En <code>float32</code>: $825\,180 \cdot 4 = 3\,300\,720$ bytes, 3.3 MB. Para $d$ grande manda el término $12Ld^2$: duplicar $d$ casi cuadruplica el modelo. Un modelo de $7 \cdot 10^9$ parámetros ocupa 28 GB en <code>float32</code> y 3.5 GB en 4 bits.</dd>
+        <dt>En Python</dt><dd><code>sum(p.numel() for p in modelo.parameters())</code> para contar; <code>N * bytes / 1e9</code> para los GB</dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para responder si un modelo cabe en tu ordenador antes de descargarlo, y para comprobar la cifra de un modelo real a partir de su <code>config.json</code>.</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Modelo_extenso_de_lenguaje" target="_blank" rel="noopener">Modelo de lenguaje de gran tamaño en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <p>Un modelo real no es idéntico al nuestro. En el bloque 3 contarás Qwen2.5-0.5B a partir de su archivo <code>config.json</code>, copiado de su página en huggingface.co. Tiene cuatro diferencias: su MLP usa <strong>tres</strong> matrices sin sesgo en vez de dos con sesgo; la salida de la atención no lleva sesgo; las claves y los valores se comparten entre grupos de cabezas (14 cabezas para las consultas y solo 2 para claves y valores, lo que su ficha llama GQA), y la cabeza final reutiliza la tabla de <em>embeddings</em> (<code>tie_word_embeddings</code>), así que no suma parámetros. Las posiciones no son una tabla aprendida, sino rotaciones (RoPE, que viste en <a href="../fase6/6-3-2.html">ia-6.3.2</a>), sin parámetros.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: si duplicas $L$ (el número de bloques) y dejas $d$ igual, ¿qué pasa con los parámetros de los bloques?</summary><div><p>Se duplican exactamente: $L$ multiplica a $12d^2 + 13d$. En cambio, duplicar $d$ los multiplica casi por 4.</p></div></details>
+
+    <h3 id="s32">3.2 La memoria: pesos, y mucho más para entrenar</h3>
+    <p>Para <strong>usar</strong> un modelo basta con tener sus pesos en memoria (más un poco para los cálculos intermedios). Para <strong>entrenarlo</strong> hace falta mucho más. El artículo de ZeRO (Rajbhandari y otros, 2019) lo detalla para Adam (<a href="../fase2/2-3-1.html">ia-2.3.1</a>) en precisión mixta: 2 bytes por parámetro para los pesos en 16 bits, 2 para los gradientes, y 12 para el estado del optimizador (una copia de los pesos en 32 bits, el momento y la varianza, 4 bytes cada uno). En total, <strong>16 bytes por parámetro</strong>, sin contar las activaciones. Su ejemplo: GPT-2 con 1 500 millones de parámetros ocupa 3 GB en 16 bits, pero entrenarlo exige al menos 24 GB.</p>
+    <p><strong>Cálculo a mano.</strong> Un modelo de 7 000 millones: $7 \cdot 10^9 \cdot 2 = 14$ GB para usarlo en <code>bfloat16</code>; $7 \cdot 10^9 \cdot 16 = 112$ GB para entrenarlo con Adam. A tu amigo, con 16 GB, le cabe justo para usarlo, y para entrenarlo no le cabe ni de lejos (en ia-7.2.1 verás cómo LoRA esquiva este problema).</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: el archivo de pesos de Qwen2.5-0.5B ocupa 988 MB según su página, y sus pesos están en <code>bfloat16</code>. ¿Cuadra con 494 millones de parámetros?</summary><div><p>Sí: $494\,032\,768 \cdot 2 = 988\,065\,536$ bytes, 988 MB. El bloque 4 lo calcula.</p></div></details>
+
+    <h3 id="s33">3.3 El cómputo de un entrenamiento</h3>
+    <p>Kaplan y otros (2020) estiman que un paso hacia delante cuesta unas $2N$ operaciones por token (cada parámetro participa en una multiplicación y una suma) y que el paso hacia atrás cuesta aproximadamente el doble. Total: unas $6N$ operaciones por token de entrenamiento.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Cómputo de entrenamiento</span></div>
+      <div class="ff-formula">$$C \approx 6\,N\,D$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>Una estimación del número total de operaciones de coma flotante (FLOP) que cuesta entrenar un modelo.</dd>
+        <dt>Cada símbolo</dt><dd>$N$: parámetros del modelo. $D$: tokens leídos durante el entrenamiento (contando repeticiones). $6$: 2 operaciones por parámetro y token hacia delante, más unas 4 hacia atrás. $C$: el cómputo, en operaciones.</dd>
+        <dt>Cómo trabaja</dt><dd>GPT-3: $N = 174\,600$ millones y $D = 300\,000$ millones de tokens dan $6 \cdot 1.746 \cdot 10^{11} \cdot 3 \cdot 10^{11} = 3.14 \cdot 10^{23}$, la cifra exacta de la tabla D.1 de su artículo. Duplicar los datos duplica el cómputo; duplicar a la vez datos y parámetros lo cuadruplica. Deja fuera la parte de la atención que depende de la longitud del contexto, pequeña si el contexto no es muy largo.</dd>
+        <dt>En Python</dt><dd><code>C = 6 * N * D</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para comparar tu GPT con GPT-3 y para la ley de Chinchilla, que reparte un cómputo fijo entre $N$ y $D$. En <a href="7-1-3.html">ia-7.1.3</a> la convertiremos en horas y euros.</dd>
+        <dt>Saber más</dt><dd><a href="https://en.wikipedia.org/wiki/Neural_scaling_law" target="_blank" rel="noopener">Neural scaling law en Wikipedia</a> (en inglés): allí $C = C_0 N D$ con $C_0 = 6$</dd>
+      </dl>
+    </div>
+    <details class="pista"><summary>Comprueba que lo has entendido: Chinchilla tiene 70 000 millones de parámetros y se entrenó con 1.4 billones de tokens. ¿Cuánto cómputo?</summary><div><p>$6 \cdot 7 \cdot 10^{10} \cdot 1.4 \cdot 10^{12} = 5.88 \cdot 10^{23}$, casi el doble que GPT-3 con menos de la mitad de parámetros.</p></div></details>
+
+    <h3 id="s34">3.4 La ventana de contexto también cuesta</h3>
+    <p>La regla $6ND$ ignora un término: la atención compara cada token con los anteriores, y eso depende de cuántos haya. Kaplan y otros dan el coste del paso hacia delante por token como $2N + 2\,L\,n_{\text{ctx}}\,d$, donde $n_{\text{ctx}}$ es la longitud del contexto. Con contextos cortos el segundo término es pequeño; con contextos de decenas de miles de tokens, no. El bloque 5 lo calcula para Qwen2.5-0.5B: con 64 tokens la atención al contexto es el 0.4 % del coste, con 2048 el 11 % y con 32 768 el 66 %.</p>
+    <p><strong>Cálculo a mano.</strong> Para Qwen2.5-0.5B, $L = 24$ y $d = 896$, así que el término del contexto con $n_{\text{ctx}} = 2048$ vale $2 \cdot 24 \cdot 2048 \cdot 896 = 88\,080\,384$ operaciones por token, frente a $2N \approx 716$ millones.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: si duplicas la ventana de contexto, ¿se duplica el coste por token?</summary><div><p>No: solo se duplica el segundo término, $2Ln_{\text{ctx}}d$. El primero, $2N$, no cambia. Se acerca al doble cuando el contexto es tan largo que el segundo término domina.</p></div></details>
+
+    <h3 id="s35">3.5 Las leyes de escala</h3>
+    <p>Kaplan y otros (2020) entrenaron muchos Transformers de tamaños distintos y encontraron que la pérdida de validación sigue <strong>leyes de potencia</strong> en el tamaño, los datos y el cómputo, a lo largo de muchos órdenes de magnitud, y que la forma concreta (más ancho o más profundo) importa poco dentro de un rango amplio.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Ley de escala de Kaplan (tamaño del modelo)</span></div>
+      <div class="ff-formula">$$L(N) = \left(\frac{N_c}{N}\right)^{\alpha_N}, \qquad \alpha_N \approx 0.076,\quad N_c \approx 8.8 \cdot 10^{13}$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>La pérdida que alcanza un modelo de $N$ parámetros (sin contar los <em>embeddings</em>) cuando se entrena hasta el final con datos de sobra.</dd>
+        <dt>Cada símbolo</dt><dd>$L$: pérdida de entropía cruzada por token (en nats, como la nuestra). $N$: parámetros sin <em>embeddings</em>. $N_c$: una constante con unidades de parámetros. $\alpha_N$: el exponente, que dice lo deprisa que mejora.</dd>
+        <dt>Cómo trabaja</dt><dd>Si multiplicas $N$ por 10, la pérdida se multiplica por $10^{-0.076} = 0.839$: baja un 16 %. Para bajarla a la mitad haría falta multiplicar $N$ por $2^{1/0.076} \approx 9000$. En una gráfica con los dos ejes logarítmicos, la ley es una recta de pendiente $-\alpha_N$: por eso se dibuja así. No predice nada si faltan datos o si el entrenamiento se corta antes.</dd>
+        <dt>En Python</dt><dd><code>(8.8e13 / N) ** 0.076</code>; para ajustar la tuya, <code>np.polyfit(np.log(N), np.log(L), 1)</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para entender la forma de la curva y medir el exponente de tu propio GPT en el bloque 8.</dd>
+        <dt>Saber más</dt><dd><a href="https://en.wikipedia.org/wiki/Neural_scaling_law" target="_blank" rel="noopener">Neural scaling law en Wikipedia</a> (en inglés)</dd>
+      </dl>
+    </div>
+    <p><strong>Chinchilla: el reparto entre parámetros y datos.</strong> Hoffmann y otros (2022) entrenaron más de 400 modelos, de 70 millones a más de 16 000 millones de parámetros, con 5 000 a 500 000 millones de tokens. Su conclusión: con un cómputo fijo, el tamaño del modelo y el número de tokens deben crecer <strong>a la par</strong> (si duplicas uno, duplica el otro), y los modelos de entonces estaban <em>poco entrenados</em>: demasiado grandes para los datos que habían leído. Lo comprobaron entrenando Chinchilla (70 000 millones de parámetros, 1.4 billones de tokens) con el mismo cómputo que Gopher (280 000 millones de parámetros): Chinchilla fue mejor que Gopher, GPT-3 y otros modelos mayores en una amplia gama de tareas. Una de sus maneras de verlo fue ajustar esta fórmula:</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Ley de escala de Chinchilla</span></div>
+      <div class="ff-formula">$$L(N, D) = E + \frac{A}{N^{\alpha}} + \frac{B}{D^{\beta}}, \qquad E = 1.69,\ A = 406.4,\ B = 410.7,\ \alpha = 0.34,\ \beta = 0.28$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>Una predicción de la pérdida de un modelo de $N$ parámetros entrenado con $D$ tokens. Tiene tres partes: lo que ningún modelo puede mejorar, lo que falta por tamaño y lo que falta por datos.</dd>
+        <dt>Cada símbolo</dt><dd>$E$: la pérdida mínima inalcanzable (la incertidumbre propia del texto). $A/N^{\alpha}$: lo que se pierde por tener un modelo finito. $B/D^{\beta}$: lo que se pierde por leer pocos datos. $A, B, \alpha, \beta$: constantes ajustadas a sus 400 modelos (ecuación 10 del artículo).</dd>
+        <dt>Cómo trabaja</dt><dd>Chinchilla ($N = 7 \cdot 10^{10}$, $D = 1.4 \cdot 10^{12}$): $1.69 + 406.4/(7 \cdot 10^{10})^{0.34} + 410.7/(1.4 \cdot 10^{12})^{0.28} = 1.937$. GPT-3 ($1.75 \cdot 10^{11}$, $3 \cdot 10^{11}$): $2.002$, peor con más parámetros. Con $N$ y $D$ infinitos la pérdida tiende a $E = 1.69$. Con un cómputo fijo $C = 6ND$, más $N$ obliga a menos $D$: hay un punto óptimo, que el bloque 9 busca.</dd>
+        <dt>En Python</dt><dd><code>1.69 + 406.4 / N**0.34 + 410.7 / D**0.28</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para decidir cómo repartir un presupuesto de cómputo entre tamaño y datos (bloque 9 y laboratorio 2).</dd>
+        <dt>Saber más</dt><dd><a href="https://en.wikipedia.org/wiki/Neural_scaling_law" target="_blank" rel="noopener">Neural scaling law en Wikipedia</a> (en inglés): sección sobre Chinchilla, con otras constantes propuestas después</dd>
+      </dl>
+    </div>
+    <p>Su tabla 3 resume la regla práctica: un modelo de 1 000 millones de parámetros debería entrenarse con unos 20 200 millones de tokens, unos 20 tokens por parámetro. Las pérdidas de esta fórmula se miden sobre sus datos y con su tokenizador: no se pueden comparar con las de nuestro GPT de caracteres.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: según la fórmula, ¿qué gana más, duplicar $N$ o duplicar $D$, para un modelo como GPT-3?</summary><div><p>Hay que mirar cuánto baja cada término. Para GPT-3, $A/N^{0.34} = 0.061$ y $B/D^{0.28} = 0.251$: el término de los datos es unas cuatro veces mayor, así que duplicar $D$ lo reduce más ($0.251 \cdot (1 - 2^{-0.28}) = 0.044$ frente a $0.061 \cdot (1 - 2^{-0.34}) = 0.013$). GPT-3 estaba falto de datos.</p></div></details>
+
+    <h3 id="s36">3.6 Capacidades que aparecen al crecer</h3>
+    <p>Wei y otros (2022) llamaron <strong>capacidades emergentes</strong> a las que aparecen en modelos grandes y no en los pequeños, de modo que no se pueden predecir extrapolando la tendencia de los pequeños. Wikipedia lo resume así: en algunas pruebas los modelos rinden como el azar hasta cierta escala de cómputo y luego mejoran de golpe. Schaeffer y otros (2023) discutieron la idea: argumentan que muchos de esos saltos dependen de la <strong>métrica</strong> elegida. Una métrica de todo o nada (acertar la respuesta exacta) puede dar un salto brusco aunque la pérdida mejore poco a poco; con una métrica continua la mejora parece suave. Lo prudente: la pérdida sí es predecible; lo que se puede hacer con ella en una tarea concreta, no siempre.</p>
+    <p><strong>Cálculo a mano.</strong> Imagina que la probabilidad de acertar cada carácter de una respuesta de 10 caracteres sube suavemente de 0.5 a 0.9. La probabilidad de acertar los 10 seguidos pasa de $0.5^{10} = 0.001$ a $0.9^{10} = 0.35$: casi nada durante mucho tiempo y luego una subida rápida. La métrica «respuesta exacta» convierte una mejora suave en un salto.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿y con una probabilidad de 0.99 por carácter?</summary><div><p>$0.99^{10} = 0.904$: el 90 % de respuestas exactas.</p></div></details>
+  </section>
+
+  <section class="etapa" id="python" data-corto="Python"><h2>Hazlo en Python</h2>
+    <p>El código completo de la clase está en <a href="../codigo/7-1-1.py" download>7-1-1.py</a>. Copia, compacto, el GPT de <a href="../fase6/6-3-5.html">ia-6.3.5</a>. No descarga ningún modelo: de Qwen2.5-0.5B usamos solo su configuración, copiada de su página. El bloque 7 entrena tres modelos y tarda alrededor de un minuto.</p>
+    <div class="bloque-py" data-bloque="1" data-titulo="Contar los parámetros del GPT propio a mano">
+      <p>La fórmula de la ficha, programada, para tres tamaños del GPT con el vocabulario de 92 caracteres y contexto 64.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def parametros_gpt(V, T, d, L):
+    tablas = V * d + T * d                  # embeddings de tokens y de posiciones
+    bloques = L * (12 * d**2 + 13 * d)      # ficha «Parámetros de un bloque Transformer» (ia-6.3.3)
+    final = 2 * d + d * V + V               # LayerNorm final y cabeza lineal con sesgo
+    return tablas + bloques + final
+
+for nombre, (d, L) in {'pequeño': (32, 2), 'mediano': (64, 3), 'grande (ia-6.3.5)': (128, 4)}.items():
+    print(f'{nombre:18s} d = {d:3d}, L = {L}: {parametros_gpt(92, 64, d, L):&gt;9,d} parámetros')</code></pre>
+<pre class="salida">pequeño            d =  32, L = 2:    33,500 parámetros
+mediano            d =  64, L = 3:   166,044 parámetros
+grande (ia-6.3.5)  d = 128, L = 4:   825,180 parámetros</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> 33 500, 166 044 y 825 180 parámetros. Entre el pequeño y el grande, $d$ se multiplica por 4 y $L$ por 2, y los parámetros por casi 25.</p>
+    </div>
+    <div class="bloque-py" data-bloque="2" data-titulo="El GPT de ia-6.3.5 y la cuenta de PyTorch">
+      <p>Construimos el modelo grande y dejamos que PyTorch cuente. Debe salir lo mismo que la fórmula.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import math
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+
+class Bloque(nn.Module):
+    def __init__(self, d, h):
+        super().__init__()
+        self.h = h
+        self.ln1, self.ln2 = nn.LayerNorm(d), nn.LayerNorm(d)
+        self.qkv, self.proy = nn.Linear(d, 3 * d), nn.Linear(d, d)
+        self.mlp = nn.Sequential(nn.Linear(d, 4 * d), nn.GELU(), nn.Linear(4 * d, d))
+
+    def forward(self, x):                                   # x: (B, T, d)
+        B, T, d = x.shape
+        q, k, v = (t.view(B, T, self.h, d // self.h).transpose(1, 2) for t in self.qkv(self.ln1(x)).split(d, dim=2))
+        y = F.scaled_dot_product_attention(q, k, v, is_causal=True)
+        x = x + self.proy(y.transpose(1, 2).reshape(B, T, d))
+        return x + self.mlp(self.ln2(x))
+
+class GPT(nn.Module):
+    def __init__(self, V, T, d, h, L):
+        super().__init__()
+        self.T = T
+        self.tok, self.pos = nn.Embedding(V, d), nn.Embedding(T, d)
+        self.bloques = nn.Sequential(*[Bloque(d, h) for _ in range(L)])
+        self.ln_f, self.cabeza = nn.LayerNorm(d), nn.Linear(d, V)
+        for m in self.modules():
+            if isinstance(m, (nn.Linear, nn.Embedding)):
+                nn.init.normal_(m.weight, std=0.02)
+            if isinstance(m, nn.Linear):
+                nn.init.zeros_(m.bias)
+
+    def forward(self, ids, objetivos=None):                 # ids: (B, T)
+        B, T = ids.shape
+        x = self.bloques(self.tok(ids) + self.pos(torch.arange(T)))
+        logits = self.cabeza(self.ln_f(x))                  # (B, T, V)
+        if objetivos is None:
+            return logits, None
+        return logits, F.cross_entropy(logits.view(B * T, -1), objetivos.view(B * T))
+
+modelo = GPT(V=92, T=64, d=128, h=4, L=4)
+contar = lambda m: sum(p.numel() for p in m.parameters())
+print(f'PyTorch cuenta {contar(modelo):,d}; la fórmula daba {parametros_gpt(92, 64, 128, 4):,d}')
+print(f'sin las tablas de embeddings: {contar(modelo) - 92 * 128 - 64 * 128:,d}')</code></pre>
+<pre class="salida">PyTorch cuenta 825,180; la fórmula daba 825,180
+sin las tablas de embeddings: 805,212</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> coinciden: 825 180. Sin las dos tablas de <em>embeddings</em> quedan 805 212: en un modelo tan pequeño las tablas son poca cosa, pero en uno con un vocabulario de 151 936 tokens pesan mucho, como verás ahora.</p>
+    </div>
+    <div class="bloque-py" data-bloque="3" data-titulo="Un modelo real sin descargarlo: Qwen2.5-0.5B">
+      <p>Copiamos los campos de su <code>config.json</code> que determinan el tamaño y contamos a mano con sus cuatro diferencias. Después lo comprobamos con <code>transformers</code>: <code>Qwen2ForCausalLM</code> construye el modelo a partir de una configuración, y con <code>torch.device('meta')</code> crea solo las formas de los tensores, sin memoria ni pesos.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>from transformers import Qwen2Config, Qwen2ForCausalLM
+
+# Copiado de https://huggingface.co/Qwen/Qwen2.5-0.5B/blob/main/config.json (solo los campos que cuentan)
+config_json = {'hidden_size': 896, 'intermediate_size': 4864, 'num_hidden_layers': 24,
+               'num_attention_heads': 14, 'num_key_value_heads': 2, 'vocab_size': 151936,
+               'max_position_embeddings': 32768, 'tie_word_embeddings': True}
+
+def parametros_qwen2(c):
+    d, ff, L, V = c['hidden_size'], c['intermediate_size'], c['num_hidden_layers'], c['vocab_size']
+    d_kv = c['num_key_value_heads'] * (d // c['num_attention_heads'])   # claves y valores compartidos (GQA)
+    atencion = (d * d + d) + 2 * (d * d_kv + d_kv) + d * d              # Q, K y V con sesgo; salida sin sesgo
+    mlp = 3 * d * ff                                                    # tres matrices, sin sesgos
+    capa = atencion + mlp + 2 * d                                       # dos RMSNorm de d pesos
+    return V * d, L * capa + d                                          # (embeddings, resto)
+
+emb, resto = parametros_qwen2(config_json)
+print(f'a mano: embeddings {emb:,d} + resto {resto:,d} = {emb + resto:,d}')
+
+with torch.device('meta'):                                  # 'meta': formas sin memoria ni pesos
+    esqueleto = Qwen2ForCausalLM(Qwen2Config(**config_json))
+print(f'transformers (sin pesos): {contar(esqueleto):,d}')
+print('la ficha del modelo dice: 0.49B en total y 0.36B sin embeddings')</code></pre>
+<pre class="salida">a mano: embeddings 136,134,656 + resto 357,898,112 = 494,032,768
+transformers (sin pesos): 494,032,768
+la ficha del modelo dice: 0.49B en total y 0.36B sin embeddings</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> 136 134 656 parámetros en la tabla de <em>embeddings</em> y 357 898 112 en el resto: 494 032 768 en total. La cuenta de <code>transformers</code> da exactamente lo mismo, y cuadra con la ficha del modelo (0.49B en total, 0.36B sin <em>embeddings</em>). Más de la cuarta parte del modelo es la tabla de tokens.</p>
+    </div>
+    <div class="bloque-py" data-bloque="4" data-titulo="La calculadora de memoria">
+      <p>La memoria de los pesos en cuatro formatos, para tu GPT, para Qwen2.5-0.5B y para un modelo de siete mil millones; y la del entrenamiento con Adam en precisión mixta, con los 16 bytes por parámetro de ZeRO.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>BYTES = {'float32': 4, 'bfloat16': 2, 'int8': 1, 'int4': 0.5}
+
+def memoria_gb(n_parametros, formato):
+    return n_parametros * BYTES[formato] / 1e9          # 1 GB = 10^9 bytes
+
+for nombre, n in [('GPT propio', 825_180), ('Qwen2.5-0.5B', 494_032_768), ('7 mil millones', 7e9)]:
+    fila = '  '.join(f'{f} {memoria_gb(n, f):9.3f}' for f in BYTES)
+    print(f'{nombre:15s} {fila}')
+print(f'entrenar 7 mil millones con Adam en precisión mixta (16 bytes por parámetro): {7e9 * 16 / 1e9:.0f} GB')</code></pre>
+<pre class="salida">GPT propio      float32     0.003  bfloat16     0.002  int8     0.001  int4     0.000
+Qwen2.5-0.5B    float32     1.976  bfloat16     0.988  int8     0.494  int4     0.247
+7 mil millones  float32    28.000  bfloat16    14.000  int8     7.000  int4     3.500
+entrenar 7 mil millones con Adam en precisión mixta (16 bytes por parámetro): 112 GB</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> tu GPT ocupa 3.3 MB en <code>float32</code> (la tabla lo redondea a 0.003 GB). Qwen2.5-0.5B, 0.988 GB en <code>bfloat16</code>: el tamaño de su archivo de pesos. El modelo de siete mil millones ocupa 14 GB en <code>bfloat16</code> y 3.5 GB en 4 bits, pero entrenarlo pediría 112 GB solo para pesos, gradientes y optimizador.</p>
+    </div>
+    <div class="bloque-py" data-bloque="5" data-titulo="Cuánto cuesta una ventana de contexto larga">
+      <p>El coste del paso hacia delante por token, con la ecuación de Kaplan, para Qwen2.5-0.5B con tres longitudes de contexto.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def flops_por_token(N, L, n_ctx, d):
+    return 2 * N + 2 * L * n_ctx * d                     # ecuación 2.2 de Kaplan y otros (2020)
+
+N_qwen = resto - 896                                      # sin embeddings ni la normalización final
+for n_ctx in [64, 2048, 32768]:
+    total = flops_por_token(N_qwen, 24, n_ctx, 896)
+    print(f'contexto {n_ctx:6d}: {total:.3e} operaciones por token; la atención al contexto es el {100 * (total - 2 * N_qwen) / total:4.1f} %')</code></pre>
+<pre class="salida">contexto     64: 7.185e+08 operaciones por token; la atención al contexto es el  0.4 %
+contexto   2048: 8.039e+08 operaciones por token; la atención al contexto es el 11.0 %
+contexto  32768: 2.125e+09 operaciones por token; la atención al contexto es el 66.3 %</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> con 64 tokens, la atención al contexto es el 0.4 % del coste; con 2048, el 11 %; con 32 768, el 66 %, y el coste por token se ha multiplicado casi por 3 (de $7.2 \cdot 10^8$ a $2.1 \cdot 10^9$). Alargar la ventana no es gratis.</p>
+    </div>
+    <div class="bloque-py" data-bloque="6" data-titulo="El cómputo de un entrenamiento: C ≈ 6·N·D">
+      <p>La regla $6ND$ para tu GPT (con los 3 072 000 caracteres que leyó en ia-6.3.5), para GPT-3 y para Chinchilla.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def computo(N, D):
+    return 6 * N * D
+
+nuestro = computo(825_180, 1500 * 32 * 64)               # ia-6.3.5: 1500 pasos de 32 × 64 caracteres
+gpt3 = computo(174_600e6, 300e9)                          # tabla D.1 del artículo de GPT-3
+chinchilla = computo(70e9, 1.4e12)
+print(f'GPT propio : {nuestro:.2e} operaciones')
+print(f'GPT-3      : {gpt3:.2e} operaciones (el artículo da 3.14e+23)')
+print(f'Chinchilla : {chinchilla:.2e} operaciones')
+print(f'GPT-3 / GPT propio = {gpt3 / nuestro:.1e}')</code></pre>
+<pre class="salida">GPT propio : 1.52e+13 operaciones
+GPT-3      : 3.14e+23 operaciones (el artículo da 3.14e+23)
+Chinchilla : 5.88e+23 operaciones
+GPT-3 / GPT propio = 2.1e+10</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> tu GPT costó $1.5 \cdot 10^{13}$ operaciones; GPT-3, $3.14 \cdot 10^{23}$, la cifra exacta de su artículo, unas $2 \cdot 10^{10}$ veces más (veinte mil millones). Chinchilla, $5.9 \cdot 10^{23}$.</p>
+    </div>
+    <div class="bloque-py" data-bloque="7" data-titulo="Tres tamaños del GPT propio entrenados igual">
+      <p>Entrenamos los tres tamaños del bloque 1 con los mismos 400 pasos, los mismos lotes (misma semilla), calentamiento y coseno como en ia-6.3.5, y medimos la pérdida de validación. Así solo cambia $N$; los datos leídos, $D = 400 \cdot 32 \cdot 64$ caracteres, son los mismos.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>with open('quijote.txt', encoding='utf-8') as f:
+    texto = f.read()
+caracteres = sorted(set(texto))
+a_id = {c: i for i, c in enumerate(caracteres)}
+datos = torch.tensor([a_id[c] for c in texto])            # forma: (2110705,)
+corte = int(0.9 * len(datos))
+entreno, valida = datos[:corte], datos[corte:]
+T, B, PASOS = 64, 32, 400
+
+def obtener_lote(parte, g):
+    inicio = torch.randint(len(parte) - T - 1, (B,), generator=g)
+    return torch.stack([parte[i:i + T] for i in inicio]), torch.stack([parte[i + 1:i + T + 1] for i in inicio])
+
+@torch.no_grad()
+def perdida_validacion(m, n_lotes=20):
+    m.eval()
+    g = torch.Generator().manual_seed(123)
+    media = sum(m(*obtener_lote(valida, g))[1].item() for _ in range(n_lotes)) / n_lotes
+    m.train()
+    return media
+
+resultados = []
+for d, L in [(32, 2), (64, 3), (128, 4)]:
+    torch.manual_seed(0)
+    m = GPT(V=len(caracteres), T=T, d=d, h=4, L=L)
+    opt = torch.optim.AdamW(m.parameters(), lr=3e-3, weight_decay=0.01)
+    calendario = torch.optim.lr_scheduler.LambdaLR(      # calentamiento de 60 pasos y coseno (ia-6.3.5)
+        opt, lambda p: (p + 1) / 60 if p &lt; 60 else 0.1 + 0.45 * (1 + math.cos(math.pi * (p - 60) / (PASOS - 60))))
+    g = torch.Generator().manual_seed(1)                  # los mismos lotes para los tres
+    for paso in range(PASOS):
+        _, perdida = m(*obtener_lote(entreno, g))
+        opt.zero_grad()
+        perdida.backward()
+        torch.nn.utils.clip_grad_norm_(m.parameters(), 1.0)
+        opt.step()
+        calendario.step()
+    resultados.append((contar(m), perdida_validacion(m)))
+    print(f'd = {d:3d}, L = {L}: {contar(m):&gt;7,d} parámetros, pérdida de validación {resultados[-1][1]:.3f}')</code></pre>
+<pre class="salida">d =  32, L = 2:  33,500 parámetros, pérdida de validación 2.192
+d =  64, L = 3: 166,044 parámetros, pérdida de validación 2.031
+d = 128, L = 4: 825,180 parámetros, pérdida de validación 1.881</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la pérdida baja al crecer el modelo: 2.192, 2.031 y 1.881. Con 400 pasos el grande aún no ha llegado a los 1.48 que alcanzó con 1500 pasos en ia-6.3.5: ninguno de los tres ha terminado de aprender, así que la comparación es la de modelos entrenados igual de poco.</p>
+    </div>
+    <div class="bloque-py" data-bloque="8" data-titulo="Nuestra pequeña ley de escala">
+      <p>Ajustamos una recta a los tres puntos en escala log-log: su pendiente, cambiada de signo, es el exponente $\alpha$ de nuestra ley de potencia.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import numpy as np
+import matplotlib.pyplot as plt
+
+N = np.array([r[0] for r in resultados], dtype=float)      # forma: (3,)
+Lv = np.array([r[1] for r in resultados])                  # forma: (3,)
+pendiente, ordenada = np.polyfit(np.log(N), np.log(Lv), 1) # recta en escala log-log
+print(f'L(N) ≈ {math.exp(ordenada):.2f} · N^({pendiente:.4f})  →  exponente α = {-pendiente:.4f}')
+print(f'predicción para 8 millones de parámetros: {math.exp(ordenada) * 8e6 ** pendiente:.3f}')
+
+plt.figure(figsize=(6.5, 3.6))
+plt.loglog(N, Lv, 'o', label='medido (400 pasos)')
+xs = np.logspace(4, 7, 50)
+plt.loglog(xs, math.exp(ordenada) * xs ** pendiente, '--', label='recta ajustada')
+plt.xlabel('parámetros N')
+plt.ylabel('pérdida de validación')
+plt.legend()
+plt.show()</code></pre>
+<pre class="salida">L(N) ≈ 3.60 · N^(-0.0477)  →  exponente α = 0.0477
+predicción para 8 millones de parámetros: 1.688</pre>
+<figure class="salida-fig"><img src="../img/7-1-1-b8-1.png" alt="Gráfica que produce el bloque 8: Nuestra pequeña ley de escala" width="715" height="396" loading="lazy"></figure>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> nos sale $\alpha \approx 0.048$, del mismo orden que el 0.076 de Kaplan, aunque con solo tres puntos, modelos sin terminar de entrenar y caracteres en vez de tokens, no hay que leerlo como una medida seria. La recta predice 1.688 para 8 millones de parámetros; sería una predicción arriesgada, porque con los mismos 400 pasos un modelo tan grande estaría todavía más lejos de terminar.</p>
+    </div>
+    <div class="bloque-py" data-bloque="9" data-titulo="La fórmula de Chinchilla">
+      <p>Evaluamos la fórmula para Chinchilla y GPT-3, y buscamos el mejor reparto del cómputo de Gopher ($5.76 \cdot 10^{23}$) probando 3001 tamaños entre mil millones y un billón.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>E, A, B_, alfa, beta = 1.69, 406.4, 410.7, 0.34, 0.28     # ecuación (10) de Hoffmann y otros (2022)
+
+def perdida_chinchilla(N, D):
+    return E + A / N**alfa + B_ / D**beta
+
+print(f'Chinchilla (70e9, 1.4e12): {perdida_chinchilla(70e9, 1.4e12):.3f}')
+print(f'GPT-3 (175e9, 300e9):      {perdida_chinchilla(175e9, 300e9):.3f}')
+C = 5.76e23                                               # el cómputo de Gopher
+candidatos = np.logspace(9, 12, 3001)                     # de mil millones a un billón de parámetros
+perdidas = perdida_chinchilla(candidatos, C / (6 * candidatos))
+mejor = candidatos[perdidas.argmin()]
+print(f'con C = {C:.2e}: mejor N = {mejor:.3g}, D = {C / (6 * mejor):.3g}, D/N = {C / (6 * mejor) / mejor:.1f}')</code></pre>
+<pre class="salida">Chinchilla (70e9, 1.4e12): 1.937
+GPT-3 (175e9, 300e9):      2.002
+con C = 5.76e+23: mejor N = 3.22e+10, D = 2.98e+12, D/N = 92.5</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> Chinchilla (1.937) predice menos pérdida que GPT-3 (2.002) con 2.5 veces menos parámetros. Para el cómputo de Gopher, la fórmula elige unos 32 000 millones de parámetros y unos 3 billones de tokens, 92 por parámetro. El artículo, con este mismo enfoque y su propia cuenta de operaciones, da 40 000 millones; con su otro enfoque (tabla 3), 67 000 millones y 1.5 billones de tokens. Las tres respuestas coinciden en lo importante: mucho menos de los 280 000 millones de Gopher.</p>
+    </div>
+    <div class="caja aplicacion"><div class="caja-titulo">Cambia esto y observa</div><ul>
+      <li>En el bloque 9, cambia <code>alfa</code> de 0.34 a 0.33: el mejor tamaño sube a 45 600 millones (46 tokens por parámetro). Con 0.35 baja a 23 000 millones (182 por parámetro). Un cambio de 0.01 en un exponente mueve el óptimo casi al doble: por eso los artículos dan rangos y no una cifra exacta.</li>
+      <li>En el bloque 4, pon <code>70e9</code> (Chinchilla): 140 GB en <code>bfloat16</code>. Ni el portátil de tu amigo ni una sola tarjeta gráfica normal lo albergan.</li>
+      <li>En el bloque 5, prueba <code>n_ctx = 131072</code>, la ventana larga que menciona la ficha de Qwen2.5: el término del contexto se cuadruplica respecto a 32 768.</li>
+    </ul></div>
+  </section>
+
+  <section class="etapa" id="laboratorio" data-corto="Laboratorio"><h2>Laboratorio interactivo</h2>
+    <div class="lab" id="lab-memoria">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 1</span><span class="lab-titulo">¿Cabe en mi ordenador?</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-memoria-lienzo"></div><div class="lab-panel" id="lab-memoria-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> las barras son los GB de los pesos en cuatro formatos (la misma cuenta que el bloque 4) y la línea roja, la memoria de tu ordenador. La lectura «entrenar con Adam» usa 16 bytes por parámetro.</p><ul>
+        <li>Pon 7 000 millones de parámetros y 16 GB: ¿en qué formatos cabe para usarlo? ¿Y para entrenarlo?</li>
+        <li>Pon 494 millones (Qwen2.5-0.5B): comprueba los 0.988 GB del bloque 4.</li>
+        <li>¿Cuál es el mayor modelo que podrías entrenar con Adam en 16 GB?</li>
+      </ul></div>
+    </div>
+    <div class="lab" id="lab-chinchilla">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 2</span><span class="lab-titulo">Repartir el cómputo: más parámetros o más datos</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-chinchilla-lienzo"></div><div class="lab-panel" id="lab-chinchilla-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> con un cómputo fijo $C$, cada tamaño $N$ obliga a leer $D = C/(6N)$ tokens. La curva es la pérdida de Chinchilla para cada $N$ (eje horizontal en potencias de 10); el punto rojo, el mínimo.</p><ul>
+        <li>Pon $\log_{10} C = 23.76$ (el cómputo de Gopher): ¿qué $N$ óptimo sale? Compara con el bloque 9.</li>
+        <li>Sube y baja el cómputo: ¿cómo cambian el tamaño óptimo y los tokens por parámetro?</li>
+        <li>Lleva el tamaño elegido a 280 000 millones ($\log_{10} N = 11.45$): ¿cuánto peor es la pérdida que en el óptimo?</li>
+      </ul></div>
+    </div>
+  </section>
+
+  <section class="etapa" id="ejemplos" data-corto="Ejemplos"><h2>Ejemplos resueltos</h2>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 1 <span class="nombre">Contar un GPT</span></span></div>
+      <div class="enunciado"><p>Un GPT como el nuestro tiene $V = 92$, $T = 64$, $d = 64$ y $L = 3$. ¿Cuántos parámetros tiene?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> Tablas, bloques y final, con la ficha.</p></div>
+        <div class="paso"><p>Tablas: $92 \cdot 64 + 64 \cdot 64 = 5888 + 4096 = 9984$. Bloques: $3 \cdot (12 \cdot 4096 + 13 \cdot 64) = 3 \cdot 49\,984 = 149\,952$. Final: $128 + 5888 + 92 = 6108$.</p></div>
+        <div class="paso"><p><span class="resultado">$N = 166\,044$</span>, el «mediano» del bloque 1.</p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 2 <span class="nombre">El modelo de tu amigo</span></span></div>
+      <div class="enunciado"><p>Tu amigo tiene 16 GB de memoria y quiere usar un modelo de 7 000 millones de parámetros, y además ajustarlo con Adam. ¿Qué formatos le sirven para usarlo? ¿Puede entrenarlo?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Usarlo.</strong> <code>float32</code>: 28 GB (no cabe). <code>bfloat16</code>: 14 GB (cabe muy justo: el sistema y los cálculos intermedios también ocupan). 8 bits: 7 GB. 4 bits: 3.5 GB.</p></div>
+        <div class="paso"><p><strong>Entrenarlo.</strong> $7 \cdot 10^9 \cdot 16 = 112$ GB sin contar activaciones: siete veces su memoria.</p></div>
+        <div class="paso"><p><span class="resultado">Usarlo en 8 o 4 bits (o justo en 16); el ajuste completo con Adam, imposible.</span> En <a href="7-1-4.html">ia-7.1.4</a> verás la cuantización y en <a href="7-2-1.html">ia-7.2.1</a>, LoRA, que entrena solo una pequeña parte.</p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 3 <span class="nombre">Llevar la idea al límite: duplicar el presupuesto</span></span></div>
+      <div class="enunciado"><p>Según Chinchilla, $N$ y $D$ deben crecer a la par con el cómputo. Si tienes el doble de cómputo, ¿por cuánto multiplicas $N$ y $D$? ¿Y si Kaplan tuviera razón y casi todo debiera ir a $N$?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> $C = 6ND$. Si $N$ y $D$ se multiplican por el mismo factor $k$, $C$ se multiplica por $k^2$.</p></div>
+        <div class="paso"><p>Para $k^2 = 2$: $k = \sqrt{2} = 1.41$. Un modelo un 41 % mayor, entrenado con un 41 % más de tokens.</p></div>
+        <div class="paso"><p>Si todo fuera a $N$, el modelo sería el doble de grande con los mismos datos. Chinchilla mostró que eso deja el modelo poco entrenado. <span class="resultado">$N \times 1.41$ y $D \times 1.41$.</span></p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="etapa" id="errores" data-corto="Errores"><h2>Errores frecuentes y cómo depurarlos</h2>
+    <div class="bloque-py" data-bloque="10" data-titulo="Un error frecuente: nombres de campos de otra familia">
+      <p>Cada familia de modelos llama a sus campos a su manera. Pedimos el número de capas con el nombre que usa GPT-2.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>print(config_json['n_layer'])                             # así se llama en GPT-2, no en Qwen2</code></pre>
+<pre class="salida error">Traceback (most recent call last):
+  File "7-1-1.py", line 193, in &lt;module&gt;
+    print(config_json['n_layer'])                             # así se llama en GPT-2, no en Qwen2
+          ~~~~~~~~~~~^^^^^^^^^^^
+KeyError: 'n_layer'</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> <code>KeyError: 'n_layer'</code>. En Qwen2 se llama <code>num_hidden_layers</code>. Antes de usar una calculadora con un <code>config.json</code>, mira qué campos tiene de verdad.</p>
+    </div>
+    <div class="tabla-scroll"><table class="tabla-datos tabla-errores"><thead><tr><th>Síntoma</th><th>Causa probable</th><th>Cómo comprobarlo</th><th>Arreglo</th></tr></thead><tbody>
+      <tr><td><code>KeyError</code> al leer un <code>config.json</code></td><td>El campo tiene otro nombre en esa familia</td><td><code>print(config.keys())</code></td><td>Usar los nombres de esa familia (<code>num_hidden_layers</code>, <code>hidden_size</code>…)</td></tr>
+      <tr><td>Tu cuenta de parámetros no cuadra con la ficha del modelo</td><td>Olvidaste que la cabeza comparte pesos con la tabla, o los sesgos, o la GQA</td><td>Construir el esqueleto con <code>torch.device('meta')</code> y contar</td><td>Revisar <code>tie_word_embeddings</code>, <code>num_key_value_heads</code> y qué capas llevan sesgo</td></tr>
+      <tr><td>El modelo «cabía» según tu cuenta pero se queda sin memoria</td><td>Solo contaste los pesos: faltan activaciones, caché y el propio sistema</td><td>Medir la memoria real al cargarlo</td><td>Dejar margen, o usar un formato de menos bits</td></tr>
+      <tr><td>Confundir GB con GiB</td><td>$10^9$ bytes frente a $2^{30} = 1\,073\,741\,824$ bytes</td><td>Dividir los bytes entre los dos valores</td><td>Decir siempre cuál usas (aquí, $10^9$)</td></tr>
+      <tr><td>La pérdida de un modelo grande sale peor que la de uno pequeño</td><td>Tasa demasiado alta sin calentamiento ni recorte: el grande se desestabiliza</td><td>Mirar la pérdida de los primeros pasos</td><td>Calentamiento, recorte del gradiente o una tasa menor (los usamos en el bloque 7)</td></tr>
+      <tr><td>Comparar la pérdida de tu GPT con la de Chinchilla</td><td>Distinto tokenizador y distintos datos: son unidades distintas</td><td>Ver si cuentan por carácter o por token</td><td>Comparar solo modelos con el mismo tokenizador y los mismos datos de validación</td></tr>
+    </tbody></table></div>
+  </section>
+
+  <section class="etapa" id="ejercicios" data-corto="Ejercicios"><h2>Ejercicios</h2>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 1</span><span class="nivel nivel-1">básico</span></div>
+      <p>¿Cuántos GB ocupa en <code>bfloat16</code> un modelo de 3 000 millones de parámetros?</p>
+      <details class="pista"><summary>Pista</summary><div><p>2 bytes por parámetro; 1 GB = $10^9$ bytes.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="6" data-tol="0.001" data-etiqueta="GB $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$3 \cdot 10^9 \cdot 2 = 6 \cdot 10^9$ bytes: 6 GB.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 2</span><span class="nivel nivel-1">básico</span></div>
+      <p>Con la regla $C \approx 6ND$, ¿cuántas operaciones cuesta entrenar un modelo de 1 000 millones de parámetros con 20 000 millones de tokens? Escríbelo como un número (puedes usar notación <code>1.2e20</code>).</p>
+      <details class="pista"><summary>Pista</summary><div><p>$6 \cdot 10^9 \cdot 2 \cdot 10^{10}$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="1.2e20" data-tol="0.01" data-etiqueta="$C=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$1.2 \cdot 10^{20}$. La tabla 3 de Chinchilla da $1.21 \cdot 10^{20}$ para 1 000 millones y 20 200 millones de tokens.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 3</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Con la ley de Kaplan ($\alpha_N = 0.076$), ¿por cuánto se multiplica la pérdida si el modelo es 100 veces mayor? Tres decimales.</p>
+      <details class="pista"><summary>Pista</summary><div><p>$100^{-0.076}$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="0.705" data-tol="0.002" data-etiqueta="factor $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$100^{-0.076} = e^{-0.076 \ln 100} = e^{-0.350} = 0.705$: baja un 30 %.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 4</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Predice la salida: con la función del bloque 1, ¿qué imprime <code>print(parametros_gpt(92, 64, 256, 4))</code>?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Tablas $92 \cdot 256 + 64 \cdot 256$; bloques $4 \cdot (12 \cdot 256^2 + 13 \cdot 256)$; final $2 \cdot 256 + 256 \cdot 92 + 92$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="3223132" data-tol="0.0000001" data-etiqueta="salida:"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>Tablas $39\,936$; bloques $4 \cdot 789\,760 = 3\,159\,040$; final $512 + 23\,552 + 92 = 24\,156$. Total: $39\,936 + 3\,159\,040 + 24\,156 = 3\,223\,132$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 5</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Completa la línea que cuenta los parámetros de un modelo de PyTorch <code>m</code>: <code>n = ____</code></p>
+      <details class="pista"><summary>Pista</summary><div><p>Cada tensor de <code>m.parameters()</code> tiene un método que dice cuántos números contiene.</p></div></details>
+      <div class="comprobar" data-tipo="texto" data-respuesta="sum(p.numel() for p in m.parameters())" data-aceptar="sum(p.numel() for p in m.parameters())|sum(p.numel()for p in m.parameters())|sum([p.numel() for p in m.parameters()])" data-etiqueta="código:"></div>
+      <details class="solucion"><summary>Solución</summary><div><p><code>sum(p.numel() for p in m.parameters())</code>, como la función <code>contar</code> del bloque 2.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 6</span><span class="nivel nivel-3">avanzado</span></div>
+      <p>Con la fórmula de Chinchilla, ¿qué pérdida predice para un modelo de $10^{10}$ parámetros entrenado con $2 \cdot 10^{11}$ tokens? Tres decimales.</p>
+      <details class="pista"><summary>Pista</summary><div><p>$406.4/(10^{10})^{0.34}$ y $410.7/(2 \cdot 10^{11})^{0.28}$, más 1.69.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="2.133" data-tol="0.002" data-etiqueta="$L=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$(10^{10})^{0.34} = 10^{3.4} = 2512$, así que $406.4/2512 = 0.162$. $(2 \cdot 10^{11})^{0.28} = 1460$, así que $410.7/1460 = 0.281$. Total: $1.69 + 0.162 + 0.281 = 2.133$.</p></div></details>
+    </div>
+  </section>
+
+  <section class="etapa" id="evaluacion" data-corto="Cuestionario"><h2>Cuestionario</h2>
+    <p>Con un 70 % la clase queda aprobada.</p>
+    <div class="quiz" data-quiz="ia-7.1.1"></div>
+  </section>
+
+  <section id="resumen"><h2>Resumen y siguiente paso</h2>
+    <ul>
+      <li>Un LLM es tu GPT con más de todo: parámetros $N$, tokens $D$ y cómputo $C \approx 6ND$.</li>
+      <li>Los parámetros se cuentan desde la configuración; los de Qwen2.5-0.5B dan 494 032 768, como su ficha.</li>
+      <li>Memoria: $N$ por los bytes del formato para usarlo; unos 16 bytes por parámetro para entrenarlo con Adam.</li>
+      <li>Leyes de escala: la pérdida baja como una potencia; según Chinchilla, parámetros y datos deben crecer a la par (unos 20 tokens por parámetro).</li>
+      <li>La ventana de contexto encarece cada token; las «capacidades emergentes» dependen en parte de cómo se midan.</li>
+    </ul>
+    <div class="caja definicion"><div class="caja-titulo">Chuleta</div>
+      <p>$N = Vd + Td + L(12d^2 + 13d) + 2d + dV + V$ · $M = N \cdot b$ · $C \approx 6ND$ · $L(N) = (N_c/N)^{\alpha_N}$ · $L(N,D) = E + A/N^{\alpha} + B/D^{\beta}$</p>
+      <p><code>sum(p.numel() for p in m.parameters())</code> · <code>with torch.device('meta'): Qwen2ForCausalLM(Qwen2Config(**c))</code> · <code>np.polyfit(np.log(N), np.log(L), 1)</code></p></div>
+    <p><strong>Volvemos al problema inicial:</strong> el modelo de siete mil millones de tu amigo ocupa 14 GB en <code>bfloat16</code> (cabe muy justo en 16 GB; en 8 o 4 bits, con holgura), pero ajustarlo entero con Adam pediría unos 112 GB. Su entrenamiento costó del orden de $10^{22}$–$10^{23}$ operaciones, miles de millones de veces las $1.5 \cdot 10^{13}$ de tu GPT (la cifra exacta depende de con cuántos tokens se entrenó: $6 \cdot 7 \cdot 10^9 \cdot D$). Y no conviene solo hacerlo enorme: con un presupuesto fijo, Chinchilla dice que hay que repartirlo entre tamaño y datos.</p>
+    <p><strong>Lo que viene:</strong> en <a href="7-1-2.html">ia-7.1.2</a> verás qué aprenden estos modelos al preentrenarse y las tres familias (BERT, GPT y T5).</p>
+  </section>
+
+  <section id="fuentes"><h2>Fuentes</h2>
+    <ul class="referencias">
+      <li><a href="https://arxiv.org/abs/2001.08361" target="_blank" rel="noopener">Kaplan et al. (2020), «Scaling Laws for Neural Language Models»</a> — leyes de potencia en $N$, $D$ y $C$; $\alpha_N \approx 0.076$ y $N_c \approx 8.8 \cdot 10^{13}$ (ec. 1.1); $N \approx 12 n_{\text{layer}} d^2$ (ec. 2.1); $C_{\text{forward}} \approx 2N + 2n_{\text{layer}}n_{\text{ctx}}d$ (ec. 2.2) y $C \approx 6N$ por token.</li>
+      <li><a href="https://arxiv.org/abs/2203.15556" target="_blank" rel="noopener">Hoffmann et al. (2022), «Training Compute-Optimal Large Language Models»</a> — más de 400 modelos; escalar $N$ y $D$ a la par; Chinchilla (70B, 1.4 billones de tokens) frente a Gopher (280B); ecuación (10) con $E, A, B, \alpha, \beta$; tabla 3 (1B → 20.2B tokens; 67B y 1.5 billones con el cómputo de Gopher, $5.76 \cdot 10^{23}$); 40B con el enfoque paramétrico.</li>
+      <li><a href="https://arxiv.org/abs/2005.14165" target="_blank" rel="noopener">Brown et al. (2020), «Language Models are Few-Shot Learners» (GPT-3)</a> — 175B parámetros, 300 000 millones de tokens, contexto de 2048 tokens; tabla D.1 (174 600 M parámetros, $3.14 \cdot 10^{23}$ FLOP).</li>
+      <li><a href="https://huggingface.co/Qwen/Qwen2.5-0.5B" target="_blank" rel="noopener">Ficha de Qwen2.5-0.5B en Hugging Face</a> — 0.49B parámetros (0.36B sin <em>embeddings</em>), 24 capas, 14 cabezas Q y 2 KV (GQA), contexto de 32 768 tokens, licencia Apache 2.0; su <a href="https://huggingface.co/Qwen/Qwen2.5-0.5B/blob/main/config.json" target="_blank" rel="noopener">config.json</a> (los campos del bloque 3) y su <a href="https://huggingface.co/Qwen/Qwen2.5-0.5B/tree/main" target="_blank" rel="noopener">lista de archivos</a> (<code>model.safetensors</code> de 988 MB).</li>
+      <li><a href="https://arxiv.org/abs/1910.02054" target="_blank" rel="noopener">Rajbhandari et al. (2019), «ZeRO: Memory Optimizations Toward Training Trillion Parameter Models»</a> — 16 bytes por parámetro para Adam en precisión mixta; GPT-2 de 1.5B: 3 GB de pesos y al menos 24 GB para entrenar.</li>
+      <li><a href="https://arxiv.org/abs/1810.04805" target="_blank" rel="noopener">Devlin et al. (2018), «BERT»</a> — BERT-base con 110 millones de parámetros (figura de escalas).</li>
+      <li><a href="https://arxiv.org/abs/2206.07682" target="_blank" rel="noopener">Wei et al. (2022), «Emergent Abilities of Large Language Models»</a> — definición de capacidad emergente.</li>
+      <li><a href="https://arxiv.org/abs/2304.15004" target="_blank" rel="noopener">Schaeffer, Miranda y Koyejo (2023), «Are Emergent Abilities of Large Language Models a Mirage?»</a> — los saltos dependen de la métrica elegida.</li>
+      <li><a href="https://en.wikipedia.org/wiki/Neural_scaling_law" target="_blank" rel="noopener">Wikipedia: Neural scaling law</a> (en inglés) — definición; $C = C_0ND$ con $C_0 = 6$; las constantes de Chinchilla y las alternativas de Besiroglu y otros.</li>
+      <li><a href="https://es.wikipedia.org/wiki/Modelo_extenso_de_lenguaje" target="_blank" rel="noopener">Wikipedia: Modelo de lenguaje de gran tamaño</a> — definición; los mayores superan los 100 000 millones de parámetros; capacidades que aparecen a cierta escala.</li>
+      <li><a href="https://www.gutenberg.org/ebooks/2000" target="_blank" rel="noopener">Proyecto Gutenberg, libro n.º 2000: Don Quijote</a> — el texto de entrenamiento («Public domain in the USA»).</li>
+    </ul>
+  </section>
+</article>
+</main>
+<script>
+Curso.alCargar(function () {
+  'use strict';
+  (function () { // figura: órdenes de magnitud
+    const nombres = ['GPT propio', 'BERT-base', 'Qwen2.5-0.5B', 'GPT-3'];
+    const n = [825180, 110e6, 494032768, 175e9];
+    const p = new Viz.Plot2D('#fig-escalas', { xmin: 0.4, xmax: 4.6, ymin: 0, ymax: 12, height: 260, xlabel: 'modelo', ylabel: 'log₁₀(parámetros)', xticks: 1 });
+    p.draw = function (q) {
+      q.bars([1, 2, 3, 4], n.map(function (v) { return Math.log10(v); }), 0.55, { color: 0 });
+      for (let i = 0; i < 4; i++) q.text(nombres[i], i + 1, Math.log10(n[i]) + 0.5, { align: 'center', size: 12 });
+    };
+  })();
+
+  (function () { // Lab 1: memoria
+    const BYTES = [4, 2, 1, 0.5], NOMBRES = ['float32', 'bfloat16', 'int8', 'int4'];
+    let logN = Math.log10(7e9), ram = 16;
+    const p = new Viz.Plot2D('#lab-memoria-lienzo', { xmin: 0.4, xmax: 4.6, ymin: 0, ymax: 40, height: 280, xlabel: 'formato (1 float32, 2 bfloat16, 3 int8, 4 int4)', ylabel: 'GB', xticks: 1 });
+    const panel = Viz.panel('#lab-memoria-panel');
+    panel.slider({ label: '$\\log_{10}$ de los parámetros', min: 5, max: 12, step: 0.01, value: logN, onInput: function (v) { logN = v; pintar(); } });
+    panel.slider({ label: 'memoria del ordenador (GB)', min: 4, max: 128, step: 4, value: ram, onInput: function (v) { ram = v; pintar(); } });
+    const lec = panel.readouts([['n', 'Parámetros'], ['b', 'bfloat16 (GB)'], ['e', 'Entrenar con Adam (GB)'], ['c', '¿Se puede entrenar?']]);
+    function gb(i) { return Math.pow(10, logN) * BYTES[i] / 1e9; }
+    function pintar() {
+      const N = Math.pow(10, logN);
+      lec.set('n', Curso.fmt(N, 4));
+      lec.set('b', Curso.fmt(gb(1), 4));
+      lec.set('e', Curso.fmt(N * 16 / 1e9, 4));
+      lec.set('c', N * 16 / 1e9 <= ram ? 'sí, en ' + ram + ' GB' : 'no, en ' + ram + ' GB');
+      p.setView(0.4, 4.6, 0, Math.max(ram * 1.3, gb(0) * 1.15));
+      p.redraw();
+    }
+    p.draw = function (q) {
+      q.bars([1, 2, 3, 4], [0, 1, 2, 3].map(gb), 0.55, { color: 0 });
+      q.hline(ram, { color: 'rojo', width: 2 });
+      for (let i = 0; i < 4; i++) q.text(NOMBRES[i], i + 1, gb(i), { align: 'center', dy: -8, size: 12 });
+    };
+    pintar();
+  })();
+
+  (function () { // Lab 2: Chinchilla
+    const E = 1.69, A = 406.4, B = 410.7, al = 0.34, be = 0.28;
+    let logC = 23.76, logNsel = 11.45;
+    function L(N, C) { return E + A / Math.pow(N, al) + B / Math.pow(C / (6 * N), be); }
+    const p = new Viz.Plot2D('#lab-chinchilla-lienzo', { xmin: 7, xmax: 13, ymin: 1.6, ymax: 4, height: 300, xlabel: 'log₁₀ N (parámetros)', ylabel: 'pérdida predicha' });
+    const panel = Viz.panel('#lab-chinchilla-panel');
+    panel.slider({ label: '$\\log_{10} C$ (operaciones)', min: 18, max: 26, step: 0.01, value: logC, onInput: function (v) { logC = v; pintar(); } });
+    panel.slider({ label: '$\\log_{10} N$ elegido', min: 7, max: 13, step: 0.01, value: logNsel, onInput: function (v) { logNsel = v; pintar(); } });
+    const lec = panel.readouts([['no', 'N óptimo'], ['do', 'D óptimo (tokens)'], ['r', 'Tokens por parámetro'], ['lo', 'Pérdida en el óptimo'], ['ls', 'Pérdida con tu N']]);
+    function optimo() { // la misma búsqueda que el bloque 9: 3001 tamaños en escala logarítmica
+      const C = Math.pow(10, logC);
+      let mejor = 0, lmin = Infinity;
+      for (let i = 0; i <= 3000; i++) {
+        const N = Math.pow(10, 7 + 6 * i / 3000), l = L(N, C);
+        if (l < lmin) { lmin = l; mejor = N; }
+      }
+      return [mejor, lmin];
+    }
+    function pintar() {
+      const C = Math.pow(10, logC), o = optimo();
+      lec.set('no', Curso.fmt(o[0], 3));
+      lec.set('do', Curso.fmt(C / (6 * o[0]), 3));
+      lec.set('r', (C / (6 * o[0]) / o[0]).toFixed(1));
+      lec.set('lo', o[1].toFixed(3));
+      lec.set('ls', L(Math.pow(10, logNsel), C).toFixed(3));
+      p.redraw();
+    }
+    p.draw = function (q) {
+      const C = Math.pow(10, logC), o = optimo();
+      q.fn(function (x) { return L(Math.pow(10, x), C); }, { color: 'azul', width: 2, samples: 400 });
+      q.point(Math.log10(o[0]), o[1], { r: 6, color: 'rojo' });
+      q.point(logNsel, L(Math.pow(10, logNsel), C), { r: 5, color: 'verde' });
+    };
+    pintar();
+  })();
+});
+</script>
+</body>
+</html>

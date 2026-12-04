@@ -1,0 +1,716 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ia-7.2.4 Generación aumentada por recuperación (RAG) · Redes neuronales e IA</title>
+<link rel="stylesheet" href="../../assets/css/curso.css">
+<script src="../../assets/js/cursos/ia-data.js"></script>
+<script src="../../assets/js/core.js"></script>
+<script src="../../assets/js/num.js"></script>
+<script src="../../assets/js/viz.js"></script>
+<script src="../../assets/js/quiz.js"></script>
+<script src="../../assets/quiz/ia/7-2-4.js"></script>
+</head>
+<body data-id="ia-7.2.4" data-root="../..">
+<main class="contenido">
+<article class="ancho leccion">
+  <header class="leccion-cabecera">
+    <h1>Generación aumentada por recuperación (RAG)</h1>
+    <p class="subtitulo">En una frase: antes de que el modelo responda, buscamos en nuestros documentos los fragmentos que hacen falta y se los pegamos en la instrucción, con su cita.</p>
+    <div class="chips"><span class="chip">⏱ 3–4 h</span><span class="chip">Nivel: avanzado</span><span class="chip">Necesitas: <a href="7-2-3.html">ia-7.2.3</a> (instrucciones), <a href="../fase6/6-1-4.html">ia-6.1.4</a> (<em>embeddings</em>), <a href="../fase0/0-2-1.html">ia-0.2.1</a> (similitud coseno)</span></div>
+  </header>
+  <section class="objetivos"><h2>Al terminar sabrás</h2><ul>
+    <li>Explicar por qué un modelo de lenguaje no puede responder sobre tus documentos y cómo lo arregla la recuperación.</li>
+    <li>Trocear un conjunto de documentos y construir un índice TF-IDF con scikit-learn.</li>
+    <li>Buscar los fragmentos más parecidos a una pregunta con un producto de matrices en NumPy.</li>
+    <li>Medir la recuperación con preguntas de prueba (acierto en los k primeros) antes de fiarte de ella.</li>
+    <li>Montar la instrucción completa, con los fragmentos numerados y la orden de citarlos.</li>
+  </ul></section>
+
+  <section class="etapa" id="para-que" data-corto="¿Para qué?"><h2>¿Para qué sirve?</h2>
+    <p>Llevas seis fases de este curso y más de cien clases. Te preguntas: «¿cuántos parámetros tenía el GPT que entrenamos sobre el <em>Quijote</em>?». Un modelo de lenguaje abierto no ha leído tus apuntes. Si se lo preguntas, contestará algo con buena pinta, y nada garantiza que sea verdad (una <strong>alucinación</strong>, <a href="7-1-5.html">ia-7.1.5</a>).</p>
+    <p><strong>El problema de esta clase:</strong> construir un «pregunta a tus apuntes» sobre los documentos de este curso. El modelo debe responder con lo que dicen las clases y decir de qué clase sale cada dato. Las versiones Markdown de las clases (el botón de descarga de cada página) serán nuestra biblioteca: 101 documentos, de ia-0.1.1 a ia-6.3.5.</p>
+  </section>
+
+  <section class="etapa" id="idea" data-corto="La idea"><h2>La idea, sin fórmulas</h2>
+    <p>Piensa en un examen a libro abierto: no hace falta saberse el libro, hace falta <strong>buscar</strong> la página buena y leerla antes de escribir. Si buscas mal, escribirás sobre otra cosa. Con recuperación, un buscador elige unas pocas páginas, se las pegamos al modelo junto a la pregunta y el modelo redacta a partir de ellas.</p>
+    <figure class="figura"><div id="fig-rag"></div><figcaption>El recorrido de una pregunta. Arriba, lo que se hace una sola vez (trocear e indexar los documentos). Abajo, lo que se hace con cada pregunta: buscar, montar la instrucción y generar.</figcaption></figure>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Recuperación</span></div>
+      <p><strong>Qué es:</strong> encontrar, dentro de una colección de documentos, los que tienen que ver con una pregunta. Es lo que hace un buscador. <strong>Ejemplo:</strong> para «¿qué es la perplejidad?», recuperar un fragmento de <a href="../fase6/6-1-2.html">ia-6.1.2</a>. <strong>Por qué importa aquí:</strong> el modelo solo sabe lo que hay en su contexto (<a href="7-2-3.html">ia-7.2.3</a>); la recuperación decide qué entra.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Trozo (fragmento)</span></div>
+      <p><strong>Qué es:</strong> un pedazo corto de un documento, de unas decenas o centenas de palabras. <strong>Ejemplo:</strong> la sección «3.3 La máscara causal» de <a href="../fase6/6-3-1.html">ia-6.3.1</a>. <strong>Por qué importa aquí:</strong> el curso entero no cabe en la instrucción.</p></div>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Cita</span></div>
+      <p><strong>Qué es:</strong> la marca que dice de dónde sale un dato. <strong>Ejemplo:</strong> «la máscara pone a −∞ las puntuaciones del futuro [2]», donde [2] es «ia-6.3.1 · 3.3 La máscara causal». <strong>Por qué importa aquí:</strong> sin citas, una respuesta con recuperación se ve igual que una inventada.</p></div>
+    <p><strong>Un ejemplo diminuto, a mano.</strong> Tenemos cuatro frases-documento:</p>
+    <ol>
+      <li>«El descenso de gradiente resta el gradiente a los pesos para bajar la pérdida.»</li>
+      <li>«La atención mezcla los valores con pesos que salen de comparar consultas y claves.»</li>
+      <li>«La perplejidad mide lo sorprendido que está un modelo de lenguaje con un texto.»</li>
+      <li>«Un modelo de lenguaje predice la siguiente palabra a partir de las anteriores.»</li>
+    </ol>
+    <p>Pregunta: «¿Qué mide la perplejidad de un modelo?». Palabras en común: la frase 3 comparte cinco («mide», «perplejidad», «de», «un», «modelo»); la 4, tres; la 1 y la 2, solo «de». Gana la 3. Pero «de» está en las cuatro frases y no distingue nada, mientras que «perplejidad» lo dice casi todo. Contar sin más las trata igual; la sección 3.1 lo arregla.</p>
+  </section>
+
+  <section class="etapa" id="paso-a-paso" data-corto="Paso a paso"><h2>Paso a paso</h2>
+    <h3 id="s31">3.1 Convertir texto en vectores: TF-IDF</h3>
+    <p>La receta más sencilla da a cada trozo un vector con una casilla por palabra del vocabulario, que crece si la palabra se repite en el trozo y baja si está en muchos trozos: «perplejidad» pesa más que «de».</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">TF-IDF (la variante de scikit-learn)</span></div>
+      <div class="ff-formula">$$\text{tfidf}(t, d) = \text{tf}(t, d)\cdot\left(\ln\frac{1 + n}{1 + \text{df}(t)} + 1\right), \qquad \text{después, cada fila se divide entre su longitud}$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>Un peso para cada palabra de cada documento: alto si la palabra es frecuente en ese documento y rara en el resto.</dd>
+        <dt>Cada símbolo</dt><dd>$t$ es una palabra («término»); $d$ un documento (aquí, un trozo); $\text{tf}(t,d)$, cuántas veces aparece $t$ en $d$; $n$, el número de documentos; $\text{df}(t)$, en cuántos documentos aparece $t$; $\ln$, el logaritmo natural (<a href="../fase0/0-2-2.html">ia-0.2.2</a>). El paréntesis es el <strong>idf</strong>, la «frecuencia inversa en documentos». Los $+1$ evitan dividir entre cero y que una palabra presente en todos los documentos valga 0.</dd>
+        <dt>Cómo trabaja</dt><dd>En las cuatro frases, $n = 4$. «de» está en las 4: $\text{idf} = \ln(5/5) + 1 = 1$. «modelo» está en 2: $\ln(5/3) + 1 = 1.511$. «perplejidad» está en 1: $\ln(5/2) + 1 = 1.916$. En la frase 3 cada una aparece una vez, así que sus pesos antes de normalizar son 1, 1.511 y 1.916; al dividir la fila entre su longitud quedan 0.154, 0.232 y 0.295.</dd>
+        <dt>En Python</dt><dd><code>TfidfVectorizer().fit_transform(textos)</code>; a mano, <code>tf * (np.log((1 + n) / (1 + df)) + 1)</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para convertir cada trozo del curso y cada pregunta en un vector comparable.</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Tf-idf" target="_blank" rel="noopener">Tf-idf en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <p>Según su documentación, scikit-learn pone el «+1» fuera del logaritmo (los libros usan $\ln\frac{n}{1+\text{df}}$), normaliza cada fila a longitud 1, pasa todo a minúsculas y se queda con piezas de dos o más letras o cifras: «¿», «,», «a» e «y» desaparecen.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: con $n = 9$ documentos, ¿cuánto vale el idf de una palabra que aparece en 1?</summary><div><p>$\ln(10/2) + 1 = \ln 5 + 1 = 2.609$.</p></div></details>
+
+    <h3 id="s32">3.2 Trocear los documentos</h3>
+    <p>Una clase entera es demasiado grande para la instrucción y habla de diez cosas a la vez. Por eso se corta. Wikipedia describe varias formas: trozos de longitud fija que se solapan, cortes por frases o cortes que respetan la estructura (funciones, tablas). Combinamos dos: cortamos por títulos de sección (los <code>##</code> del Markdown) y partimos las secciones largas en trozos de hasta 150 palabras que comparten 30 con el siguiente.</p>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Solape</span></div>
+      <p><strong>Qué es:</strong> las palabras que repiten dos trozos seguidos. <strong>Ejemplo:</strong> con trozos de 150 y solape 30, el primero va de la palabra 0 a la 149 y el segundo de la 120 a la 269. <strong>Por qué importa aquí:</strong> si una idea cae justo en el corte, al menos un trozo la tiene entera.</p></div>
+    <p>Con trozos de 150 y solape 30, cada trozo empieza 120 palabras después del anterior. En el artículo original de RAG, Lewis y otros (2020) partieron Wikipedia en trozos de 100 palabras <em>sin</em> solape: 21 millones de documentos.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿por qué no conviene un trozo de 5 palabras?</summary><div><p>Porque no lleva contexto suficiente: ni el buscador sabe de qué trata ni el modelo puede responder con él. En el bloque 8 medimos qué pasa con 40, 150 y 600 palabras.</p></div></details>
+
+    <h3 id="s33">3.3 Buscar por similitud</h3>
+    <p>Pregunta y trozos son vectores de longitud 1, así que su <strong>similitud coseno</strong> (<a href="../fase0/0-2-1.html">ia-0.2.1</a>) es el producto escalar. Con los trozos en las filas de $X$, un solo producto $X\mathbf{q}$ puntúa todos a la vez.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Búsqueda de los k vecinos más parecidos</span></div>
+      <div class="ff-formula">$$\mathbf{s} = X\,\mathbf{q}, \qquad \text{resultado} = \text{los } k \text{ índices } i \text{ con mayor } s_i$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>La operación central de una base de datos vectorial: dada una consulta, devolver los vectores guardados que más se le parecen.</dd>
+        <dt>Cada símbolo</dt><dd>$X$ es la matriz de trozos, una fila (de longitud 1) por trozo; $\mathbf{q}$ es el vector de la pregunta, también de longitud 1; $s_i$ es la puntuación del trozo $i$, entre 0 y 1 con TF-IDF (no hay pesos negativos); $k$ es cuántos trozos nos quedamos.</dd>
+        <dt>Cómo trabaja</dt><dd>Con $\mathbf{q} = (0.6, 0.8)$ y dos trozos $(1, 0)$ y $(0.8, 0.6)$: $s_1 = 0.6$ y $s_2 = 0.6\cdot 0.8 + 0.8\cdot 0.6 = 0.96$. Con $k = 1$ gana el segundo.</dd>
+        <dt>En Python</dt><dd><code>s = X @ q</code> y <code>np.argsort(-s)[:k]</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para elegir los trozos que pegaremos en la instrucción.</dd>
+        <dt>Saber más</dt><dd><a href="https://en.wikipedia.org/wiki/Vector_database" target="_blank" rel="noopener">Vector database en Wikipedia</a> (en inglés)</dd>
+      </dl>
+    </div>
+    <p>Con millones de vectores se usa búsqueda <strong>aproximada</strong> (grafos HNSW, con FAISS en el artículo de RAG); con 6590 trozos no hace falta.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿qué devuelve <code>np.argsort(-np.array([0.2, 0.9, 0.5]))[:2]</code>?</summary><div><p><code>[1 2]</code>: los índices de 0.9 y 0.5, de mayor a menor.</p></div></details>
+
+    <h3 id="s34">3.4 TF-IDF o <em>embeddings</em> de frases</h3>
+    <p>TF-IDF solo ve palabras <em>iguales</em>: «aprenderse de memoria los ejemplos» no comparte nada con «sobreajuste». Un <strong><em>embedding</em> de frases</strong> es un vector denso que resume el significado de un texto entero, como los de palabras de <a href="../fase6/6-1-4.html">ia-6.1.4</a>; se entrena con aprendizaje contrastivo (<a href="../fase3/3-3-4.html">ia-3.3.4</a>) para que dos textos que dicen lo mismo queden cerca. Wikipedia lo resume así: los vectores densos capturan el significado; los dispersos, como TF-IDF, la identidad de las palabras.</p>
+    <p>Según su ficha, <code>intfloat/multilingual-e5-small</code> tiene 12 capas, da vectores de 384 números, tiene licencia MIT y pesa unos 471 MB. Exige empezar cada texto por <code>query: </code> (preguntas) o <code>passage: </code> (trozos) y calcula el vector de una frase como la <strong>media</strong> de los de sus tokens.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿qué buscador encontraría «sobreajuste» al preguntar «aprender de memoria»?</summary><div><p>Uno con <em>embeddings</em> de frases tiene alguna opción, porque compara significados. TF-IDF no: ninguna palabra coincide.</p></div></details>
+
+    <h3 id="s35">3.5 Medir la recuperación antes de fiarse</h3>
+    <p>Si el buscador falla, el modelo responderá sobre otra cosa, así que se mide primero el buscador solo: preguntas de prueba con la clase donde está la respuesta, y el puesto en que aparece.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Acierto en los k primeros (acierto@k)</span></div>
+      <div class="ff-formula">$$\text{acierto@}k = \frac{\text{preguntas cuya clase correcta sale entre las } k \text{ primeras}}{\text{número de preguntas}}$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>La fracción de preguntas en las que el buscador pone el documento bueno entre los $k$ primeros. Con un solo documento correcto por pregunta, es la exhaustividad (<em>recall</em>) en los $k$ primeros.</dd>
+        <dt>Cada símbolo</dt><dd>$k$ es cuántos resultados miramos; si pegamos 3 trozos en la instrucción, lo que importa es el acierto@3.</dd>
+        <dt>Cómo trabaja</dt><dd>Cuatro preguntas cuya clase buena sale en los puestos 1, 2, ninguno y 4. Acierto@1 $= 1/4 = 0.25$; acierto@3 $= 2/4 = 0.5$; acierto@5 $= 3/4 = 0.75$. Nunca baja al aumentar $k$.</dd>
+        <dt>En Python</dt><dd><code>np.mean([p is not None and p &lt;= k for p in puestos])</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para comparar buscadores y tamaños de trozo con números, no a ojo.</dd>
+        <dt>Saber más</dt><dd><a href="https://en.wikipedia.org/wiki/Evaluation_measures_(information_retrieval)" target="_blank" rel="noopener">Evaluation measures (information retrieval) en Wikipedia</a> (en inglés)</dd>
+      </dl>
+    </div>
+    <details class="pista"><summary>Comprueba que lo has entendido: si el acierto@3 es 0.5 y pegas 3 trozos, ¿qué pasa en la mitad de las preguntas?</summary><div><p>Que el modelo no recibe ningún trozo de la clase buena: tendrá que decir que no lo sabe… o inventar.</p></div></details>
+
+    <h3 id="s36">3.6 Montar la instrucción y citar</h3>
+    <p>Con los $k$ trozos se monta la instrucción: un mensaje de sistema con las normas (usar solo los fragmentos, citar con [número], admitir cuando no está), los fragmentos numerados con su procedencia y la pregunta. Es la instrucción con contexto, objetivo y formato de <a href="7-2-3.html">ia-7.2.3</a>, con los papeles de <a href="7-2-2.html">ia-7.2.2</a>.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Generación aumentada por recuperación (RAG-Sequence)</span></div>
+      <div class="ff-formula">$$p(y\mid x) \approx \sum_{z\,\in\,\text{top-}k(p_\eta(\cdot\mid x))} p_\eta(z\mid x)\; p_\theta(y\mid x, z)$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>La fórmula del artículo que puso nombre a la técnica (Lewis y otros, 2020): la probabilidad de una respuesta mezcla lo que diría el generador leyendo cada documento recuperado, pesado por lo bueno que es ese documento.</dd>
+        <dt>Cada símbolo</dt><dd>$x$ es la pregunta; $y$ la respuesta; $z$ un documento; $p_\eta(z\mid x)$, lo que el buscador (con parámetros $\eta$) cree que $z$ sirve para $x$; $p_\theta(y\mid x,z)$, la probabilidad que el generador (parámetros $\theta$) da a la respuesta leyendo $x$ y $z$; top-$k$, los $k$ documentos mejor puntuados.</dd>
+        <dt>Cómo trabaja</dt><dd>Dos documentos con $p_\eta = 0.7$ y $0.3$; el generador da a la respuesta $0.5$ leyendo el primero y $0.1$ leyendo el segundo: $0.7\cdot 0.5 + 0.3\cdot 0.1 = 0.38$. Si el buscador se equivoca y da 0.9 al documento malo, la mezcla baja: el buscador manda.</dd>
+        <dt>En Python</dt><dd><code>sum(pz * py for pz, py in zip(p_doc, p_resp))</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para entender la idea; en la clase hacemos algo más sencillo: pegar los $k$ trozos en una instrucción y generar una vez.</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Generación_aumentada_por_recuperación" target="_blank" rel="noopener">Generación aumentada por recuperación en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <p><strong>Los dos fallos típicos:</strong> <strong>recuperar lo que no era</strong> (trozos de otra cosa, o de la clase buena sin el dato) e <strong>ignorar lo recuperado</strong> (el modelo responde con lo que «cree» saber). Wikipedia recoge que la recuperación reduce las alucinaciones pero no las elimina.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿por qué numeramos los fragmentos?</summary><div><p>Para que el modelo pueda citar con un número corto ([2]) y para que el programa pueda comprobar después que cada cita existe y lleva a una clase.</p></div></details>
+  </section>
+
+  <section class="etapa" id="python" data-corto="Python"><h2>Hazlo en Python</h2>
+    <p>El código completo está en <a href="../codigo/7-2-4.py" download>7-2-4.py</a>. Los bloques 1 a 11 se ejecutan aquí; el 12 y el 13 descargan modelos y los ejecutarás tú. Los documentos son las versiones Markdown de las clases, en <code>../md/</code>.</p>
+
+    <div class="bloque-py" data-bloque="1" data-titulo="Los documentos: las clases de las Fases 0 a 6">
+      <p>Una lista <strong>fija</strong>: el patrón <code>[0-6]-[0-9]-[0-9].md</code> solo acepta las Fases 0 a 6, así que las clases nuevas no cambian los resultados.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import glob, os, re
+import numpy as np
+
+rutas = sorted(glob.glob('../md/[0-6]-[0-9]-[0-9].md'))   # solo «0-1-1.md» … «6-3-5.md»
+documentos = {}                                           # 'ia-6.1.2' -&gt; (título, texto)
+for ruta in rutas:
+    with open(ruta, encoding='utf-8') as f:
+        texto = f.read()
+    clase = 'ia-' + os.path.basename(ruta)[:-3].replace('-', '.')
+    titulo = texto.split('\n', 1)[0].lstrip('# ').strip()
+    documentos[clase] = (titulo, texto)
+
+print('clases:', len(documentos))
+print('caracteres en total:', sum(len(t) for _, t in documentos.values()))
+print('ejemplo:', 'ia-6.1.2', '·', documentos['ia-6.1.2'][0])</code></pre>
+<pre class="salida">clases: 101
+caracteres en total: 4293835
+ejemplo: ia-6.1.2 · Modelos de n-gramas y perplejidad</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> 101 clases y unos 4.3 millones de caracteres. No caben en ninguna instrucción: la ventana de contexto de <code>Qwen/Qwen2.5-0.5B-Instruct</code> es de 32 768 tokens según su ficha.</p>
+    </div>
+
+    <div class="bloque-py" data-bloque="2" data-titulo="Trocear: por secciones y, dentro de cada una, por palabras">
+      <p>En <code>trocear</code>, cada título <code>##</code> a <code>####</code> abre una sección; al cerrarla se parte en pedazos de hasta 150 palabras con 30 de solape, y los restos de menos de 20 se tiran. Cada trozo guarda clase y sección para citar.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def trocear(clase, titulo, texto, max_pal=150, solape=30):
+    """Parte una clase en trozos de hasta max_pal palabras que se solapan en «solape» palabras."""
+    trozos, seccion, lineas = [], titulo, []
+    def cerrar():
+        palabras = ' '.join(lineas).split()
+        for i in range(0, max(len(palabras) - solape, 1), max_pal - solape):
+            pedazo = palabras[i:i + max_pal]
+            if len(pedazo) &gt;= 20:                       # descartamos restos diminutos
+                trozos.append({'clase': clase, 'titulo': titulo, 'seccion': seccion, 'texto': ' '.join(pedazo)})
+    for linea in texto.split('\n'):
+        m = re.match(r'^#{2,4} (.+)', linea)            # un título de sección abre un trozo nuevo
+        if m:
+            cerrar()
+            lineas, seccion = [], m.group(1).strip()
+        elif not linea.startswith(('# ', '&gt; Versión Markdown', '*Redes neuronales e IA')):
+            lineas.append(linea)                        # (el título y dos líneas de cabecera ya van aparte)
+    cerrar()
+    return trozos
+
+trozos = [t for c, (ti, tx) in documentos.items() for t in trocear(c, ti, tx)]
+largos = np.array([len(t['texto'].split()) for t in trozos])   # forma: (número de trozos,)
+print('trozos:', len(trozos), '· palabras por trozo: mínimo', largos.min(), 'media', round(largos.mean(), 1), 'máximo', largos.max())
+t = trozos[1000]
+print(t['clase'], '·', t['seccion'], '·', t['texto'][:90], '…')</code></pre>
+<pre class="salida">trozos: 6590 · palabras por trozo: mínimo 20 media 112.9 máximo 150
+ia-1.1.2 · Cuestionario · Puntos $(1, 3)$, $(2, 5)$, $(3, 7)$ y recta con $w = 0$, $b = 0$. ¿Cuánto vale $\partial L …</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> 6590 trozos de 113 palabras de media. El ejemplo es del cuestionario de ia-1.1.2: los documentos traen ejercicios, cuestionarios y código, no solo explicaciones.</p>
+    </div>
+
+    <div class="bloque-py" data-bloque="3" data-titulo="TF-IDF a mano con cuatro frases, y lo mismo con scikit-learn">
+      <p>La ficha a mano con las cuatro frases de la sección 2, comparada con <code>TfidfVectorizer</code>.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>from sklearn.feature_extraction.text import TfidfVectorizer
+
+mini = ['El descenso de gradiente resta el gradiente a los pesos para bajar la pérdida.',
+        'La atención mezcla los valores con pesos que salen de comparar consultas y claves.',
+        'La perplejidad mide lo sorprendido que está un modelo de lenguaje con un texto.',
+        'Un modelo de lenguaje predice la siguiente palabra a partir de las anteriores.']
+fichas = [re.findall(r'\b\w\w+\b', f.lower()) for f in mini]      # las mismas piezas que usa scikit-learn
+vocab = sorted(set(p for f in fichas for p in f))
+tf = np.array([[f.count(p) for p in vocab] for f in fichas], float)  # forma: (4, tamaño del vocabulario)
+df = (tf &gt; 0).sum(axis=0)                                # en cuántas frases aparece cada palabra
+idf = np.log((1 + len(mini)) / (1 + df)) + 1
+pesos = tf * idf
+pesos = pesos / np.linalg.norm(pesos, axis=1, keepdims=True)   # cada fila con longitud 1
+for p in ['de', 'modelo', 'perplejidad']:
+    j = vocab.index(p)
+    print(f'{p:12s} df={df[j]}  idf={idf[j]:.3f}  peso en la frase 3: {pesos[2, j]:.3f}')
+
+sk = TfidfVectorizer().fit(mini)
+print('¿igual que scikit-learn?', np.allclose(pesos, sk.transform(mini).toarray()))</code></pre>
+<pre class="salida">de           df=4  idf=1.000  peso en la frase 3: 0.154
+modelo       df=2  idf=1.511  peso en la frase 3: 0.232
+perplejidad  df=1  idf=1.916  peso en la frase 3: 0.295
+¿igual que scikit-learn? True</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> los números de la ficha, y <code>True</code>: hacemos exactamente lo que scikit-learn.</p>
+    </div>
+
+    <div class="bloque-py" data-bloque="4" data-titulo="El índice TF-IDF de todo el curso">
+      <p>Indexamos cada trozo con su título de clase y de sección delante. <code>fit_transform</code> aprende vocabulario e idf y devuelve una matriz <strong>dispersa</strong>: solo guarda las casillas distintas de cero.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def texto_indexado(t):
+    return t['titulo'] + '. ' + t['seccion'] + '. ' + t['texto']   # el título y la sección también cuentan
+
+vectorizador = TfidfVectorizer()
+X = vectorizador.fit_transform([texto_indexado(t) for t in trozos])  # forma: (trozos, palabras distintas)
+print('matriz:', X.shape, '· casillas distintas de cero:', X.nnz)
+print('ocupación:', round(100 * X.nnz / (X.shape[0] * X.shape[1]), 2), '%')
+print('longitud de las tres primeras filas:', np.round(np.asarray(np.sqrt(X[:3].multiply(X[:3]).sum(axis=1))).ravel(), 3))</code></pre>
+<pre class="salida">matriz: (6590, 18011) · casillas distintas de cero: 456013
+ocupación: 0.38 %
+longitud de las tres primeras filas: [1. 1. 1.]</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> 6590 trozos por 18 011 palabras, con solo el 0.38 % de casillas distintas de cero, y filas de longitud 1.</p>
+    </div>
+
+    <div class="bloque-py" data-bloque="5" data-titulo="Buscar con NumPy: los k trozos más parecidos a la pregunta">
+      <p>La pregunta se convierte con <code>transform</code> (mismo vocabulario) y se multiplica por la matriz.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def buscar(pregunta, k=5):
+    q = vectorizador.transform([pregunta])                # forma: (1, palabras distintas)
+    puntos = (X @ q.T).toarray().ravel()                  # coseno: las filas ya tienen longitud 1
+    mejores = np.argsort(-puntos)[:k]
+    return [(int(i), float(puntos[i])) for i in mejores]
+
+pregunta = '¿Qué mide la perplejidad de un modelo de lenguaje?'
+for i, s in buscar(pregunta):
+    t = trozos[i]
+    print(f'{s:.3f}  [{t["clase"]} · {t["seccion"][:45]}]')</code></pre>
+<pre class="salida">0.479  [ia-6.1.2 · Modelos de n-gramas y perplejidad]
+0.464  [ia-6.2.1 · Ejercicio 1 (básico)]
+0.437  [ia-6.1.2 · Ejercicio 1 (básico)]
+0.384  [ia-6.1.2 · Lab 1 · Perplejidad de un nombre, paso a paso]
+0.369  [ia-6.2.1 · Ejercicio 4 (intermedio)]</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> gana el comienzo de <a href="../fase6/6-1-2.html">ia-6.1.2</a>, la clase de la perplejidad, con 0.490; después, ejercicios que la usan. El buscador no entiende nada: solo cuenta palabras.</p>
+    </div>
+
+    <div class="bloque-py" data-bloque="7" data-titulo="Evaluar la recuperación: ¿sale la clase correcta entre las primeras?">
+      <p>Escribimos antes 28 preguntas de prueba con la clase donde está la respuesta (la lista está en el bloque 6 del <code>.py</code>, oculto aquí): 20 <strong>directas</strong>, con las palabras del temario, y 8 <strong>parafraseadas</strong>, que dicen lo mismo con otras palabras. Para cada una sacamos las clases en el orden de sus trozos (cada clase cuenta una vez) y buscamos el puesto de la buena.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def clases_en_orden(pregunta, n=10):
+    """Las n primeras clases distintas, en el orden en que aparecen sus trozos."""
+    vistas = []
+    for i, _ in buscar(pregunta, k=60):
+        if trozos[i]['clase'] not in vistas:
+            vistas.append(trozos[i]['clase'])
+    return vistas[:n]
+
+def evaluar(preguntas):
+    puestos = []
+    for p, buenas in preguntas:
+        orden = clases_en_orden(p)
+        puestos.append(next((k + 1 for k, c in enumerate(orden) if c in buenas), None))
+    return puestos
+
+print(len(DIRECTAS), 'directas, por ejemplo:', DIRECTAS[2][0])
+print(len(PARAFRASEADAS), 'parafraseadas, por ejemplo:', PARAFRASEADAS[0][0])
+for nombre, grupo in [('directas', DIRECTAS), ('parafraseadas', PARAFRASEADAS)]:
+    puestos = evaluar(grupo)
+    acierto = {k: np.mean([p is not None and p &lt;= k for p in puestos]) for k in (1, 3, 5)}
+    print(f'{nombre:14s} acierto@1={acierto[1]:.2f}  acierto@3={acierto[3]:.2f}  acierto@5={acierto[5]:.2f}')
+    for (p, buenas), puesto in zip(grupo, puestos):
+        if puesto != 1:
+            print(f'   puesto {puesto}: {p[:58]}…  primeras: {clases_en_orden(p, 3)}')</code></pre>
+<pre class="salida">20 directas, por ejemplo: ¿Qué es la perplejidad de un modelo de lenguaje?
+8 parafraseadas, por ejemplo: ¿Cómo evito que mi red se aprenda de memoria los ejemplos de entrenamiento?
+directas       acierto@1=0.95  acierto@3=1.00  acierto@5=1.00
+   puesto 2: ¿Cómo funciona la tokenización BPE que une los pares más f…  primeras: ['ia-6.1.1', 'ia-6.1.3', 'ia-6.1.4']
+parafraseadas  acierto@1=0.12  acierto@3=0.38  acierto@5=0.62
+   puesto None: ¿Cómo evito que mi red se aprenda de memoria los ejemplos …  primeras: ['ia-6.2.1', 'ia-2.4.4', 'ia-0.3.3']
+   puesto None: ¿Cómo puede una máquina inventar caras de personas que no …  primeras: ['ia-6.2.2', 'ia-5.2.4', 'ia-0.2.5']
+   puesto 4: ¿Cómo convierte el ordenador una palabra en una lista de n…  primeras: ['ia-0.1.3', 'ia-0.2.1', 'ia-2.2.3']
+   puesto 4: ¿Qué pasa si la tasa de aprendizaje es demasiado grande?…  primeras: ['ia-2.3.4', 'ia-5.3.3', 'ia-0.2.3']
+   puesto 8: ¿Cómo reutilizo una red que ya entrenó otra persona para m…  primeras: ['ia-2.2.4', 'ia-3.2.2', 'ia-3.1.5']
+   puesto 2: ¿Por qué conviene a veces probar una acción al azar en vez…  primeras: ['ia-5.2.3', 'ia-5.2.4', 'ia-5.2.2']
+   puesto 3: ¿Cómo encuentra un personaje del videojuego el camino más …  primeras: ['ia-5.2.1', 'ia-5.4.4', 'ia-5.1.4']</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> directas: acierto@1 de 0.95 y @3 de 1.00 (solo BPE sale segunda). Parafraseadas: 0.12, 0.38 y 0.62. «Aprenderse de memoria» no lleva a «sobreajuste» ni «inventar caras» a las GAN. Es el límite de la sección 3.4, medido.</p>
+    </div>
+
+    <div class="bloque-py" data-bloque="8" data-titulo="El tamaño del trozo cambia la recuperación">
+      <p>Trozos de 40, 150 y 600 palabras (solapes 10, 30 y 60): acierto@3 de las 28 preguntas.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def acierto_con(max_pal, solape, k=3):
+    global trozos, vectorizador, X
+    trozos = [t for c, (ti, tx) in documentos.items() for t in trocear(c, ti, tx, max_pal, solape)]
+    vectorizador = TfidfVectorizer()
+    X = vectorizador.fit_transform([texto_indexado(t) for t in trozos])
+    puestos = evaluar(DIRECTAS + PARAFRASEADAS)
+    return len(trozos), np.mean([p is not None and p &lt;= k for p in puestos])
+
+for max_pal, solape in [(40, 10), (150, 30), (600, 60)]:
+    n, a = acierto_con(max_pal, solape)
+    print(f'trozos de {max_pal:3d} palabras: {n:5d} trozos  acierto@3 = {a:.2f} (las 28 preguntas)')
+acierto_con(150, 30)                                       # volvemos al tamaño de la clase
+print('índice restaurado:', X.shape)</code></pre>
+<pre class="salida">trozos de  40 palabras: 21301 trozos  acierto@3 = 0.93 (las 28 preguntas)
+trozos de 150 palabras:  6590 trozos  acierto@3 = 0.82 (las 28 preguntas)
+trozos de 600 palabras:  3656 trozos  acierto@3 = 0.82 (las 28 preguntas)
+índice restaurado: (6590, 18011)</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> con 40 palabras sube a 0.93; con 150 y 600, 0.82. Los trozos pequeños se parecen más a una pregunta corta, pero dan poco que leer al modelo. No hay un tamaño correcto: se mide.</p>
+    </div>
+
+    <div class="bloque-py" data-bloque="9" data-titulo="Una pregunta que no está en el curso">
+      <p>Con algo que el curso no trata, el buscador siempre devuelve $k$ trozos, aunque sean malos. Miramos la mejor puntuación.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>for p in ['¿Qué es la perplejidad de un modelo de lenguaje?', '¿Cuál es la capital de Australia?',
+          '¿Cuántos goles marcó la selección en el último mundial?']:
+    i, s = buscar(p, k=1)[0]
+    print(f'mejor puntuación {s:.3f} → {trozos[i]["clase"]} · {trozos[i]["seccion"][:40]}  ({p})')</code></pre>
+<pre class="salida">mejor puntuación 0.556 → ia-6.1.2 · Modelos de n-gramas y perplejidad  (¿Qué es la perplejidad de un modelo de lenguaje?)
+mejor puntuación 0.299 → ia-0.2.2 · 3.3 Crecer multiplicando: el interés com  (¿Cuál es la capital de Australia?)
+mejor puntuación 0.153 → ia-5.4.1 · ¿Para qué sirve?  (¿Cuántos goles marcó la selección en el último mundial?)</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> 0.556 la del curso; 0.299 la de Australia (en una sección sobre interés compuesto); 0.153 la del mundial. Un <strong>umbral</strong> permitiría contestar «no lo encuentro» sin llamar al modelo, pero hay que elegirlo con preguntas de prueba: lo haremos en <a href="7-2-6.html">ia-7.2.6</a>.</p>
+    </div>
+
+    <div class="bloque-py" data-bloque="10" data-titulo="Montar la instrucción con los fragmentos y sus citas">
+      <p><code>montar</code> devuelve los mensajes para un modelo de conversación: sistema con las normas y usuario con los fragmentos numerados y la pregunta. Aquí recortamos cada fragmento a 110 caracteres (<code>max_car</code>) para la página; el programa los manda enteros. Después miramos si los fragmentos de la pregunta del bloque 13 traen el dato.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>SISTEMA = ('Eres el asistente del curso «Redes neuronales e IA». Responde en español usando SOLO los '
+           'fragmentos numerados. Cita cada dato con el número de su fragmento entre corchetes, por ejemplo [2]. '
+           'Si la respuesta no está en los fragmentos, responde: «No lo encuentro en el curso».')
+
+def montar(pregunta, k=3, max_car=None):
+    partes = []
+    for n, (i, s) in enumerate(buscar(pregunta, k), start=1):
+        t = trozos[i]
+        texto = t['texto'] if max_car is None else t['texto'][:max_car] + ' […]'
+        partes.append(f'[{n}] {t["clase"]} · {t["titulo"]} › {t["seccion"]}\n{texto}')
+    usuario = 'Fragmentos:\n\n' + '\n\n'.join(partes) + '\n\nPregunta: ' + pregunta
+    return [{'role': 'system', 'content': SISTEMA}, {'role': 'user', 'content': usuario}]
+
+mensajes = montar('¿Para qué sirve la máscara causal?', k=3, max_car=110)
+for m in mensajes:
+    print(f'--- {m["role"]} ---\n{m["content"]}')
+PREGUNTA_GPT = '¿Cuántos parámetros tiene el GPT que se entrena en el curso sobre el Quijote?'
+print('\nFragmentos para la pregunta del bloque 13:')
+for i, s in buscar(PREGUNTA_GPT, k=4):
+    dato = '825' in trozos[i]['texto']                    # «825 180», «825,180» o «825\,180»
+    print(f'  {s:.3f}  {trozos[i]["clase"]} · {trozos[i]["seccion"][:40]:40s} ¿trae la cifra 825 180? {"sí" if dato else "no"}')</code></pre>
+<pre class="salida">--- system ---
+Eres el asistente del curso «Redes neuronales e IA». Responde en español usando SOLO los fragmentos numerados. Cita cada dato con el número de su fragmento entre corchetes, por ejemplo [2]. Si la respuesta no está en los fragmentos, responde: «No lo encuentro en el curso».
+--- user ---
+Fragmentos:
+
+[1] ia-6.3.1 · Atención con varias cabezas y máscara causal › La idea, sin fórmulas
+cabeza hace su propia atención sobre su trozo, con su máscara triangular; los resultados se pegan de nuevo en  […]
+
+[2] ia-6.3.1 · Atención con varias cabezas y máscara causal › 3.3 La máscara causal
+`True`. **Ejemplo:** `torch.tril(torch.ones(2, 2))` es `[[1, 0], [1, 1]]`. **Por qué importa aquí:** con `~` ( […]
+
+[3] ia-6.3.1 · Atención con varias cabezas y máscara causal › Ejercicio 2 (básico)
+Con una secuencia de 10 tokens, ¿cuántas puntuaciones pone a $-\infty$ la máscara causal? &gt; **Pista:** &gt; &gt; Es  […]
+
+Pregunta: ¿Para qué sirve la máscara causal?
+
+Fragmentos para la pregunta del bloque 13:
+  0.243  ia-6.3.4 · Cuestionario                             ¿trae la cifra 825 180? no
+  0.229  ia-6.3.4 · 3.3 Los hiperparámetros de tamaño        ¿trae la cifra 825 180? no
+  0.219  ia-6.3.4 · Cuestionario                             ¿trae la cifra 825 180? no
+  0.218  ia-3.5.1 · Ejercicio 4 (intermedio)                 ¿trae la cifra 825 180? no</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> los tres fragmentos son de <a href="../fase6/6-3-1.html">ia-6.3.1</a>, con clase y sección listas para citar. Y la lección de la clase: para «¿cuántos parámetros tiene el GPT…?», el buscador acierta la clase (tres trozos de <a href="../fase6/6-3-4.html">ia-6.3.4</a>), pero <strong>ninguno trae la cifra</strong> 825 180. Un modelo honesto diría «no lo encuentro»; uno descuidado puede inventar un número con aspecto de cita.</p>
+    </div>
+
+    <div class="caja aplicacion"><div class="caja-titulo">Cambia esto y observa</div><ul>
+      <li>En el bloque 10, con <code>k=10</code>, ninguno de los diez trozos trae la cifra 825 180 (ejecutado).</li>
+      <li>Quita el título y la sección del texto indexado (<code>texto_indexado = lambda t: t['texto']</code>, y rehaz <code>vectorizador</code> y <code>X</code>): las directas bajan a 0.70 de acierto@1 y las parafraseadas suben a 0.50 de acierto@3.</li>
+    </ul></div>
+
+    <h3>Con modelos de verdad, en tu ordenador</h3>
+    <p>Estos dos bloques descargan modelos y aquí no se han ejecutado (la página se preparó con <code>transformers</code> 5.8): unos 471 MB de <code>intfloat/multilingual-e5-small</code> (MIT) y unos 988 MB de <code>Qwen/Qwen2.5-0.5B-Instruct</code> (Apache 2.0), según sus páginas.</p>
+
+    <div class="bloque-py" data-bloque="12" data-titulo="Los mismos trozos con un modelo de embeddings de frases">
+      <p>Vectores de trozos con <code>passage: </code> y de preguntas con <code>query: </code>, con la media de los tokens reales como en la ficha. Redefinimos <code>buscar</code> con la misma forma, y <code>evaluar</code> funciona sin cambios.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import torch
+import torch.nn.functional as F
+from transformers import AutoTokenizer, AutoModel
+
+tok_e5 = AutoTokenizer.from_pretrained('intfloat/multilingual-e5-small')
+e5 = AutoModel.from_pretrained('intfloat/multilingual-e5-small').eval()
+
+def incrustar(textos, prefijo, lote=64):
+    """Vectores de 384 números, con el agrupado por la media que indica la ficha del modelo."""
+    salida = []
+    for i in range(0, len(textos), lote):
+        b = tok_e5([prefijo + t for t in textos[i:i + lote]], max_length=512, padding=True, truncation=True, return_tensors='pt')
+        with torch.no_grad():
+            h = e5(**b).last_hidden_state                       # forma: (lote, tokens, 384)
+        m = b['attention_mask'][..., None].bool()
+        v = h.masked_fill(~m, 0.0).sum(dim=1) / m.sum(dim=1)   # media de los tokens reales
+        salida.append(F.normalize(v, p=2, dim=1))
+    return torch.cat(salida).numpy()                           # forma: (textos, 384)
+
+E = incrustar([texto_indexado(t) for t in trozos], 'passage: ')  # tarda unos minutos en CPU
+def buscar(pregunta, k=5):                                       # misma interfaz que la de TF-IDF
+    puntos = E @ incrustar([pregunta], 'query: ')[0]
+    return [(int(i), float(puntos[i])) for i in np.argsort(-puntos)[:k]]
+
+for nombre, grupo in [('directas', DIRECTAS), ('parafraseadas', PARAFRASEADAS)]:
+    puestos = evaluar(grupo)
+    print(nombre, {k: np.mean([p is not None and p &lt;= k for p in puestos]) for k in (1, 3, 5)})</code></pre>
+<p class="sin-ejecutar"><strong>Este bloque no se ha ejecutado al preparar la página:</strong> descarga el modelo <code>intfloat/multilingual-e5-small</code> de Hugging Face. Ejecútalo en tu ordenador para ver su salida; la primera vez tardará mientras se descarga.</p>
+<!-- py:fin -->
+      <p><strong>Qué mirar en tu salida:</strong> dos diccionarios con el acierto@1, @3 y @5; compáralos con el bloque 7. ¿Mejoran las parafraseadas? La ficha avisa de que sus similitudes suelen quedar entre 0.7 y 1.0: importa el orden, no el valor. Vectorizar 6590 trozos en CPU tarda varios minutos.</p>
+    </div>
+
+    <div class="bloque-py" data-bloque="13" data-titulo="La respuesta de Qwen2.5-0.5B-Instruct con y sin recuperación">
+      <p>Cargamos el modelo como en su ficha. <code>apply_chat_template</code> aplica su plantilla (<a href="7-2-2.html">ia-7.2.2</a>) y, con <code>return_dict=True</code>, devuelve lo que necesita <code>generate</code>. Generamos de forma voraz y decodificamos solo los tokens nuevos. <code>montar</code> usa la última <code>buscar</code> definida: la de e5 si ejecutaste el bloque 12.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>from transformers import AutoModelForCausalLM
+
+tok_q = AutoTokenizer.from_pretrained('Qwen/Qwen2.5-0.5B-Instruct')
+qwen = AutoModelForCausalLM.from_pretrained('Qwen/Qwen2.5-0.5B-Instruct', dtype='auto')
+
+def responder(mensajes, max_nuevos=200):
+    entrada = tok_q.apply_chat_template(mensajes, add_generation_prompt=True, return_dict=True, return_tensors='pt')
+    salida = qwen.generate(**entrada, max_new_tokens=max_nuevos, do_sample=False)   # voraz: repetible
+    return tok_q.decode(salida[0][entrada['input_ids'].shape[1]:], skip_special_tokens=True)
+
+print('SIN recuperación:\n', responder([{'role': 'user', 'content': PREGUNTA_GPT}]))
+print('CON recuperación:\n', responder(montar(PREGUNTA_GPT, k=4)))</code></pre>
+<p class="sin-ejecutar"><strong>Este bloque no se ha ejecutado al preparar la página:</strong> descarga el modelo <code>Qwen/Qwen2.5-0.5B-Instruct</code> de Hugging Face. Ejecútalo en tu ordenador para ver su salida; la primera vez tardará mientras se descarga.</p>
+<!-- py:fin -->
+      <p><strong>Qué mirar en tu salida:</strong> sin recuperación, cualquier número que dé es inventado. Con recuperación: ¿cita con [número]? ¿El fragmento citado dice eso? Con TF-IDF ningún fragmento trae la cifra, así que lo correcto sería «No lo encuentro en el curso». Si el modelo no obedece las normas, eso también es un resultado.</p>
+    </div>
+  </section>
+
+  <section class="etapa" id="laboratorio" data-corto="Laboratorio"><h2>Laboratorio interactivo</h2>
+    <div class="lab" id="lab-buscador">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 1</span><span class="lab-titulo">Un buscador TF-IDF en miniatura</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-buscador-lienzo"></div><div class="lab-panel" id="lab-buscador-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> TF-IDF de scikit-learn sobre las cuatro frases de la sección 2; las barras son las puntuaciones y debajo, el peso de cada palabra.</p><ul>
+        <li>Con la pregunta inicial salen 0.073, 0.088, 0.668 y 0.348, como en Python. Quita «perplejidad»: ¿qué frase gana ahora?</li>
+        <li>Escribe «¿qué es una red convolucional?»: todas valen 0. TF-IDF no puede inventar una relación que no está en las palabras.</li>
+        <li>Escribe «¿cómo se calculan los pesos?»: solo puntúan las frases 1 y 2 (0.290 y 0.352), por la palabra «pesos». ¿Responde de verdad alguna de las dos?</li>
+      </ul></div>
+    </div>
+
+    <div class="lab" id="lab-trozos">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 2</span><span class="lab-titulo">Trocear con solape</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-trozos-lienzo"></div><div class="lab-panel" id="lab-trozos-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> un párrafo de ejemplo; cada trozo tiene un color y lo subrayado es el solape.</p><ul>
+        <li>Con 20 palabras y solape 5, ¿cuántos trozos salen? Cuenta los inicios: 0, 15, 30…</li>
+        <li>Pon el solape a 0: la frase «la máscara causal» puede quedar partida entre dos trozos.</li>
+      </ul></div>
+    </div>
+  </section>
+
+  <section class="etapa" id="ejemplos" data-corto="Ejemplos"><h2>Ejemplos resueltos</h2>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 1 <span class="nombre">Directo: un idf</span></span></div>
+      <div class="enunciado"><p>Una colección tiene 9 trozos. La palabra «residual» aparece en 1 y la palabra «red» en 8. Calcula el idf de las dos con la fórmula de scikit-learn.</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> $\text{idf} = \ln\frac{1+n}{1+\text{df}} + 1$ con $n = 9$.</p></div>
+        <div class="paso"><p>«residual»: $\ln(10/2) + 1 = \ln 5 + 1 = 2.609$. «red»: $\ln(10/9) + 1 = 0.105 + 1 = 1.105$.</p></div>
+        <div class="paso"><p>Una aparición de «residual» pesa 2.4 veces lo que una de «red». <span class="resultado">$2.609$ y $1.105$</span></p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 2 <span class="nombre">Aplicado: la clase buena, el trozo malo</span></span></div>
+      <div class="enunciado"><p>En el bloque 10, para «¿cuántos parámetros tiene el GPT que se entrena en el curso sobre el <em>Quijote</em>?», los cuatro trozos recuperados son de ia-6.3.4 o ia-3.5.1 y ninguno trae 825 180. ¿Qué falla y qué tres cosas probarías?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Diagnóstico.</strong> Acierta la clase, no el trozo: en el Markdown de ia-6.3.4 la cuenta está en la sección 3.2, en una frase llena de cifras con pocas palabras de la pregunta.</p></div>
+        <div class="paso"><p><strong>Arreglos medibles:</strong> reformular con las palabras de la clase, añadir a cada trozo sus vecinos de sección, o probar <em>embeddings</em> (bloque 12). Y añadir la pregunta al conjunto de evaluación. <span class="resultado">Fallo de recuperación, no del modelo</span></p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 3 <span class="nombre">Al límite: el tamaño del índice</span></span></div>
+      <div class="enunciado"><p>Guardamos los vectores de <code>multilingual-e5-small</code> (384 números) en coma flotante de 32 bits (4 bytes). ¿Cuánto ocupa el índice de nuestros 6590 trozos? ¿Y el de 21 millones de trozos, como el del artículo de RAG? ¿Cuántas multiplicaciones cuesta comparar una pregunta con todos?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p>Nuestro índice: $6590 \cdot 384 \cdot 4 = 10\,122\,240$ bytes, unos 10.1 MB.</p></div>
+        <div class="paso"><p>Con 21 millones: $21\cdot 10^6 \cdot 384 \cdot 4 = 3.23\cdot 10^{10}$ bytes, unos 32.3 GB, más de lo que tiene un portátil normal.</p></div>
+        <div class="paso"><p>Comparar con todos: $21\cdot 10^6 \cdot 384 \approx 8.1\cdot 10^9$ multiplicaciones por pregunta; de ahí la búsqueda aproximada. <span class="resultado">10.1 MB frente a 32.3 GB</span></p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="etapa" id="errores" data-corto="Errores"><h2>Errores frecuentes y cómo depurarlos</h2>
+    <div class="bloque-py" data-bloque="11" data-titulo="Un error frecuente: volver a ajustar el vectorizador con la pregunta">
+      <p>Un fallo muy común es usar <code>fit_transform</code> también con la pregunta. Eso crea un vocabulario nuevo, solo con las palabras de la pregunta, y el vector ya no se puede multiplicar por el índice.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>otro = TfidfVectorizer()
+q = otro.fit_transform(['¿Para qué sirve la máscara causal?'])   # ¡vocabulario nuevo, de 6 palabras!
+print(q.shape)
+puntos = X @ q.T</code></pre>
+<pre class="salida error">(1, 6)
+Traceback (most recent call last):
+  File "7-2-4.py", line 200, in &lt;module&gt;
+    puntos = X @ q.T
+             ~~^~~~~
+  File "C:\Users\Agustin\anaconda3\Lib\site-packages\scipy\sparse\_base.py", line 908, in __matmul__
+    return self._matmul_dispatch(other)
+           ~~~~~~~~~~~~~~~~~~~~~^^^^^^^
+  File "C:\Users\Agustin\anaconda3\Lib\site-packages\scipy\sparse\_base.py", line 809, in _matmul_dispatch
+    raise ValueError(
+        f"{err_prefix} (n,k={N}),(k={other.shape[0]},m)-&gt;(n,m)"
+    )
+ValueError: matmul: dimension mismatch with signature (n,k=18011),(k=6,m)-&gt;(n,m)</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> 6 columnas frente a 18 011: no casan, y aunque casaran significarían palabras distintas. Se usa el <strong>mismo</strong> vectorizador: <code>vectorizador.transform([pregunta])</code>.</p>
+    </div>
+    <div class="tabla-scroll"><table class="tabla-datos tabla-errores"><thead><tr><th>Síntoma</th><th>Causa probable</th><th>Cómo comprobarlo</th><th>Arreglo</th></tr></thead><tbody>
+      <tr><td><code>ValueError: matmul: dimension mismatch</code> al multiplicar</td><td>Se ajustó otro vectorizador con la pregunta</td><td>Compara <code>q.shape[1]</code> con <code>X.shape[1]</code></td><td>Usar <code>transform</code> con el vectorizador del índice</td></tr>
+      <tr><td>Todas las puntuaciones valen 0</td><td>Ninguna palabra de la pregunta está en el vocabulario (sinónimos, faltas, otro idioma)</td><td><code>vectorizador.transform([p]).nnz</code> vale 0</td><td>Reformular, añadir <em>embeddings</em> de frases o una búsqueda híbrida</td></tr>
+      <tr><td>Recupera la clase buena pero el modelo no da el dato</td><td>El dato está en otro trozo de la misma clase</td><td>Busca el dato en los trozos recuperados (como en el bloque 10)</td><td>Cambiar el tamaño de trozo, añadir los trozos vecinos, subir $k$ con cuidado</td></tr>
+      <tr><td>Contesta con seguridad a preguntas que el curso no trata</td><td>El buscador siempre devuelve $k$ trozos</td><td>Mira la mejor puntuación (bloque 9)</td><td>Umbral elegido con preguntas de prueba; si no se supera, «no lo encuentro»</td></tr>
+    </tbody></table></div>
+  </section>
+
+  <section class="etapa" id="ejercicios" data-corto="Ejercicios"><h2>Ejercicios</h2>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 1</span><span class="nivel nivel-1">básico</span></div>
+      <p>Con $n = 9$ trozos, ¿cuál es el idf (scikit-learn) de una palabra que aparece en 3?</p>
+      <details class="pista"><summary>Pista</summary><div><p>$\ln\frac{1+9}{1+3} + 1$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="1.9163" data-tol="0.002" data-etiqueta="idf $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$\ln(10/4) + 1 = \ln 2.5 + 1 = 1.916$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 2</span><span class="nivel nivel-1">básico</span></div>
+      <p>En cinco preguntas de prueba, la clase buena sale en los puestos 1, 3, 4, 2 y en ninguno. ¿Cuánto vale el acierto@3?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Cuenta los puestos que son 1, 2 o 3.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="0.6" data-tol="0.001" data-etiqueta="acierto@3 $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>Los puestos 1, 3 y 2 cuentan: $3/5 = 0.6$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 3</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Predice la salida de <code>print(np.argsort(-np.array([0.2, 0.9, 0.5]))[:2])</code>. Escribe los números separados por un espacio.</p>
+      <details class="pista"><summary>Pista</summary><div><p><code>argsort</code> devuelve índices, no valores; el signo menos ordena de mayor a menor.</p></div></details>
+      <div class="comprobar" data-tipo="texto" data-respuesta="1 2" data-aceptar="1 2|[1 2]|1, 2|[1, 2]" data-etiqueta="salida:"></div>
+      <details class="solucion"><summary>Solución</summary><div><p><code>[1 2]</code>: el índice de 0.9 y el de 0.5.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 4</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Una sección tiene 1000 palabras. Con la función <code>trocear</code> de la clase (150 palabras, solape 30), ¿cuántos trozos salen?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Los inicios avanzan de 120 en 120 mientras sean menores que $1000 - 30$. El último trozo, ¿llega a 20 palabras?</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="9" data-tol="0.001" data-etiqueta="trozos $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>Inicios 0, 120, …, 960: nueve. El último tiene $1000 - 960 = 40$ palabras, más de 20, así que se queda. Lo comprobamos con <code>len(range(0, 970, 120))</code>, que da 9.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 5</span><span class="nivel nivel-3">avanzado</span></div>
+      <p>Un índice de 10 000 trozos guarda vectores de 384 números en coma flotante de 32 bits. ¿Cuántos megabytes ocupa (1 MB = $10^6$ bytes)?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Cada número ocupa 4 bytes.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="15.36" data-tol="0.002" data-etiqueta="MB $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$10\,000 \cdot 384 \cdot 4 = 15\,360\,000$ bytes $= 15.36$ MB.</p></div></details>
+    </div>
+    </section>
+
+  <section class="etapa" id="evaluacion" data-corto="Cuestionario"><h2>Cuestionario</h2>
+    <p>Con un 70 % la clase queda aprobada.</p>
+    <div class="quiz" data-quiz="ia-7.2.4"></div>
+  </section>
+
+  <section id="resumen"><h2>Resumen y siguiente paso</h2>
+    <ul>
+      <li>Un modelo no conoce tus documentos: RAG los busca y se los pega en la instrucción antes de responder.</li>
+      <li>Se trocean los documentos, se indexan (TF-IDF o <em>embeddings</em> de frases) y cada pregunta se compara con el índice.</li>
+      <li>TF-IDF acierta casi siempre con preguntas que usan las palabras del texto y falla con las parafraseadas.</li>
+      <li>La recuperación se mide aparte, con preguntas de prueba y acierto@k, antes de culpar al modelo.</li>
+      <li>Los fragmentos van numerados y con su procedencia para que el modelo cite y tú puedas comprobarlo.</li>
+    </ul>
+    <div class="caja definicion"><div class="caja-titulo">Chuleta</div>
+      <p>$\text{idf}(t) = \ln\frac{1+n}{1+\text{df}(t)} + 1$ · $\mathbf{s} = X\mathbf{q}$ y los $k$ mayores · acierto@$k$ = preguntas con la clase buena entre las $k$ primeras / preguntas</p>
+      <p><code>X = TfidfVectorizer().fit_transform(textos)</code> · <code>q = vectorizador.transform([pregunta])</code> · <code>np.argsort(-(X @ q.T).toarray().ravel())[:k]</code> · <code>tok.apply_chat_template(mensajes, add_generation_prompt=True, return_dict=True, return_tensors='pt')</code></p></div>
+    <p><strong>Volvemos al problema inicial:</strong> tu «pregunta a tus apuntes» funciona con preguntas directas (acierto@3 de 1.00) y renquea con las parafraseadas (0.38). Y con la del GPT llega la clase buena sin el dato: lo correcto es «no lo encuentro en el curso» (la cifra, 825 180, está en <a href="../fase6/6-3-4.html">ia-6.3.4</a>).</p>
+    <p><strong>Qué viene después:</strong> en <a href="7-2-5.html">ia-7.2.5</a> el modelo pide ejecutar herramientas; en <a href="7-2-6.html">ia-7.2.6</a> lo juntarás todo en un asistente para este curso.</p>
+  </section>
+
+  <section id="fuentes"><h2>Fuentes</h2>
+    <ul class="referencias">
+      <li><a href="https://arxiv.org/abs/2005.11401" target="_blank" rel="noopener">Lewis y otros (2020), «Retrieval-Augmented Generation for Knowledge-Intensive NLP Tasks», arXiv:2005.11401</a> (en inglés) — origen del término, fórmula RAG-Sequence, trozos de 100 palabras (21 millones), FAISS con HNSW.</li>
+      <li><a href="https://es.wikipedia.org/wiki/Generación_aumentada_por_recuperación" target="_blank" rel="noopener">Wikipedia: Generación aumentada por recuperación</a> — fases, formas de trocear, vectores densos y dispersos, citas y límites.</li>
+      <li><a href="https://en.wikipedia.org/wiki/Vector_database" target="_blank" rel="noopener">Wikipedia: Vector database</a> (en inglés) — búsqueda aproximada de vecinos y uso en RAG.</li>
+      <li><a href="https://scikit-learn.org/stable/modules/feature_extraction.html#tfidf-term-weighting" target="_blank" rel="noopener">scikit-learn: Tf–idf term weighting</a> (en inglés) — fórmula del idf y normalización.</li>
+      <li><a href="https://scikit-learn.org/stable/modules/generated/sklearn.feature_extraction.text.TfidfVectorizer.html" target="_blank" rel="noopener">scikit-learn: TfidfVectorizer</a> (en inglés) — parámetros por defecto y <code>transform</code>.</li>
+      <li><a href="https://es.wikipedia.org/wiki/Tf-idf" target="_blank" rel="noopener">Wikipedia: Tf-idf</a> — definición general y la versión de libro de texto.</li>
+      <li><a href="https://en.wikipedia.org/wiki/Evaluation_measures_(information_retrieval)" target="_blank" rel="noopener">Wikipedia: Evaluation measures (information retrieval)</a> (en inglés) — exhaustividad (<em>recall</em>) y medidas en los k primeros.</li>
+      <li><a href="https://huggingface.co/intfloat/multilingual-e5-small" target="_blank" rel="noopener">Ficha de intfloat/multilingual-e5-small</a> (en inglés) — capas, tamaño, licencia, prefijos, agrupado por la media y rango de similitudes; <a href="https://huggingface.co/intfloat/multilingual-e5-small/tree/main" target="_blank" rel="noopener">lista de archivos</a> (pesos de unos 471 MB).</li>
+      <li><a href="https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct" target="_blank" rel="noopener">Ficha de Qwen/Qwen2.5-0.5B-Instruct</a> (en inglés) — licencia, parámetros, contexto y código de uso; <a href="https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct/tree/main" target="_blank" rel="noopener">lista de archivos</a> (pesos de unos 988 MB).</li>
+      <li><a href="https://huggingface.co/docs/transformers/en/chat_extras" target="_blank" rel="noopener">Documentación de transformers: Tool use</a> (en inglés) — <code>apply_chat_template</code> y <code>generate</code>; <code>dtype</code>, comprobado en la versión 5.8 instalada.</li>
+    </ul>
+  </section>
+</article>
+</main>
+<script>
+Curso.alCargar(function () {
+  'use strict';
+  const FRASES = ['El descenso de gradiente resta el gradiente a los pesos para bajar la pérdida.',
+    'La atención mezcla los valores con pesos que salen de comparar consultas y claves.',
+    'La perplejidad mide lo sorprendido que está un modelo de lenguaje con un texto.',
+    'Un modelo de lenguaje predice la siguiente palabra a partir de las anteriores.'];
+  function piezas(s) { return (s.toLowerCase().match(/[\p{L}\p{N}_]{2,}/gu) || []); }
+
+  function caja(q, x, y, w, h, txt, color) {
+    q.rect(x, y, w, h, { color: color, fill: color, fillAlpha: 0.15, width: 1.5 });
+    q.text(txt, x + w / 2, y + h / 2, { align: 'center', baseline: 'middle', size: 12 });
+  }
+  (function () { // figura de la sección 2
+    const p = new Viz.Plot2D('#fig-rag', { xmin: 0, xmax: 100, ymin: 0, ymax: 44, height: 260, axes: false, grid: false });
+    p.draw = function (q) {
+      q.text('Una vez', 2, 41, { size: 12, bold: true });
+      caja(q, 2, 28, 20, 9, 'clases (.md)', 1);
+      caja(q, 30, 28, 20, 9, 'trocear', 1);
+      caja(q, 58, 28, 20, 9, 'TF-IDF', 1);
+      caja(q, 80, 28, 18, 9, 'índice X', 2);
+      q.arrow(22, 32.5, 30, 32.5, { color: 'tenue' }); q.arrow(50, 32.5, 58, 32.5, { color: 'tenue' }); q.arrow(78, 32.5, 80, 32.5, { color: 'tenue' });
+      q.text('Con cada pregunta', 2, 20, { size: 12, bold: true });
+      caja(q, 2, 6, 15, 9, 'pregunta', 0);
+      caja(q, 21, 6, 17, 9, 'buscar k', 2);
+      caja(q, 42, 6, 20, 9, 'instrucción + citas', 3);
+      caja(q, 66, 6, 12, 9, 'LLM', 4);
+      caja(q, 82, 6, 16, 9, 'respuesta [n]', 0);
+      q.arrow(17, 10.5, 21, 10.5, { color: 'tenue' }); q.arrow(38, 10.5, 42, 10.5, { color: 'tenue' });
+      q.arrow(62, 10.5, 66, 10.5, { color: 'tenue' }); q.arrow(78, 10.5, 82, 10.5, { color: 'tenue' });
+      q.arrow(89, 28, 32, 15.5, { color: 2, dash: [4, 4] });
+    };
+  })();
+
+  (function () { // Lab 1
+    const toks = FRASES.map(piezas);
+    const vocab = Array.from(new Set([].concat.apply([], toks))).sort();
+    const n = FRASES.length;
+    const idf = {};
+    vocab.forEach(function (w) { const df = toks.filter(function (t) { return t.indexOf(w) >= 0; }).length; idf[w] = Math.log((1 + n) / (1 + df)) + 1; });
+    function vector(t) {
+      const v = {}; t.forEach(function (w) { if (idf[w] !== undefined) v[w] = (v[w] || 0) + 1; });
+      let s = 0; Object.keys(v).forEach(function (w) { v[w] *= idf[w]; s += v[w] * v[w]; });
+      s = Math.sqrt(s); if (s > 0) Object.keys(v).forEach(function (w) { v[w] /= s; });
+      return v;
+    }
+    const D = toks.map(vector);
+    let pregunta = '¿Qué mide la perplejidad de un modelo?', k = 2, puntos = [0, 0, 0, 0];
+    const p = new Viz.Plot2D('#lab-buscador-lienzo', { xmin: 0.4, xmax: 4.6, ymin: 0, ymax: 1, height: 230, xlabel: 'frase', ylabel: 'puntuación', xticks: 1 });
+    const panel = Viz.panel('#lab-buscador-panel');
+    panel.input({ label: 'Pregunta', value: pregunta, onChange: function (v) { pregunta = v; calcular(); } });
+    panel.slider({ label: '$k$ (trozos en la instrucción)', min: 1, max: 4, step: 1, value: k, onInput: function (v) { k = v; calcular(); } });
+    const lec = panel.readouts([['pesos', 'Pesos de la pregunta'], ['orden', 'Orden'], ['instr', 'Instrucción']]);
+    function calcular() {
+      const q = vector(piezas(pregunta));
+      puntos = D.map(function (d) { let s = 0; Object.keys(q).forEach(function (w) { s += q[w] * (d[w] || 0); }); return s; });
+      const ks = Object.keys(q);
+      lec.set('pesos', ks.length ? ks.map(function (w) { return w + ' ' + q[w].toFixed(3); }).join(', ') : 'ninguna palabra conocida');
+      const orden = [0, 1, 2, 3].sort(function (a, b) { return puntos[b] - puntos[a]; });
+      lec.set('orden', orden.map(function (i) { return (i + 1) + ' (' + puntos[i].toFixed(3) + ')'; }).join(' · '));
+      lec.set('instr', orden.slice(0, k).map(function (i, j) { return '[' + (j + 1) + '] frase ' + (i + 1); }).join(' ') + ' + pregunta');
+      p.redraw();
+    }
+    p.draw = function (q) { q.bars([1, 2, 3, 4], puntos, 0.6, { color: 0 }); puntos.forEach(function (s, i) { q.text(s.toFixed(3), i + 1, s + 0.04, { align: 'center', size: 12 }); }); };
+    calcular();
+  })();
+
+  (function () { // Lab 2
+    const TEXTO = 'Un modelo de lenguaje predice la siguiente pieza a partir de las anteriores. Para que no haga trampa durante el entrenamiento, la máscara causal tapa las posiciones futuras: cada token solo puede mirar a los que tiene detrás. Así el mismo texto sirve para entrenar muchas predicciones a la vez, una por posición, y el modelo aprende a continuar frases que nunca ha visto. Después, al generar, se le da el principio de un texto y se le pide una pieza cada vez.';
+    const palabras = TEXTO.split(/\s+/);
+    let tam = 20, sol = 5;
+    const lienzo = document.getElementById('lab-trozos-lienzo');
+    const panel = Viz.panel('#lab-trozos-panel');
+    panel.slider({ label: 'Palabras por trozo', min: 5, max: 90, step: 1, value: tam, onInput: function (v) { tam = v; pintar(); } });
+    panel.slider({ label: 'Solape', min: 0, max: 20, step: 1, value: sol, onInput: function (v) { sol = v; pintar(); } });
+    const lec = panel.readouts([['n', 'Trozos'], ['tot', 'Palabras del texto']]);
+    function pintar() {
+      const s = Math.min(sol, tam - 1), paso = tam - s, inicios = [];
+      for (let i = 0; i < Math.max(palabras.length - s, 1); i += paso) inicios.push(i);
+      lec.set('n', String(inicios.length)); lec.set('tot', String(palabras.length));
+      lienzo.innerHTML = '';
+      inicios.forEach(function (ini, j) {
+        const d = document.createElement('p');
+        d.style.borderLeft = '4px solid ' + Viz.color(j % 8);
+        d.style.paddingLeft = '0.5em'; d.style.margin = '0.3em 0';
+        const fin = Math.min(ini + tam, palabras.length);
+        let html = '<strong>[' + (j + 1) + ']</strong> ';
+        for (let i = ini; i < fin; i++) {
+          const solapada = j + 1 < inicios.length && i >= inicios[j + 1];
+          html += (solapada ? '<u>' + palabras[i] + '</u>' : palabras[i]) + ' ';
+        }
+        d.innerHTML = html; lienzo.appendChild(d);
+      });
+    }
+    pintar();
+  })();
+});
+</script>
+</body>
+</html>

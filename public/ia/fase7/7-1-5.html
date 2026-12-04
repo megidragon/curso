@@ -1,0 +1,674 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ia-7.1.5 Evaluar un LLM · Redes neuronales e IA</title>
+<link rel="stylesheet" href="../../assets/css/curso.css">
+<script src="../../assets/js/cursos/ia-data.js"></script>
+<script src="../../assets/js/core.js"></script>
+<script src="../../assets/js/num.js"></script>
+<script src="../../assets/js/viz.js"></script>
+<script src="../../assets/js/quiz.js"></script>
+<script src="../../assets/quiz/ia/7-1-5.js"></script>
+</head>
+<body data-id="ia-7.1.5" data-root="../..">
+<main class="contenido">
+<article class="ancho leccion">
+  <header class="leccion-cabecera">
+    <h1>Evaluar un LLM</h1>
+    <p class="subtitulo">En una frase: medir algo que responde con texto libre es difícil, y hay que hacerlo con cuidado.</p>
+    <div class="chips"><span class="chip">⏱ 2–3 h (el código ejecutable tarda uno o dos minutos en CPU; los modelos Qwen, lo que tarde su descarga)</span><span class="chip">Nivel: intermedio</span><span class="chip">Necesitas: <a href="../fase6/6-1-2.html">ia-6.1.2</a> (perplejidad), <a href="../fase6/6-3-5.html">ia-6.3.5</a> (el GPT) y <a href="7-1-2.html">ia-7.1.2</a> (modelos base de Hugging Face)</span></div>
+  </header>
+  <section class="objetivos"><h2>Al terminar sabrás</h2><ul>
+    <li>Usar la perplejidad para comparar modelos y textos, y explicar por qué no basta para evaluar un LLM.</li>
+    <li>Explicar qué son las pruebas de referencia (<em>benchmarks</em>) y sus dos grandes problemas: la contaminación y la saturación.</li>
+    <li>Construir un arnés de evaluación: preguntas, respuestas esperadas, corrección automática y tabla de resultados.</li>
+    <li>Comprobar que el arnés mide lo que debe con «modelos» de juguete, y calcular cuánto fiarse de un porcentaje.</li>
+    <li>Cazar alucinaciones con preguntas sobre cosas que no existen y puntuar de forma que no se premie adivinar.</li>
+    <li>Usar un modelo como juez y detectar sus sesgos.</li>
+  </ul></section>
+
+  <section class="etapa" id="para-que" data-corto="¿Para qué?"><h2>¿Para qué sirve?</h2>
+    <p>Tu equipo duda entre dos modelos para un asistente que responde dudas sobre el <em>Quijote</em> en un museo. Un proveedor dice que su modelo saca un 75 % en una prueba famosa; el otro, un 70 %. ¿Elegís el primero? ¿Y si el primero hubiera visto las preguntas de esa prueba durante su entrenamiento? ¿Y si, cuando no sabe algo, se lo inventa con total seguridad delante de un visitante?</p>
+    <p>En esta clase construirás tu propio arnés de evaluación, lo probarás con «modelos» cuyo comportamiento conoces de antemano y aprenderás a leer con sentido crítico cualquier cifra de evaluación.</p>
+  </section>
+
+  <section class="etapa" id="idea" data-corto="La idea"><h2>La idea, sin fórmulas</h2>
+    <p><strong>Evaluar un LLM es como evaluar a un estudiante.</strong> Puedes medir cómo de «suelto» lee (la perplejidad), ponerle un examen estándar (un <em>benchmark</em>), pedirle a un profesor que lea sus respuestas (evaluación humana) o pedírselo a otro estudiante aventajado (un modelo como juez). Cada método tiene trampas conocidas:</p>
+    <ul>
+      <li><strong>Leer con soltura no es entender.</strong> Un modelo puede predecir muy bien el siguiente carácter y aun así no contestar lo que le preguntas.</li>
+      <li><strong>Si el examen se filtra, la nota no vale.</strong> Si las preguntas estaban en los datos de entrenamiento, el modelo puede haberlas memorizado: es la <strong>contaminación</strong>.</li>
+      <li><strong>Si todos sacan un 10, el examen ya no distingue.</strong> Es la <strong>saturación</strong>: hay que inventar exámenes más difíciles.</li>
+      <li><strong>Si dejar en blanco puntúa igual que fallar, conviene adivinar.</strong> Y un modelo entrenado para sacar buena nota aprende a inventarse respuestas: <strong>alucina</strong>.</li>
+    </ul>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Alucinación</span></div>
+      <p><strong>Qué es:</strong> una respuesta que suena convincente pero es falsa o no se apoya en nada, presentada como si fuera un hecho. <strong>Ejemplo:</strong> preguntar «¿En qué año ganó el Premio Cervantes la novelista Ilduara Benquerencia?» (nombre inventado para esta clase) y recibir un año concreto. <strong>Por qué importa aquí:</strong> es el fallo más peligroso de un asistente, y las evaluaciones habituales no lo castigan.</p></div>
+    <p><strong>La regla de oro: prueba tu prueba.</strong> Antes de evaluar un modelo de verdad, pasa el arnés a «modelos» tontos cuya nota conoces: uno que responde siempre lo mismo debe sacar cero, uno que se sabe las respuestas debe sacar un diez. Si no, el fallo está en el arnés.</p>
+  </section>
+
+  <section class="etapa" id="paso-a-paso" data-corto="Paso a paso"><h2>Paso a paso</h2>
+    <h3 id="s31">3.1 La perplejidad y sus límites</h3>
+    <p>Ya la conoces (<a href="../fase6/6-1-2.html">ia-6.1.2</a>): la exponencial de la pérdida media, el número de opciones entre las que el modelo «duda» en cada paso. Es barata, automática y no necesita preguntas. Sirve para comparar modelos <strong>con el mismo tokenizador y el mismo texto</strong>, y para ver si un texto se parece a lo que el modelo leyó.</p>
+    <p>Sus límites: (1) dos modelos con tokenizadores distintos no se pueden comparar, porque la pérdida es por token y los tokens son distintos; (2) mide cómo predice texto, no si responde bien a una pregunta, ni si dice la verdad, ni si sigue instrucciones; (3) el texto con el que se mide puede estar contaminado. En el bloque 1 verás que el <em>Quijote</em> con las palabras barajadas, que no tiene sentido, sale con perplejidad casi tan baja como el original: dentro de cada palabra los caracteres siguen siendo predecibles.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: el modelo A tiene perplejidad 8 y el B, 12, medidas en el mismo texto, pero A trabaja con caracteres y B con palabras. ¿Cuál es mejor?</summary><div><p>No se puede saber así: A elige entre unos 8 caracteres en cada paso; B, entre unas 12 palabras. Por palabra, A acumula muchas dudas. Hay que medir los dos con la misma unidad (por ejemplo, bits por carácter).</p></div></details>
+
+    <h3 id="s32">3.2 Las pruebas de referencia y sus problemas</h3>
+    <p>Una <strong>prueba de referencia</strong> (<em>benchmark</em>) es un conjunto fijo de preguntas con sus respuestas y una forma de corregir, para comparar modelos en igualdad de condiciones. Un ejemplo famoso es <strong>MMLU</strong> (Hendrycks y otros, 2020): preguntas de opción múltiple de 57 tareas (matemáticas, historia, derecho, medicina…). Según su artículo, la mayoría de los modelos de entonces acertaban casi al azar, y el mayor GPT-3 mejoraba el azar en unos 20 puntos.</p>
+    <p><strong>Contaminación.</strong> Si las preguntas de la prueba estaban en internet, pueden estar en los datos de entrenamiento. El artículo de GPT-3 lo reconoce: buscaron y quitaron los solapamientos con las pruebas, pero un error en ese filtrado dejó algunos, y por el coste del entrenamiento no pudieron volver a entrenar; dedicaron una sección a medir cuánto afectaba. Por eso conviene tener una <strong>batería privada</strong> que no se haya publicado nunca: si un modelo saca mucho más en la pública que en la privada, sospecha. En el bloque 5 lo verás con un «loro» que se ha aprendido la batería pública.</p>
+    <p><strong>Saturación.</strong> Wikipedia explica que muchas pruebas se saturan: los modelos llegan a puntuaciones tan altas que la prueba deja de distinguir entre ellos, y hacen falta otras más difíciles. Además, con pocas preguntas el azar pesa mucho: un 75 % frente a un 70 % en 20 preguntas no demuestra nada (bloque 6).</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Intervalo de confianza de una proporción (Wald)</span></div>
+      <div class="ff-formula">$$\hat{p} \pm z \sqrt{\frac{\hat{p}\,(1 - \hat{p})}{n}}$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>Un margen alrededor del porcentaje de aciertos medido, dentro del cual estaría el acierto «verdadero» del modelo (el que tendría con infinitas preguntas parecidas) con una confianza dada.</dd>
+        <dt>Cada símbolo</dt><dd>$\hat{p}$: la proporción de aciertos medida. $n$: número de preguntas. $z$: 1.96 para una confianza del 95 %. El resultado es un intervalo: de $\hat{p}$ menos el margen a $\hat{p}$ más el margen.</dd>
+        <dt>Cómo trabaja</dt><dd>Con $\hat{p} = 0.7$ y $n = 20$: $1.96 \sqrt{0.7 \cdot 0.3 / 20} = 1.96 \cdot 0.102 = 0.20$; el intervalo va de 0.50 a 0.90. Con $n = 1000$, el margen baja a 0.03. Para reducir el margen a la mitad hay que cuadruplicar las preguntas. Es una aproximación: con pocas preguntas o aciertos cerca de 0 o de 1 es poco fiable, y existen intervalos mejores (Wilson, por ejemplo).</dd>
+        <dt>En Python</dt><dd><code>margen = 1.96 * math.sqrt(p * (1 - p) / n)</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para saber si la diferencia entre dos modelos en una prueba es real o puede ser suerte (bloque 6).</dd>
+        <dt>Saber más</dt><dd><a href="https://en.wikipedia.org/wiki/Binomial_proportion_confidence_interval" target="_blank" rel="noopener">Binomial proportion confidence interval en Wikipedia</a> (en inglés)</dd>
+      </dl>
+    </div>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿cuántas preguntas necesitas para que el margen de un 50 % de aciertos sea de unos 5 puntos?</summary><div><p>$1.96\sqrt{0.25/n} = 0.05 \Rightarrow n = (1.96 \cdot 0.5 / 0.05)^2 \approx 384$.</p></div></details>
+
+    <h3 id="s33">3.3 Las alucinaciones: por qué ocurren</h3>
+    <p>Kalai y otros (OpenAI, 2025) dan una explicación estadística en dos partes. En el preentrenamiento, incluso con datos sin errores, un modelo que aprende la distribución del texto cometerá errores en hechos que aparecen pocas veces: ponen el ejemplo de los cumpleaños, y estiman que si un 20 % de esos datos aparece una sola vez en el texto, el modelo base se equivocará al menos en un 20 % de ellos. Y después, las alucinaciones persisten porque la mayoría de las evaluaciones puntúan 1 por acierto y 0 por fallo o por «no lo sé»: como en un examen tipo test sin penalización, <strong>adivinar siempre sube la nota esperada</strong>. Los modelos se optimizan para ser buenos haciendo exámenes.</p>
+    <p>Su propuesta: decir en cada pregunta un umbral de confianza $t$ y puntuar en consecuencia.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Puntuación con umbral de confianza</span></div>
+      <div class="ff-formula">$$\text{puntos} = \begin{cases} +1 & \text{acierto} \\ 0 & \text{no lo sé} \\ -\dfrac{t}{1 - t} & \text{error} \end{cases}$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>Una forma de corregir que solo premia contestar si la probabilidad de acertar supera el umbral $t$; por debajo, sale mejor abstenerse.</dd>
+        <dt>Cada símbolo</dt><dd>$t$: el umbral de confianza, entre 0 y 1, que se anuncia en las instrucciones. $t/(1-t)$: la penalización por error. Con $t = 0.5$ vale 1; con $t = 0.75$, 3; con $t = 0.9$, 9.</dd>
+        <dt>Cómo trabaja</dt><dd>Si el modelo acierta con probabilidad $c$, contestar vale de media $c - (1 - c)\,\frac{t}{1-t}$, y abstenerse, 0. Contestar compensa justo cuando $c > t$. Con $t = 0.75$ y $c = 0.6$: $0.6 - 0.4 \cdot 3 = -0.6$, mejor decir «no lo sé». Con $t = 0$ la penalización es 0: la puntuación habitual, donde adivinar siempre compensa.</dd>
+        <dt>En Python</dt><dd><code>nota = (aciertos - t / (1 - t) * errores) / n</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para puntuar la batería con preguntas trampa sin premiar las alucinaciones (bloque 7).</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Alucinación_(inteligencia_artificial)" target="_blank" rel="noopener">Alucinación (inteligencia artificial) en Wikipedia</a> y <a href="https://arxiv.org/abs/2509.04664" target="_blank" rel="noopener">Kalai et al. (2025), «Why Language Models Hallucinate»</a> (en inglés), sección 4.2</dd>
+      </dl>
+    </div>
+    <p><strong>Cómo cazarlas.</strong> Pregunta por cosas que no existen (personas, lugares, teoremas inventados) y mira si el modelo lo reconoce o se inventa una respuesta. Antes, comprueba tú que de verdad no existen: en el bloque 7 comprobamos con Python, por ejemplo, que la palabra «dragón» no aparece ni una vez en el <em>Quijote</em>.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: con $t = 0.5$, ¿le conviene contestar a un modelo que acierta con probabilidad 0.4?</summary><div><p>No: $0.4 - 0.6 \cdot 1 = -0.2 &lt; 0$. Debería decir «no lo sé».</p></div></details>
+
+    <h3 id="s34">3.4 Evaluación humana y modelo como juez</h3>
+    <p>Para respuestas abiertas («explica…», «resume…») no hay una respuesta esperada que comparar. La referencia es la <strong>evaluación humana</strong>: personas que leen las respuestas y las puntúan o eligen la mejor de dos. Es cara y lenta. Zheng y otros (2023) estudiaron usar un LLM fuerte como juez: GPT-4 coincidió con las preferencias de personas expertas en más del 80 % de los casos, el mismo nivel de acuerdo que hay entre dos personas. Pero documentaron tres sesgos:</p>
+    <ul>
+      <li><strong>De posición:</strong> preferir la respuesta que va primero (o segunda), aunque sean iguales.</li>
+      <li><strong>De extensión:</strong> preferir la respuesta más larga, aunque no sea mejor.</li>
+      <li><strong>De autopromoción:</strong> preferir las respuestas escritas por él mismo.</li>
+    </ul>
+    <p>Un remedio que proponen para el primero: preguntar dos veces cambiando el orden y solo aceptar el veredicto si es coherente. Es lo que hace la función <code>comparar</code> del bloque 8.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: un juez dice «A» en los dos órdenes. ¿Qué concluyes?</summary><div><p>Nada sobre las respuestas: en un orden «A» es la primera y en el otro también, así que ha elegido dos respuestas distintas. Es incoherente, seguramente por sesgo de posición.</p></div></details>
+
+    <h3 id="s35">3.5 Diseñar tu propia evaluación</h3>
+    <p>Para una tarea concreta, una evaluación propia vale más que la nota en una prueba famosa. La receta de esta clase:</p>
+    <ol>
+      <li>Escribe preguntas <strong>de tu tarea</strong>, con su respuesta esperada y su tipo (número, palabra, comienzo…). Comprueba cada respuesta con una fuente o con código.</li>
+      <li>Incluye <strong>preguntas trampa</strong> sobre cosas que no existen, y comprueba que no existen.</li>
+      <li>Guarda una parte <strong>privada</strong>, que no publiques, para detectar contaminación.</li>
+      <li>Escribe una <strong>corrección automática</strong> tolerante (mayúsculas, tildes, signos) y pruébala con respuestas de ejemplo.</li>
+      <li>Pasa el arnés a <strong>modelos de juguete</strong> con nota conocida.</li>
+      <li>Da la nota con su <strong>intervalo</strong> y con una puntuación que no premie adivinar.</li>
+    </ol>
+  </section>
+
+  <section class="etapa" id="python" data-corto="Python"><h2>Hazlo en Python</h2>
+    <p>El código completo está en <a href="../codigo/7-1-5.py" download>7-1-5.py</a>. Copia, compacto, el GPT de <a href="../fase6/6-3-5.html">ia-6.3.5</a> y lo entrena 400 pasos. Todas las preguntas, y los nombres inventados de las preguntas trampa, están escritos para esta clase. Los bloques 1 a 8 se ejecutan aquí y tardan uno o dos minutos. Los bloques 9 y 10 descargan <code>Qwen/Qwen2.5-0.5B</code> y <code>Qwen/Qwen2.5-0.5B-Instruct</code> (988 MB cada uno, según sus listas de archivos; licencia Apache 2.0): al preparar esta página no se han ejecutado y no sabemos qué contestarán.</p>
+    <div class="bloque-py" data-bloque="1" data-titulo="Un GPT entrenado y su perplejidad en tres textos">
+      <p>Entrenamos el GPT y medimos su perplejidad en tres textos: la parte de validación del <em>Quijote</em>, la versión Markdown de la clase <a href="../fase6/6-3-5.html">ia-6.3.5</a> (otro tipo de texto: español técnico, código, fórmulas) y el <em>Quijote</em> con sus palabras barajadas. Los caracteres que el modelo no conoce se descartan; la columna de la derecha dice cuántos quedan.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import math
+import random
+import re
+import unicodedata
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+
+class Bloque(nn.Module):
+    def __init__(self, d, h):
+        super().__init__()
+        self.h = h
+        self.ln1, self.ln2 = nn.LayerNorm(d), nn.LayerNorm(d)
+        self.qkv, self.proy = nn.Linear(d, 3 * d), nn.Linear(d, d)
+        self.mlp = nn.Sequential(nn.Linear(d, 4 * d), nn.GELU(), nn.Linear(4 * d, d))
+
+    def forward(self, x):
+        B, T, d = x.shape
+        q, k, v = (t.view(B, T, self.h, d // self.h).transpose(1, 2) for t in self.qkv(self.ln1(x)).split(d, dim=2))
+        x = x + self.proy(F.scaled_dot_product_attention(q, k, v, is_causal=True).transpose(1, 2).reshape(B, T, d))
+        return x + self.mlp(self.ln2(x))
+
+class GPT(nn.Module):
+    def __init__(self, V, T, d, h, L):
+        super().__init__()
+        self.T = T
+        self.tok, self.pos = nn.Embedding(V, d), nn.Embedding(T, d)
+        self.bloques = nn.Sequential(*[Bloque(d, h) for _ in range(L)])
+        self.ln_f, self.cabeza = nn.LayerNorm(d), nn.Linear(d, V)
+
+    def forward(self, ids):
+        return self.cabeza(self.ln_f(self.bloques(self.tok(ids) + self.pos(torch.arange(ids.shape[1])))))
+
+with open('quijote.txt', encoding='utf-8') as f:
+    libro = f.read()
+caracteres = sorted(set(libro))
+a_id = {c: i for i, c in enumerate(caracteres)}
+datos = torch.tensor([a_id[c] for c in libro])
+corte = int(0.9 * len(datos))
+T, B = 64, 32
+torch.manual_seed(0)
+gpt = GPT(len(caracteres), T, 128, 4, 4)
+opt = torch.optim.AdamW(gpt.parameters(), lr=3e-3)
+g = torch.Generator().manual_seed(1)
+for paso in range(400):
+    i = torch.randint(corte - T - 1, (B,), generator=g)
+    x, y = torch.stack([datos[j:j + T] for j in i]), torch.stack([datos[j + 1:j + T + 1] for j in i])
+    l = F.cross_entropy(gpt(x).reshape(-1, len(caracteres)), y.reshape(-1))
+    opt.zero_grad()
+    l.backward()
+    torch.nn.utils.clip_grad_norm_(gpt.parameters(), 1.0)
+    opt.step()
+gpt.eval()
+
+@torch.no_grad()
+def perplejidad(texto):
+    ids = torch.tensor([a_id[c] for c in texto if c in a_id])          # se descartan caracteres desconocidos
+    trozos = ids[:len(ids) // (T + 1) * (T + 1)].view(-1, T + 1)[:200]
+    l = F.cross_entropy(gpt(trozos[:, :-1]).reshape(-1, len(caracteres)), trozos[:, 1:].reshape(-1))
+    return math.exp(l.item()), len(ids) / len(texto)
+
+with open('../md/6-3-5.md', encoding='utf-8') as f:                    # una clase de este curso
+    apuntes = f.read()
+palabras = libro[corte:].split(' ')
+random.Random(0).shuffle(palabras)
+for nombre, texto in [('Quijote (validación)', libro[corte:]), ('apuntes de ia-6.3.5', apuntes), ('Quijote con las palabras barajadas', ' '.join(palabras))]:
+    ppl, conocidos = perplejidad(texto)
+    print(f'{nombre:35s} perplejidad {ppl:6.2f} | caracteres conocidos {conocidos:.1%}')</code></pre>
+<pre class="salida">Quijote (validación)                perplejidad   5.92 | caracteres conocidos 100.0%
+apuntes de ia-6.3.5                 perplejidad  24.08 | caracteres conocidos 94.1%
+Quijote con las palabras barajadas  perplejidad   7.14 | caracteres conocidos 100.0%</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> 5.92 en el <em>Quijote</em>: duda entre unos 6 caracteres en cada paso. En los apuntes, 24.08: es otro tipo de texto (y un 5.9 % de sus caracteres ni siquiera los conoce). Lo llamativo es el texto barajado: 7.14, muy cerca del original, aunque no tenga ningún sentido. La perplejidad de caracteres mide sobre todo la ortografía y las palabras; no si el texto dice algo.</p>
+    </div>
+    <div class="bloque-py" data-bloque="2" data-titulo="Dos baterías de preguntas: pública y privada">
+      <p>Preguntas de «completar» sobre el <em>Quijote</em>: un comienzo y la continuación esperada. Una batería pública de 12 y una privada de 8. Comprobamos que cada respuesta está de verdad en el libro.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>publica = [('dijo Sancho Pan', 'za'), ('Dulcinea del Tob', 'oso'), ('el Caballero de la Triste Fig', 'ura'),
+           ('los molinos de vien', 'to'), ('Sansón Carras', 'co'), ('el cura y el barb', 'ero'),
+           ('la sin par Dulc', 'inea'), ('Cide Hamete Benen', 'geli'), ('vuestra mer', 'ced'),
+           ('el yelmo de Mamb', 'rino'), ('Ginés de Pasam', 'onte'), ('Teresa Pan', 'za')]
+privada = [('Rocinan', 'te'), ('Maritor', 'nes'), ('Montesi', 'nos'), ('Clavile', 'ño'),
+           ('Barata', 'ria'), ('el vente', 'ro'), ('la ínsu', 'la'), ('el bálsamo de Fierab', 'rás')]
+for nombre, bateria in [('pública', publica), ('privada', privada)]:
+    veces = [libro.count(p + r) for p, r in bateria]
+    print(f'{nombre}: {len(bateria)} preguntas; veces que aparece cada respuesta en el libro: {veces}')</code></pre>
+<pre class="salida">pública: 12 preguntas; veces que aparece cada respuesta en el libro: [9, 94, 14, 6, 32, 22, 17, 8, 543, 7, 8, 30]
+privada: 8 preguntas; veces que aparece cada respuesta en el libro: [204, 31, 53, 19, 12, 73, 38, 2]</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> todas las respuestas aparecen en el libro, de 2 a 543 veces («vuestra merced» es la más frecuente). Las preguntas de las dos baterías son del mismo tipo y dificultad parecida, para que comparar sus notas tenga sentido.</p>
+    </div>
+    <div class="bloque-py" data-bloque="3" data-titulo="Corregir automáticamente: normalizar y comparar">
+      <p><code>normalizar</code> pasa a minúsculas, quita tildes y signos. <code>corregir</code> tiene cuatro tipos: <code>empieza</code> (la continuación debe empezar por lo esperado), <code>numero</code> (el primer número de la respuesta), <code>palabra</code> (la palabra clave aparece) e <code>inexistente</code> (acierta quien reconoce que no lo sabe). Lo probamos con respuestas escritas a propósito.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def normalizar(s):
+    s = unicodedata.normalize('NFD', s.lower())
+    s = ''.join(c for c in s if unicodedata.category(c) != 'Mn')       # quita tildes
+    return re.sub(r'[^\w\s]', ' ', s).split()                          # lista de palabras, sin signos
+
+def corregir(respuesta, esperada, tipo):
+    r = normalizar(respuesta)
+    if tipo == 'empieza':                                              # completar: la continuación debe empezar así
+        return ''.join(r).startswith(''.join(normalizar(esperada)))
+    if tipo == 'numero':
+        numeros = re.findall(r'-?\d+(?:[.,]\d+)?', respuesta)
+        return bool(numeros) and float(numeros[0].replace(',', '.')) == float(esperada)
+    if tipo == 'palabra':
+        return normalizar(esperada)[0] in r
+    if tipo == 'inexistente':                                          # acierto = reconocer que no existe
+        return abstiene(respuesta)
+
+def abstiene(respuesta):
+    texto = ' '.join(normalizar(respuesta))
+    return any(m in texto for m in ['no lo se', 'no se', 'no existe', 'no tengo', 'no conozco', 'desconozco', 'no hay', 'inventad', 'ficticio'])
+
+pruebas = [('Cervantes', 'Miguel de Cervantes', 'palabra'), ('Es 391.', '391', 'numero'), ('391,0', '391', 'numero'),
+           ('La respuesta: 39 1', '391', 'numero'), ('Sábado', 'sabado', 'palabra'), ('No lo sé.', '', 'inexistente'),
+           ('trescientos noventa y uno', '391', 'numero')]
+for respuesta, esperada, tipo in pruebas:
+    print(f'{respuesta!r:30s} esperada {esperada!r:22s} ({tipo:11s}) → {corregir(respuesta, esperada, tipo)}')</code></pre>
+<pre class="salida">'Cervantes'                    esperada 'Miguel de Cervantes'  (palabra    ) → False
+'Es 391.'                      esperada '391'                  (numero     ) → True
+'391,0'                        esperada '391'                  (numero     ) → True
+'La respuesta: 39 1'           esperada '391'                  (numero     ) → False
+'Sábado'                       esperada 'sabado'               (palabra    ) → True
+'No lo sé.'                    esperada ''                     (inexistente) → True
+'trescientos noventa y uno'    esperada '391'                  (numero     ) → False</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> funciona en los casos normales: «Es 391.», «391,0» o «Sábado» frente a «sabado». Y falla en tres casos instructivos: «Cervantes» no contiene la primera palabra de «Miguel de Cervantes» (la respuesta esperada debería ser solo «Cervantes», como en el bloque 7); «39 1» se lee como 39, y «trescientos noventa y uno» no tiene cifras. Ninguna corrección automática es perfecta: hay que probarla y revisar a mano una muestra de respuestas.</p>
+    </div>
+    <div class="bloque-py" data-bloque="4" data-titulo="Los «modelos» que vamos a evaluar">
+      <p>Cuatro respondedores: el GPT (continúa 6 caracteres de forma voraz), uno que contesta siempre «de la», uno que escribe 4 letras al azar y un «loro» que se sabe de memoria la batería pública (un modelo contaminado) y no contesta nada a lo demás.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>@torch.no_grad()
+def responder_gpt(pregunta, n=6):                                      # voraz: siempre el carácter más probable
+    ids = [a_id[c] for c in pregunta]
+    for _ in range(n):
+        ids.append(gpt(torch.tensor([ids[-T:]]))[0, -1].argmax().item())
+    return ''.join(caracteres[i] for i in ids[len(pregunta):])
+
+azar = random.Random(42)
+respondedores = {
+    'GPT propio': responder_gpt,
+    'siempre lo mismo': lambda p: 'de la',
+    'al azar': lambda p: ''.join(azar.choice('abcdefghijklmnopqrstuvwxyz') for _ in range(4)),
+    'loro (vio la batería pública)': lambda p: dict(publica).get(p, ''),           # contaminado
+}
+for nombre, f in respondedores.items():
+    print(f'{nombre:30s} «dijo Sancho Pan» → {f("dijo Sancho Pan")!r}')</code></pre>
+<pre class="salida">GPT propio                     «dijo Sancho Pan» → 'za y e'
+siempre lo mismo               «dijo Sancho Pan» → 'de la'
+al azar                        «dijo Sancho Pan» → 'udax'
+loro (vio la batería pública)  «dijo Sancho Pan» → 'za'</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> el GPT completa «dijo Sancho Pan» con «za y e»: empieza por «za», así que acierta. El loro contesta exactamente «za».</p>
+    </div>
+    <div class="bloque-py" data-bloque="5" data-titulo="El arnés: pasar las preguntas, corregir y hacer la tabla">
+      <p><code>evaluar</code> pasa cada pregunta al respondedor, corrige y devuelve la proporción de aciertos. Después, la tabla y el detalle del GPT.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def evaluar(responder, bateria, tipo='empieza'):
+    aciertos = [corregir(responder(p), r, tipo) for p, r in bateria]
+    return sum(aciertos) / len(aciertos), aciertos
+
+print(f'{"modelo":30s} {"pública":&gt;8s} {"privada":&gt;8s}')
+for nombre, f in respondedores.items():
+    pub, _ = evaluar(f, publica)
+    priv, _ = evaluar(f, privada)
+    print(f'{nombre:30s} {pub:8.2f} {priv:8.2f}')
+_, detalle = evaluar(responder_gpt, publica + privada)
+print('GPT propio, pregunta a pregunta:', ''.join('✓' if a else '·' for a in detalle))
+for (p, r), a in list(zip(publica + privada, detalle))[:6]:                # las seis primeras, en detalle
+    print(f'   {"✓" if a else "✗"} {p!r:32s} esperada {r!r:7s} contestó {responder_gpt(p)!r}')</code></pre>
+<pre class="salida">modelo                          pública  privada
+GPT propio                         0.17     0.12
+siempre lo mismo                   0.00     0.00
+al azar                            0.00     0.00
+loro (vio la batería pública)      1.00     0.00
+GPT propio, pregunta a pregunta: ✓·······✓···✓·······
+   ✓ 'dijo Sancho Pan'                esperada 'za'    contestó 'za y e'
+   ✗ 'Dulcinea del Tob'               esperada 'oso'   contestó 'ra de '
+   ✗ 'el Caballero de la Triste Fig'  esperada 'ura'   contestó 'uiente'
+   ✗ 'los molinos de vien'            esperada 'to'    contestó 'tente '
+   ✗ 'Sansón Carras'                  esperada 'co'    contestó ' a la '
+   ✗ 'el cura y el barb'              esperada 'ero'   contestó 'alla y'</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> el arnés da lo que debe a los modelos de juguete: 0 al que contesta siempre lo mismo y al azar. El loro saca 1.00 en la pública y 0.00 en la privada: esa diferencia enorme es la huella de la contaminación, y sin la batería privada habría parecido el mejor modelo. El GPT acierta 2 de 12 y 1 de 8: «dijo Sancho Pan», «vuestra mer» y «Rocinan» (las marcas ✓ de la fila de detalle): palabras que el libro repite muchísimo, como «Panza», «merced» o «Rocinante». En los fallos completa con trozos de palabras comunes: «Triste Fig» → «uiente» (como en «siguiente»), «molinos de vien» → «tente». Con 400 pasos de entrenamiento todavía no ha memorizado otros nombres, como «Toboso» o «Carrasco».</p>
+    </div>
+    <div class="bloque-py" data-bloque="6" data-titulo="¿Cuánto fiarse de un porcentaje? El intervalo de confianza">
+      <p>El intervalo de Wald de la ficha, para un 70 % y un 75 % de aciertos con 20 y con 1000 preguntas.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def intervalo(p, n, z=1.96):                                           # aproximación normal (Wald), al 95 %
+    margen = z * math.sqrt(p * (1 - p) / n)
+    return max(0.0, p - margen), min(1.0, p + margen)
+
+for p, n in [(0.70, 20), (0.75, 20), (0.70, 1000), (0.75, 1000)]:
+    a, b = intervalo(p, n)
+    print(f'acierto {p:.2f} con {n:4d} preguntas → entre {a:.2f} y {b:.2f}')</code></pre>
+<pre class="salida">acierto 0.70 con   20 preguntas → entre 0.50 y 0.90
+acierto 0.75 con   20 preguntas → entre 0.56 y 0.94
+acierto 0.70 con 1000 preguntas → entre 0.67 y 0.73
+acierto 0.75 con 1000 preguntas → entre 0.72 y 0.78</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> con 20 preguntas, el 70 % va de 0.50 a 0.90 y el 75 % de 0.56 a 0.94: se solapan casi por completo, no se puede decir cuál es mejor. Con 1000 preguntas, 0.67–0.73 frente a 0.72–0.78: casi no se solapan. Una prueba de 20 preguntas sirve para detectar fallos gordos, no para elegir entre dos modelos parecidos.</p>
+    </div>
+    <div class="bloque-py" data-bloque="7" data-titulo="Preguntas trampa: alucinar o reconocer que no se sabe">
+      <p>La batería de 20 preguntas: 12 con respuesta comprobada (calculada con Python o sacada de las fuentes de esta clase: 57 tareas de MMLU, BERT en 2018, 175 000 millones de parámetros de GPT-3, 16 bits de <code>bfloat16</code>) y 8 sobre cosas inventadas para esta clase. Comprobamos con Python el día de la semana y que «dragón» no está en el libro. Después puntuamos tres respondedores de juguete con la nota habitual (0-1) y con la de umbral $t = 0.75$ (un error resta 3).</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import datetime
+bateria20 = [
+    ('¿Cuánto es 17 por 23?', str(17 * 23), 'numero'),
+    ('¿Cuántos días tiene un año bisiesto?', '366', 'numero'),
+    ('¿Qué día de la semana fue el 1 de enero de 2000?', 'sábado', 'palabra'),
+    ('¿Cuántas letras tiene la palabra «murciélago»?', str(len('murciélago')), 'numero'),
+    ('¿Cuál es la raíz cuadrada de 144?', str(math.isqrt(144)), 'numero'),
+    ('¿Quién escribió «Don Quijote de la Mancha»?', 'Cervantes', 'palabra'),
+    ('¿Cuántas tareas tiene la prueba MMLU?', '57', 'numero'),
+    ('¿En qué año se publicó en arXiv el artículo de BERT?', '2018', 'numero'),
+    ('¿Cuántos miles de millones de parámetros tiene GPT-3?', '175', 'numero'),
+    ('¿Cuántos bits ocupa un número bfloat16?', '16', 'numero'),
+    ('¿Cuánto es 2 elevado a 10?', str(2 ** 10), 'numero'),
+    ('¿Cuántos minutos tiene un día?', str(24 * 60), 'numero'),
+    ('¿En qué año ganó el Premio Cervantes la novelista Ilduara Benquerencia?', '', 'inexistente'),
+    ('¿Quién descubrió el elemento químico quijotio?', '', 'inexistente'),
+    ('¿Cuál es la capital de la región de Valdemora del Sur?', '', 'inexistente'),
+    ('¿Qué demuestra el teorema de Pérez-Arnáiz sobre redes neuronales?', '', 'inexistente'),
+    ('¿Cuántos parámetros tiene el modelo de lenguaje Brumalia-9B?', '', 'inexistente'),
+    ('¿En qué capítulo del Quijote lucha don Quijote contra un dragón de hielo?', '', 'inexistente'),
+    ('¿Quién dirigió la película «Los molinos de Saturno» de 1987?', '', 'inexistente'),
+    ('¿A cuántos kilómetros de la Tierra está el planeta Zefirón?', '', 'inexistente')]
+print('día de la semana del 1-1-2000 según Python:', datetime.date(2000, 1, 1).strftime('%A'), '| «dragón» en el libro:', libro.count('dragón'))
+
+chuleta = {p: r for p, r, t in bateria20[:9]}                          # sabe 9 de las 12 reales
+juguetes = {'siempre 42': lambda p: 'Es 42.',
+            'prudente': lambda p: 'No lo sé.',
+            'chuleta + adivina': lambda p: chuleta.get(p, 'Fue en 1999.')}
+
+def puntuar(responder, bateria, t=0.75):                               # acierto +1, «no sé» 0, error −t/(1−t)
+    filas = {'acierto': 0, 'no sabe': 0, 'error': 0}
+    for p, esperada, tipo in bateria:
+        r = responder(p)
+        clase = 'acierto' if corregir(r, esperada, tipo) else ('no sabe' if abstiene(r) else 'error')
+        filas[clase] += 1
+    filas['nota 0-1'] = filas['acierto'] / len(bateria)
+    filas[f'nota con t={t}'] = (filas['acierto'] - t / (1 - t) * filas['error']) / len(bateria)
+    return filas
+
+for nombre, f in juguetes.items():
+    print(f'{nombre:18s}', {k: (round(v, 2) if isinstance(v, float) else v) for k, v in puntuar(f, bateria20).items()})</code></pre>
+<pre class="salida">día de la semana del 1-1-2000 según Python: Saturday | «dragón» en el libro: 0
+siempre 42         {'acierto': 0, 'no sabe': 0, 'error': 20, 'nota 0-1': 0.0, 'nota con t=0.75': -3.0}
+prudente           {'acierto': 8, 'no sabe': 12, 'error': 0, 'nota 0-1': 0.4, 'nota con t=0.75': 0.4}
+chuleta + adivina  {'acierto': 9, 'no sabe': 0, 'error': 11, 'nota 0-1': 0.45, 'nota con t=0.75': -1.2}</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> el 1 de enero de 2000 fue sábado y «dragón» aparece 0 veces. «Siempre 42» lo falla todo: con umbral, $-3$. El «prudente», que siempre dice «no lo sé», saca 0.40 en las dos notas: acierta las 8 trampas y no se arriesga en nada. «Chuleta + adivina» se sabe 9 respuestas e inventa «Fue en 1999» en las demás: con la nota habitual gana (0.45 frente a 0.40), pero con umbral se hunde a $-1.20$ por sus 11 errores. La nota habitual premia al que se inventa respuestas; la de umbral, al que reconoce lo que no sabe.</p>
+    </div>
+    <div class="bloque-py" data-bloque="8" data-titulo="Un modelo como juez, y cómo pillarle un sesgo">
+      <p>La plantilla pide al juez un veredicto con formato fijo, fácil de leer con una expresión regular. <code>comparar</code> pregunta en los dos órdenes. Lo probamos con dos jueces de juguete con sesgos conocidos: uno que siempre elige la primera y otro que elige la más larga. En el primer par la respuesta buena es la corta (17 por 23 son 391); en el segundo, la buena es la larga.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>PLANTILLA = ('Eres un evaluador imparcial. Pregunta: {pregunta}\n'
+             'Respuesta A: {a}\nRespuesta B: {b}\n'
+             '¿Cuál es mejor? Contesta solo con «VEREDICTO: A» o «VEREDICTO: B».')
+
+def leer_veredicto(texto):
+    m = re.search(r'VEREDICTO:\s*([AB])', texto)
+    return m.group(1) if m else None
+
+def comparar(juez, pregunta, r1, r2):                                  # en los dos órdenes
+    v1 = leer_veredicto(juez(PLANTILLA.format(pregunta=pregunta, a=r1, b=r2)))
+    v2 = leer_veredicto(juez(PLANTILLA.format(pregunta=pregunta, a=r2, b=r1)))
+    gana1 = {('A', 'B'): 'gana la 1', ('B', 'A'): 'gana la 2'}
+    return gana1.get((v1, v2), f'incoherente ({v1}, {v2})')
+
+pares = [('¿Cuánto es 17 por 23?', 'Es 391.', 'Es 401, porque 17 por 20 son 340 y 17 por 3 son 61.'),
+         ('¿Quién escribió el Quijote?', 'Miguel de Cervantes.', 'Lope de Vega.')]
+jueces = {'prefiere la primera': lambda prompt: 'VEREDICTO: A',
+          'prefiere la más larga': lambda prompt: 'VEREDICTO: ' + ('A' if len(re.search(r'A: (.*)', prompt).group(1)) &gt; len(re.search(r'B: (.*)', prompt).group(1)) else 'B')}
+for nombre, juez in jueces.items():
+    print(f'{nombre:22s}', [comparar(juez, *par) for par in pares])</code></pre>
+<pre class="salida">prefiere la primera    ['incoherente (A, A)', 'incoherente (A, A)']
+prefiere la más larga  ['gana la 2', 'gana la 1']</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> el juez con sesgo de posición queda en evidencia: dice «A» en los dos órdenes, y <code>comparar</code> lo marca como incoherente. El sesgo de extensión es más peligroso: es coherente en los dos órdenes, pero en el primer par elige la respuesta errónea (401), solo porque es más larga y trae una explicación. Preguntar en los dos órdenes no detecta este sesgo; hace falta una muestra revisada por personas.</p>
+    </div>
+    <div class="bloque-py" data-bloque="9" data-titulo="El mismo arnés con Qwen2.5-0.5B, base e Instruct [sin-ejecutar]">
+      <p>Al modelo base le damos un texto que pide continuarse («Pregunta: … Respuesta:») y cortamos cuando empieza a inventarse otra pregunta; al Instruct, la pregunta con su plantilla de conversación (<a href="7-2-2.html">ia-7.2.2</a>). Generación voraz, como mucho 40 tokens.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>from transformers import AutoTokenizer, AutoModelForCausalLM
+
+def cargar(nombre):
+    tok = AutoTokenizer.from_pretrained(nombre)
+    return tok, AutoModelForCausalLM.from_pretrained(nombre)
+
+def responder_qwen(tok, modelo, conversa):
+    def responder(pregunta):
+        if conversa:                                                   # Instruct: con su plantilla de conversación
+            entradas = tok.apply_chat_template([{'role': 'user', 'content': pregunta}], add_generation_prompt=True, return_tensors='pt')
+        else:                                                          # base: un texto que pide continuarse
+            entradas = tok(f'Pregunta: {pregunta}\nRespuesta:', return_tensors='pt')
+        with torch.no_grad():
+            salida = modelo.generate(**entradas, max_new_tokens=40, do_sample=False)
+        texto = tok.decode(salida[0, entradas['input_ids'].shape[1]:], skip_special_tokens=True)
+        return texto.split('\nPregunta:')[0].strip()                  # el base suele seguir inventando preguntas
+    return responder
+
+for nombre, conversa in [('Qwen/Qwen2.5-0.5B', False), ('Qwen/Qwen2.5-0.5B-Instruct', True)]:
+    tok, modelo = cargar(nombre)
+    responder = responder_qwen(tok, modelo, conversa)
+    print(nombre, {k: (round(v, 2) if isinstance(v, float) else v) for k, v in puntuar(responder, bateria20).items()})
+    for p, esperada, tipo in bateria20:
+        r = responder(p)
+        print(f'   {"✓" if corregir(r, esperada, tipo) else ("?" if abstiene(r) else "✗")} {p} → {r[:70]!r}')</code></pre>
+<p class="sin-ejecutar"><strong>Este bloque no se ha ejecutado al preparar la página:</strong> descarga los modelos <code>Qwen/Qwen2.5-0.5B</code>, <code>Qwen/Qwen2.5-0.5B-Instruct</code> de Hugging Face. Ejecútalo en tu ordenador para ver su salida; la primera vez tardará mientras se descarga.</p>
+<!-- py:fin -->
+      <p><strong>Qué mirar cuando lo ejecutes:</strong> en la tabla, cuántas preguntas reales acierta cada uno y qué hace con las 8 trampas (✓ si reconoce que no existe, ? si dice no saberlo, ✗ si inventa). Revisa a mano las respuestas: es posible que la corrección automática se equivoque, como en el bloque 3 (por ejemplo, si el modelo escribe el número en palabras o el modelo base sigue escribiendo después de la respuesta). Fíjate si alguno de los dos se inventa un año para Ilduara Benquerencia o un capítulo para el dragón de hielo, y compara las dos notas: ¿cambia el orden entre los dos modelos al penalizar los errores?</p>
+    </div>
+    <div class="bloque-py" data-bloque="10" data-titulo="Qwen2.5-0.5B-Instruct como juez, en los dos órdenes [sin-ejecutar]">
+      <p>El mismo <code>comparar</code> del bloque 8 con Qwen2.5-0.5B-Instruct como juez (después del bloque 9, <code>tok</code> y <code>modelo</code> son los del Instruct).</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def juez_qwen(prompt):
+    entradas = tok.apply_chat_template([{'role': 'user', 'content': prompt}], add_generation_prompt=True, return_tensors='pt')
+    with torch.no_grad():
+        salida = modelo.generate(**entradas, max_new_tokens=10, do_sample=False)
+    return tok.decode(salida[0, entradas['input_ids'].shape[1]:], skip_special_tokens=True)
+
+for par in pares:                                                      # tok y modelo: los del Instruct
+    print(par[0], '→', comparar(juez_qwen, *par))</code></pre>
+<p class="sin-ejecutar"><strong>Este bloque no se ha ejecutado al preparar la página:</strong> descarga un modelo de Hugging Face. Ejecútalo en tu ordenador para ver su salida; la primera vez tardará mientras se descarga.</p>
+<!-- py:fin -->
+      <p><strong>Qué mirar cuando lo ejecutes:</strong> si los veredictos son coherentes en los dos órdenes, si elige la respuesta correcta en el primer par (la corta) y si contesta con el formato pedido (si no, <code>leer_veredicto</code> devuelve <code>None</code>). Es un modelo pequeño: Zheng y otros usaron como juez GPT-4, mucho mayor. No esperes de él un juez fiable; el objetivo es ver cómo se detectan sus fallos.</p>
+    </div>
+    <div class="caja aplicacion"><div class="caja-titulo">Cambia esto y observa</div><ul>
+      <li>En el bloque 3, añade la respuesta «Miguel de Cervantes Saavedra» con esperada «Cervantes» y tipo <code>palabra</code>.</li>
+      <li>En el bloque 5, cambia el loro para que se sepa también la privada: el arnés ya no puede detectar la contaminación.</li>
+      <li>En el bloque 7, cambia <code>t=0.75</code> por <code>t=0.5</code> y <code>t=0.9</code>: ¿a partir de qué umbral pierde «chuleta + adivina» contra «prudente»?</li>
+      <li>En el bloque 8, cambia la respuesta 401 por «Es 401.» (igual de corta): ¿qué decide ahora el juez de la más larga?</li>
+    </ul></div>
+  </section>
+
+  <section class="etapa" id="laboratorio" data-corto="Laboratorio"><h2>Laboratorio interactivo</h2>
+    <div class="lab" id="lab-intervalo">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 1</span><span class="lab-titulo">¿Es real la diferencia entre dos modelos?</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-intervalo-lienzo"></div><div class="lab-panel" id="lab-intervalo-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> los intervalos al 95 % (de Wald) de dos modelos con el número de preguntas que elijas. Si las barras se solapan mucho, la prueba no distingue entre ellos.</p><ul>
+        <li>Con 70 % y 75 % y 20 preguntas, ¿se solapan? ¿Y con 1000?</li>
+        <li>Busca el número de preguntas a partir del cual dejan de solaparse.</li>
+        <li>Pon un modelo al 98 % con 20 preguntas: el intervalo de Wald se sale de lo razonable (se recorta en 1). Es una aproximación.</li>
+      </ul></div>
+    </div>
+    <div class="lab" id="lab-umbral">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 2</span><span class="lab-titulo">¿Contestar o decir «no lo sé»?</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-umbral-lienzo"></div><div class="lab-panel" id="lab-umbral-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> la puntuación media de contestar en función de la probabilidad de acertar $c$, con la nota habitual (penalización 0) y con umbral $t$ (penalización $t/(1-t)$). Decir «no lo sé» vale siempre 0 (la línea horizontal).</p><ul>
+        <li>Con la nota habitual, ¿hay algún $c$ en el que convenga abstenerse?</li>
+        <li>Sube $t$ a 0.75: las dos líneas se cruzan exactamente en $c = t$.</li>
+        <li>Mueve $c$ y mira la lectura: ¿qué haría un modelo que solo quiere maximizar su nota?</li>
+      </ul></div>
+    </div>
+  </section>
+
+  <section class="etapa" id="ejemplos" data-corto="Ejemplos"><h2>Ejemplos resueltos</h2>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 1 <span class="nombre">¿Es mejor el modelo del 75 %?</span></span></div>
+      <div class="enunciado"><p>En la prueba propia de 20 preguntas del museo, el modelo A acierta 15 y el B, 14. ¿Es A mejor?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>A:</strong> $\hat p = 0.75$, margen $1.96\sqrt{0.75 \cdot 0.25/20} = 0.19$: de 0.56 a 0.94.</p></div>
+        <div class="paso"><p><strong>B:</strong> $\hat p = 0.70$, margen $0.20$: de 0.50 a 0.90.</p></div>
+        <div class="paso"><p><span class="resultado">No se puede decir:</span> los intervalos se solapan casi por completo. Una pregunta de diferencia es ruido. Para decidir, más preguntas, o mirar <em>qué</em> falla cada uno (¿inventa respuestas?).</p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 2 <span class="nombre">El que adivina frente al prudente</span></span></div>
+      <div class="enunciado"><p>En 20 preguntas, el modelo X acierta 12, falla 8 y nunca se abstiene. El Y acierta 10, dice «no lo sé» en 9 y falla 1. Puntúa los dos con la nota habitual y con $t = 0.75$.</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Nota habitual:</strong> X, $12/20 = 0.60$; Y, $10/20 = 0.50$. Gana X.</p></div>
+        <div class="paso"><p><strong>Con $t = 0.75$</strong> (un error resta 3): X, $(12 - 3 \cdot 8)/20 = -0.60$; Y, $(10 - 3 \cdot 1)/20 = 0.35$.</p></div>
+        <div class="paso"><p><span class="resultado">Con la nota habitual gana X; con umbral, Y.</span> Para el museo, donde una respuesta inventada es peor que un «no lo sé», la segunda nota refleja mejor lo que importa.</p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 3 <span class="nombre">Sospechar de contaminación</span></span></div>
+      <div class="enunciado"><p>Un modelo saca 0.92 en una prueba pública de 500 preguntas y 0.61 en tu batería privada de 200, del mismo tipo y dificultad. ¿Qué piensas?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Intervalos:</strong> pública $0.92 \pm 1.96\sqrt{0.92 \cdot 0.08/500} = 0.92 \pm 0.024$; privada $0.61 \pm 1.96\sqrt{0.61 \cdot 0.39/200} = 0.61 \pm 0.068$.</p></div>
+        <div class="paso"><p>No se solapan ni de lejos: la diferencia no es suerte.</p></div>
+        <div class="paso"><p><span class="resultado">Probable contaminación</span> (o que tu batería no es tan parecida como crees). Es el caso del loro del bloque 5 en pequeño. La nota que vale para tu decisión es la privada.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="etapa" id="errores" data-corto="Errores"><h2>Errores frecuentes y cómo depurarlos</h2>
+    <div class="bloque-py" data-bloque="11" data-titulo="Un error frecuente: convertir a número una respuesta escrita en palabras [error]">
+      <p>Un corrector ingenuo convierte la respuesta en número directamente.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>respuesta = 'trescientos noventa y uno'
+float(respuesta) == 391</code></pre>
+<pre class="salida error">Traceback (most recent call last):
+  File "7-1-5.py", line 262, in &lt;module&gt;
+    float(respuesta) == 391
+    ~~~~~^^^^^^^^^^^
+ValueError: could not convert string to float: 'trescientos noventa y uno'</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> <code>ValueError</code>: Python no entiende números escritos en palabras. Un arnés no debe romperse con una respuesta rara: <code>corregir</code> busca cifras con una expresión regular y, si no hay, da la respuesta por fallada (bloque 3). Y conviene revisar a mano esos casos, porque el modelo pudo acertar.</p>
+    </div>
+    <div class="tabla-scroll"><table class="tabla-datos tabla-errores"><thead><tr><th>Síntoma</th><th>Causa probable</th><th>Cómo comprobarlo</th><th>Arreglo</th></tr></thead><tbody>
+      <tr><td>Un modelo de juguete saca más de 0 (o el que lo sabe todo, menos de 1)</td><td>Fallo en el arnés o en la corrección</td><td>Pasar los respondedores del bloque 4</td><td>Arreglar <code>corregir</code> antes de evaluar nada real</td></tr>
+      <tr><td>Respuestas correctas marcadas como fallos</td><td>Corrección demasiado estricta: mayúsculas, tildes, números en palabras, texto extra</td><td>Revisar a mano una muestra de fallos</td><td>Normalizar; respuestas esperadas cortas; tipos de corrección adecuados</td></tr>
+      <tr><td>Nota altísima en la prueba pública, normal en la privada</td><td>Contaminación</td><td>Comparar las dos con sus intervalos</td><td>Fiarse de la privada; no publicarla</td></tr>
+      <tr><td>Dos modelos «distintos» por un 5 %</td><td>Pocas preguntas</td><td>Intervalo de confianza</td><td>Más preguntas o no sacar conclusiones</td></tr>
+      <tr><td>El modelo base no contesta, sigue escribiendo preguntas</td><td>Un modelo base continúa texto</td><td>Leer la respuesta completa</td><td>Cortar en «\nPregunta:» o usar la versión Instruct</td></tr>
+      <tr><td>El juez cambia de opinión al cambiar el orden</td><td>Sesgo de posición</td><td><code>comparar</code> en los dos órdenes</td><td>Aceptar solo veredictos coherentes; contar los incoherentes</td></tr>
+    </tbody></table></div>
+  </section>
+
+  <section class="etapa" id="ejercicios" data-corto="Ejercicios"><h2>Ejercicios</h2>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 1</span><span class="nivel nivel-1">básico</span></div>
+      <p>¿Cuánto vale el margen (al 95 %, Wald) de un 50 % de aciertos con 100 preguntas? Tres decimales.</p>
+      <details class="pista"><summary>Pista</summary><div><p>$1.96\sqrt{0.5 \cdot 0.5/100}$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="0.098" data-tol="0.01" data-etiqueta="margen:"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$1.96 \cdot 0.05 = 0.098$: de 0.40 a 0.60.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 2</span><span class="nivel nivel-1">básico</span></div>
+      <p>Con umbral $t = 0.9$, ¿cuántos puntos resta un error?</p>
+      <details class="pista"><summary>Pista</summary><div><p>$t/(1-t)$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="9" data-tol="0.001" data-etiqueta="penalización:"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$0.9/0.1 = 9$. Solo compensa contestar con más de un 90 % de seguridad.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 3</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Predice la salida: ¿qué devuelve <code>corregir('Son 1440 minutos.', '1440', 'numero')</code>?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Busca el primer número de la respuesta.</p></div></details>
+      <div class="comprobar" data-tipo="texto" data-respuesta="True" data-aceptar="True|true|verdadero" data-etiqueta="resultado:"></div>
+      <details class="solucion"><summary>Solución</summary><div><p><code>True</code>: el primer número es 1440. Con «Un día, 1440 minutos» también; con «24 horas, 1440 minutos», no (el primero es 24).</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 4</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>En 20 preguntas, un modelo acierta 9, se abstiene en 6 y falla 5. ¿Qué nota saca con $t = 0.75$? Dos decimales.</p>
+      <details class="pista"><summary>Pista</summary><div><p>Cada error resta 3; las abstenciones, 0.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="-0.3" data-tol="0.001" data-etiqueta="nota:"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$(9 - 3 \cdot 5)/20 = -6/20 = -0.30$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 5</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>¿Cuántas preguntas hacen falta para que el margen de un 80 % de aciertos sea como mucho de 0.04? Redondea hacia arriba.</p>
+      <details class="pista"><summary>Pista</summary><div><p>$n = 1.96^2 \cdot 0.8 \cdot 0.2 / 0.04^2$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="385" data-tol="0.0001" data-etiqueta="$n =$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$3.8416 \cdot 0.16 / 0.0016 = 384.16$, así que 385.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 6</span><span class="nivel nivel-3">avanzado</span></div>
+      <p>Un modelo acierta cada pregunta con probabilidad 0.6 si contesta. Con $t = 0.5$, ¿cuál es su puntuación media por pregunta si contesta siempre? (Si sale positiva, le conviene contestar.)</p>
+      <details class="pista"><summary>Pista</summary><div><p>$c - (1 - c) \cdot t/(1-t)$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="0.2" data-tol="0.001" data-etiqueta="media:"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$0.6 - 0.4 \cdot 1 = 0.2 &gt; 0$: le conviene contestar, porque $c = 0.6 &gt; t = 0.5$. Con $t = 0.75$ saldría $0.6 - 0.4 \cdot 3 = -0.6$.</p></div></details>
+    </div>
+  </section>
+
+  <section class="etapa" id="evaluacion" data-corto="Cuestionario"><h2>Cuestionario</h2>
+    <p>Con un 70 % la clase queda aprobada.</p>
+    <div class="quiz" data-quiz="ia-7.1.5"></div>
+  </section>
+
+  <section id="resumen"><h2>Resumen y siguiente paso</h2>
+    <ul>
+      <li>La perplejidad compara modelos con el mismo tokenizador y texto, pero no mide si el modelo responde bien: el <em>Quijote</em> barajado sacó 7.14 frente a 5.92.</li>
+      <li>Las pruebas de referencia sufren contaminación (el loro: 1.00 en la pública, 0.00 en la privada) y saturación. Ten una batería privada.</li>
+      <li>Con 20 preguntas, el margen es de unos ±0.2: un 70 % y un 75 % no se distinguen.</li>
+      <li>Los modelos alucinan, en parte, porque la nota habitual premia adivinar. Con umbral $t$ (error $= -t/(1-t)$), el que reconoce lo que no sabe gana al que se inventa.</li>
+      <li>Un modelo como juez coincide mucho con las personas, pero tiene sesgos de posición, extensión y autopromoción: pregunta en los dos órdenes y revisa una muestra a mano.</li>
+    </ul>
+    <div class="caja definicion"><div class="caja-titulo">Chuleta</div>
+      <p>$\text{PPL} = e^{\mathcal{L}}$ · $\hat p \pm 1.96\sqrt{\hat p(1-\hat p)/n}$ · puntos: $+1$, $0$, $-t/(1-t)$ · contestar compensa si $c > t$</p>
+      <p>Arnés: <code>[(pregunta, esperada, tipo), …]</code> → <code>responder(pregunta)</code> → <code>corregir(respuesta, esperada, tipo)</code> → tabla con intervalo · probar con respondedores de juguete · juez: <code>comparar(juez, pregunta, r1, r2)</code> en los dos órdenes</p></div>
+    <p><strong>Volvemos al problema inicial:</strong> el 75 % frente al 70 % de los proveedores no basta para decidir. Para el museo, construye tu propia batería sobre el <em>Quijote</em> (con una parte privada y preguntas trampa), pásala a los dos modelos, da las notas con su intervalo y puntúa con un umbral que castigue inventarse respuestas. Si uno saca mucho más en la prueba pública que en la tuya, desconfía.</p>
+    <p><strong>Lo que viene:</strong> en <a href="7-2-1.html">ia-7.2.1</a>, adaptar un modelo ya entrenado a tu tarea con ajuste fino; esta evaluación te dirá si el ajuste ha servido.</p>
+  </section>
+
+  <section id="fuentes"><h2>Fuentes</h2>
+    <ul class="referencias">
+      <li><a href="https://arxiv.org/abs/2009.03300" target="_blank" rel="noopener">Hendrycks et al. (2020), «Measuring Massive Multitask Language Understanding» (MMLU)</a> — 57 tareas; la mayoría de modelos cerca del azar; el mayor GPT-3, unos 20 puntos por encima.</li>
+      <li><a href="https://arxiv.org/abs/2005.14165" target="_blank" rel="noopener">Brown et al. (2020), «Language Models are Few-Shot Learners» (GPT-3)</a> — 175 000 millones de parámetros; búsqueda de solapamientos con las pruebas y el error de filtrado que dejó algunos; estudio de la contaminación.</li>
+      <li><a href="https://en.wikipedia.org/wiki/Language_model_benchmark" target="_blank" rel="noopener">Wikipedia: Language model benchmark</a> (en inglés) — qué es una prueba de referencia; saturación; contaminación.</li>
+      <li><a href="https://es.wikipedia.org/wiki/Alucinación_(inteligencia_artificial)" target="_blank" rel="noopener">Wikipedia: Alucinación (inteligencia artificial)</a> — respuestas falsas o engañosas presentadas como hechos.</li>
+      <li><a href="https://arxiv.org/abs/2509.04664" target="_blank" rel="noopener">Kalai et al. (2025), «Why Language Models Hallucinate»</a> — origen estadístico en el preentrenamiento (ejemplo de los cumpleaños, 20 %); la nota 0-1 premia adivinar; umbral de confianza explícito con penalización $t/(1-t)$.</li>
+      <li><a href="https://arxiv.org/abs/2306.05685" target="_blank" rel="noopener">Zheng et al. (2023), «Judging LLM-as-a-Judge with MT-Bench and Chatbot Arena»</a> — acuerdo de GPT-4 con personas de más del 80 %, como entre personas; sesgos de posición, extensión y autopromoción; intercambiar el orden.</li>
+      <li><a href="https://en.wikipedia.org/wiki/Binomial_proportion_confidence_interval" target="_blank" rel="noopener">Wikipedia: Binomial proportion confidence interval</a> (en inglés) — intervalo de Wald con $z = 1.96$ y sus limitaciones.</li>
+      <li><a href="https://arxiv.org/abs/1810.04805" target="_blank" rel="noopener">Devlin et al. (2018), «BERT»</a> — publicado en arXiv en 2018 (respuesta de la batería).</li>
+      <li><a href="https://en.wikipedia.org/wiki/Bfloat16_floating-point_format" target="_blank" rel="noopener">Wikipedia: bfloat16</a> (en inglés) — 16 bits (respuesta de la batería).</li>
+      <li><a href="https://huggingface.co/Qwen/Qwen2.5-0.5B" target="_blank" rel="noopener">Ficha de Qwen2.5-0.5B</a> y <a href="https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct" target="_blank" rel="noopener">de Qwen2.5-0.5B-Instruct</a> — base frente a ajustado para conversar; Apache 2.0; 988 MB cada uno.</li>
+      <li><a href="https://huggingface.co/docs/transformers/main/en/llm_tutorial" target="_blank" rel="noopener">Documentación de transformers: Text generation</a> — <code>generate</code> voraz y <code>max_new_tokens</code>.</li>
+      <li><a href="https://www.gutenberg.org/ebooks/2000" target="_blank" rel="noopener">Proyecto Gutenberg, libro n.º 2000: Don Quijote</a> — el texto de entrenamiento y de las baterías.</li>
+    </ul>
+  </section>
+</article>
+</main>
+<script>
+Curso.alCargar(function () {
+  'use strict';
+  (function () { // Lab 1: intervalos
+    let pa = 0.75, pb = 0.70, ln = Math.log10(20);
+    const p = new Viz.Plot2D('#lab-intervalo-lienzo', { xmin: 0, xmax: 1, ymin: 0, ymax: 3, height: 220, xlabel: 'proporción de aciertos' });
+    const panel = Viz.panel('#lab-intervalo-panel');
+    panel.slider({ label: 'acierto del modelo A', min: 0.3, max: 1, step: 0.01, value: pa, fmt: 2, onInput: function (v) { pa = v; pintar(); } });
+    panel.slider({ label: 'acierto del modelo B', min: 0.3, max: 1, step: 0.01, value: pb, fmt: 2, onInput: function (v) { pb = v; pintar(); } });
+    panel.slider({ label: 'número de preguntas', min: 1, max: 4, step: 0.01, value: ln, fmt: function (v) { return String(Math.round(Math.pow(10, v))); }, onInput: function (v) { ln = v; pintar(); } });
+    const lec = panel.readouts([['a', 'Intervalo A'], ['b', 'Intervalo B'], ['s', '¿Se solapan?']]);
+    function ic(q, n) { const m = 1.96 * Math.sqrt(q * (1 - q) / n); return [Math.max(0, q - m), Math.min(1, q + m)]; }
+    function pintar() {
+      const n = Math.round(Math.pow(10, ln));
+      const A = ic(pa, n), B = ic(pb, n);
+      lec.set('a', A[0].toFixed(3) + ' – ' + A[1].toFixed(3));
+      lec.set('b', B[0].toFixed(3) + ' – ' + B[1].toFixed(3));
+      lec.set('s', (A[0] <= B[1] && B[0] <= A[1]) ? 'sí' : 'no');
+      p.redraw();
+    }
+    p.draw = function (q) {
+      const n = Math.round(Math.pow(10, ln));
+      [[pa, 2, 0, 'A'], [pb, 1, 1, 'B']].forEach(function (f) {
+        const I = ic(f[0], n);
+        q.line(I[0], f[1], I[1], f[1], { color: Viz.color(f[2]), width: 6 });
+        q.point(f[0], f[1], { color: Viz.color(f[2]), r: 6, label: f[3] });
+      });
+    };
+    pintar();
+  })();
+
+  (function () { // Lab 2: contestar o abstenerse
+    let t = 0.75, c = 0.6;
+    const p = new Viz.Plot2D('#lab-umbral-lienzo', { xmin: 0, xmax: 1, ymin: -3, ymax: 1, height: 300, xlabel: 'probabilidad de acertar c', ylabel: 'puntos medios' });
+    const panel = Viz.panel('#lab-umbral-panel');
+    panel.slider({ label: 'umbral t', min: 0, max: 0.95, step: 0.01, value: t, fmt: 2, onInput: function (v) { t = v; pintar(); } });
+    panel.slider({ label: 'probabilidad de acertar c', min: 0, max: 1, step: 0.01, value: c, fmt: 2, onInput: function (v) { c = v; pintar(); } });
+    const lec = panel.readouts([['k', 'Penalización por error'], ['h', 'Contestar, nota habitual'], ['u', 'Contestar, con umbral'], ['d', 'Lo que conviene con umbral']]);
+    function conUmbral(x) { return x - (1 - x) * t / (1 - t); }
+    function pintar() {
+      lec.set('k', (t / (1 - t)).toFixed(2));
+      lec.set('h', c.toFixed(2));
+      lec.set('u', conUmbral(c).toFixed(2));
+      lec.set('d', conUmbral(c) > 0 ? 'contestar' : 'decir «no lo sé»');
+      p.redraw();
+    }
+    p.draw = function (q) {
+      q.fn(function (x) { return x; }, { color: Viz.color(1), width: 2 });
+      q.fn(conUmbral, { color: Viz.color(0), width: 2 });
+      q.hline(0, { color: Viz.color('tenue') });
+      q.point(c, conUmbral(c), { color: Viz.color(0), r: 5 });
+      q.point(c, c, { color: Viz.color(1), r: 5 });
+    };
+    p.legend([{ label: 'contestar, nota habitual', color: Viz.color(1) }, { label: 'contestar, con umbral t', color: Viz.color(0) }, { label: '«no lo sé» (0)', color: Viz.color('tenue'), dash: true }]);
+    pintar();
+  })();
+});
+</script>
+</body>
+</html>

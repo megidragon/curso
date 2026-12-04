@@ -1,0 +1,682 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ia-7.2.3 Diseñar instrucciones (prompts) · Redes neuronales e IA</title>
+<link rel="stylesheet" href="../../assets/css/curso.css">
+<script src="../../assets/js/cursos/ia-data.js"></script>
+<script src="../../assets/js/core.js"></script>
+<script src="../../assets/js/num.js"></script>
+<script src="../../assets/js/viz.js"></script>
+<script src="../../assets/js/quiz.js"></script>
+<script src="../../assets/quiz/ia/7-2-3.js"></script>
+</head>
+<body data-id="ia-7.2.3" data-root="../..">
+<main class="contenido">
+<article class="ancho leccion">
+  <header class="leccion-cabecera">
+    <h1>Diseñar instrucciones (<em>prompts</em>)</h1>
+    <p class="subtitulo">En una frase: obtener buenos resultados de un modelo sin modificarlo, escribiendo mejor lo que le pides y comprobándolo con casos de prueba.</p>
+    <div class="chips"><span class="chip">⏱ 2–3 h</span><span class="chip">Nivel: intermedio</span><span class="chip">Necesitas: <a href="7-2-2.html">ia-7.2.2</a> (plantillas de conversación) y <a href="7-1-5.html">ia-7.1.5</a> (evaluar un LLM)</span></div>
+  </header>
+  <section class="objetivos"><h2>Al terminar sabrás</h2><ul>
+    <li>Explicar por qué un modelo solo puede usar lo que está en su contexto y qué debe llevar una buena instrucción: papel, contexto, objetivo, formato y, si hace falta, ejemplos.</li>
+    <li>Pedir una salida estructurada en JSON y escribir en Python una función que la lea y la valide (claves, tipos, fechas, códigos).</li>
+    <li>Distinguir una lectura estricta de una tolerante de la respuesta, y saber cuándo conviene cada una.</li>
+    <li>Pedir el razonamiento paso a paso sin romper el formato de la respuesta, con etiquetas que lo separen del JSON.</li>
+    <li>Comparar varias versiones de una instrucción con una batería de casos y una tabla de aciertos, en lugar de a ojo.</li>
+  </ul></section>
+
+  <section class="etapa" id="para-que" data-corto="¿Para qué?"><h2>¿Para qué sirve?</h2>
+    <p>Llevas la contabilidad de una pequeña asociación. Cada mes llegan decenas de facturas en PDF, en correos o fotografiadas, cada una con su formato: una pone «Fecha: 14/03/2025», otra «emitida el 2 de enero de 2025»; una escribe «1.250,40 euros», otra «300.00 USD». Quieres pasar cinco datos de cada factura (quién la emite, su número, su fecha, el total y la moneda) a una hoja de cálculo sin teclearlos.</p>
+    <p>Tienes un modelo de conversación, como el <code>Qwen2.5-0.5B-Instruct</code> de <a href="7-2-2.html">ia-7.2.2</a>, y no vas a reentrenarlo: solo puedes cambiar <strong>lo que le escribes</strong>. ¿Cómo se escribe la instrucción para que la respuesta tenga siempre la misma estructura? ¿Y cómo sabes que una instrucción nueva es mejor, y no que has tenido suerte con la factura que probaste? Al final tendrás una instrucción, un validador y una tabla que responden a las dos preguntas.</p>
+  </section>
+
+  <section class="etapa" id="idea" data-corto="La idea"><h2>La idea, sin fórmulas</h2>
+    <p><strong>Un encargo a alguien que no te conoce.</strong> Dejas una nota a una persona muy capaz que llega mañana, no sabe nada de tu asociación y no puede preguntarte. Con «ocúpate de las facturas» hará algo, pero no lo que necesitas. Con «de cada factura, apunta quién la emite, el número, la fecha como año-mes-día y el total sin el símbolo; si hay dos fechas, la de emisión», acertará. Un modelo de lenguaje está en su situación: <strong>todo lo que sabe de tu tarea es lo que pone en la nota</strong>.</p>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Instrucción (<em>prompt</em>)</span></div>
+      <p><strong>Qué es:</strong> el texto que le das a un modelo de lenguaje para que haga una tarea. <strong>Ejemplo:</strong> «Extrae de esta factura el emisor, el número, la fecha, el total y la moneda. Responde en JSON.» seguido de la factura. <strong>Por qué importa aquí:</strong> es lo único que puedes cambiar sin tocar el modelo; diseñarla bien es la «ingeniería de instrucciones».</p></div>
+    <p><strong>El contexto es todo lo que hay.</strong> En la clase <a href="7-2-2.html">ia-7.2.2</a> viste que una conversación se convierte en un único texto con marcas especiales, y que el modelo solo continúa ese texto. No tiene otra memoria: lo que no está en ese texto (o en lo que aprendió al entrenarse) no existe para él. Si la factura dice «Total 96,80 €» y no le explicas que quieres el total final y no la base imponible, tiene que adivinarlo.</p>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Contexto</span></div>
+      <p><strong>Qué es:</strong> todo el texto que el modelo recibe de una vez: el mensaje de sistema, la conversación y tu instrucción. <strong>Ejemplo:</strong> los 103 caracteres de la conversación de la clase anterior, con «Sé breve.» como sistema. <strong>Por qué importa aquí:</strong> el modelo no ve nada más; si falta un dato, se lo inventa o lo hace a su manera.</p></div>
+    <figure class="figura esquema">
+      <svg viewBox="0 0 720 260" role="img" aria-label="Esquema: la instrucción, con papel, objetivo, formato, ejemplo y datos, entra en el modelo; su respuesta pasa por un validador que la acepta o la rechaza; los casos de prueba miden cuántas acepta">
+        <g style="fill: var(--bg-elev); stroke: var(--border-strong); stroke-width: 2">
+          <rect x="10" y="20" width="230" height="200" rx="10"></rect>
+          <rect x="290" y="85" width="130" height="70" rx="10" style="fill: var(--primary-bg); stroke: var(--primary)"></rect>
+          <rect x="470" y="85" width="120" height="70" rx="10"></rect>
+          <rect x="620" y="40" width="90" height="50" rx="10"></rect>
+          <rect x="620" y="150" width="90" height="50" rx="10"></rect>
+        </g>
+        <g style="stroke: var(--text-2); stroke-width: 2.5; fill: none">
+          <path d="M242 120 H282"></path><path d="M274 112 L284 120 L274 128"></path>
+          <path d="M422 120 H462"></path><path d="M454 112 L464 120 L454 128"></path>
+          <path d="M592 110 L614 72"></path><path d="M592 130 L614 168"></path>
+        </g>
+        <g style="fill: var(--text); font-family: var(--font); font-size: 14px" text-anchor="middle">
+          <text x="125" y="14" style="font-weight: 700">La instrucción</text>
+          <text x="125" y="50">1 · Papel: «eres un extractor…»</text>
+          <text x="125" y="80">2 · Objetivo: qué datos</text>
+          <text x="125" y="110">3 · Formato: JSON y reglas</text>
+          <text x="125" y="140">4 · Ejemplo resuelto</text>
+          <text x="125" y="170">5 · (Pasos, si hacen falta)</text>
+          <text x="125" y="200">6 · Los datos: la factura</text>
+          <text x="355" y="115" style="font-weight: 700">Modelo</text>
+          <text x="355" y="137">(no se toca)</text>
+          <text x="530" y="115" style="font-weight: 700">Validador</text>
+          <text x="530" y="137">en Python</text>
+          <text x="665" y="70">✔ acepta</text>
+          <text x="665" y="180">✘ rechaza</text>
+        </g>
+        <text x="360" y="250" text-anchor="middle" style="fill: var(--text-3); font-family: var(--font); font-size: 13px">Se cambia solo la instrucción; una batería de casos cuenta cuántas respuestas acepta el validador</text>
+      </svg>
+      <figcaption>El ciclo de la clase: escribes una versión de la instrucción, la pasas con cada caso de prueba, el validador decide si la respuesta sirve y una tabla resume. Luego cambias la instrucción y repites.</figcaption>
+    </figure>
+    <p><strong>Formato que se puede comprobar.</strong> De una respuesta en prosa un programa no sabe sacar los cinco datos. Si pides un formato fijo, como JSON, un programa puede leerlo y comprobar que está completo.</p>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">JSON</span></div>
+      <p><strong>Qué es:</strong> un formato de texto para datos estructurados: llaves para un objeto con claves entre comillas dobles, corchetes para una lista. <strong>Ejemplo:</strong> <code>{"total": 121.0, "moneda": "EUR"}</code>. <strong>Por qué importa aquí:</strong> Python lo convierte en un diccionario con <code>json.loads</code>, y así se puede validar campo a campo.</p></div>
+    <p><strong>Casos de prueba, no impresiones.</strong> Igual que en <a href="7-1-5.html">ia-7.1.5</a> evaluaste un modelo con una batería de preguntas, aquí evaluarás cada versión de la instrucción con una <strong>batería de casos</strong> que incluye las facturas difíciles.</p>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Batería de casos</span></div>
+      <p><strong>Qué es:</strong> una lista fija de entradas, cada una con la salida correcta que esperas. <strong>Ejemplo:</strong> cuatro facturas inventadas, cada una con sus cinco datos correctos. <strong>Por qué importa aquí:</strong> te dice cuánto mejora de verdad una instrucción, y en qué casos falla.</p></div>
+    <p><strong>Un ejemplo diminuto a mano.</strong> La factura del Taller El Molino dice «Base 80,00 € · IVA 21 % 16,80 € · Total 96,80 €». Con la instrucción «Extrae el total», tres respuestas razonables son 80, 16.8 y 96.8. Solo una es la que quieres. Con «Si hay varios importes, usa el total final», queda una. Has resuelto una ambigüedad añadiendo una frase, sin tocar el modelo.</p>
+  </section>
+
+  <section class="etapa" id="paso-a-paso" data-corto="Paso a paso"><h2>Paso a paso</h2>
+    <h3 id="s31">3.1 El modelo solo sabe lo que hay en su contexto</h3>
+    <p>Un modelo de conversación recibe un único texto: la plantilla de <a href="7-2-2.html">ia-7.2.2</a> con tus mensajes dentro. Dos consecuencias: lo que es obvio para ti («la fecha» es la de emisión) no está en ninguna parte si no lo escribes; y los datos que necesita (la factura) van dentro de la instrucción. Cuando los documentos son muchos, hay que elegir cuáles meter: es la idea de <a href="7-2-4.html">ia-7.2.4</a> (RAG).</p>
+    <p><strong>Cálculo a mano.</strong> El contexto tiene un tamaño máximo. Según su ficha, <code>Qwen2.5-0.5B-Instruct</code> admite 32 768 tokens. La versión más larga de nuestra instrucción, con la primera factura, ocupa 804 caracteres (lo imprime el bloque 3). Aunque cada carácter fuera un token, cabrían $32\,768 / 804 \approx 40$ facturas como esa en un solo contexto. El límite no es el problema aquí; la claridad, sí.</p>
+
+    <h3 id="s32">3.2 Contexto, objetivo y formato</h3>
+    <p>Una instrucción útil para una tarea repetitiva suele tener estas piezas, en este orden:</p>
+    <ol>
+      <li><strong>Papel:</strong> «Eres un extractor de datos de facturas».</li>
+      <li><strong>Objetivo:</strong> qué producir, con nombres exactos («emisor, número, fecha, total y moneda»).</li>
+      <li><strong>Formato:</strong> «solo un objeto JSON con estas claves», «fecha AAAA-MM-DD», «total con punto decimal».</li>
+      <li><strong>Reglas para los casos dudosos:</strong> «si hay varias fechas, la de emisión».</li>
+      <li><strong>Los datos:</strong> la factura, separada del resto («Factura:» y el texto).</li>
+    </ol>
+    <p>En el bloque 3 construirás cinco versiones de la instrucción, cada una con una pieza más: <em>v1 vaga</em> («Dime los datos de esta factura»), <em>v2 objetivo</em> (qué datos y «en JSON»), <em>v3 reglas</em> (papel, claves, formatos y reglas), <em>v4 ejemplo</em> (v3 más un ejemplo resuelto) y <em>v5 pasos</em> (v4 pidiendo además el razonamiento).</p>
+    <p><strong>Cálculo a mano.</strong> De v2 a v3 la instrucción pasa de 297 a 561 caracteres: $561/297 \approx 1.9$ veces. Si pagas por token, cada frase añadida debe ganarse su sitio en la tabla de aciertos.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: la factura de la Imprenta Barataria tiene «Fecha: 15/01/2025» y «Vencimiento: 15/02/2025». ¿Qué frase de la instrucción decide cuál se usa?</summary><div><p>«Si hay varias fechas, usa la de emisión.» Sin ella, las dos son respuestas razonables. Aun con ella, un modelo puede equivocarse: por eso la batería tiene ese caso.</p></div></details>
+
+    <h3 id="s33">3.3 Ejemplos dentro de la instrucción</h3>
+    <p>En vez de describir el formato, puedes <strong>enseñarlo</strong> con una factura de ejemplo y su JSON correcto. El artículo de GPT-3 (Brown y otros, 2020) mostró que un modelo grande hace tareas nuevas con unas pocas demostraciones escritas en el texto, sin actualizar ningún peso.</p>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Aprendizaje en contexto (<em>few-shot</em>)</span></div>
+      <p><strong>Qué es:</strong> poner en la instrucción uno o varios ejemplos resueltos de la tarea para que el modelo imite el patrón. <strong>Ejemplo:</strong> «Factura: Bodega Toboso, n.º 12, 1 de mayo de 2024, total 18,50 €» seguido de su JSON, con la fecha ya convertida a <code>2024-05-01</code>. <strong>Por qué importa aquí:</strong> el ejemplo muestra a la vez las claves, el formato de fecha y cómo convertir «18,50» en <code>18.5</code>, sin cambiar ningún peso del modelo.</p></div>
+    <p>Dos cuidados: el ejemplo debe ser <strong>distinto de los casos de prueba</strong> (si no, mides memoria), y no debe tener defectos, porque el modelo tiende a imitarlo.</p>
+    <p><strong>Cálculo a mano.</strong> El ejemplo cuesta $734 - 561 = 173$ caracteres por factura (bloque 3): con 50 facturas al mes, $8650$.</p>
+
+    <h3 id="s34">3.4 Pedir el razonamiento paso a paso</h3>
+    <p>Wei y otros (2022) mostraron que, en problemas de varios pasos, dar ejemplos con el razonamiento intermedio (una «cadena de pensamiento») mejora las respuestas de modelos suficientemente grandes. La Wikipedia en español recoge la variante sin ejemplos: añadir «Pensemos paso a paso».</p>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Cadena de pensamiento</span></div>
+      <p><strong>Qué es:</strong> pedir al modelo que escriba los pasos intermedios antes de la respuesta final. <strong>Ejemplo:</strong> «Base 80, IVA 16,80; el total final es 96,80» antes del JSON. <strong>Por qué importa aquí:</strong> ayuda en los casos con trampa (varios importes, varias fechas), pero el texto extra rompe el «responde solo con JSON».</p></div>
+    <p>Solución: pide el JSON <strong>entre etiquetas</strong> (<code>&lt;json&gt;</code> y <code>&lt;/json&gt;</code>); tu programa solo lee lo de dentro. Es la versión v5.</p>
+    <p><strong>Cálculo a mano.</strong> En la respuesta de ejemplo de v5 para la Imprenta Barataria hay 51 caracteres de razonamiento antes de la etiqueta: <code>json.loads</code> directo falla en el carácter 0; el lector tolerante los ignora.</p>
+
+    <h3 id="s35">3.5 Salidas estructuradas y cómo validarlas</h3>
+    <p>Validar es comprobar, con código, que la respuesta tiene la forma pedida. En dos fases:</p>
+    <ol>
+      <li><strong>Leer.</strong> <code>json.loads(texto)</code> convierte el texto en un diccionario; si no es JSON válido, lanza <code>json.JSONDecodeError</code> (subclase de <code>ValueError</code>) con un mensaje y la posición del fallo. Fallos típicos: texto antes del JSON, vallas de Markdown (<code>```json</code>), comillas simples o coma decimal.</li>
+      <li><strong>Comprobar la forma.</strong> Que estén las cinco claves y ninguna más; que <code>emisor</code> y <code>numero</code> sean texto; que <code>fecha</code> tenga la forma <code>AAAA-MM-DD</code> y además exista (el 30 de febrero no existe: <code>date.fromisoformat</code> lo rechaza); que <code>total</code> sea un número; que <code>moneda</code> sean tres letras mayúsculas.</li>
+    </ol>
+    <p>Y aparte, en los casos de prueba, <strong>comparar</strong> campo a campo con la respuesta correcta: <code>"total": 80.0</code> tiene la forma perfecta, pero es la base, no el total.</p>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Lectura estricta y tolerante</span></div>
+      <p><strong>Qué es:</strong> la estricta acepta solo un JSON exacto; la tolerante busca primero las etiquetas, quita las vallas de Markdown y se queda con lo que hay del primer <code>{</code> al último <code>}</code>. <strong>Ejemplo:</strong> <code>Claro: {"emisor": …}</code> falla en la estricta y pasa en la tolerante. <strong>Por qué importa aquí:</strong> la tolerante rescata respuestas útiles, pero esconde que el modelo no sigue la instrucción; conviene medir las dos.</p></div>
+    <p><strong>Cálculo a mano.</strong> En el bloque 8, v3 acierta 17 de 20 campos ($85\,\%$), pero solo 1 de 4 casos perfectos ($25\,\%$). Si cada error obliga a revisar la factura entera, importa la segunda cifra.</p>
+
+    <h3 id="s36">3.6 Evaluar las instrucciones con casos de prueba</h3>
+    <p>La receta, que es la del arnés de <a href="7-1-5.html">ia-7.1.5</a> aplicada a instrucciones:</p>
+    <ol>
+      <li>Escribe la batería <strong>antes</strong> de afinar, con casos fáciles y casos con trampa.</li>
+      <li>Para cada versión, pide la respuesta de cada caso con decodificación voraz (<a href="../fase6/6-3-5.html">ia-6.3.5</a>), para que sea repetible.</li>
+      <li>Pasa cada respuesta por el lector, el validador y la comparación, y resume en una tabla.</li>
+      <li>Mira los fallos caso a caso, cambia <em>una</em> cosa de la instrucción y repite.</li>
+    </ol>
+    <p>Cuatro casos solo sirven para enseñar el método. En un trabajo real usarías decenas o cientos, y reservarías casos que no miras mientras afinas: si afinas mirando los mismos casos con que evalúas, «sobreajustas» la instrucción a ellos, como en la Fase 1.</p>
+    <p><strong>Cálculo a mano.</strong> Con 4 casos, pasar de 3 a 4 perfectos parece enorme (del 75 % al 100 %), pero es una sola factura; con 100 casos sería un 1 %.</p>
+  </section>
+
+  <section class="etapa" id="python" data-corto="Python"><h2>Hazlo en Python</h2>
+    <p>El código completo de la clase está en <a href="../codigo/7-2-3.py" download>7-2-3.py</a>. Los bloques 1 a 9 se ejecutan sin ningún modelo: preparan la batería, el validador y la tabla. Las facturas y las respuestas de ejemplo son <strong>inventadas para esta clase</strong>. Las respuestas del bloque 7 las hemos escrito a mano imitando fallos típicos, para comprobar que el validador y la tabla miden lo que deben: <strong>no son salidas de ningún modelo</strong> y no dicen qué versión funcionaría mejor con uno. Eso lo mide el bloque 10, que ejecutas tú.</p>
+    <div class="bloque-py" data-bloque="1" data-titulo="Una factura inventada y lo que queremos sacar de ella">
+      <p>Una factura en texto y el diccionario con los cinco datos correctos.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>factura = """FACTURA N.º F-2025-0042
+Papelería La Mancha S.L. · Calle Mayor 3, Argamasilla
+Fecha: 14/03/2025
+2 cajas de folios ........ 100,00 €
+IVA (21 %) ............... 21,00 €
+TOTAL .................... 121,00 €"""
+esperado = {'emisor': 'Papelería La Mancha S.L.', 'numero': 'F-2025-0042',
+            'fecha': '2025-03-14', 'total': 121.0, 'moneda': 'EUR'}
+print(factura)
+print(esperado)</code></pre>
+<pre class="salida">FACTURA N.º F-2025-0042
+Papelería La Mancha S.L. · Calle Mayor 3, Argamasilla
+Fecha: 14/03/2025
+2 cajas de folios ........ 100,00 €
+IVA (21 %) ............... 21,00 €
+TOTAL .................... 121,00 €
+{'emisor': 'Papelería La Mancha S.L.', 'numero': 'F-2025-0042', 'fecha': '2025-03-14', 'total': 121.0, 'moneda': 'EUR'}</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> el resultado que queremos es un diccionario de Python con cinco claves. Fíjate en las conversiones que hay que hacer: «14/03/2025» pasa a <code>'2025-03-14'</code>, «121,00 €» pasa al número <code>121.0</code> y el símbolo € al código <code>'EUR'</code>.</p>
+    </div>
+    <div class="bloque-py" data-bloque="2" data-titulo="La batería de casos">
+      <p>Cuatro facturas, cada una con su respuesta correcta y la trampa que contiene, en una tabla de pandas.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>casos = [
+    (factura, esperado, 'ninguna'),
+    ('Ferretería Rocinante, factura 7781, emitida el 2 de enero de 2025. Importe total, IVA incluido: 1.250,40 euros.',
+     {'emisor': 'Ferretería Rocinante', 'numero': '7781', 'fecha': '2025-01-02', 'total': 1250.4, 'moneda': 'EUR'},
+     'fecha en palabras, miles con punto'),
+    ('Taller El Molino · N.º A-15 · 30-06-2024 · Base 80,00 € · IVA 21 % 16,80 € · Total 96,80 €',
+     {'emisor': 'Taller El Molino', 'numero': 'A-15', 'fecha': '2024-06-30', 'total': 96.8, 'moneda': 'EUR'},
+     'tres importes'),
+    ('Imprenta Barataria\nFactura B-9\nFecha: 15/01/2025\nVencimiento: 15/02/2025\nTotal: 300.00 USD',
+     {'emisor': 'Imprenta Barataria', 'numero': 'B-9', 'fecha': '2025-01-15', 'total': 300.0, 'moneda': 'USD'},
+     'dos fechas, dólares'),
+]
+import pandas as pd
+print(pd.DataFrame([{**e, 'trampa': t} for _, e, t in casos]).to_string(index=False))</code></pre>
+<pre class="salida">                  emisor      numero      fecha  total moneda                             trampa
+Papelería La Mancha S.L. F-2025-0042 2025-03-14  121.0    EUR                            ninguna
+    Ferretería Rocinante        7781 2025-01-02 1250.4    EUR fecha en palabras, miles con punto
+        Taller El Molino        A-15 2024-06-30   96.8    EUR                      tres importes
+      Imprenta Barataria         B-9 2025-01-15  300.0    USD                dos fechas, dólares</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> cada caso pone a prueba algo distinto: la Ferretería Rocinante escribe la fecha con palabras y usa el punto para los miles (1.250,40 son mil doscientos cincuenta con cuarenta); el Taller El Molino da tres importes; la Imprenta Barataria, dos fechas y dólares. Un caso sin trampa sirve de control.</p>
+    </div>
+    <div class="bloque-py" data-bloque="3" data-titulo="Cinco versiones de la instrucción, de vaga a precisa">
+      <p>Cada versión es una función que recibe el texto de la factura y devuelve la instrucción completa. Imprimimos la longitud de cada una con la primera factura; el texto completo de cada versión lo verás en el Lab 2.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>REGLAS = ('Responde solo con un objeto JSON con estas claves: "emisor" (texto), "numero" (texto), '
+          '"fecha" (AAAA-MM-DD), "total" (número con punto decimal, sin símbolo) y "moneda" (código de '
+          'tres letras, como EUR). Si hay varias fechas, usa la de emisión. Si hay varios importes, usa el '
+          'total final.')
+EJEMPLO = ('Ejemplo:\nFactura: Bodega Toboso, n.º 12, 1 de mayo de 2024, total 18,50 €\n'
+           '{"emisor": "Bodega Toboso", "numero": "12", "fecha": "2024-05-01", "total": 18.5, "moneda": "EUR"}')
+variantes = {
+    'v1 vaga': lambda t: f'Dime los datos de esta factura:\n{t}',
+    'v2 objetivo': lambda t: f'Extrae de esta factura el emisor, el número, la fecha, el total y la moneda. Responde en JSON.\n{t}',
+    'v3 reglas': lambda t: f'Eres un extractor de datos de facturas. {REGLAS} No escribas nada más.\nFactura:\n{t}',
+    'v4 ejemplo': lambda t: f'Eres un extractor de datos de facturas. {REGLAS} No escribas nada más.\n{EJEMPLO}\nFactura:\n{t}',
+    'v5 pasos': lambda t: (f'Eres un extractor de datos de facturas. {REGLAS}\n{EJEMPLO}\nPrimero razona paso a paso '
+                           f'en pocas líneas; después escribe el JSON entre &lt;json&gt; y &lt;/json&gt;.\nFactura:\n{t}'),
+}
+for nombre, v in variantes.items():
+    print(f'{nombre:12s} {len(v(factura)):4d} caracteres')</code></pre>
+<pre class="salida">v1 vaga       234 caracteres
+v2 objetivo   297 caracteres
+v3 reglas     561 caracteres
+v4 ejemplo    734 caracteres
+v5 pasos      804 caracteres</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> de 234 caracteres (v1) a 804 (v5). La v3 lleva el papel, las cinco claves con su tipo, las dos reglas para casos dudosos y «No escribas nada más»; la factura va al final, detrás de «Factura:».</p>
+    </div>
+    <div class="bloque-py" data-bloque="4" data-titulo="Leer JSON con Python, y cuándo falla">
+      <p>Un JSON correcto se convierte en diccionario. Después, tres textos parecidos a JSON que <code>json.loads</code> rechaza; capturamos el error para ver su mensaje y su posición.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import json
+
+print(json.loads('{"total": 121.0, "moneda": "EUR", "pagada": false, "nota": null}'))
+for texto in ['{"total": 121,00}', 'Aquí tienes: {"total": 121.0}', "{'total': 121.0}"]:
+    try:
+        json.loads(texto)
+    except json.JSONDecodeError as e:
+        print(f'{texto!r:34} -&gt; {e.msg} (carácter {e.pos})')</code></pre>
+<pre class="salida">{'total': 121.0, 'moneda': 'EUR', 'pagada': False, 'nota': None}
+'{"total": 121,00}'                -&gt; Expecting property name enclosed in double quotes (carácter 14)
+'Aquí tienes: {"total": 121.0}'    -&gt; Expecting value (carácter 0)
+"{'total': 121.0}"                 -&gt; Expecting property name enclosed in double quotes (carácter 1)</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> <code>false</code> y <code>null</code> de JSON pasan a <code>False</code> y <code>None</code> de Python. La coma decimal falla en el carácter 14 (después de <code>121</code>, la coma anuncia otra clave, que no llega); el texto delante falla en el carácter 0; las comillas simples, en el 1: JSON solo admite comillas dobles.</p>
+    </div>
+    <div class="bloque-py" data-bloque="5" data-titulo="El validador de formato">
+      <p>La función <code>validar</code> recibe un diccionario ya leído y devuelve la lista de problemas. La probamos con la respuesta correcta, con una llena de fallos típicos y con una fecha imposible.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import re
+from datetime import date
+
+CLAVES = ['emisor', 'numero', 'fecha', 'total', 'moneda']
+
+def fecha_valida(f):
+    if not re.fullmatch(r'\d{4}-\d{2}-\d{2}', str(f)):
+        return False
+    try:
+        date.fromisoformat(f)                       # además, que la fecha exista
+        return True
+    except ValueError:
+        return False
+
+def validar(datos):
+    """Comprueba la forma de un dict ya leído; devuelve la lista de problemas (vacía si está bien)."""
+    if not isinstance(datos, dict):
+        return ['no es un objeto JSON']
+    problemas = [f'falta «{c}»' for c in CLAVES if c not in datos]
+    problemas += [f'sobra «{c}»' for c in datos if c not in CLAVES]
+    if not isinstance(datos.get('emisor', ''), str) or not isinstance(datos.get('numero', ''), str):
+        problemas.append('emisor y número deben ser texto')
+    if 'fecha' in datos and not fecha_valida(datos['fecha']):
+        problemas.append(f'fecha {datos["fecha"]!r} no es AAAA-MM-DD o no existe')
+    t = datos.get('total')
+    if t is not None and (isinstance(t, bool) or not isinstance(t, (int, float))):
+        problemas.append(f'total {t!r} no es un número')
+    if 'moneda' in datos and not re.fullmatch(r'[A-Z]{3}', str(datos['moneda'])):
+        problemas.append(f'moneda {datos["moneda"]!r} no son tres letras mayúsculas')
+    return problemas
+
+print(validar(esperado))
+print(validar({'emisor': 'Papelería La Mancha S.L.', 'número': 'F-2025-0042', 'fecha': '14/03/2025',
+               'total': '121,00 €', 'moneda': '€'}))
+print(validar({'emisor': 'X', 'numero': '1', 'fecha': '2025-02-30', 'total': 5, 'moneda': 'EUR'}))</code></pre>
+<pre class="salida">[]
+['falta «numero»', 'sobra «número»', "fecha '14/03/2025' no es AAAA-MM-DD o no existe", "total '121,00 €' no es un número", "moneda '€' no son tres letras mayúsculas"]
+["fecha '2025-02-30' no es AAAA-MM-DD o no existe"]</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la respuesta correcta da una lista vacía. La segunda acumula cinco problemas: una clave con tilde («número» en vez de «numero») cuenta como una que falta y otra que sobra; la fecha va con barras; el total es un texto con coma y símbolo; la moneda es «€». La tercera tiene la forma correcta, pero el 30 de febrero no existe y la función lo detecta.</p>
+    </div>
+    <div class="bloque-py" data-bloque="6" data-titulo="Leer la respuesta: estricto y tolerante">
+      <p>Dos lectores y una comparación. Los probamos con una respuesta envuelta en vallas de Markdown que, además, ha tomado la base en lugar del total.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def leer_estricto(respuesta):
+    try:
+        return json.loads(respuesta)
+    except json.JSONDecodeError:
+        return None
+
+def leer_tolerante(respuesta):
+    m = re.search(r'&lt;json&gt;(.*?)&lt;/json&gt;', respuesta, re.S)           # 1) entre etiquetas, si las hay
+    trozo = m.group(1) if m else respuesta
+    trozo = re.sub(r'^```(json)?|```$', '', trozo.strip()).strip()   # 2) sin vallas de Markdown
+    i, j = trozo.find('{'), trozo.rfind('}')                         # 3) del primer { al último }
+    return leer_estricto(trozo[i:j + 1]) if i &gt;= 0 and j &gt; i else None
+
+def comparar(datos, esperado):
+    """Cuántos de los cinco campos coinciden con lo esperado."""
+    bien = 0
+    for c in CLAVES:
+        v, e = datos.get(c), esperado[c]
+        bien += (abs(v - e) &lt; 0.005) if c == 'total' and isinstance(v, (int, float)) else v == e
+    return bien
+
+r = '```json\n{"emisor": "Taller El Molino", "numero": "A-15", "fecha": "2024-06-30", "total": 80.0, "moneda": "EUR"}\n```'
+print('estricto :', leer_estricto(r))
+print('tolerante:', leer_tolerante(r))
+print('campos correctos:', comparar(leer_tolerante(r), casos[2][1]), 'de 5')</code></pre>
+<pre class="salida">estricto : None
+tolerante: {'emisor': 'Taller El Molino', 'numero': 'A-15', 'fecha': '2024-06-30', 'total': 80.0, 'moneda': 'EUR'}
+campos correctos: 4 de 5</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> el lector estricto devuelve <code>None</code> por culpa de las vallas; el tolerante las quita y obtiene el diccionario. La forma es perfecta, pero la comparación da 4 campos de 5: el total es 80.0, la base imponible. Ningún validador de formato habría detectado ese error; solo la comparación con la respuesta correcta.</p>
+    </div>
+    <div class="bloque-py" data-bloque="7" data-titulo="Respuestas de ejemplo, escritas a mano (no son de un modelo)">
+      <p>Cuatro respuestas por versión, inventadas para imitar comportamientos frecuentes: prosa con la instrucción vaga, JSON con vallas y claves en castellano con la v2, y JSON limpio, con algún dato equivocado, con las versiones precisas. Imprimimos dos.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>J = lambda e, n, f, t, m='EUR': json.dumps({'emisor': e, 'numero': n, 'fecha': f, 'total': t, 'moneda': m}, ensure_ascii=False)
+respuestas = {
+    'v1 vaga': ['Es una factura de Papelería La Mancha por 121 euros.',
+                'La emite Ferretería Rocinante el 2 de enero de 2025 y son 1.250,40 euros.',
+                'Factura A-15 del Taller El Molino, total 96,80 €.',
+                'Imprenta Barataria, factura B-9 de 300 dólares.'],
+    'v2 objetivo': ['```json\n{"emisor": "Papelería La Mancha S.L.", "número": "F-2025-0042", "fecha": "14/03/2025", "total": "121,00 €"}\n```',
+                    '{"emisor": "Ferretería Rocinante", "numero": "7781", "fecha": "2 de enero de 2025", "total": 1250.4, "moneda": "euros"}',
+                    'Claro: {"emisor": "Taller El Molino", "numero": "A-15", "fecha": "30-06-2024", "total": 96.8, "moneda": "EUR"}',
+                    J('Imprenta Barataria', 'B-9', '2025-01-15', 300.0, 'USD')],
+    'v3 reglas': [J('Papelería La Mancha S.L.', 'F-2025-0042', '2025-03-14', 121.0),
+                  J('Ferretería Rocinante', '7781', '2025-01-02', 1.2504),
+                  J('Taller El Molino', 'A-15', '2024-06-30', 80.0),
+                  J('Imprenta Barataria', 'B-9', '2025-02-15', 300.0, 'USD')],
+    'v4 ejemplo': [J('Papelería La Mancha S.L.', 'F-2025-0042', '2025-03-14', 121.0),
+                   J('Ferretería Rocinante', '7781', '2025-01-02', 1250.4),
+                   J('Taller El Molino', 'A-15', '2024-06-30', 96.8),
+                   J('Imprenta Barataria', 'B-9', '2025-02-15', 300.0, 'USD')],
+    'v5 pasos': ['Hay una sola fecha y el total final es 121,00 €.\n&lt;json&gt;' + J('Papelería La Mancha S.L.', 'F-2025-0042', '2025-03-14', 121.0) + '&lt;/json&gt;',
+                 'El importe 1.250,40 usa el punto para los miles: 1250.4.\n&lt;json&gt;' + J('Ferretería Rocinante', '7781', '2025-01-02', 1250.4) + '&lt;/json&gt;',
+                 'Base 80, IVA 16,80; el total final es 96,80.\n&lt;json&gt;' + J('Taller El Molino', 'A-15', '2024-06-30', 96.8) + '&lt;/json&gt;',
+                 'La emisión es el 15/01; el 15/02 es el vencimiento.\n&lt;json&gt;' + J('Imprenta Barataria', 'B-9', '2025-01-15', 300.0, 'USD') + '&lt;/json&gt;'],
+}
+print(respuestas['v2 objetivo'][0])
+print(respuestas['v5 pasos'][3])</code></pre>
+<pre class="salida">```json
+{"emisor": "Papelería La Mancha S.L.", "número": "F-2025-0042", "fecha": "14/03/2025", "total": "121,00 €"}
+```
+La emisión es el 15/01; el 15/02 es el vencimiento.
+&lt;json&gt;{"emisor": "Imprenta Barataria", "numero": "B-9", "fecha": "2025-01-15", "total": 300.0, "moneda": "USD"}&lt;/json&gt;</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la primera respuesta trae vallas, una clave con tilde, la fecha con barras, el total como texto y le falta la moneda. La segunda razona en una línea y pone el JSON entre etiquetas. Repetimos: estas respuestas las hemos escrito nosotros para probar el validador.</p>
+    </div>
+    <div class="bloque-py" data-bloque="8" data-titulo="La tabla: cada versión frente a la batería">
+      <p>La función <code>evaluar</code> pasa todas las respuestas por los dos lectores, el validador y la comparación, y resume por versión.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def evaluar(respuestas):
+    filas = []
+    for nombre, lista in respuestas.items():
+        estricto = tolerante = formato = perfectos = campos = 0
+        for resp, (_, esp, _) in zip(lista, casos):
+            estricto += leer_estricto(resp) is not None
+            datos = leer_tolerante(resp)
+            if datos is not None:
+                tolerante += 1
+                formato += not validar(datos)
+                n = comparar(datos, esp)
+                campos += n
+                perfectos += n == 5
+        filas.append({'versión': nombre, 'JSON estricto': estricto, 'JSON tolerante': tolerante,
+                      'formato válido': formato, 'campos bien (de 20)': campos, 'casos perfectos': perfectos})
+    return pd.DataFrame(filas)
+
+print(evaluar(respuestas).to_string(index=False))</code></pre>
+<pre class="salida">    versión  JSON estricto  JSON tolerante  formato válido  campos bien (de 20)  casos perfectos
+    v1 vaga              0               0               0                    0                0
+v2 objetivo              2               4               1                   13                1
+  v3 reglas              4               4               4                   17                1
+ v4 ejemplo              4               4               4                   19                3
+   v5 pasos              0               4               4                   20                4</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la tabla mide justo lo que esperábamos de unas respuestas escritas para ello, lo que demuestra que el arnés funciona. La v1 no da ningún JSON. La v2 da 2 JSON estrictos y 4 tolerantes, pero solo 1 con el formato válido. La v3 tiene el formato perfecto en los 4 casos y, aun así, 17 campos de 20 y un solo caso perfecto. La v5 no tiene ningún JSON estricto (por el razonamiento delante) y es la única con los 4 casos perfectos con el lector tolerante. Con un modelo de verdad, los números serán otros: los mide el bloque 10.</p>
+    </div>
+    <div class="bloque-py" data-bloque="9" data-titulo="Qué falla, caso a caso">
+      <p>La tabla dice cuánto; para decidir qué cambiar en la instrucción hay que ver qué. Listamos los problemas de v2 y v3 en cada caso.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>for nombre in ['v2 objetivo', 'v3 reglas']:
+    for k, (resp, (_, esp, trampa)) in enumerate(zip(respuestas[nombre], casos)):
+        datos = leer_tolerante(resp)
+        if datos is None:
+            print(f'{nombre} · caso {k + 1}: no se puede leer')
+            continue
+        mal = [c for c in CLAVES if comparar({**esp, c: datos.get(c)}, esp) &lt; 5]
+        print(f'{nombre} · caso {k + 1} ({trampa}): {len(validar(datos))} problemas de formato | campos mal {mal}')</code></pre>
+<pre class="salida">v2 objetivo · caso 1 (ninguna): 5 problemas de formato | campos mal ['numero', 'fecha', 'total', 'moneda']
+v2 objetivo · caso 2 (fecha en palabras, miles con punto): 2 problemas de formato | campos mal ['fecha', 'moneda']
+v2 objetivo · caso 3 (tres importes): 1 problemas de formato | campos mal ['fecha']
+v2 objetivo · caso 4 (dos fechas, dólares): 0 problemas de formato | campos mal []
+v3 reglas · caso 1 (ninguna): 0 problemas de formato | campos mal []
+v3 reglas · caso 2 (fecha en palabras, miles con punto): 0 problemas de formato | campos mal ['total']
+v3 reglas · caso 3 (tres importes): 0 problemas de formato | campos mal ['total']
+v3 reglas · caso 4 (dos fechas, dólares): 0 problemas de formato | campos mal ['fecha']</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> en v2 los fallos son sobre todo de <em>formato</em>: 5, 2 y 1 problemas en los tres primeros casos (en las respuestas del bloque 7, fechas como «2 de enero de 2025» o «30-06-2024» y la moneda «euros»), y cada uno arrastra campos mal. Se arreglan diciendo el formato, que es lo que añade v3. En v3 los fallos son de <em>contenido</em>, y cada uno es justo la trampa de su caso: el total de 1.250,40 leído como 1.2504 (el punto de los miles), la base en vez del total, y el vencimiento en vez de la emisión. Eso pide reglas más claras, un ejemplo (v4) o razonar (v5).</p>
+    </div>
+    <div class="caja aplicacion"><div class="caja-titulo">Cambia esto y observa</div><ul>
+      <li>En el bloque 5, prueba <code>validar({'emisor': 'X', 'numero': 7781, 'fecha': '2025-01-02', 'total': True, 'moneda': 'eur'})</code>: salen tres problemas (número que no es texto, <code>True</code> que no cuenta como número y «eur» en minúsculas). En Python, <code>True</code> es un caso particular de <code>int</code>; por eso la función lo descarta aparte.</li>
+      <li>En el bloque 8, cambia la respuesta de v3 del caso 2 por <code>J('Ferretería Rocinante', '7781', '2025-01-02', 1250.4)</code>: la fila de v3 pasa a 18 campos y 2 casos perfectos.</li>
+    </ul></div>
+    <div class="bloque-py" data-bloque="10" data-titulo="Las cinco versiones con Qwen2.5-0.5B-Instruct">
+      <p>Ahora sí, con un modelo. Este bloque descarga <code>Qwen/Qwen2.5-0.5B-Instruct</code> (unos 988 MB de pesos en <code>model.safetensors</code>, licencia Apache 2.0 según su ficha), envía cada versión de la instrucción con cada factura usando su plantilla de conversación (<a href="7-2-2.html">ia-7.2.2</a>), genera de forma voraz (<code>do_sample=False</code>, para que dos ejecuciones den lo mismo) y pasa las 20 respuestas por la misma función <code>evaluar</code>. En CPU tardará unos minutos: son 20 respuestas de hasta 200 tokens.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import torch
+from transformers import AutoModelForCausalLM, AutoTokenizer
+
+nombre_modelo = 'Qwen/Qwen2.5-0.5B-Instruct'
+tok = AutoTokenizer.from_pretrained(nombre_modelo)
+modelo = AutoModelForCausalLM.from_pretrained(nombre_modelo, dtype=torch.float32)
+
+def preguntar(instruccion):
+    entrada = tok.apply_chat_template([{'role': 'user', 'content': instruccion}],
+                                      add_generation_prompt=True, return_tensors='pt')
+    salida = modelo.generate(**entrada, max_new_tokens=200, do_sample=False)   # voraz: repetible
+    return tok.decode(salida[0, entrada['input_ids'].shape[1]:], skip_special_tokens=True)
+
+respuestas_qwen = {nombre: [preguntar(v(texto)) for texto, _, _ in casos] for nombre, v in variantes.items()}
+print(respuestas_qwen['v3 reglas'][2])
+print(evaluar(respuestas_qwen).to_string(index=False))</code></pre>
+<p class="sin-ejecutar"><strong>Este bloque no se ha ejecutado al preparar la página:</strong> descarga el modelo <code>Qwen/Qwen2.5-0.5B-Instruct</code> de Hugging Face. Ejecútalo en tu ordenador para ver su salida; la primera vez tardará mientras se descarga.</p>
+<!-- py:fin -->
+      <p><strong>Qué mirar en tu salida:</strong> no sabemos qué tabla te saldrá, porque no lo hemos ejecutado. Hazte estas preguntas: ¿la v1 da algún JSON? ¿Cuántos JSON estrictos hay en v3 frente a tolerantes (es decir, ¿obedece «No escribas nada más»?)? ¿Mejora v4 a v3 en los casos con trampa? ¿Sigue v5 el formato de las etiquetas, o un modelo de 500 millones de parámetros se pierde con una instrucción tan larga? Imprime <code>respuestas_qwen['v5 pasos']</code> y lee su razonamiento: ¿es correcto aunque el JSON falle, o al revés?</p>
+    </div>
+  </section>
+
+  <section class="etapa" id="laboratorio" data-corto="Laboratorio"><h2>Laboratorio interactivo</h2>
+    <div class="lab" id="lab-validador">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 1</span><span class="lab-titulo">Haz de modelo: escribe una respuesta y pásala por el validador</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-validador-lienzo"></div><div class="lab-panel" id="lab-validador-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> el laboratorio repite en JavaScript los lectores, el validador y la comparación de los bloques 5 y 6, con las mismas reglas. Elige un caso, escribe una respuesta en el cuadro y mira qué dicen.</p><ul>
+        <li>La respuesta inicial es la del bloque 6 (con vallas y la base en vez del total). Comprueba que el lector estricto falla, el tolerante la lee y salen 4 campos de 5.</li>
+        <li>Cambia <code>80.0</code> por <code>96.8</code>: 5 de 5. Ahora borra una comilla: ¿qué lector se queja primero?</li>
+        <li>Escribe la fecha como <code>2024-02-30</code> o <code>20240630</code>: las dos se rechazan, por motivos distintos.</li>
+        <li>Aviso: <code>JSON.parse</code> de JavaScript y <code>json.loads</code> de Python coinciden con JSON normal, pero sus mensajes de error son distintos.</li>
+      </ul></div>
+    </div>
+    <div class="lab" id="lab-instruccion">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 2</span><span class="lab-titulo">Las cinco versiones de la instrucción, una al lado de otra</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-instruccion-lienzo"></div><div class="lab-panel" id="lab-instruccion-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> el texto exacto que recibiría el modelo con cada versión y cada factura, construido igual que en el bloque 3.</p><ul>
+        <li>Con la factura 1, comprueba las longitudes del bloque 3: 234, 297, 561, 734 y 804 caracteres.</li>
+        <li>¿Qué frase de v3 resuelve la trampa de la factura 4? ¿Y la de la factura 3?</li>
+        <li>Compara v4 y v5: ¿qué frase desaparece en v5 y por qué tiene que desaparecer?</li>
+      </ul></div>
+    </div>
+  </section>
+
+  <section class="etapa" id="ejemplos" data-corto="Ejemplos"><h2>Ejemplos resueltos</h2>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 1 <span class="nombre">Directo: arreglar una instrucción vaga</span></span></div>
+      <div class="enunciado"><p>Tu instrucción es «Resume este correo». Necesitas el resumen para una lista de tareas: una línea, empezando por un verbo, con la fecha límite si la hay. Reescríbela.</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Planteamiento.</strong> Faltan el objetivo concreto y el formato. Añade papel, objetivo, formato y una regla para el caso dudoso (sin fecha).</p></div>
+        <div class="paso"><p>«Eres un asistente que convierte correos en tareas. Escribe una sola línea que empiece por un verbo en infinitivo y describa lo que hay que hacer. Si el correo da una fecha límite, añádela al final entre paréntesis como AAAA-MM-DD; si no, no pongas paréntesis. No escribas nada más. Correo: …»</p></div>
+        <div class="paso"><p><span class="resultado">Ahora cada condición se puede comprobar con código: una línea, primera palabra en infinitivo, paréntesis con una fecha válida o ninguno.</span></p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 2 <span class="nombre">Aplicado: leer la tabla y decidir</span></span></div>
+      <div class="enunciado"><p>Con la tabla del bloque 8, tu programa usa el lector <em>estricto</em> y rechaza lo que no valide. ¿Cuántas facturas de las 4 pasarían con v3 y cuántas con v5? ¿Y con el lector tolerante?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Estricto.</strong> v3: 4 JSON estrictos, los 4 con formato válido → 4 pasan (aunque con 3 datos equivocados dentro). v5: 0 JSON estrictos → 0 pasan.</p></div>
+        <div class="paso"><p><strong>Tolerante.</strong> v3: 4 pasan, 1 perfecta. v5: 4 pasan, 4 perfectas.</p></div>
+        <div class="paso"><p><span class="resultado">El lector forma parte del sistema: v5 es la mejor o la peor según cómo leas su respuesta.</span></p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 3 <span class="nombre">Llevar la idea al límite: cuando la instrucción no basta</span></span></div>
+      <div class="enunciado"><p>Has llegado a v5 y, con un modelo real, una factura de cada diez sigue saliendo con un JSON roto. ¿Qué haces?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>1. Repetir con el error.</strong> Si el validador falla, vuelve a pedir la respuesta añadiendo a la conversación la lista de problemas de <code>validar</code>.</p></div>
+        <div class="paso"><p><strong>2. Empezar tú la respuesta.</strong> Con <code>continue_final_message</code> (documentación de <code>transformers</code>) pones como último mensaje del asistente <code>{"emisor": "</code> y el modelo sigue desde ahí.</p></div>
+        <div class="paso"><p><strong>3. Cambiar el modelo.</strong> Uno más grande, o ajustado con tus facturas (LoRA, <a href="7-2-1.html">ia-7.2.1</a>). <span class="resultado">Diseñar la instrucción es lo primero porque es lo más barato, pero tiene un techo: lo que el modelo no sabe hacer, ninguna instrucción se lo enseña.</span></p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="etapa" id="errores" data-corto="Errores"><h2>Errores frecuentes y cómo depurarlos</h2>
+    <p>Los mensajes reales de <code>json.JSONDecodeError</code> están en el bloque 4.</p>
+    <div class="tabla-scroll"><table class="tabla-datos tabla-errores"><thead><tr><th>Síntoma</th><th>Causa probable</th><th>Cómo comprobarlo</th><th>Arreglo</th></tr></thead><tbody>
+      <tr><td><code>JSONDecodeError: Expecting value (char 0)</code></td><td>El modelo escribe texto o vallas <code>```</code> antes del JSON</td><td>Imprimir <code>repr(respuesta[:40])</code></td><td>«Responde solo con…», etiquetas <code>&lt;json&gt;</code>, lector tolerante, o empezar tú la respuesta con <code>{</code></td></tr>
+      <tr><td><code>Expecting property name enclosed in double quotes</code></td><td>Comillas simples o coma decimal dentro del JSON</td><td>Mirar el carácter que indica <code>e.pos</code></td><td>Pedir «número con punto decimal» y dar un ejemplo con comillas dobles</td></tr>
+      <tr><td>El JSON es válido pero falta una clave y sobra otra parecida</td><td>Claves traducidas o con tilde (<code>número</code>)</td><td>La lista de <code>validar</code>: «falta…» y «sobra…»</td><td>Escribir las claves entre comillas, exactas, y un ejemplo</td></tr>
+      <tr><td>Todo valida, pero los datos están mal</td><td>Ambigüedad en la tarea (varios importes o fechas)</td><td>Comparar con la respuesta correcta, caso a caso (bloque 9)</td><td>Una regla explícita para cada ambigüedad; un ejemplo que la resuelva</td></tr>
+      <tr><td>La instrucción nueva «funciona» con la factura que probaste y falla con otras</td><td>Evaluar a ojo, con un solo caso</td><td>Pasar la batería entera y mirar la tabla</td><td>Batería con casos difíciles escrita antes; casos reservados que no miras al afinar</td></tr>
+    </tbody></table></div>
+  </section>
+
+  <section class="etapa" id="ejercicios" data-corto="Ejercicios"><h2>Ejercicios</h2>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 1</span><span class="nivel nivel-1">básico</span></div>
+      <p>En la tabla del bloque 8, ¿qué fracción de los campos acierta la versión v4? Responde como número entre 0 y 1.</p>
+      <details class="pista"><summary>Pista</summary><div><p>Columna «campos bien (de 20)».</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="0.95" data-tol="0.001" data-etiqueta="fracción $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$19/20 = 0.95$. El único campo mal es la fecha de la Imprenta Barataria.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 2</span><span class="nivel nivel-1">básico</span></div>
+      <p>Predice la salida: ¿cuántos problemas devuelve <code>validar({'emisor': 'A', 'numero': 'B', 'fecha': '2024-13-01', 'total': 5, 'moneda': 'EUR', 'iva': 1})</code>?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Revisa las claves que sobran y si existe el mes 13.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="2" data-tol="0" data-etiqueta="problemas $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>Dos: «sobra «iva»» y la fecha, que tiene la forma correcta pero no existe (no hay mes 13).</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 3</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Completa la línea de <code>leer_tolerante</code> que busca el JSON entre etiquetas, con el módulo <code>re</code>: <code>m = re.search(____, respuesta, re.S)</code>. Escribe el patrón como cadena cruda de Python.</p>
+      <details class="pista"><summary>Pista</summary><div><p>Lo de en medio, lo más corto posible, capturado con paréntesis: <code>(.*?)</code>.</p></div></details>
+      <div class="comprobar" data-tipo="texto" data-respuesta="r'&lt;json&gt;(.*?)&lt;/json&gt;'" data-aceptar="r'&lt;json&gt;(.*?)&lt;/json&gt;'|r&quot;&lt;json&gt;(.*?)&lt;/json&gt;&quot;|'&lt;json&gt;(.*?)&lt;/json&gt;'" data-etiqueta="patrón:"></div>
+      <details class="solucion"><summary>Solución</summary><div><p><code>r'&lt;json&gt;(.*?)&lt;/json&gt;'</code>. El <code>?</code> hace que <code>.*</code> se quede con lo mínimo, y <code>re.S</code> deja que el punto incluya saltos de línea.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 4</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Añades a la batería una quinta factura y pides a v3 su respuesta: el JSON es válido y acierta 3 de los 5 campos. ¿Cuál sería la nueva fracción de campos bien de v3 (con los 17 de 20 que ya tenía)? Tres decimales.</p>
+      <details class="pista"><summary>Pista</summary><div><p>Ahora son 25 campos en total.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="0.8" data-tol="0.001" data-etiqueta="fracción $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$(17 + 3)/25 = 20/25 = 0.800$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 5</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Escribe la regla que añadirías a <code>REGLAS</code> para que el error de la Ferretería Rocinante en v3 (total 1.2504 en vez de 1250.4) sea menos probable. Después, ¿qué caso nuevo añadirías a la batería para comprobar que la regla funciona sin romper otra cosa?</p>
+      <details class="pista"><summary>Pista</summary><div><p>El problema es el punto de los miles del formato español.</p></div></details>
+      <details class="solucion"><summary>Solución</summary><div><p>Una posible: «En formato español, el punto separa los miles y la coma los decimales: 1.250,40 es 1250.4.» Casos nuevos: «2.000,00 €» y, para no estropear el formato inglés, «2,000.00 USD».</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 6</span><span class="nivel nivel-3">avanzado</span></div>
+      <p>Con la tabla del bloque 8 y el lector tolerante, una factura perfecta no necesita revisión y cualquier otra se revisa entera a mano (2 minutos). Con 50 facturas al mes, ¿cuántos minutos de revisión ahorra v5 frente a v3, si los porcentajes de casos perfectos de la batería se mantuvieran?</p>
+      <details class="pista"><summary>Pista</summary><div><p>v3: 1 de 4 perfectas; v5: 4 de 4.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="75" data-tol="0.01" data-etiqueta="minutos $=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>v3 revisa el 75 %: $0.75 \cdot 50 \cdot 2 = 75$ minutos. v5 revisa el 0 %: 0 minutos. Ahorro: 75 minutos. Con solo 4 casos, esa estimación es muy poco fiable (y las respuestas son de ejemplo); con un modelo real y una batería mayor la cifra sería otra.</p></div></details>
+    </div>
+  </section>
+
+  <section class="etapa" id="evaluacion" data-corto="Cuestionario"><h2>Cuestionario</h2>
+    <p>Con un 70 % la clase queda aprobada.</p>
+    <div class="quiz" data-quiz="ia-7.2.3"></div>
+  </section>
+
+  <section id="resumen"><h2>Resumen y siguiente paso</h2>
+    <ul>
+      <li>El modelo solo sabe lo que hay en su contexto: lo que no escribes en la instrucción, lo adivina.</li>
+      <li>Una buena instrucción lleva papel, objetivo, formato, reglas para los casos dudosos y los datos separados; un ejemplo resuelto enseña el formato mejor que una descripción.</li>
+      <li>Pedir el razonamiento ayuda en los casos difíciles; con etiquetas (<code>&lt;json&gt;</code>) no rompe el formato.</li>
+      <li>Una salida estructurada se lee (<code>json.loads</code>), se valida (claves, tipos, fechas) y, en los casos de prueba, se compara con la respuesta correcta.</li>
+      <li>Las instrucciones se comparan con una batería de casos y una tabla, no a ojo; los números de esta clase son de respuestas de ejemplo, los de tu modelo salen del bloque 10.</li>
+    </ul>
+    <div class="caja definicion"><div class="caja-titulo">Chuleta</div>
+      <p>Instrucción: papel · objetivo · formato exacto · reglas para ambigüedades · ejemplo · datos al final · (razona y pon el JSON entre etiquetas)</p>
+      <p><code>json.loads(texto)</code> · <code>except json.JSONDecodeError as e: e.msg, e.pos</code> · <code>re.search(r'&lt;json&gt;(.*?)&lt;/json&gt;', r, re.S)</code> · <code>date.fromisoformat('2025-03-14')</code> · <code>re.fullmatch(r'[A-Z]{3}', m)</code> · <code>tok.apply_chat_template(msgs, add_generation_prompt=True, return_tensors='pt')</code> · <code>modelo.generate(**entrada, do_sample=False)</code></p></div>
+    <p><strong>Volvemos al problema inicial:</strong> para pasar las facturas a la hoja de cálculo tienes tres piezas: una instrucción precisa (claves exactas, formatos, reglas para fechas e importes, un ejemplo), un validador que rechaza lo que no encaje antes de llegar a la hoja, y una tabla que te dice, con tu modelo y tus facturas (bloque 10), qué versión funciona mejor.</p>
+    <p><strong>Lo que viene:</strong> la instrucción solo puede usar lo que lleva dentro. En la clase <a href="7-2-4.html">ia-7.2.4</a> buscarás automáticamente los fragmentos de documentos que hacen falta y los meterás en la instrucción (RAG).</p>
+  </section>
+
+  <section id="fuentes"><h2>Fuentes</h2>
+    <ul class="referencias">
+      <li><a href="https://es.wikipedia.org/wiki/Ingeniería_de_instrucciones" target="_blank" rel="noopener">Wikipedia: Ingeniería de instrucciones</a> — definición; aprendizaje en contexto con pocos ejemplos; cadena de pensamiento y la variante «Pensemos paso a paso».</li>
+      <li><a href="https://arxiv.org/abs/2005.14165" target="_blank" rel="noopener">Brown y otros (2020), «Language Models are Few-Shot Learners»</a> — GPT-3 (175 000 millones de parámetros) hace tareas con demostraciones dadas solo como texto, sin actualizar gradientes ni ajuste fino.</li>
+      <li><a href="https://arxiv.org/abs/2201.11903" target="_blank" rel="noopener">Wei y otros (2022), «Chain-of-Thought Prompting Elicits Reasoning in Large Language Models»</a> — ejemplos con razonamiento intermedio en la instrucción; la capacidad aparece en modelos suficientemente grandes.</li>
+      <li><a href="https://docs.python.org/es/3/library/json.html" target="_blank" rel="noopener">Documentación de Python: json</a> — <code>json.loads</code>, tabla de conversión JSON–Python y <code>JSONDecodeError</code> (subclase de <code>ValueError</code>, con <code>msg</code> y <code>pos</code>).</li>
+      <li><a href="https://docs.python.org/es/3/library/datetime.html" target="_blank" rel="noopener">Documentación de Python: datetime</a> — <code>date.fromisoformat</code> acepta formatos ISO 8601 (también <code>20191204</code>, de ahí la expresión regular), y un día fuera del mes da <code>ValueError</code>.</li>
+      <li><a href="https://huggingface.co/docs/transformers/main/en/chat_templating" target="_blank" rel="noopener">Documentación de transformers: Chat templates</a> — <code>apply_chat_template</code>, <code>add_generation_prompt</code> y <code>continue_final_message</code> para empezar la respuesta del asistente.</li>
+      <li><a href="https://huggingface.co/docs/transformers/main/en/generation_strategies" target="_blank" rel="noopener">Documentación de transformers: Generation strategies</a> — la búsqueda voraz y el muestreo con <code>do_sample=True</code>.</li>
+      <li><a href="https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct" target="_blank" rel="noopener">Ficha de Qwen/Qwen2.5-0.5B-Instruct en Hugging Face</a> — licencia Apache 2.0, 0.49 mil millones de parámetros, contexto de 32 768 tokens y código de uso con <code>apply_chat_template</code>; en sus <a href="https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct/tree/main" target="_blank" rel="noopener">archivos</a>, <code>model.safetensors</code> de 988 MB.</li>
+    </ul>
+  </section>
+</article>
+</main>
+<script>
+Curso.alCargar(function () {
+  'use strict';
+  const CLAVES = ['emisor', 'numero', 'fecha', 'total', 'moneda'];
+  const FACTURA1 = 'FACTURA N.º F-2025-0042\nPapelería La Mancha S.L. · Calle Mayor 3, Argamasilla\nFecha: 14/03/2025\n2 cajas de folios ........ 100,00 €\nIVA (21 %) ............... 21,00 €\nTOTAL .................... 121,00 €';
+  const CASOS = [
+    { texto: FACTURA1, esperado: { emisor: 'Papelería La Mancha S.L.', numero: 'F-2025-0042', fecha: '2025-03-14', total: 121.0, moneda: 'EUR' } },
+    { texto: 'Ferretería Rocinante, factura 7781, emitida el 2 de enero de 2025. Importe total, IVA incluido: 1.250,40 euros.', esperado: { emisor: 'Ferretería Rocinante', numero: '7781', fecha: '2025-01-02', total: 1250.4, moneda: 'EUR' } },
+    { texto: 'Taller El Molino · N.º A-15 · 30-06-2024 · Base 80,00 € · IVA 21 % 16,80 € · Total 96,80 €', esperado: { emisor: 'Taller El Molino', numero: 'A-15', fecha: '2024-06-30', total: 96.8, moneda: 'EUR' } },
+    { texto: 'Imprenta Barataria\nFactura B-9\nFecha: 15/01/2025\nVencimiento: 15/02/2025\nTotal: 300.00 USD', esperado: { emisor: 'Imprenta Barataria', numero: 'B-9', fecha: '2025-01-15', total: 300.0, moneda: 'USD' } }
+  ];
+  function esc(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
+  function caja(sel) {
+    const pre = document.createElement('pre');
+    pre.className = 'salida';
+    pre.style.whiteSpace = 'pre-wrap';
+    pre.style.margin = '0';
+    document.querySelector(sel).appendChild(pre);
+    return pre;
+  }
+
+  // Las mismas funciones que los bloques 5 y 6
+  function fechaValida(f) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(f));
+    if (!m) return false;
+    const a = +m[1], me = +m[2], d = +m[3];
+    if (me < 1 || me > 12 || d < 1 || a < 1) return false;
+    return d <= new Date(Date.UTC(a, me, 0)).getUTCDate();
+  }
+  function validar(datos) {
+    if (datos === null || typeof datos !== 'object' || Array.isArray(datos)) return ['no es un objeto JSON'];
+    const p = [];
+    CLAVES.forEach(function (c) { if (!(c in datos)) p.push('falta «' + c + '»'); });
+    Object.keys(datos).forEach(function (c) { if (CLAVES.indexOf(c) < 0) p.push('sobra «' + c + '»'); });
+    const em = 'emisor' in datos ? datos.emisor : '', nu = 'numero' in datos ? datos.numero : '';
+    if (typeof em !== 'string' || typeof nu !== 'string') p.push('emisor y número deben ser texto');
+    if ('fecha' in datos && !fechaValida(datos.fecha)) p.push('fecha ' + JSON.stringify(datos.fecha) + ' no es AAAA-MM-DD o no existe');
+    if ('total' in datos && datos.total !== null && typeof datos.total !== 'number') p.push('total ' + JSON.stringify(datos.total) + ' no es un número');
+    if ('moneda' in datos && !/^[A-Z]{3}$/.test(String(datos.moneda))) p.push('moneda ' + JSON.stringify(datos.moneda) + ' no son tres letras mayúsculas');
+    return p;
+  }
+  function estricto(r) { try { return JSON.parse(r); } catch (e) { return undefined; } }
+  function tolerante(r) {
+    const m = /<json>([\s\S]*?)<\/json>/.exec(r);
+    let t = (m ? m[1] : r).trim().replace(/^```(json)?|```$/g, '').trim();
+    const i = t.indexOf('{'), j = t.lastIndexOf('}');
+    return i >= 0 && j > i ? estricto(t.slice(i, j + 1)) : undefined;
+  }
+  function comparar(d, e) {
+    let n = 0;
+    CLAVES.forEach(function (c) {
+      const v = d[c];
+      if (c === 'total' && typeof v === 'number') n += Math.abs(v - e[c]) < 0.005 ? 1 : 0;
+      else n += v === e[c] ? 1 : 0;
+    });
+    return n;
+  }
+
+  (function () { // Lab 1: validador
+    let caso = 2;
+    let texto = '```json\n{"emisor": "Taller El Molino", "numero": "A-15", "fecha": "2024-06-30", "total": 80.0, "moneda": "EUR"}\n```';
+    const pre = caja('#lab-validador-lienzo');
+    const panel = Viz.panel('#lab-validador-panel');
+    panel.select({ label: 'Caso de la batería', options: [['0', '1 · Papelería La Mancha'], ['1', '2 · Ferretería Rocinante'], ['2', '3 · Taller El Molino'], ['3', '4 · Imprenta Barataria']], value: '2', onChange: function (v) { caso = +v; pintar(); } });
+    const area = document.createElement('textarea');
+    area.rows = 6; area.style.width = '100%'; area.style.fontFamily = 'var(--font-mono)'; area.spellcheck = false; area.value = texto;
+    area.setAttribute('aria-label', 'Respuesta que se valida');
+    panel.html('<span class="ctl-etq">Respuesta (escríbela tú)</span>').appendChild(area);
+    area.addEventListener('input', function () { texto = area.value; pintar(); });
+    const lec = panel.readouts([['e', 'Lector estricto'], ['t', 'Lector tolerante'], ['f', 'Problemas de formato'], ['c', 'Campos correctos']]);
+    function pintar() {
+      const e = estricto(texto), t = tolerante(texto);
+      lec.set('e', e === undefined ? '✘ no es JSON' : '✔ leído');
+      lec.set('t', t === undefined ? '✘ no se puede leer' : '✔ leído');
+      const prob = t === undefined ? null : validar(t);
+      lec.set('f', prob === null ? '—' : String(prob.length));
+      lec.set('c', t === undefined || typeof t !== 'object' || t === null ? '—' : comparar(t, CASOS[caso].esperado) + ' de 5');
+      let s = 'Respuesta correcta:\n' + JSON.stringify(CASOS[caso].esperado) + '\n\n';
+      s += prob === null ? 'No hay JSON que validar.' : (prob.length ? 'Problemas:\n· ' + prob.join('\n· ') : 'Formato: sin problemas.');
+      pre.innerHTML = esc(s);
+    }
+    pintar();
+  })();
+
+  (function () { // Lab 2: las cinco versiones
+    const REGLAS = 'Responde solo con un objeto JSON con estas claves: "emisor" (texto), "numero" (texto), "fecha" (AAAA-MM-DD), "total" (número con punto decimal, sin símbolo) y "moneda" (código de tres letras, como EUR). Si hay varias fechas, usa la de emisión. Si hay varios importes, usa el total final.';
+    const EJEMPLO = 'Ejemplo:\nFactura: Bodega Toboso, n.º 12, 1 de mayo de 2024, total 18,50 €\n{"emisor": "Bodega Toboso", "numero": "12", "fecha": "2024-05-01", "total": 18.5, "moneda": "EUR"}';
+    const V = {
+      v1: function (t) { return 'Dime los datos de esta factura:\n' + t; },
+      v2: function (t) { return 'Extrae de esta factura el emisor, el número, la fecha, el total y la moneda. Responde en JSON.\n' + t; },
+      v3: function (t) { return 'Eres un extractor de datos de facturas. ' + REGLAS + ' No escribas nada más.\nFactura:\n' + t; },
+      v4: function (t) { return 'Eres un extractor de datos de facturas. ' + REGLAS + ' No escribas nada más.\n' + EJEMPLO + '\nFactura:\n' + t; },
+      v5: function (t) { return 'Eres un extractor de datos de facturas. ' + REGLAS + '\n' + EJEMPLO + '\nPrimero razona paso a paso en pocas líneas; después escribe el JSON entre <json> y </json>.\nFactura:\n' + t; }
+    };
+    let ver = 'v3', caso = 0;
+    const pre = caja('#lab-instruccion-lienzo');
+    const panel = Viz.panel('#lab-instruccion-panel');
+    panel.select({ label: 'Versión', options: [['v1', 'v1 vaga'], ['v2', 'v2 objetivo'], ['v3', 'v3 reglas'], ['v4', 'v4 ejemplo'], ['v5', 'v5 pasos']], value: ver, onChange: function (v) { ver = v; pintar(); } });
+    panel.select({ label: 'Factura', options: [['0', '1 · Papelería La Mancha'], ['1', '2 · Ferretería Rocinante'], ['2', '3 · Taller El Molino'], ['3', '4 · Imprenta Barataria']], value: '0', onChange: function (v) { caso = +v; pintar(); } });
+    const lec = panel.readouts([['n', 'Caracteres'], ['l', 'Líneas']]);
+    function pintar() {
+      const s = V[ver](CASOS[caso].texto);
+      lec.set('n', String(s.length));
+      lec.set('l', String(s.split('\n').length));
+      pre.innerHTML = esc(s);
+    }
+    pintar();
+  })();
+});
+</script>
+</body>
+</html>

@@ -1,0 +1,692 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ia-7.1.4 Inferencia eficiente: modelos más ligeros y más rápidos · Redes neuronales e IA</title>
+<link rel="stylesheet" href="../../assets/css/curso.css">
+<script src="../../assets/js/cursos/ia-data.js"></script>
+<script src="../../assets/js/core.js"></script>
+<script src="../../assets/js/num.js"></script>
+<script src="../../assets/js/viz.js"></script>
+<script src="../../assets/js/quiz.js"></script>
+<script src="../../assets/quiz/ia/7-1-4.js"></script>
+</head>
+<body data-id="ia-7.1.4" data-root="../..">
+<main class="contenido">
+<article class="ancho leccion">
+  <header class="leccion-cabecera">
+    <h1>Inferencia eficiente: modelos más ligeros y más rápidos</h1>
+    <p class="subtitulo">En una frase: cómo se consigue ejecutar un modelo grande en un ordenador normal.</p>
+    <div class="chips"><span class="chip">⏱ 2–3 h (el código ejecutable tarda uno o dos minutos en CPU; Qwen, lo que tarde su descarga)</span><span class="chip">Nivel: intermedio</span><span class="chip">Necesitas: <a href="7-1-1.html">ia-7.1.1</a> (tamaño y memoria), <a href="7-1-3.html">ia-7.1.3</a> (coma flotante) y <a href="../fase6/6-3-1.html">ia-6.3.1</a> (atención con máscara causal)</span></div>
+  </header>
+  <section class="objetivos"><h2>Al terminar sabrás</h2><ul>
+    <li>Explicar por qué generar texto es caro: una pasada del modelo por cada token nuevo.</li>
+    <li>Añadir una caché de claves y valores a tu GPT y comprobar que genera exactamente el mismo texto.</li>
+    <li>Calcular cuánta memoria ocupa la caché de un modelo real.</li>
+    <li>Cuantizar a mano una matriz a 8 y 4 bits, medir el error y entender el problema de los valores atípicos.</li>
+    <li>Entrenar un modelo pequeño que aprende de uno grande (destilación) y saber para qué bastan los modelos pequeños.</li>
+  </ul></section>
+
+  <section class="etapa" id="para-que" data-corto="¿Para qué?"><h2>¿Para qué sirve?</h2>
+    <p>Quieres un asistente que funcione en tu portátil, sin conexión, para que tus documentos no salgan de tu ordenador. Un modelo de 7 000 millones de parámetros ocupa 28 GB en <code>float32</code> (<a href="7-1-1.html">ia-7.1.1</a>): no cabe en la memoria de muchos portátiles. Y aunque cupiera, ¿a cuántas palabras por segundo escribiría?</p>
+    <p>En esta clase verás las tres ideas que lo hacen posible: no repetir cuentas (la caché), guardar cada peso con menos bits (la cuantización) y usar un modelo más pequeño que imita a uno grande (la destilación).</p>
+  </section>
+
+  <section class="etapa" id="idea" data-corto="La idea"><h2>La idea, sin fórmulas</h2>
+    <p><strong>Generar es repetir.</strong> Un GPT escribe un token, lo añade al texto y vuelve a empezar. Si el texto tiene 1000 tokens, para escribir el 1001 tu GPT de <a href="../fase6/6-3-5.html">ia-6.3.5</a> procesa otra vez los 1000 anteriores, aunque sus cuentas sean las mismas que la vez anterior. Es como releer un libro entero desde el principio cada vez que quieres escribir una palabra más.</p>
+    <p><strong>La caché: apuntar lo que ya sabes.</strong> En la atención, cada token pasado aporta una clave y un valor. Gracias a la máscara causal, esas claves y valores no cambian cuando llegan tokens nuevos. Basta con guardarlas y calcular solo las del token nuevo.</p>
+    <div class="caja nota"><div class="caja-titulo">En pocas palabras <span class="nombre">Caché de claves y valores (caché KV)</span></div>
+      <p><strong>Qué es:</strong> guardar, para cada capa, las claves y los valores de los tokens ya procesados, para no recalcularlos al generar. <strong>Ejemplo:</strong> en el bloque 3, para escribir 80 caracteres tras un inicio de 40, sin caché se procesan 6360 posiciones; con caché, 120. <strong>Por qué importa aquí:</strong> la documentación de <code>transformers</code> la describe como la técnica que hace que el coste de generar crezca de forma lineal en lugar de cuadrática.</p></div>
+    <p><strong>Cuantizar: redondear con menos bits.</strong> Los pesos de una red son números pequeños parecidos entre sí. Si en una fila de pesos el mayor vale 2.54, puedes repartir el intervalo de −2.54 a 2.54 en 255 escalones y guardar, para cada peso, el número de su escalón: un entero de 8 bits en lugar de un número de 32 bits. Es como pasar de medir con calibre a medir con regla: algo de error, cuatro veces menos espacio.</p>
+    <p><strong>Destilar: un alumno que imita al maestro.</strong> Un modelo grande no solo dice cuál es el siguiente token: da probabilidades a todos. Que después de «Sancho» sea muy probable «Panza», algo probable «,» y casi imposible «7» es información. Un modelo pequeño que aprende a imitar esas probabilidades aprende más deprisa que uno que solo ve el token correcto.</p>
+  </section>
+
+  <section class="etapa" id="paso-a-paso" data-corto="Paso a paso"><h2>Paso a paso</h2>
+    <h3 id="s31">3.1 Por qué generar es caro</h3>
+    <p>Sin caché, para escribir el token $k$ el modelo procesa un texto de $k - 1$ tokens. Con un inicio de $n_0$ tokens y $n$ tokens nuevos, procesa $n_0 + (n_0 + 1) + \dots + (n_0 + n - 1)$ posiciones: crece con el cuadrado de $n$. Con caché, la primera pasada procesa las $n_0$ del inicio y cada paso después, una sola: $n_0 + n$ en total.</p>
+    <p><strong>Cálculo a mano.</strong> Con $n_0 = 40$ y $n = 80$: sin caché, $40 + 41 + \dots + 119 = 80 \cdot (40 + 119)/2 = 6360$; con caché, $40 + 80 = 120$. Unas 53 veces menos posiciones. El tiempo no baja tanto: con caché cada paso sigue leyendo todas las claves y valores guardados, y en un modelo tan pequeño mucho del tiempo se va en el propio Python.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿por qué la caché funciona en un GPT y no tendría sentido en BERT?</summary><div><p>Por la máscara causal: en un GPT un token no ve los posteriores, así que su clave y su valor no cambian cuando se añade texto. En BERT cada token ve toda la frase: al añadir una palabra cambian todas las representaciones. Además, BERT no genera token a token.</p></div></details>
+
+    <h3 id="s32">3.2 La caché de claves y valores</h3>
+    <p>En cada capa guardamos dos tensores de forma (lote, cabezas, tokens hasta ahora, dimensión por cabeza), la misma que indica la documentación de <code>transformers</code>. Cuando llega un token nuevo, se calculan su consulta, su clave y su valor, se añaden la clave y el valor a la caché con <code>torch.cat</code> y la consulta atiende a todas las claves guardadas. Como solo hay una consulta (la del último token), ya no hace falta máscara: ese token puede ver todo lo anterior.</p>
+    <p>La caché no es gratis: ocupa memoria, y crece con cada token.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Memoria de la caché KV</span></div>
+      <div class="ff-formula">$$M_{\text{KV}} = 2 \cdot L \cdot h_{kv} \cdot d_h \cdot n \cdot b$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>Los bytes que ocupa la caché de claves y valores de un texto de $n$ tokens.</dd>
+        <dt>Cada símbolo</dt><dd>$2$: claves y valores. $L$: número de capas. $h_{kv}$: cabezas de claves y valores (en GQA, menos que las de consultas). $d_h$: dimensión de cada cabeza. $n$: tokens del texto. $b$: bytes por número (4 en <code>float32</code>, 2 en <code>bfloat16</code>).</dd>
+        <dt>Cómo trabaja</dt><dd>Qwen2.5-0.5B: 24 capas, 2 cabezas de claves y valores de dimensión $896/14 = 64$. Con su contexto máximo de 32 768 tokens en <code>bfloat16</code>: $2 \cdot 24 \cdot 2 \cdot 64 \cdot 32\,768 \cdot 2 = 4.03 \cdot 10^{8}$ bytes, 0.403 GB. Con 14 cabezas de claves y valores serían 7 veces más, 2.82 GB: por eso los modelos recientes comparten claves y valores entre grupos de cabezas.</dd>
+        <dt>En Python</dt><dd><code>2 * capas * cabezas_kv * dim_cabeza * tokens * bytes_por_numero</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para saber cuánta memoria hace falta además de los pesos al generar textos largos (bloque 5).</dd>
+        <dt>Saber más</dt><dd><a href="https://en.wikipedia.org/wiki/Transformer_(deep_learning)#KV_caching" target="_blank" rel="noopener">Transformer en Wikipedia, apartado <em>KV caching</em></a> (en inglés) y <a href="https://huggingface.co/docs/transformers/main/en/cache_explanation" target="_blank" rel="noopener">documentación de transformers: Caching</a></dd>
+      </dl>
+    </div>
+    <details class="pista"><summary>Comprueba que lo has entendido: si duplicas la longitud del texto, ¿qué le pasa a la memoria de la caché?</summary><div><p>Se duplica: crece en línea recta con $n$.</p></div></details>
+
+    <h3 id="s33">3.3 Cuantización</h3>
+    <p>Cuantizar es representar valores continuos con un número finito de niveles, como hace un conversor analógico-digital con el sonido; la diferencia entre el valor y su nivel es el <strong>error de cuantificación</strong>. Para los pesos de una red, la receta más sencilla es la <em>absmax</em>, la que usa el artículo LLM.int8(): se divide por el máximo absoluto y se multiplica por 127.</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Cuantización absmax</span></div>
+      <div class="ff-formula">$$s = \frac{\max_i |w_i|}{2^{\,b-1} - 1}, \qquad q_i = \operatorname{redondear}\!\left(\frac{w_i}{s}\right), \qquad \hat{w}_i = q_i \cdot s$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>Convertir unos pesos reales $w_i$ en enteros $q_i$ de $b$ bits, con una escala $s$ que permite recuperarlos aproximadamente.</dd>
+        <dt>Cada símbolo</dt><dd>$w_i$: los pesos originales (de toda la matriz o de una fila). $b$: bits por peso. $2^{b-1} - 1$: el mayor entero que se usa (127 con 8 bits, 7 con 4). $s$: la escala, un número real que se guarda aparte. $q_i$: el entero guardado. $\hat{w}_i$: el peso recuperado.</dd>
+        <dt>Cómo trabaja</dt><dd>Con $w = (0.513, -1.2, 0.3, 2.54)$ y 8 bits: $s = 2.54/127 = 0.02$; $0.513/0.02 = 25.65 \to 26$, $-1.2/0.02 = -60$, $0.3/0.02 = 15$, $2.54/0.02 = 127$. Recuperado: $(0.52, -1.2, 0.3, 2.54)$. El error de cada peso es como mucho $s/2 = 0.01$. Con 4 bits, $s = 2.54/7 = 0.363$: el error puede llegar a $0.18$.</dd>
+        <dt>En Python</dt><dd><code>s = W.abs().amax(dim=-1, keepdim=True) / 127</code>; <code>q = torch.round(W / s).to(torch.int8)</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para cuantizar una matriz y después todo el GPT (bloques 6 a 8).</dd>
+        <dt>Saber más</dt><dd><a href="https://es.wikipedia.org/wiki/Cuantificación_digital" target="_blank" rel="noopener">Cuantificación digital en Wikipedia</a></dd>
+      </dl>
+    </div>
+    <p><strong>Una escala por fila.</strong> Si usas una sola escala para toda la matriz, una fila con pesos grandes obliga a escalones grandes en todas. LLM.int8() usa una escala por cada fila o columna que interviene en el producto (lo llama cuantización «por vectores»). En el bloque 6 verás cuánto mejora.</p>
+    <p><strong>El problema de los atípicos.</strong> Ese artículo descubrió que, a partir de unos 6 700 millones de parámetros, en todas las capas aparecen unas pocas dimensiones con valores hasta 20 veces mayores que el resto. Un solo valor enorme dispara la escala y deja a los demás con muy pocos escalones. Su solución: hacer esas pocas dimensiones (el 0.1 %) en 16 bits y el 99.9 % restante en 8. Así cargaron modelos de 175 000 millones de parámetros sin perder calidad y en un solo servidor con GPU de consumo.</p>
+    <p><strong>Lo que dice la documentación.</strong> La guía de cuantización de <code>transformers</code> pone un ejemplo: un modelo de 8 000 millones de parámetros ocupa unos 16 GB en <code>bfloat16</code>, 8 GB en 8 bits y 4–5 GB en 4 bits. En PyTorch 2.11, el módulo antiguo <code>torch.ao.quantization</code> está marcado para desaparecer y su documentación remite a la biblioteca <code>torchao</code>; como no la tenemos instalada, en esta clase cuantizamos a mano, que además permite ver cada paso.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: con 8 bits y el mayor peso de una fila igual a 0.635, ¿qué entero corresponde a un peso de 0.1?</summary><div><p>$s = 0.635/127 = 0.005$; $0.1/0.005 = 20$.</p></div></details>
+
+    <h3 id="s34">3.4 Destilación y modelos pequeños</h3>
+    <p>Hinton, Vinyals y Dean (2015) propusieron entrenar un modelo pequeño con las probabilidades de uno grande como «objetivos blandos». Esas probabilidades llevan mucha más información que la etiqueta sola: en su ejemplo de dígitos, un 2 concreto puede tener probabilidad $10^{-6}$ de ser un 3 y $10^{-9}$ de ser un 7, y eso dice a qué se parece. Para que esas probabilidades pequeñas cuenten, se suaviza el <code>softmax</code> con una temperatura $T$ (la de <a href="../fase6/6-3-5.html">ia-6.3.5</a>).</p>
+    <div class="ficha-formula">
+      <div class="ff-titulo">Ficha de fórmula <span class="nombre">Pérdida de destilación</span></div>
+      <div class="ff-formula">$$\mathcal{L} = \alpha \, T^2 \, D_{\text{KL}}\!\left(p^{\text{maestro}}_T \,\big\|\, p^{\text{alumno}}_T\right) + (1 - \alpha)\, \mathcal{L}_{\text{CE}}\!\left(y,\, p^{\text{alumno}}_1\right)$$</div>
+      <dl>
+        <dt>Qué es</dt><dd>La pérdida con la que el alumno aprende a la vez a imitar las probabilidades suavizadas del maestro y a acertar la respuesta verdadera.</dd>
+        <dt>Cada símbolo</dt><dd>$p_T = \operatorname{softmax}(z/T)$: probabilidades a temperatura $T$ a partir de los logits $z$. $D_{\text{KL}}$: la divergencia de Kullback-Leibler (<a href="../fase3/3-3-3.html">ia-3.3.3</a>), que mide cuánto se aparta el alumno del maestro. $y$: el token verdadero. $\mathcal{L}_{\text{CE}}$: la entropía cruzada de siempre, a temperatura 1. $\alpha$: el peso de cada parte. $T^2$: compensa que los gradientes de la parte blanda escalan como $1/T^2$, como indica el artículo.</dd>
+        <dt>Cómo trabaja</dt><dd>Si el maestro da logits $(2, 1, 0)$, a $T = 1$ sus probabilidades son $(0.665, 0.245, 0.090)$; a $T = 2$, $(0.506, 0.307, 0.186)$: la tercera opción ya pesa el doble. Con $\alpha = 0.5$ el alumno reparte su atención entre imitar esa distribución y acertar el token correcto. Al terminar, el alumno se usa a temperatura 1.</dd>
+        <dt>En Python</dt><dd><code>F.kl_div(F.log_softmax(z_alumno / T, -1), F.softmax(z_maestro / T, -1), reduction='batchmean') * T**2</code></dd>
+        <dt>Para qué la usamos aquí</dt><dd>Para entrenar un GPT 23 veces más pequeño con la ayuda del nuestro (bloque 10).</dd>
+        <dt>Saber más</dt><dd><a href="https://en.wikipedia.org/wiki/Knowledge_distillation" target="_blank" rel="noopener">Knowledge distillation en Wikipedia</a> (en inglés)</dd>
+      </dl>
+    </div>
+    <p>En el artículo, una red pequeña que cometía 146 errores en MNIST bajó a 74 aprendiendo de una grande (que cometía 67). DistilBERT (Sanh y otros, 2019) aplicó la idea a BERT: un 40 % más pequeño, un 60 % más rápido y con el 97 % de su capacidad de comprensión del lenguaje.</p>
+    <p><strong>Modelos de lenguaje pequeños.</strong> Wikipedia llama así a los que tienen, típicamente, menos de 40 000 millones de parámetros, y explica que se obtienen con destilación, poda y cuantización, y que se pueden ejecutar en ordenadores personales o en el móvil. Entre sus ejemplos de menos de 10 000 millones están Gemma, Phi, Qwen y la familia SmolLM de Hugging Face (con modelos de 135 millones, 360 millones y 1 700 millones). ¿Para qué bastan? Para tareas acotadas: resumir un texto que les das, clasificar, extraer datos, contestar con documentos delante (<a href="7-2-4.html">ia-7.2.4</a>). Donde fallan más es cuando tienen que <em>saber</em> mucho por sí mismos: hay menos parámetros donde guardar conocimiento.</p>
+    <details class="pista"><summary>Comprueba que lo has entendido: ¿por qué subir la temperatura al destilar?</summary><div><p>Para que las probabilidades pequeñas del maestro (las segundas y terceras opciones) se hagan visibles y el alumno pueda aprender de ellas. A temperatura 1 casi todo el peso está en la primera.</p></div></details>
+  </section>
+
+  <section class="etapa" id="python" data-corto="Python"><h2>Hazlo en Python</h2>
+    <p>El código completo está en <a href="../codigo/7-1-4.py" download>7-1-4.py</a>. Copia, compacto, el GPT de <a href="../fase6/6-3-5.html">ia-6.3.5</a>, con contexto de 128 caracteres y una caché. Los bloques 1 a 10 se ejecutan aquí y tardan uno o dos minutos; los bloques 4 y 9 miden velocidades y su salida depende de tu ordenador. El bloque 11 descarga <code>Qwen/Qwen2.5-0.5B-Instruct</code> (988 MB según su lista de archivos; licencia Apache 2.0): al preparar esta página no se ha ejecutado.</p>
+    <div class="bloque-py" data-bloque="1" data-titulo="Un GPT con caché de claves y valores">
+      <p>El bloque Transformer recibe un diccionario <code>cache</code>: si ya tiene claves y valores, les añade los del token nuevo. El GPT recibe <code>inicio</code>, la posición del primer token nuevo, para sumar el <em>embedding</em> de posición correcto. Los bloques van en una <code>nn.ModuleList</code> para poder pasar a cada uno su caché.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import math
+import time
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+
+class Bloque(nn.Module):
+    def __init__(self, d, h):
+        super().__init__()
+        self.h = h
+        self.ln1, self.ln2 = nn.LayerNorm(d), nn.LayerNorm(d)
+        self.qkv, self.proy = nn.Linear(d, 3 * d), nn.Linear(d, d)
+        self.mlp = nn.Sequential(nn.Linear(d, 4 * d), nn.GELU(), nn.Linear(4 * d, d))
+
+    def forward(self, x, cache=None):                        # x: (B, t, d) con t tokens nuevos
+        B, t, d = x.shape
+        q, k, v = (z.view(B, t, self.h, d // self.h).transpose(1, 2) for z in self.qkv(self.ln1(x)).split(d, dim=2))
+        if cache is not None:
+            if 'k' in cache:                                 # lo ya calculado no se recalcula: se añade
+                k, v = torch.cat([cache['k'], k], dim=2), torch.cat([cache['v'], v], dim=2)
+            cache['k'], cache['v'] = k, v                    # (B, h, tokens hasta ahora, d/h)
+        y = F.scaled_dot_product_attention(q, k, v, is_causal=q.shape[2] &gt; 1)   # un solo token nuevo: ve todo
+        x = x + self.proy(y.transpose(1, 2).reshape(B, t, d))
+        return x + self.mlp(self.ln2(x))
+
+class GPT(nn.Module):
+    def __init__(self, V, T, d, h, L):
+        super().__init__()
+        self.T = T
+        self.tok, self.pos = nn.Embedding(V, d), nn.Embedding(T, d)
+        self.bloques = nn.ModuleList([Bloque(d, h) for _ in range(L)])
+        self.ln_f, self.cabeza = nn.LayerNorm(d), nn.Linear(d, V)
+        for m in self.modules():
+            if isinstance(m, (nn.Linear, nn.Embedding)):
+                nn.init.normal_(m.weight, std=0.02)
+            if isinstance(m, nn.Linear):
+                nn.init.zeros_(m.bias)
+
+    def forward(self, ids, caches=None, inicio=0):          # inicio: cuántos tokens hay ya en la caché
+        x = self.tok(ids) + self.pos(torch.arange(inicio, inicio + ids.shape[1]))
+        for i, bloque in enumerate(self.bloques):
+            x = bloque(x, None if caches is None else caches[i])
+        return self.cabeza(self.ln_f(x))                     # (B, t, V)
+
+with open('quijote.txt', encoding='utf-8') as f:
+    texto = f.read()
+caracteres = sorted(set(texto))
+a_id = {c: i for i, c in enumerate(caracteres)}
+codificar = lambda s: [a_id[c] for c in s]
+decodificar = lambda ids: ''.join(caracteres[i] for i in ids)
+datos = torch.tensor(codificar(texto))
+corte = int(0.9 * len(datos))
+entreno, valida = datos[:corte], datos[corte:]
+T, B = 128, 16
+
+def obtener_lote(parte, g, B=B):
+    inicio = torch.randint(len(parte) - T - 1, (B,), generator=g)
+    return torch.stack([parte[i:i + T] for i in inicio]), torch.stack([parte[i + 1:i + T + 1] for i in inicio])
+
+def perdida(modelo, x, y):
+    return F.cross_entropy(modelo(x).reshape(-1, len(caracteres)), y.reshape(-1))
+
+torch.manual_seed(0)
+modelo = GPT(len(caracteres), T, d=128, h=4, L=4)
+print(f'parámetros: {sum(p.numel() for p in modelo.parameters()):,d} | contexto: {T} caracteres')</code></pre>
+<pre class="salida">parámetros: 833,372 | contexto: 128 caracteres</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> 833 372 parámetros, algo más que los 825 180 de <a href="7-1-1.html">ia-7.1.1</a>, porque la tabla de posiciones tiene ahora 128 filas en lugar de 64 ($64 \cdot 128 = 8192$ parámetros más).</p>
+    </div>
+    <div class="bloque-py" data-bloque="2" data-titulo="Entrenarlo unos pasos (el bucle de ia-6.3.5)">
+      <p>400 pasos con lotes de 16 fragmentos de 128 caracteres, calentamiento, coseno y recorte del gradiente.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>pasos = 400
+opt = torch.optim.AdamW(modelo.parameters(), lr=3e-3, weight_decay=0.01)
+cal = torch.optim.lr_scheduler.LambdaLR(opt, lambda p: (p + 1) / 50 if p &lt; 50 else 0.1 + 0.45 * (1 + math.cos(math.pi * (p - 50) / (pasos - 50))))
+g = torch.Generator().manual_seed(1)
+for paso in range(pasos):
+    l = perdida(modelo, *obtener_lote(entreno, g))
+    opt.zero_grad()
+    l.backward()
+    torch.nn.utils.clip_grad_norm_(modelo.parameters(), 1.0)
+    opt.step()
+    cal.step()
+modelo.eval()
+
+@torch.no_grad()
+def perdida_validacion(m, n_lotes=10):
+    g = torch.Generator().manual_seed(123)
+    return sum(perdida(m, *obtener_lote(valida, g)).item() for _ in range(n_lotes)) / n_lotes
+
+print(f'pérdida de validación tras {pasos} pasos: {perdida_validacion(modelo):.3f}')</code></pre>
+<pre class="salida">pérdida de validación tras 400 pasos: 2.096</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> pérdida de validación 2.096: un modelo flojo (el de <a href="../fase6/6-3-5.html">ia-6.3.5</a> entrenaba más), pero suficiente para comparar versiones de sí mismo.</p>
+    </div>
+    <div class="bloque-py" data-bloque="3" data-titulo="Generar con y sin caché: ¿el mismo texto?">
+      <p>Generación voraz (siempre el carácter más probable) de 80 caracteres, de las dos maneras. Contamos las posiciones que procesa el modelo.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>@torch.no_grad()
+def generar_sin_cache(m, inicio, n):
+    ids, procesados = torch.tensor([codificar(inicio)]), 0
+    for _ in range(n):
+        procesados += ids.shape[1]                           # en cada paso se procesa todo otra vez
+        siguiente = m(ids)[:, -1].argmax(-1, keepdim=True)
+        ids = torch.cat([ids, siguiente], dim=1)
+    return decodificar(ids[0].tolist()), procesados
+
+@torch.no_grad()
+def generar_con_cache(m, inicio, n):
+    ids = torch.tensor([codificar(inicio)])
+    caches = [{} for _ in m.bloques]
+    logits = m(ids, caches)                                  # primera pasada: el texto inicial entero
+    procesados, salida = ids.shape[1], ids[0].tolist()
+    for _ in range(n):
+        siguiente = logits[:, -1].argmax(-1, keepdim=True)
+        salida.append(siguiente.item())
+        logits = m(siguiente, caches, inicio=len(salida) - 1)   # solo el token nuevo
+        procesados += 1
+    return decodificar(salida), procesados
+
+inicio = 'En un lugar de la Mancha, de cuyo nombre'
+a, n_sin = generar_sin_cache(modelo, inicio, 80)
+b, n_con = generar_con_cache(modelo, inicio, 80)
+print(a)
+print('¿idénticos?', a == b)
+print(f'posiciones procesadas: sin caché {n_sin} | con caché {n_con}')</code></pre>
+<pre class="salida">En un lugar de la Mancha, de cuyo nombre de de al a ala de de al de de al de de al desta de de al ala de la de de la des
+¿idénticos? True
+posiciones procesadas: sin caché 6360 | con caché 120</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> el texto es idéntico carácter a carácter: la caché no cambia el resultado, solo evita repetir cuentas. Las posiciones procesadas son las del cálculo a mano: 6360 frente a 120. El texto en sí es pobre (repite «de» y «al»): es lo que da la generación voraz con un modelo de pérdida 2.1, como en <a href="../fase6/6-3-5.html">ia-6.3.5</a>.</p>
+    </div>
+    <div class="bloque-py" data-bloque="4" data-titulo="La aceleración medida [variable]">
+      <p>Tres generaciones de 80 caracteres de cada manera, cronometradas.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def tokens_por_segundo(funcion, m, repeticiones=3):
+    t0 = time.perf_counter()
+    for _ in range(repeticiones):
+        funcion(m, inicio, 80)
+    return 80 * repeticiones / (time.perf_counter() - t0)
+
+v_sin, v_con = tokens_por_segundo(generar_sin_cache, modelo), tokens_por_segundo(generar_con_cache, modelo)
+print(f'sin caché: {v_sin:.0f} tokens/s | con caché: {v_con:.0f} tokens/s | aceleración ×{v_con / v_sin:.1f}')</code></pre>
+<pre class="salida">sin caché: 327 tokens/s | con caché: 518 tokens/s | aceleración ×1.6</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> la caché acelera, pero mucho menos que las 53 veces de las posiciones: en un modelo tan pequeño, cada paso tarda sobre todo por el trabajo fijo de Python y de PyTorch, no por las cuentas. Con modelos grandes y textos largos, las cuentas dominan y la caché marca una diferencia enorme. El bloque 11 lo mide con Qwen (<code>use_cache=False</code> frente a la caché, que <code>generate</code> usa por defecto).</p>
+    </div>
+    <div class="bloque-py" data-bloque="5" data-titulo="Lo que ocupa la caché">
+      <p>La fórmula de la ficha, con nuestro GPT y con los datos de Qwen2.5-0.5B de su <code>config.json</code> (<a href="7-1-1.html">ia-7.1.1</a>).</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def memoria_cache(capas, cabezas_kv, dim_cabeza, tokens, bytes_por_numero=2):
+    return 2 * capas * cabezas_kv * dim_cabeza * tokens * bytes_por_numero      # claves y valores
+
+print(f'GPT propio, 128 tokens, float32: {memoria_cache(4, 4, 32, 128, 4) / 1e3:.0f} kB')
+print(f'Qwen2.5-0.5B, 32 768 tokens, bfloat16: {memoria_cache(24, 2, 64, 32768) / 1e9:.3f} GB')
+print(f'el mismo sin compartir claves (14 cabezas): {memoria_cache(24, 14, 64, 32768) / 1e9:.3f} GB')</code></pre>
+<pre class="salida">GPT propio, 128 tokens, float32: 524 kB
+Qwen2.5-0.5B, 32 768 tokens, bfloat16: 0.403 GB
+el mismo sin compartir claves (14 cabezas): 2.819 GB</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> en nuestro GPT, 524 kB: nada. En Qwen2.5-0.5B con su contexto completo, 0.403 GB, el 41 % de sus 988 MB de pesos. Si no compartiera claves y valores entre cabezas, 2.819 GB: casi el triple que el propio modelo.</p>
+    </div>
+    <div class="bloque-py" data-bloque="6" data-titulo="Cuantizar a mano: de float32 a enteros">
+      <p>La función <code>cuantizar</code> implementa la ficha, con una escala para todo o una por fila. Primero el vector de la ficha; después una matriz de verdad: la primera capa del MLP del primer bloque, de forma (512, 128).</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def cuantizar(W, bits=8, por_filas=True):
+    qmax = 2 ** (bits - 1) - 1                                # 127 con 8 bits, 7 con 4 bits
+    maximo = W.abs().amax(dim=-1, keepdim=True) if por_filas else W.abs().max()
+    escala = maximo / qmax
+    return torch.round(W / escala).clamp(-qmax, qmax).to(torch.int8), escala
+
+v = torch.tensor([0.513, -1.2, 0.3, 2.54])
+q, s = cuantizar(v, por_filas=False)
+print('vector:', v.tolist(), '→ enteros:', q.tolist(), f'| escala {s.item():.4f}')
+print('recuperado:', [round(x, 4) for x in (q.float() * s).tolist()])
+
+W = modelo.bloques[0].mlp[0].weight.data                     # forma: (512, 128), pesos de verdad
+for bits in [8, 4]:
+    for por_filas in [False, True]:
+        q, s = cuantizar(W, bits, por_filas)
+        error = (q.float() * s - W).abs()
+        print(f'{bits} bits, escala {"por fila " if por_filas else "única    "}: error medio {error.mean():.2e} | máximo {error.max():.2e} | relativo {error.mean() / W.abs().mean():.1%}')</code></pre>
+<pre class="salida">vector: [0.5130000114440918, -1.2000000476837158, 0.30000001192092896, 2.5399999618530273] → enteros: [26, -60, 15, 127] | escala 0.0200
+recuperado: [0.52, -1.2, 0.3, 2.54]
+8 bits, escala única    : error medio 3.66e-04 | máximo 7.32e-04 | relativo 1.3%
+8 bits, escala por fila : error medio 1.97e-04 | máximo 7.21e-04 | relativo 0.7%
+4 bits, escala única    : error medio 6.66e-03 | máximo 1.33e-02 | relativo 23.4%
+4 bits, escala por fila : error medio 3.57e-03 | máximo 1.33e-02 | relativo 12.5%</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> el vector da los enteros calculados a mano (26, −60, 15, 127) y se recupera con error menor que 0.01. En la matriz real, con 8 bits el error medio relativo es del 1.3 % con una escala única y del 0.7 % con una por fila. Con 4 bits sube al 23.4 % y al 12.5 %: ahí la escala por fila es imprescindible. (Los valores impresos del vector, como 0.5130000114440918, son el 0.513 tal como lo guarda <code>float32</code>.)</p>
+    </div>
+    <div class="bloque-py" data-bloque="7" data-titulo="Un valor atípico lo estropea todo">
+      <p>Una fila de 128 pesos pequeños (desviación 0.02), cuantizada a 8 bits; después la misma con un solo peso cambiado a 2.0.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>torch.manual_seed(3)
+fila = torch.randn(128) * 0.02                               # pesos pequeños, como los de una red
+for atipico in [None, 2.0]:
+    w = fila.clone()
+    if atipico:
+        w[7] = atipico                                       # un solo peso enorme
+    q, s = cuantizar(w, 8, por_filas=False)
+    print(f'atípico {atipico}: escala {s.item():.5f} | enteros distintos usados {q.unique().numel():3d} | error medio en los demás {(q.float() * s - w)[w.abs() &lt; 1].abs().mean():.2e}')</code></pre>
+<pre class="salida">atípico None: escala 0.00041 | enteros distintos usados  91 | error medio en los demás 9.97e-05
+atípico 2.0: escala 0.01575 | enteros distintos usados   8 | error medio en los demás 3.94e-03</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> sin atípico, la escala es 0.00041 y los pesos usan 91 enteros distintos. Con un 2.0, la escala sube a 0.01575 (38 veces más) y entre todos los pesos solo se usan 8 enteros (uno es el 127 del atípico): el error medio en ellos pasa de $9.97 \cdot 10^{-5}$ a $3.94 \cdot 10^{-3}$, unas 40 veces más. Es el problema que LLM.int8() resuelve sacando los atípicos a 16 bits.</p>
+    </div>
+    <div class="bloque-py" data-bloque="8" data-titulo="El GPT entero en 8 y en 4 bits">
+      <p><code>LinealCuantizada</code> guarda los enteros y una escala por fila, y recupera los pesos al usarlos. <code>cuantizar_modelo</code> cambia cada <code>nn.Linear</code> por una de estas. Las tablas de <em>embeddings</em> y los <code>LayerNorm</code> se quedan en <code>float32</code>. Con 4 bits contamos lo que ocuparían dos pesos empaquetados en cada byte, aunque en memoria los guardemos en <code>int8</code>.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>import copy
+
+class LinealCuantizada(nn.Module):
+    def __init__(self, lineal, bits):
+        super().__init__()
+        q, escala = cuantizar(lineal.weight.data, bits)
+        self.register_buffer('q', q)                          # enteros (int8 en memoria)
+        self.register_buffer('escala', escala)                # una escala por fila, en float32
+        self.bias = None if lineal.bias is None else nn.Parameter(lineal.bias.data.clone())
+        self.bits = bits
+
+    def forward(self, x):
+        return F.linear(x, self.q.to(x.dtype) * self.escala.to(x.dtype), self.bias)   # se recupera al usarla
+
+def cuantizar_modelo(m, bits=8, saltar=()):
+    for nombre, hijo in m.named_children():
+        if isinstance(hijo, nn.Linear) and nombre not in saltar:
+            setattr(m, nombre, LinealCuantizada(hijo, bits))
+        else:
+            cuantizar_modelo(hijo, bits, saltar)
+    return m
+
+def megabytes(m):
+    total, vistos = 0, set()
+    for mod in m.modules():
+        for t in list(mod.parameters(recurse=False)) + list(mod.buffers(recurse=False)):
+            if t.data_ptr() in vistos:                        # pesos compartidos: se cuentan una vez
+                continue
+            vistos.add(t.data_ptr())
+            bits = mod.bits if isinstance(mod, LinealCuantizada) and t is mod.q else 8 * t.element_size()
+            total += t.numel() * bits / 8                     # con 4 bits contamos lo que ocuparían empaquetados
+    return total / 1e6
+
+m8 = cuantizar_modelo(copy.deepcopy(modelo), 8)
+m4 = cuantizar_modelo(copy.deepcopy(modelo), 4)
+original, _ = generar_con_cache(modelo, inicio, 80)
+for nombre, m in [('float32', modelo), ('8 bits', m8), ('4 bits', m4)]:
+    texto_m, _ = generar_con_cache(m, inicio, 80)
+    iguales = sum(c1 == c2 for c1, c2 in zip(texto_m, original)) - len(inicio)
+    print(f'{nombre:8s} {megabytes(m):5.2f} MB | pérdida de validación {perdida_validacion(m):.4f} | caracteres generados iguales: {iguales}/80')
+print(generar_con_cache(m4, inicio, 80)[0])</code></pre>
+<pre class="salida">float32   3.33 MB | pérdida de validación 2.0957 | caracteres generados iguales: 80/80
+8 bits    0.96 MB | pérdida de validación 2.0957 | caracteres generados iguales: 59/80
+4 bits    0.56 MB | pérdida de validación 2.1016 | caracteres generados iguales: 17/80
+En un lugar de la Mancha, de cuyo nombre de de al a alla de de de de ala a de ala a al de ala a ala desta la desta la la</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> el modelo pasa de 3.33 MB a 0.96 MB (8 bits) y 0.56 MB (4 bits); no baja a la cuarta u octava parte porque las tablas, los sesgos y las escalas siguen en 32 bits. La pérdida de validación con 8 bits es la misma en cuatro decimales (2.0957), y con 4 bits empeora poco (2.1016). Pero el texto voraz cambia: con 8 bits coinciden 59 de 80 caracteres; con 4 bits, 17. Basta con que en una posición los dos caracteres más probables estén casi empatados para que el redondeo cambie la elección, y a partir de ahí todo el texto sigue otro camino. Cambiar el texto no significa empeorarlo: la pérdida dice que el modelo es casi igual de bueno.</p>
+    </div>
+    <div class="bloque-py" data-bloque="9" data-titulo="¿Y la velocidad? [variable]">
+      <p>Tokens por segundo del modelo original y del de 8 bits, ambos con caché.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>for nombre, m in [('float32', modelo), ('8 bits', m8)]:
+    print(f'{nombre:8s} {tokens_por_segundo(generar_con_cache, m):.0f} tokens/s')</code></pre>
+<pre class="salida">float32  523 tokens/s
+8 bits   357 tokens/s</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> nuestra versión de 8 bits no es más rápida, sino más lenta: en cada pasada convierte los enteros a <code>float32</code> y multiplica en <code>float32</code>. Ahorra memoria, no tiempo. Para ganar velocidad hacen falta núcleos de cálculo que multipliquen directamente en enteros (es lo que aportan bibliotecas como <code>torchao</code> o <code>bitsandbytes</code>, y el hardware con instrucciones para <code>int8</code>), o un modelo tan grande que lo que limita sea leer los pesos de la memoria. El artículo de LLM.int8() también presenta su método como un ahorro de memoria, con aceleraciones modestas solo en modelos de 6 700 millones de parámetros o más.</p>
+    </div>
+    <div class="bloque-py" data-bloque="10" data-titulo="Destilación: un alumno pequeño aprende del maestro">
+      <p>Un alumno de $d = 32$ y 2 capas, entrenado 300 pasos de dos maneras con la misma semilla: solo con el carácter verdadero, o con la pérdida de destilación ($T = 2$, $\alpha = 0.5$) usando como maestro nuestro GPT.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>def entrenar_alumno(temperatura=None, alfa=0.5, pasos=300):
+    torch.manual_seed(0)
+    alumno = GPT(len(caracteres), T, d=32, h=4, L=2)
+    opt = torch.optim.AdamW(alumno.parameters(), lr=3e-3)
+    g = torch.Generator().manual_seed(7)
+    for _ in range(pasos):
+        x, y = obtener_lote(entreno, g)
+        logits = alumno(x).reshape(-1, len(caracteres))
+        dura = F.cross_entropy(logits, y.reshape(-1))         # contra el carácter verdadero
+        if temperatura is None:
+            l = dura
+        else:
+            with torch.no_grad():
+                maestro = modelo(x).reshape(-1, len(caracteres))
+            blanda = F.kl_div(F.log_softmax(logits / temperatura, -1), F.softmax(maestro / temperatura, -1),
+                              reduction='batchmean') * temperatura ** 2
+            l = alfa * blanda + (1 - alfa) * dura
+        opt.zero_grad()
+        l.backward()
+        opt.step()
+    alumno.eval()
+    return alumno
+
+solo = entrenar_alumno()
+destilado = entrenar_alumno(temperatura=2.0)
+print(f'alumno: {sum(p.numel() for p in solo.parameters()):,d} parámetros (el maestro, {sum(p.numel() for p in modelo.parameters()):,d})')
+print(f'pérdida de validación — maestro {perdida_validacion(modelo):.3f} | alumno solo {perdida_validacion(solo):.3f} | alumno destilado {perdida_validacion(destilado):.3f}')</code></pre>
+<pre class="salida">alumno: 35,548 parámetros (el maestro, 833,372)
+pérdida de validación — maestro 2.096 | alumno solo 2.269 | alumno destilado 2.200</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> el alumno tiene 35 548 parámetros, 23 veces menos que el maestro. Solo con el carácter verdadero llega a una pérdida de 2.269; con el maestro, a 2.200, más cerca del 2.096 del maestro con los mismos pasos. Las probabilidades del maestro enseñan más por paso que la etiqueta sola.</p>
+    </div>
+    <div class="bloque-py" data-bloque="11" data-titulo="Lo mismo con Qwen2.5-0.5B-Instruct [sin-ejecutar]">
+      <p>Cargamos el modelo en <code>float32</code> (<code>dtype</code> es el nombre del parámetro en <code>transformers</code> 5), le hacemos una pregunta con su plantilla de conversación (<a href="7-2-2.html">ia-7.2.2</a>) y medimos tokens por segundo con y sin caché, y la memoria con <code>get_memory_footprint()</code>. Después aplicamos nuestra <code>cuantizar_modelo</code> a 8 bits. Saltamos <code>lm_head</code> porque en este modelo comparte los pesos con la tabla de <em>embeddings</em> (<code>tie_word_embeddings</code> en su configuración). En <code>transformers</code> 5, <code>apply_chat_template</code> devuelve un diccionario con <code>input_ids</code> y <code>attention_mask</code>.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>from transformers import AutoTokenizer, AutoModelForCausalLM
+
+nombre = 'Qwen/Qwen2.5-0.5B-Instruct'
+tokenizador = AutoTokenizer.from_pretrained(nombre)
+qwen = AutoModelForCausalLM.from_pretrained(nombre, dtype=torch.float32)
+mensajes = [{'role': 'user', 'content': 'Explica en dos frases qué es la cuantización de un modelo.'}]
+entradas = tokenizador.apply_chat_template(mensajes, add_generation_prompt=True, return_tensors='pt')   # diccionario
+
+def probar(m, **opciones):
+    t0 = time.perf_counter()
+    salida = m.generate(**entradas, max_new_tokens=60, do_sample=False, **opciones)
+    nuevos = salida[0, entradas['input_ids'].shape[1]:]
+    return tokenizador.decode(nuevos, skip_special_tokens=True), len(nuevos) / (time.perf_counter() - t0)
+
+for etiqueta, m, opciones in [('float32 con caché', qwen, {}), ('float32 sin caché', qwen, {'use_cache': False})]:
+    respuesta, velocidad = probar(m, **opciones)
+    print(f'{etiqueta}: {velocidad:.1f} tokens/s | {m.get_memory_footprint() / 1e9:.2f} GB\n   {respuesta}')
+
+qwen8 = cuantizar_modelo(copy.deepcopy(qwen), 8, saltar=('lm_head',))   # lm_head comparte pesos con la tabla
+respuesta, velocidad = probar(qwen8)
+print(f'8 bits (a mano): {velocidad:.1f} tokens/s | {megabytes(qwen8) / 1e3:.2f} GB\n   {respuesta}')</code></pre>
+<p class="sin-ejecutar"><strong>Este bloque no se ha ejecutado al preparar la página:</strong> descarga el modelo <code>Qwen/Qwen2.5-0.5B-Instruct</code> de Hugging Face. Ejecútalo en tu ordenador para ver su salida; la primera vez tardará mientras se descarga.</p>
+<!-- py:fin -->
+      <p><strong>Qué mirar cuando lo ejecutes:</strong> cuánto más lento es sin caché (con 60 tokens nuevos y un mensaje corto, la diferencia ya debería notarse); si las dos respuestas en <code>float32</code> son iguales (deben serlo: la caché no cambia el resultado); cuánto baja la memoria con 8 bits (las capas lineales pasan de 4 bytes a 1 por peso, pero la tabla de <em>embeddings</em>, unos 136 millones de parámetros, sigue en <code>float32</code>), y si la respuesta cuantizada cambia. Como en el bloque 9, nuestra cuantización a mano ahorra memoria, no tiempo. Necesitarás unos 4 GB de RAM libres, porque hay dos copias del modelo a la vez.</p>
+    </div>
+    <div class="caja aplicacion"><div class="caja-titulo">Cambia esto y observa</div><ul>
+      <li>En el bloque 3, cambia el inicio por uno más largo: las posiciones sin caché crecen mucho más que con caché.</li>
+      <li>En el bloque 6, prueba <code>bits=2</code>: solo quedan los enteros −1, 0 y 1. ¿Cuánto error hay?</li>
+      <li>En el bloque 7, cambia el atípico a 0.2 y a 20: ¿cuántos enteros distintos quedan para los demás?</li>
+      <li>En el bloque 8, cuantiza a 4 bits todo menos <code>cabeza</code> con <code>saltar=('cabeza',)</code>: ¿se parece más el texto al original?</li>
+      <li>En el bloque 10, prueba <code>temperatura=4.0</code> y <code>alfa=0.9</code>.</li>
+    </ul></div>
+  </section>
+
+  <section class="etapa" id="laboratorio" data-corto="Laboratorio"><h2>Laboratorio interactivo</h2>
+    <div class="lab" id="lab-cuant">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 1</span><span class="lab-titulo">Cuantiza una fila de pesos</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-cuant-lienzo"></div><div class="lab-panel" id="lab-cuant-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> 24 pesos al azar (puntos azules) y su versión cuantizada (puntos rojos), con la escala absmax de toda la fila. Las líneas grises son los niveles disponibles. Los pesos los genera tu navegador con una semilla, así que no son los del bloque 6.</p><ul>
+        <li>Baja los bits de 8 a 2: ¿cuántos niveles quedan? ¿Cómo crece el error medio?</li>
+        <li>Activa el atípico: un peso pasa a valer 1. Mira cuántos niveles usan ahora los demás pesos.</li>
+        <li>Con 4 bits, ¿cuánto error relativo hay sin atípico? Compara con el 12.5 % (por filas) del bloque 6.</li>
+      </ul></div>
+    </div>
+    <div class="lab" id="lab-cache">
+      <div class="lab-cabecera"><span class="lab-etq">Lab 2</span><span class="lab-titulo">Coste de generar y memoria de la caché</span></div>
+      <div class="lab-cuerpo"><div class="lab-lienzo" id="lab-cache-lienzo"></div><div class="lab-panel" id="lab-cache-panel"></div></div>
+      <div class="lab-guia"><p><strong>Qué observar:</strong> la gráfica muestra las posiciones procesadas en total al generar $n$ tokens tras un inicio de $n_0$, sin caché (curva) y con caché (recta). Las lecturas dan la memoria de la caché con la fórmula de la ficha, para el modelo que elijas.</p><ul>
+        <li>Con Qwen2.5-0.5B, sube los tokens hasta 32 768: 0.403 GB.</li>
+        <li>Cambia las cabezas KV de 2 a 14: la memoria se multiplica por 7.</li>
+        <li>¿Cuántas veces menos posiciones procesa la caché para $n = 1000$ y $n_0 = 40$?</li>
+      </ul></div>
+    </div>
+  </section>
+
+  <section class="etapa" id="ejemplos" data-corto="Ejemplos"><h2>Ejemplos resueltos</h2>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 1 <span class="nombre">Cuantizar un vector a mano y medir el error</span></span></div>
+      <div class="enunciado"><p>Cuantiza a 4 bits, con escala absmax, el vector $(0.513, -1.2, 0.3, 2.54)$. ¿Cuál es el error medio?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Escala.</strong> $s = 2.54/7 = 0.3629$.</p></div>
+        <div class="paso"><p><strong>Enteros.</strong> $0.513/0.3629 = 1.41 \to 1$; $-1.2/0.3629 = -3.31 \to -3$; $0.3/0.3629 = 0.83 \to 1$; $2.54/0.3629 = 7$.</p></div>
+        <div class="paso"><p><strong>Recuperados.</strong> $(0.363, -1.089, 0.363, 2.54)$. Errores: $0.150, 0.111, 0.063, 0$.</p></div>
+        <div class="paso"><p><span class="resultado">Error medio $= (0.150 + 0.111 + 0.063 + 0)/4 = 0.081$</span>, frente a menos de 0.005 con 8 bits (bloque 6: solo el 0.513 tiene error, 0.007).</p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 2 <span class="nombre">¿Cabe un modelo de 7 000 millones en tu portátil?</span></span></div>
+      <div class="enunciado"><p>Tu portátil tiene 16 GB de RAM y el sistema usa unos 4. Quieres un modelo de 7 000 millones de parámetros con textos de 8 000 tokens. Supón que su caché ocupa 0.5 MB por token en 16 bits. ¿Qué precisión eliges?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>Pesos.</strong> 16 bits: $7 \cdot 10^9 \cdot 2 = 14$ GB; 8 bits: 7 GB; 4 bits: 3.5 GB.</p></div>
+        <div class="paso"><p><strong>Caché.</strong> $8000 \cdot 0.5$ MB $= 4$ GB.</p></div>
+        <div class="paso"><p><strong>Total con 12 GB libres.</strong> 16 bits: 18 GB, no cabe. 8 bits: 11 GB, justo. 4 bits: 7.5 GB, cabe con margen.</p></div>
+        <div class="paso"><p><span class="resultado">4 bits (u 8, muy justo).</span> La caché, que a menudo se olvida, es aquí más de la mitad de lo que ocupan los pesos de 4 bits.</p></div>
+      </div>
+    </div>
+    <div class="ejemplo">
+      <div class="ej-cabecera"><span class="ej-titulo">Ejemplo 3 <span class="nombre">Probabilidades blandas</span></span></div>
+      <div class="enunciado"><p>El maestro da logits $(4, 2, 0)$ a tres caracteres. ¿Qué probabilidad da al tercero a $T = 1$ y a $T = 4$?</p></div>
+      <div class="solucion" data-pasos>
+        <div class="paso"><p><strong>$T = 1$:</strong> $e^4 = 54.60$, $e^2 = 7.39$, $e^0 = 1$; suma $62.99$; tercero: $1/62.99 = 0.016$.</p></div>
+        <div class="paso"><p><strong>$T = 4$:</strong> logits $(1, 0.5, 0)$: $e^1 = 2.718$, $e^{0.5} = 1.649$, $1$; suma $5.367$; tercero: $1/5.367 = 0.186$.</p></div>
+        <div class="paso"><p><span class="resultado">0.016 frente a 0.186.</span> A temperatura alta el alumno «ve» que el tercer carácter no es imposible: esa es la información extra de la destilación.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="etapa" id="errores" data-corto="Errores"><h2>Errores frecuentes y cómo depurarlos</h2>
+    <div class="bloque-py" data-bloque="12" data-titulo="Un error frecuente: meter un número grande en un entero de 8 bits [error]">
+      <p>Un entero de 8 bits con signo va de −128 a 127. Intentamos guardar 200.</p>
+      <!-- py:inicio -->
+<pre class="codigo"><code>torch.tensor([200], dtype=torch.int8)</code></pre>
+<pre class="salida error">Traceback (most recent call last):
+  File "7-1-4.py", line 271, in &lt;module&gt;
+    torch.tensor([200], dtype=torch.int8)
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^
+RuntimeError: value cannot be converted to type int8 without overflow</pre>
+<!-- py:fin -->
+      <p><strong>Lectura:</strong> PyTorch se niega: el valor no cabe sin desbordarse. Por eso <code>cuantizar</code> hace <code>.clamp(-qmax, qmax)</code> antes de convertir. Ojo: si conviertes un tensor ya creado con <code>.to(torch.int8)</code>, PyTorch no avisa y el valor da la vuelta; prueba <code>torch.tensor([200]).to(torch.int8)</code>.</p>
+    </div>
+    <div class="tabla-scroll"><table class="tabla-datos tabla-errores"><thead><tr><th>Síntoma</th><th>Causa probable</th><th>Cómo comprobarlo</th><th>Arreglo</th></tr></thead><tbody>
+      <tr><td>Con caché el texto sale distinto que sin ella</td><td>Posición mal sumada al token nuevo, o máscara causal aplicada a una sola consulta</td><td>Compara los logits del último token con y sin caché</td><td>Pasar <code>inicio</code> correcto; <code>is_causal</code> solo si hay más de una consulta</td></tr>
+      <tr><td>La memoria crece sin parar al generar</td><td>La caché crece con cada token</td><td>Calcula $M_{\text{KV}}$ con la ficha</td><td>Limitar la longitud o usar un modelo con GQA</td></tr>
+      <tr><td>Error enorme tras cuantizar</td><td>Escala única con valores atípicos</td><td>Mira <code>W.abs().max()</code> frente a la media</td><td>Escala por fila; dejar los atípicos en 16 bits</td></tr>
+      <tr><td>El modelo de 8 bits no es más rápido</td><td>Se recuperan los pesos a <code>float32</code> en cada pasada</td><td>Mide como en el bloque 9</td><td>Usar núcleos de enteros (<code>torchao</code>, <code>bitsandbytes</code>) o aceptar que solo ahorras memoria</td></tr>
+      <tr><td>Al cuantizar Qwen la memoria apenas baja, o falla</td><td>Has tocado <code>lm_head</code>, que comparte pesos con la tabla</td><td><code>modelo.config.tie_word_embeddings</code></td><td>Saltar <code>lm_head</code></td></tr>
+      <tr><td>El alumno destilado no aprende</td><td>Faltó el factor $T^2$ o la temperatura es muy alta</td><td>Compara las dos partes de la pérdida</td><td>Multiplicar la parte blanda por $T^2$; probar $T$ entre 2 y 4</td></tr>
+    </tbody></table></div>
+  </section>
+
+  <section class="etapa" id="ejercicios" data-corto="Ejercicios"><h2>Ejercicios</h2>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 1</span><span class="nivel nivel-1">básico</span></div>
+      <p>Con 8 bits y el mayor peso de una fila igual a 1.27, ¿qué entero se guarda para un peso de −0.456?</p>
+      <details class="pista"><summary>Pista</summary><div><p>$s = 1.27/127 = 0.01$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="-46" data-tol="0.0001" data-etiqueta="$q=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$-0.456/0.01 = -45.6 \to -46$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 2</span><span class="nivel nivel-1">básico</span></div>
+      <p>Sin caché, con un inicio de 10 tokens, ¿cuántas posiciones se procesan en total para generar 20 tokens?</p>
+      <details class="pista"><summary>Pista</summary><div><p>$10 + 11 + \dots + 29$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="390" data-tol="0.0001" data-etiqueta="posiciones:"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$20 \cdot (10 + 29)/2 = 390$. Con caché, $10 + 20 = 30$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 3</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Un modelo tiene 32 capas, 8 cabezas de claves y valores de dimensión 128. ¿Cuántos GB ocupa su caché en <code>bfloat16</code> con 8192 tokens? (Usa $10^9$ bytes por GB; tres decimales.)</p>
+      <details class="pista"><summary>Pista</summary><div><p>$2 \cdot 32 \cdot 8 \cdot 128 \cdot 8192 \cdot 2$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="1.074" data-tol="0.002" data-etiqueta="GB:"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$2 \cdot 32 \cdot 8 \cdot 128 \cdot 8192 \cdot 2 = 1\,073\,741\,824$ bytes $\approx 1.074$ GB.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 4</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>¿Qué escala da la cuantización a 4 bits de una fila cuyo mayor valor absoluto es 0.35?</p>
+      <details class="pista"><summary>Pista</summary><div><p>Con 4 bits el mayor entero es $2^3 - 1$.</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="0.05" data-tol="0.001" data-etiqueta="$s=$"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$0.35/7 = 0.05$.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 5</span><span class="nivel nivel-2">intermedio</span></div>
+      <p>Completa el argumento de <code>generate</code> que desactiva la caché: <code>modelo.generate(**entradas, ____=False)</code></p>
+      <details class="pista"><summary>Pista</summary><div><p>Está en el bloque 11.</p></div></details>
+      <div class="comprobar" data-tipo="texto" data-respuesta="use_cache" data-aceptar="use_cache" data-etiqueta="argumento:"></div>
+      <details class="solucion"><summary>Solución</summary><div><p><code>use_cache=False</code>.</p></div></details>
+    </div>
+    <div class="ejercicio">
+      <div class="ex-cabecera"><span class="ex-titulo">Ejercicio 6</span><span class="nivel nivel-3">avanzado</span></div>
+      <p>Un modelo tiene 3 000 millones de parámetros, todos en capas lineales salvo una tabla de <em>embeddings</em> de 300 millones que se queda en 16 bits. ¿Cuántos GB ocupa si cuantizas las capas lineales a 4 bits?</p>
+      <details class="pista"><summary>Pista</summary><div><p>$2.7 \cdot 10^9$ pesos a medio byte más $3 \cdot 10^8$ a 2 bytes (ignora las escalas).</p></div></details>
+      <div class="comprobar" data-tipo="num" data-respuesta="1.95" data-tol="0.005" data-etiqueta="GB:"></div>
+      <details class="solucion"><summary>Solución</summary><div><p>$1.35 + 0.6 = 1.95$ GB, frente a 6 GB en 16 bits. La tabla, el 10 % de los parámetros, es casi un tercio del total: es lo que pasó en nuestro GPT del bloque 8.</p></div></details>
+    </div>
+  </section>
+
+  <section class="etapa" id="evaluacion" data-corto="Cuestionario"><h2>Cuestionario</h2>
+    <p>Con un 70 % la clase queda aprobada.</p>
+    <div class="quiz" data-quiz="ia-7.1.4"></div>
+  </section>
+
+  <section id="resumen"><h2>Resumen y siguiente paso</h2>
+    <ul>
+      <li>Generar es caro porque cada token nuevo exige una pasada del modelo. Sin caché las posiciones procesadas crecen con el cuadrado; con caché, en línea recta (6360 frente a 120 en el bloque 3), y el texto es idéntico.</li>
+      <li>La caché ocupa $2 \cdot L \cdot h_{kv} \cdot d_h \cdot n \cdot b$ bytes: 0.403 GB para Qwen2.5-0.5B con 32 768 tokens.</li>
+      <li>Cuantizar con absmax: $s = \max|w|/(2^{b-1}-1)$, $q = \operatorname{redondear}(w/s)$. Con 8 bits y escala por fila, error del 0.7 %; con 4 bits, del 12.5 %. Los atípicos estropean la escala.</li>
+      <li>Nuestra cuantización a mano ahorra memoria pero no tiempo; acelerar exige núcleos de enteros.</li>
+      <li>La destilación entrena un alumno pequeño con las probabilidades suavizadas del maestro: 2.200 frente a 2.269 sin maestro.</li>
+    </ul>
+    <div class="caja definicion"><div class="caja-titulo">Chuleta</div>
+      <p>$M_{\text{KV}} = 2 L h_{kv} d_h n b$ · $s = \max|w|/(2^{b-1}-1)$, $q = \operatorname{redondear}(w/s)$, $\hat w = q s$ · $\mathcal{L} = \alpha T^2 D_{\text{KL}}(p_T^{\text{maestro}} \| p_T^{\text{alumno}}) + (1-\alpha)\mathcal{L}_{\text{CE}}$ · pesos: $N \cdot b/8$ bytes</p>
+      <p><code>torch.cat([cache['k'], k], dim=2)</code> · <code>torch.round(W / s).clamp(-127, 127).to(torch.int8)</code> · <code>F.kl_div(F.log_softmax(z/T, -1), F.softmax(zm/T, -1), reduction='batchmean') * T**2</code> · <code>modelo.generate(**entradas, use_cache=False)</code> · <code>modelo.get_memory_footprint()</code></p></div>
+    <p><strong>Volvemos al problema inicial:</strong> para tu asistente sin conexión, un modelo pequeño (destilado o simplemente de pocos parámetros) cuantizado a 4 u 8 bits, con caché KV y un contexto que no desborde la memoria. Un modelo de 7 000 millones en 4 bits ocupa unos 3.5 GB de pesos; súmale la caché.</p>
+    <p><strong>Lo que viene:</strong> en <a href="7-1-5.html">ia-7.1.5</a>, cómo saber si el modelo cuantizado o pequeño que has elegido es lo bastante bueno: evaluar un LLM.</p>
+  </section>
+
+  <section id="fuentes"><h2>Fuentes</h2>
+    <ul class="referencias">
+      <li><a href="https://huggingface.co/docs/transformers/main/en/cache_explanation" target="_blank" rel="noopener">Documentación de transformers: Caching</a> — qué guarda la caché KV, forma [lote, cabezas, longitud, dimensión por cabeza]; coste de cuadrático a lineal.</li>
+      <li><a href="https://huggingface.co/docs/transformers/main/en/quantization/overview" target="_blank" rel="noopener">Documentación de transformers: Quantization</a> — ejemplo de un modelo de 8 000 millones: 16 GB en <code>bfloat16</code>, 8 GB en 8 bits, 4–5 GB en 4 bits.</li>
+      <li><a href="https://docs.pytorch.org/docs/2.11/quantization.html" target="_blank" rel="noopener">Documentación de PyTorch 2.11: Quantization</a> — <code>torch.ao.quantization</code> marcado para desaparecer; remite a <code>torchao</code>.</li>
+      <li><a href="https://arxiv.org/abs/2208.07339" target="_blank" rel="noopener">Dettmers et al. (2022), «LLM.int8(): 8-bit Matrix Multiplication for Transformers at Scale»</a> — cuantización absmax (×127 / máximo); por vectores; atípicos desde 6 700 millones de parámetros, hasta 20 veces mayores; descomposición en 16 bits para el 0.1 %; 175 000 millones en un servidor con GPU de consumo; aceleraciones modestas.</li>
+      <li><a href="https://es.wikipedia.org/wiki/Cuantificación_digital" target="_blank" rel="noopener">Wikipedia: Cuantificación digital</a> — niveles finitos y error de cuantificación.</li>
+      <li><a href="https://arxiv.org/abs/1503.02531" target="_blank" rel="noopener">Hinton, Vinyals y Dean (2015), «Distilling the Knowledge in a Neural Network»</a> — objetivos blandos con temperatura; media ponderada con la etiqueta verdadera; multiplicar por $T^2$; MNIST: 146 → 74 errores (maestro 67).</li>
+      <li><a href="https://en.wikipedia.org/wiki/Knowledge_distillation" target="_blank" rel="noopener">Wikipedia: Knowledge distillation</a> (en inglés) — la pérdida con temperatura y el factor $t^2$.</li>
+      <li><a href="https://arxiv.org/abs/1910.01108" target="_blank" rel="noopener">Sanh et al. (2019), «DistilBERT»</a> — 40 % más pequeño, 60 % más rápido, 97 % de la capacidad de BERT.</li>
+      <li><a href="https://en.wikipedia.org/wiki/Small_language_model" target="_blank" rel="noopener">Wikipedia: Small language model</a> (en inglés) — típicamente menos de 40 000 millones de parámetros; destilación, poda y cuantización; ejecución en ordenadores personales; ejemplos (Gemma, Phi, Qwen, SmolLM2 de 135 M, 360 M y 1.7 B).</li>
+      <li><a href="https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct" target="_blank" rel="noopener">Ficha de Qwen2.5-0.5B-Instruct</a> — 0.49 B parámetros, 24 capas, 14 cabezas de consulta y 2 de claves y valores, contexto de 32 768 tokens y generación de 8 192, Apache 2.0, uso con <code>apply_chat_template</code>; <a href="https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct/tree/main" target="_blank" rel="noopener">archivos</a> (988 MB).</li>
+      <li>Código instalado de <code>transformers</code> 5.8 — <code>dtype</code> en <code>from_pretrained</code>; <code>apply_chat_template</code> devuelve un diccionario; <code>use_cache</code> en <code>generate</code>; <code>get_memory_footprint</code>.</li>
+      <li><a href="https://www.gutenberg.org/ebooks/2000" target="_blank" rel="noopener">Proyecto Gutenberg, libro n.º 2000: Don Quijote</a> — el texto de entrenamiento.</li>
+    </ul>
+  </section>
+</article>
+</main>
+<script>
+Curso.alCargar(function () {
+  'use strict';
+  (function () { // Lab 1: cuantizar una fila
+    let bits = 8, atipico = false, semilla = 1;
+    const n = 24;
+    const p = new Viz.Plot2D('#lab-cuant-lienzo', { xmin: -0.5, xmax: n - 0.5, ymin: -0.08, ymax: 0.08, height: 300, xlabel: 'peso', ylabel: 'valor' });
+    const panel = Viz.panel('#lab-cuant-panel');
+    panel.slider({ label: 'bits', min: 2, max: 8, step: 1, value: bits, fmt: function (v) { return String(v); }, onInput: function (v) { bits = v; pintar(); } });
+    panel.select({ label: 'valor atípico', options: [['no', 'sin atípico'], ['si', 'un peso vale 1']], value: 'no', onChange: function (v) { atipico = v === 'si'; pintar(); } });
+    panel.buttons([{ label: 'Otros pesos', primary: true, onClick: function () { semilla++; pintar(); } }]);
+    const lec = panel.readouts([['s', 'Escala s'], ['n', 'Niveles (enteros posibles)'], ['u', 'Enteros usados'], ['e', 'Error medio relativo (sin el atípico)']]);
+    let w = [], q = [], s = 1;
+    function pintar() {
+      const r = Num.rng(semilla);
+      w = [];
+      for (let i = 0; i < n; i++) { const u1 = Math.max(r(), 1e-9), u2 = r(); w.push(0.02 * Math.sqrt(-2 * Math.log(u1)) * Math.cos(2 * Math.PI * u2)); }
+      if (atipico) w[5] = 1;
+      const qmax = Math.pow(2, bits - 1) - 1;
+      s = Math.max.apply(null, w.map(Math.abs)) / qmax;
+      q = w.map(function (x) { return Math.max(-qmax, Math.min(qmax, Math.round(x / s))); });
+      let err = 0, tam = 0, cuenta = 0;
+      const usados = {};
+      w.forEach(function (x, i) { if (atipico && i === 5) return; err += Math.abs(q[i] * s - x); tam += Math.abs(x); cuenta++; usados[q[i]] = 1; });
+      lec.set('s', s.toPrecision(3));
+      lec.set('n', String(2 * qmax + 1));
+      lec.set('u', String(Object.keys(usados).length));
+      lec.set('e', (100 * err / tam).toFixed(1) + ' %');
+      p.redraw();
+    }
+    p.draw = function (q2) {
+      const qmax = Math.pow(2, bits - 1) - 1;
+      for (let k = -qmax; k <= qmax; k++) { const y = k * s; if (y > -0.08 && y < 0.08) q2.hline(y, { color: Viz.color('tenue'), dash: false, width: 0.6 }); }
+      w.forEach(function (x, i) {
+        if (x > 0.08) { q2.text('↑ 1.0', i, 0.072, { align: 'center', size: 11 }); return; }
+        q2.point(i, x, { color: Viz.color(0), r: 4 });
+        q2.point(i, q[i] * s, { color: Viz.color('rojo'), r: 3 });
+      });
+    };
+    p.legend([{ label: 'peso original', color: Viz.color(0) }, { label: 'peso cuantizado', color: Viz.color('rojo') }]);
+    pintar();
+  })();
+
+  (function () { // Lab 2: caché
+    const modelos = { propio: [4, 4, 32, 4], qwen: [24, 2, 64, 2] };
+    let L = 24, hkv = 2, dh = 64, b = 2, lt = Math.log10(32768), n0 = 40, ngen = 200;
+    const p = new Viz.Plot2D('#lab-cache-lienzo', { xmin: 0, xmax: 1000, ymin: 0, ymax: 6, height: 300, xlabel: 'tokens generados n', ylabel: 'log₁₀ posiciones procesadas' });
+    const panel = Viz.panel('#lab-cache-panel');
+    const sL = panel.slider({ label: 'capas L', min: 1, max: 96, step: 1, value: L, fmt: function (v) { return String(v); }, onInput: function (v) { L = v; pintar(); } });
+    const sH = panel.slider({ label: 'cabezas KV', min: 1, max: 64, step: 1, value: hkv, fmt: function (v) { return String(v); }, onInput: function (v) { hkv = v; pintar(); } });
+    const sD = panel.slider({ label: 'dimensión por cabeza', min: 16, max: 256, step: 16, value: dh, fmt: function (v) { return String(v); }, onInput: function (v) { dh = v; pintar(); } });
+    const sB = panel.slider({ label: 'bytes por número', min: 1, max: 4, step: 1, value: b, fmt: function (v) { return String(v); }, onInput: function (v) { b = v; pintar(); } });
+    panel.slider({ label: 'tokens en la caché', min: 1, max: 6, step: 0.01, value: lt, fmt: function (v) { return String(Math.round(Math.pow(10, v))); }, onInput: function (v) { lt = v; pintar(); } });
+    panel.slider({ label: 'inicio n₀', min: 1, max: 500, step: 1, value: n0, fmt: function (v) { return String(v); }, onInput: function (v) { n0 = v; pintar(); } });
+    panel.slider({ label: 'n marcado en la gráfica', min: 1, max: 1000, step: 1, value: ngen, fmt: function (v) { return String(v); }, onInput: function (v) { ngen = v; pintar(); } });
+    panel.buttons([
+      { label: 'Qwen2.5-0.5B', primary: true, onClick: function () { const m = modelos.qwen; sL.set(m[0]); sH.set(m[1]); sD.set(m[2]); sB.set(m[3]); } },
+      { label: 'GPT propio', onClick: function () { const m = modelos.propio; sL.set(m[0]); sH.set(m[1]); sD.set(m[2]); sB.set(m[3]); } }
+    ]);
+    const lec = panel.readouts([['m', 'Memoria de la caché'], ['s', 'Posiciones sin caché (n marcado)'], ['c', 'Posiciones con caché'], ['r', 'Cociente']]);
+    function sin(n) { return n * (2 * n0 + n - 1) / 2; }
+    function pintar() {
+      const tok = Math.round(Math.pow(10, lt));
+      const M = 2 * L * hkv * dh * tok * b;
+      lec.set('m', M >= 1e9 ? (M / 1e9).toFixed(3) + ' GB' : (M >= 1e6 ? (M / 1e6).toFixed(2) + ' MB' : (M / 1e3).toFixed(1) + ' kB'));
+      lec.set('s', String(sin(ngen)));
+      lec.set('c', String(n0 + ngen));
+      lec.set('r', (sin(ngen) / (n0 + ngen)).toFixed(1));
+      p.redraw();
+    }
+    p.draw = function (q) {
+      q.fn(function (n) { return n < 1 ? NaN : Math.log10(sin(n)); }, { color: Viz.color(0), width: 2 });
+      q.fn(function (n) { return n < 1 ? NaN : Math.log10(n0 + n); }, { color: Viz.color(1), width: 2 });
+      q.point(ngen, Math.log10(sin(ngen)), { color: Viz.color(0), r: 5 });
+      q.point(ngen, Math.log10(n0 + ngen), { color: Viz.color(1), r: 5 });
+    };
+    p.legend([{ label: 'sin caché', color: Viz.color(0) }, { label: 'con caché', color: Viz.color(1) }]);
+    pintar();
+  })();
+});
+</script>
+</body>
+</html>
